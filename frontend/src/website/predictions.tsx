@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SitePage } from "./community";
 import { memberApi } from "./members";
 import "./predictions.css";
+import { COMMUNITY, COMMUNITY_URL } from "../telegram";
 
 /** Kiwi Passport › Predictions: today's Bitcoin call, the weekly call, the member's record (accuracy, streak, Predictor level),
  *  week / month / all-time boards and the shareable card. One backend with Telegram: a call made in the group is the same call here.
@@ -49,7 +50,7 @@ function Countdown({ to }: { to: string }) {
   return <span className="pd-count" aria-label={`${h} hours ${m} minutes left`}><b>{pad(h)}</b>h <b>{pad(m)}</b>m <b>{pad(s)}</b>s</span>;
 }
 
-export const TELEGRAM_GROUP = "https://t.me/cryptopricechat";
+export const TELEGRAM_GROUP = COMMUNITY_URL;
 
 function CallCard({ q, signedIn, onVoted }: { q: PredQuestion; signedIn: boolean; onVoted: (q: PredQuestion) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -71,7 +72,7 @@ function CallCard({ q, signedIn, onVoted }: { q: PredQuestion; signedIn: boolean
         <div className="pd-guest">
           <a className="site-button" href={TELEGRAM_GROUP} target="_blank" rel="noopener noreferrer">Play in Telegram</a>
           <a className="site-textbutton" href="/join">or sign in to play here</a>
-          <p className="pd-small">No sign-up needed: tap {q.options.map((o) => o.label).join(" or ")} under today's post in @cryptopricechat.</p>
+          <p className="pd-small">No sign-up needed: tap {q.options.map((o) => o.label).join(" or ")} under today's post in {COMMUNITY}.</p>
         </div>
       ) : (
       <div className={`pd-options ${direction ? "is-two" : "is-four"}`}>

@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.db.base import utcnow
 from app.members import xp as ledger
 from app.models.members import LinkedIdentity, Member, ProgramSettings, Referral, ReferralCode, ReputationEvent, XPRule
+from app.telegram import destinations
 
 REFERRER_RULE = "referral.qualified"
 WELCOME_RULE = "referral.welcome"
@@ -39,7 +40,7 @@ CODE_PREFIX = "kiwi"
 def program(db: Session) -> ProgramSettings:
     row = db.get(ProgramSettings, 1)
     if row is None:
-        row = ProgramSettings(id=1, referral_qualifying_events=list(DEFAULT_QUALIFYING), updates_channel="@Pricechatupdates",
+        row = ProgramSettings(id=1, referral_qualifying_events=list(DEFAULT_QUALIFYING), updates_channel=destinations.NEWS,
                               leaderboard_periods=["all", "week"])
         db.add(row)
         db.flush()

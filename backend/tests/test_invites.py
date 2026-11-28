@@ -137,7 +137,7 @@ def test_only_people_who_asked_get_one_private_invite_and_no_means_no(client: Te
 
     totals = asyncio.run(svc.send_approved(db, client.app.state.runtime.settings))  # type: ignore[attr-defined]
     assert totals["dm_sent"] == 2 and sorted(p for _, p, _ in tg.sent) == ["dmuser", "user12"]
-    assert all("https://t.me/PriceChat" in t and t.startswith("Hey bro!") for _, _, t in tg.sent)
+    assert all("https://t.me/thepricechat" in t and t.startswith("Hey bro!") for _, _, t in tg.sent)
     tg.sent.clear()
     asyncio.run(svc.send_approved(db, client.app.state.runtime.settings))  # type: ignore[attr-defined]
     assert tg.sent == []  # once ever; active-but-silent members (10, 11, 13) and the "STOP" user are never messaged
@@ -349,7 +349,7 @@ def test_one_click_tool_auto_for_askers_personal_for_others_never_twice(client: 
     asyncio.run(svc.poll(db, client.app.state.runtime.settings))  # type: ignore[attr-defined]
 
     v = client.get("/api/invites/one", params={"account_id": a}).json()
-    assert v["message"].endswith("https://t.me/PriceChat") and v["message"].startswith("Hey bro! We just launched")  # link always included
+    assert v["message"].endswith("https://t.me/thepricechat") and v["message"].startswith("Hey bro! We just launched")  # link always included
     assert v["recipient"]["username"] == "asker" and v["recipient"]["mode"] == "auto"  # people who asked come first
     r = client.post("/api/invites/one/send", json={"account_id": a, "user_id": 204}).json()
     assert r == {"status": "sent", "mode": "auto"} and [p for _, p, _ in tg.sent] == ["asker"]
