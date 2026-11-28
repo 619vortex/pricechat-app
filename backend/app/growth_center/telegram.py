@@ -127,8 +127,11 @@ async def delete_due(db: Session, client: Any) -> int:
 async def post_digest(db: Session, client: Any, digest: GcDigest, actor: str) -> GcDigest:
     if digest.status == "sent":
         return digest
+    from app.tradingos import autodelete  # the main-chat tidy-up must not delete the digest after 5 minutes
+
     try:
-        sent = await client.send_message(destinations.COMMUNITY, digest.text, html=True, silent=True)
+        with autodelete.keep():
+            sent = await client.send_message(destinations.COMMUNITY, digest.text, html=True, silent=True)
         digest.message_id, digest.status, digest.sent_at, digest.sent_by = int(sent.get("message_id") or 0) or None, "sent", utcnow(), actor[:64]
     except Exception as exc:  # noqa: BLE001
         digest.status, digest.error = "failed", type(exc).__name__
