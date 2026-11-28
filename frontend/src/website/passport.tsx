@@ -27,6 +27,7 @@ import { desktopSignInToResume } from "./vpnDesktop";
 import { vpnReturnToResume } from "./vpnConfig";
 import { RankRewards, useRewards } from "./rewards";
 import "./rewards.css";
+import { SIGNALS_URL } from "../telegram";
 
 /**
  * Kiwi Passport. The top is a small game (play.tsx): your Kiwi and rank, the XP bar, ONE mission with one big button,
@@ -424,7 +425,7 @@ function TradeSetup({ telegramLinked }: { telegramLinked: boolean }) {
   const connected = c?.authorization.status === "ACTIVE" || !!c?.wallet;
   const tg = telegramLinked || !!b?.telegram?.linked;
   const ready = signedUp && connected && tg;
-  const group = b?.access?.group_url || "https://t.me/botpricechat";
+  const group = b?.access?.group_url || SIGNALS_URL;
   const tick = (ok: boolean) => <span className={`pp-step-tick${ok ? " is-done" : ""}`} aria-hidden>{ok ? "✓" : ""}</span>;
   return (
     <section className="pp-section site-reveal pp-trade" aria-labelledby="trade-title">

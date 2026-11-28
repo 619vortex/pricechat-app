@@ -9,6 +9,7 @@ import { NetworkSwitches, PostStyleSwitch } from "./NetworkSwitches";
 import { ViralEngine } from "./ViralEngine";
 import { WorldMonitor } from "./WorldMonitor";
 import { Corrections, MarketPause, type ClassPause, type HeldFigure } from "./MarketSafety";
+import { NEWS_URL } from "../../telegram";
 
 /** Admin › X › News Desk: Price Chat's automatic news account. The server decides everything; this page shows it and holds the switches. */
 
@@ -46,7 +47,7 @@ export function SchedulePanel({ schedule, feeds }: { schedule: Schedule; feeds?:
   return (
     <Card title={`Schedule: next post ${schedule.next_slot_dubai} Dubai`}>
       <p className="small">Six posts a day at {schedule.slot_hours_dubai.map((h) => `${String(h).padStart(2, "0")}:00`).join(", ")} Dubai. Last Telegram post:{" "}
-        {schedule.last_telegram?.message_id ? <a href={`https://t.me/Pricechatupdates/${schedule.last_telegram.message_id}`} target="_blank" rel="noreferrer">#{schedule.last_telegram.message_id}</a> : "none"}
+        {schedule.last_telegram?.message_id ? <a href={`${NEWS_URL}/${schedule.last_telegram.message_id}`} target="_blank" rel="noreferrer">#{schedule.last_telegram.message_id}</a> : "none"}
         {schedule.last_telegram?.at ? ` (${new Date(schedule.last_telegram.at).toLocaleString()})` : ""}. Last X: {schedule.last_x ? `${schedule.last_x.status}${schedule.last_x.at ? ` (${new Date(schedule.last_x.at).toLocaleString()})` : ""}` : "none"}.</p>
       {schedule.failures.length > 0 && <p className="small banner banner-warn">Not delivered: {schedule.failures.map((f) => `${f.dubai} (Telegram ${f.telegram ?? "-"}, X ${f.x ?? "-"})`).join(", ")}</p>}
       <table className="table small"><thead><tr><th>Dubai</th><th>Slot</th><th>Post</th><th>Telegram</th><th>X</th></tr></thead>

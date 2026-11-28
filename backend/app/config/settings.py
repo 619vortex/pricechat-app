@@ -5,9 +5,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.telegram import destinations
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = PROJECT_ROOT / "data"
 SEED_DIR = Path(__file__).resolve().parents[2] / "seeds"  # backend/seeds, wherever the backend folder is deployed
@@ -329,11 +330,18 @@ class Settings(BaseSettings):
     growth_verify_sources: bool = True  # G2: a finding's stored inputs are re-read from their source before it is drafted (app/growth/verify.py)
     # Price Chat Predictions (app/predictions): free daily / weekly market calls for XP (never money). The feature flag:
     # off: nothing runs and every member route answers 404. preview: the full experience, but the group posts go to
-    # predictions_preview_chat (a private test chat) and the Passport tab shows only to predictions_preview_members; live: @cryptopricechat.
+    # predictions_preview_chat (a private test chat) and the Passport tab shows only to predictions_preview_members; live: the community group.
     predictions_mode: str = Field("off", pattern="^(off|preview|live)$")
-    predictions_group: str = "@cryptopricechat"
+    predictions_group: str = destinations.COMMUNITY  # app/telegram/destinations.py; a retired handle falls back to it
     predictions_preview_chat: str = ""  # chat id of the private test group or the owner's own chat with the bot
     predictions_preview_members: str = ""  # comma-separated Passport usernames who see the tab in preview
+
+    @field_validator("predictions_group")
+    @classmethod
+    def _not_a_retired_chat(cls, v: str) -> str:
+        # 2026-11-28: PREDICTIONS_GROUP pointed at @cryptopricechat (the community's old name, now someone else's channel) and the
+        # first live call could not be posted. A retired or empty value can never be used: the community group is.
+        return destinations.COMMUNITY if (not (v or "").strip() or destinations.problem(v)) else v.strip()
     predictions_site_url: str = "https://pricechat.live"
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
