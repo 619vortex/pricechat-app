@@ -32,11 +32,13 @@ from typing import Any
 import httpx
 from PIL import Image, ImageDraw, ImageFont
 
+from app.telegram import destinations
+
 logger = logging.getLogger(__name__)
 
 STYLE = "clean"
-HANDLE = "@thepricechat"
-HANDLE_URL = "https://t.me/thepricechat"
+HANDLE = destinations.COMMUNITY
+HANDLE_URL = destinations.link(destinations.COMMUNITY)
 W, H = 1600, 900  # a single picture
 CW, CH = 1600, 1000  # a collage: two 795 x 1000 panels, a 10 px seam
 PANEL = (795, 1000)

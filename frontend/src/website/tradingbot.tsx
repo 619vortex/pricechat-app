@@ -16,6 +16,7 @@ import { EarnLeaderboard } from "./earnboard";
 import { EarnTabs } from "./arbitrage";
 import type { Tiers } from "./tiers";
 import "./tradingbot.css";
+import { SIGNALS_URL } from "../telegram";
 
 /** VIP Trading Bot access funnel (/trading-bot). Every result shown here comes from the server, which decides rank,
  *  wallet ownership, referral and deposit from the database and Hyperliquid's own records. This page only asks. */
@@ -269,7 +270,7 @@ export function TradingBotPage() {
   if (s && connected) {
     const conn: Connection = { rankLevel: s.rank?.current.level ?? null, rankOk: !!s.rank?.ok, minRank: s.rules.min_rank_level,
       wallet: s.wallet?.address ?? null, referral: !!s.flow?.hyperliquid || s.steps.hyperliquid === "done", group: !!s.access?.group,
-      bot: !!s.access?.bot, botUsername: s.bot?.username ?? "cryptopricechatbot", groupUrl: s.access?.group_url ?? "https://t.me/botpricechat" };
+      bot: !!s.access?.bot, botUsername: s.bot?.username ?? "cryptopricechatbot", groupUrl: s.access?.group_url ?? SIGNALS_URL };
     return (
       <SitePage {...pageHead("earn")}>
         <div className="tb">
@@ -382,7 +383,7 @@ export function TradingBotPage() {
                   <>
                     <p className="tb-line">Join the bot group · <b className="tb-ok">+XP</b></p>
                     <div className="tb-row">
-                      <a className="tb-cta" href={s.access.group_url ?? "https://t.me/botpricechat"} target="_blank" rel="noopener noreferrer"
+                      <a className="tb-cta" href={s.access.group_url ?? SIGNALS_URL} target="_blank" rel="noopener noreferrer"
                          onClick={() => { leaving(); }}>Join Telegram ↗</a>
                       <button className="tb-btn tb-btn-ghost" disabled={busy !== null} onClick={checkGroup}>{busy === "group" ? "…" : "I joined"}</button>
                     </div>

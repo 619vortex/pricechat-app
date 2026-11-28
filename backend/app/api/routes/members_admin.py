@@ -28,6 +28,7 @@ from app.models.members import (
 from app.models.social import SocialPost
 from app.services.activity import ActivityLogger
 from app.workers import service as wk
+from app.telegram import destinations
 
 router = APIRouter(tags=["members-admin"])
 ACTOR = "dashboard"
@@ -846,6 +847,8 @@ def program_update(payload: ProgramUpdate, db: DbSession) -> dict[str, Any]:
     ensure_catalog(db)
     s = referrals.program(db)
     changes = payload.model_dump(exclude_none=True)
+    if bad := destinations.first_problem(changes, ("updates_channel", "crew_chat")):
+        raise HTTPException(400, bad)
     if "referral_qualifying_events" in changes:
         known = set(db.scalars(select(XPRule.event_type)))
         bad = [e for e in changes["referral_qualifying_events"] if e not in known or e.startswith("referral.")]

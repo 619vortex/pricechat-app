@@ -16,6 +16,7 @@ from app.api.routes.members import SessionToken, _require
 from app.api.schemas import StrictInput
 from app.models.workers import JOB_TELEGRAM_INVITES, WkAudit, WkReport, WkReview, WkRole
 from app.workers import service as wk
+from app.telegram import destinations
 
 router = APIRouter(tags=["workers"])
 
@@ -194,6 +195,8 @@ def admin_settings(payload: SettingsIn, request: Request, db: DbSession) -> dict
 
     s = wk.settings(db)
     ch = payload.model_dump(exclude_none=True)
+    if bad := destinations.first_problem(ch, ("community_chat",)):
+        raise HTTPException(400, bad)
     if "timezone" in ch:
         try:
             ZoneInfo(ch["timezone"])
