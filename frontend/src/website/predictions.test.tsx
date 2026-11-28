@@ -71,7 +71,7 @@ describe("Passport › Predictions", () => {
     await settle();
     const card = screen.getByTestId("call-daily");
     expect(card.querySelector("button")).toBeNull();
-    expect(screen.getByRole("link", { name: "Play in Telegram" }).getAttribute("href")).toBe("https://t.me/cryptopricechat");
+    expect(screen.getByRole("link", { name: "Play in Telegram" }).getAttribute("href")).toBe("https://t.me/thepricechat");
     expect(card.textContent).toContain("No sign-up needed");
   });
 });

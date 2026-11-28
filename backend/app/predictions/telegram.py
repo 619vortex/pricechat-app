@@ -57,7 +57,7 @@ def preview_members(settings: Any) -> set[str]:
 def preview_allows(db: Session, settings: Any, chat_id: Any, user_id: int) -> bool:
     """Who the bot answers while PREDICTIONS_MODE is preview: anyone in the private test chat; elsewhere (a private chat with the bot)
     only a Passport on PREDICTIONS_PREVIEW_MEMBERS or a Telegram account that already played in the test chat. Everyone else,
-    and @cryptopricechat itself, sees nothing of Predictions until the owner turns it live. Always True when live."""
+    and the community group itself, sees nothing of Predictions until the owner turns it live. Always True when live."""
     m = mode(settings)
     if m == "live":
         return True

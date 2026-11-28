@@ -15,6 +15,7 @@ from app.api.schemas import StrictInput
 from app.arbitrage import funding_alerts
 from app.models.tradingos import TsAudit, TsSignal
 from app.security import admin_auth, rate_limit
+from app.telegram import destinations
 from app.tradingos import assist, autodelete, bot, kitchen, market, performance, risk, signals
 
 router = APIRouter(tags=["trading-os"])
@@ -255,6 +256,8 @@ VORTEX_KEYS = {"vortex_on": "on", "vortex_daily_public": "daily_public", "vortex
 def put_settings(payload: SettingsIn, request: Request, db: DbSession) -> dict[str, Any]:
     s = signals.settings(db)
     v = payload.model_dump(exclude_none=True)
+    if bad := destinations.first_problem(v, ("publish_chat", "main_chat")):
+        raise HTTPException(400, bad)
     for k in ("trend_pullback_v1", "breakout_4h_v1", "intraday_15m_v1", "intraday_live"):
         if k in v:
             s.strategies = {**s.strategies, k: v.pop(k)}

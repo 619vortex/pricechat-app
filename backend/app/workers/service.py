@@ -88,16 +88,33 @@ def day_range(db: Session, day: str) -> tuple[datetime, datetime]:
     return start.astimezone(timezone.utc), (start + timedelta(days=1)).astimezone(timezone.utc)
 
 
+def _sources(db: Session) -> list[TelegramSource]:
+    """The community group's telegram_sources rows, current (enabled) first. Telegram gives a group a new numeric id when it
+    upgrades it (ours: -1004310183499 -> -1004420406122 on 2026-10-09): the @username stays, so it decides."""
+    name = settings(db).community_chat.lstrip("@").lower()
+    return list(db.scalars(select(TelegramSource).where(func.lower(TelegramSource.username) == name)
+                           .order_by(TelegramSource.enabled.desc(), TelegramSource.last_message_at.desc().nulls_last(), TelegramSource.id.desc())))
+
+
+def community_chat_ids(db: Session) -> set[int]:
+    """Every id the community group has had (its history before an upgrade counts as 'already active')."""
+    ids = {src.chat_id for src in _sources(db)}
+    cid = community_chat_id(db)
+    return ids | ({cid} if cid else set())
+
+
 def community_chat_id(db: Session) -> int | None:
+    """The community group's CURRENT id. Follows the group when Telegram changes its id (the saved value used to stay on the
+    old id for good, so no join was ever recorded after 2026-10-09)."""
     s = settings(db)
+    srcs = _sources(db)
+    current = next((src for src in srcs if src.enabled), srcs[0] if srcs else None)
+    if current is not None and current.chat_id != s.community_chat_id:
+        old, s.community_chat_id = s.community_chat_id, current.chat_id
+        audit(db, "system", "community_chat_id_updated", None, old=old, new=current.chat_id, chat=s.community_chat)
+        db.flush()
     if s.community_chat_id:
         return s.community_chat_id
-    name = s.community_chat.lstrip("@").lower()
-    src = db.scalar(select(TelegramSource).where(func.lower(TelegramSource.username) == name))
-    if src is not None:
-        s.community_chat_id = src.chat_id
-        db.flush()
-        return src.chat_id
     return None
 
 
@@ -290,7 +307,7 @@ def _is_community(db: Session, chat_id: int, chat_username: str | None) -> bool:
     """Only the configured community group counts. Its numeric id is learned from its @username the first time it's seen."""
     cid = community_chat_id(db)
     if cid is not None:
-        return chat_id == cid
+        return chat_id in community_chat_ids(db)
     s = settings(db)
     if chat_username and chat_username.lower() == s.community_chat.lstrip("@").lower():
         s.community_chat_id = chat_id
@@ -396,7 +413,7 @@ async def verify(db: Session, bot: Any, limit: int = 200) -> dict[str, int]:
         if row.source == "chat_link":
             join = next((j for j in joins if j.invite_link_name), join)
         first_msg = db.scalar(select(func.min(TelegramMessage.sent_at)).where(TelegramMessage.author_id == row.tg_user_id,
-                                                                            *( [TelegramMessage.chat_id == cid] if cid else [])))
+                                                                            *( [TelegramMessage.chat_id.in_(community_chat_ids(db))] if cid else [])))
         if not reason and first_msg is not None and (join is None or _aware(first_msg) < _aware(join.joined_at)):  # type: ignore[operator]
             reason = "already active in the community before this invite"
         inside = None
@@ -478,7 +495,7 @@ def refresh_engagement(db: Session) -> int:
         q = select(TelegramMessage.author_id, TelegramMessage.sent_at, TelegramMessage.text, TelegramMessage.media_type).where(
             TelegramMessage.author_id.in_({r.tg_user_id for r in chunk}), TelegramMessage.author_is_bot.is_(False),
             TelegramMessage.sent_at >= min(_aware(r.joined_at or r.verified_at) for r in chunk),  # type: ignore[type-var]
-            TelegramMessage.chat_id == cid)
+            TelegramMessage.chat_id.in_(community_chat_ids(db)))
         by_author: dict[int, list[tuple[datetime, str, str | None]]] = {}
         for author, at, text, media in db.execute(q):
             by_author.setdefault(author, []).append((_aware(at), text, media))  # type: ignore[arg-type]
