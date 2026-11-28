@@ -75,6 +75,7 @@ MIN_FOR_ACCURACY = 10  # accuracy is shown only from this many settled calls
 TAPS_PER_MINUTE = 10
 GROUP_CHECK_HOURS = 24  # a voter's group membership is re-checked this often
 TALLY_EDIT_SECONDS = 60  # the group post's count is edited at most this often
+POST_CHECK_SECONDS = 600  # an open call's group post is re-edited at least this often, so a deleted post is noticed and reposted
 GROUP_REPLY_TTL = 60  # a command reply in the group deletes itself after this
 
 
