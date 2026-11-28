@@ -381,7 +381,8 @@ def test_kiwi_migrations_follow_productions_trending_revision(tmp_path: Path) ->
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(alembic_config())
-    assert script.get_heads() == ["0127_community_intel"]  # 0127: Community Intelligence (additive, 2026-11-28)
+    assert script.get_heads() == ["0128_growth_center"]  # 0128: Growth Center (additive, 2026-11-28)
+    assert script.get_revision("0128_growth_center").down_revision == "0127_community_intel"
     assert script.get_revision("0127_community_intel").down_revision == "0126_passport2"
     assert script.get_revision("0126_passport2").down_revision == "0125_predictions"
     assert script.get_revision("0125_predictions").down_revision == "0124_growth_originals"
@@ -419,7 +420,7 @@ def test_kiwi_migrations_follow_productions_trending_revision(tmp_path: Path) ->
         values = {c["name"]: (now if "DATE" in str(c["type"]).upper() else 0) for c in cols}
         conn.execute(text(f"INSERT INTO tt_settings (id{''.join(', ' + k for k in values)}) VALUES (1{''.join(', :' + k for k in values)})"), values)
     to("head")
-    assert tables() - before == kiwi | {"nd_validation", "nd_feedback", "nd_storylines"} | {"ai_usage", "intel_workers", "intel_jobs", "intel_shadow"} | {"mm_series", "gr_drafts"} | {"pred_questions", "pred_votes", "pred_tg_users"} | {"ci_submissions", "ci_events"}  # 0125 Predictions, 0127 Community Intelligence; 0117-0118 (News Desk validation, feedback, story memory) follows the Kiwi migrations; 0121-0122 the intel engine
+    assert tables() - before == kiwi | {"nd_validation", "nd_feedback", "nd_storylines"} | {"ai_usage", "intel_workers", "intel_jobs", "intel_shadow"} | {"mm_series", "gr_drafts"} | {"pred_questions", "pred_votes", "pred_tg_users"} | {"ci_submissions", "ci_events"} | {"gc_links", "gc_joins", "gc_visits", "gc_visitors", "gc_salts", "gc_signups", "gc_nudges", "gc_daily", "gc_digests"}  # 0125 Predictions, 0127 Community Intelligence, 0128 Growth Center; 0117-0118 (News Desk validation, feedback, story memory) follows the Kiwi migrations; 0121-0122 the intel engine
     to("0114_trending_topics", down=True)
     assert tables() == before
     with engine.connect() as conn:
