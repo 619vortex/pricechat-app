@@ -1210,6 +1210,34 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "1 Jan 2027), gives the collectible badges members now meet (never removes one) and refreshes rarity. Never "
                              "changes XP, ranks or rewards. PASSPORT2_MODE preview: only the preview members",
                              900, passport_badges, initial_delay_seconds=240, timeout_seconds=300))
+    if s.growth_center_mode != "off":  # Growth Center (app/growth_center): not even registered while the flag is off
+        async def growth_center_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.growth_center import service as gc
+            from app.growth_center import telegram as gc_tg
+
+            out: dict[str, Any] = {}
+            if ctx.now.minute < 2 or gc.db_empty(ctx.db):  # the daily numbers: once an hour
+                out["rollup"] = gc.rollup(ctx.db, ctx.now)
+                out["forgotten_visitors"] = gc.forget_old_visitors(ctx.db, ctx.now)
+            if gc.sub(s, "digest") != "off" and ctx.now.weekday() == gc.rules.DIGEST_WEEKDAY and ctx.now.hour >= gc.rules.DIGEST_HOUR:
+                d = gc.digest_draft(ctx.db, ctx.now, gc_tg.site(s))
+                out["digest"] = d.status
+            if s.telegram_configured:
+                client = make_client(s, runtime.telegram.transport)
+                try:
+                    out.update(await gc_tg.run(ctx.db, client, s))
+                    if gc.sub(s, "digest") == "live" and out.get("digest") == "draft":
+                        d = gc.digest_draft(ctx.db, ctx.now, gc_tg.site(s))
+                        out["digest"] = (await gc_tg.post_digest(ctx.db, client, d, "schedule")).status
+                finally:
+                    await client.aclose()
+            return out
+
+        specs.append(JobSpec("growth_center.tick", "Growth Center", "Every minute: deletes the bot's due replies, sends at most one "
+                             "one-time Passport nudge and one welcome (each switch off by default; dry decides without sending; the whole group "
+                             "gets at most 4 an hour), adds up the daily growth numbers once an hour, forgets yesterday's visitor keys, and on "
+                             "Mondays prepares the weekly digest (posted by the owner, or on schedule when GROWTH_DIGEST_MODE is live)",
+                             60, growth_center_tick, initial_delay_seconds=180, timeout_seconds=240))
     if s.community_intel_mode != "off":  # Community Intelligence (app/community_intel): not even registered while the flag is off
         async def community_intel_tick(ctx: JobContext) -> dict[str, Any]:
             from app.community_intel import service as ci

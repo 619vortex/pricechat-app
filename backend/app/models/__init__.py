@@ -115,3 +115,4 @@ from app.models.intel_shadow import IntelShadow  # noqa: E402,F401  (the semanti
 from app.models.market_memory import GrDraft, MmSeries  # noqa: E402,F401  (Growth Engine: Market Memory 0123, Originals queue 0124)
 from app.models.predictions import PredQuestion, PredTgUser, PredVote  # noqa: E402,F401  (Price Chat Predictions, migration 0125)
 from app.models.community_intel import CiEvent, CiSubmission  # noqa: E402,F401  (Community Intelligence, migration 0127)
+from app.models.growth_center import GcDaily, GcDigest, GcJoin, GcLink, GcNudge, GcSalt, GcSignup, GcVisit, GcVisitor  # noqa: E402,F401  (Growth Center, migration 0128)

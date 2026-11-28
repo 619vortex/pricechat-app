@@ -19,6 +19,7 @@ window.addEventListener("vite:preloadError", (event) => {
 // once the app runs, its own head (useHead) replaces it, so nothing is left twice.
 document.querySelectorAll("head [data-seo-shell]").forEach((el) => el.remove());
 import "./styles.css";
+import { PageViews } from "./website/track";
 
 // The public website is loaded on demand so its fonts and styles never weigh on the dashboard.
 const Website = lazy(() => import("./website/Website").then((m) => ({ default: m.Website })));
@@ -51,6 +52,7 @@ const page = (el: React.ReactNode) => <Suspense fallback={null}>{el}</Suspense>;
 function PublicSite() {
   return (
     <BrowserRouter>
+      <PageViews />
       <Routes>
         <Route index element={page(<Website />)} />
         <Route path="content" element={page(<ContentArchive />)} />

@@ -15,6 +15,7 @@ const SystemHub = lazy(() => import("./pages/hubs/SystemHub").then((m) => ({ def
 const PublishingHub = lazy(() => import("./pages/hubs/PublishingHub").then((m) => ({ default: m.PublishingHub })));
 const MembersPage = lazy(() => import("./pages/Members").then((m) => ({ default: m.MembersPage })));
 const PredictionsAdminPage = lazy(() => import("./pages/PredictionsAdmin").then((m) => ({ default: m.PredictionsAdminPage })));
+const GrowthCenterPage = lazy(() => import("./pages/GrowthCenter").then((m) => ({ default: m.GrowthCenterPage })));
 const MarketHome = lazy(() => import("./pages/pokemon/MarketHome").then((m) => ({ default: m.MarketHome })));
 const lp = () => import("./pages/pokemon/ListPages");
 const GradesPage = lazy(() => lp().then((m) => ({ default: m.GradesPage })));
@@ -75,6 +76,7 @@ export function AdminApp() {
             <Route path="youtube" element={<PublishingHub />} />
             <Route path="members" element={<MembersPage />} />
             <Route path="predictions" element={<PredictionsAdminPage />} />
+            <Route path="growth-center" element={<GrowthCenterPage />} />
             <Route path="community" element={<CommunityHub />} />
             <Route path="trading-bot" element={<CommunityHub />} />
             <Route path="affiliate" element={<Overview />} />

@@ -352,6 +352,13 @@ class Settings(BaseSettings):
     # community_intel_preview_members can send tips (the Terminal lane shows them); live: every Passport member.
     community_intel_mode: str = Field("off", pattern="^(off|preview|live)$")
     community_intel_preview_members: str = ""  # comma-separated Passport usernames
+    # Growth Center (app/growth_center): first-party growth measurement for the owner (Admin > Growth Center). off: nothing is
+    # recorded and every route answers 404. on: joins, named invite links, website visits (no tracker, no cookie, no IP) and the
+    # daily numbers. The bot's messages have their own switches, each off by default; dry = decide and log, send nothing.
+    growth_center_mode: str = Field("off", pattern="^(off|on)$")
+    growth_nudge_mode: str = Field("off", pattern="^(off|dry|live)$")  # the one-time Telegram -> Passport nudge
+    growth_welcome_mode: str = Field("off", pattern="^(off|dry|live)$")  # a quiet welcome reply to a first message
+    growth_digest_mode: str = Field("off", pattern="^(off|draft|live)$")  # draft: the owner sends it; live: Mondays 14:00 UTC
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # Trending Topics (app/trending): scan + publish tick, and Reddit's app-only OAuth (optional; without it Reddit is off unless the

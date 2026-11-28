@@ -107,6 +107,9 @@ def link_identity(db: Session, member: Member, platform: str, platform_user_id: 
             from app.predictions.service import on_telegram_linked as predictions_linked
 
             predictions_linked(db, member, int(uid))
+            from app.growth_center import service as growth_center
+
+            growth_center.on_telegram_linked(db, member, int(uid))  # a one-time nudge to this account converted (no-op otherwise)
     return ident
 
 

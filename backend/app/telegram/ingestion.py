@@ -546,6 +546,18 @@ class TelegramIngestor:
             except Exception as exc:  # noqa: BLE001
                 self.db.rollback()
                 logger.warning("Worker join not recorded (%s)", type(exc).__name__)
+        from app.config.settings import get_settings
+
+        if updates and get_settings().growth_center_mode == "on":  # Growth Center: every join and leave of the community, with its link
+            from app.growth_center import service as gc
+
+            for u in updates:
+                try:
+                    gc.record_update(self.db, u)
+                    self.db.commit()
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Growth Center join not recorded (%s)", type(exc).__name__)
         starts, self._wk_starts = self._wk_starts, []
         for chat_id, user_id, code, username, is_bot in starts:
             try:

@@ -136,12 +136,27 @@ def _home(db: Session) -> dict[str, Any]:
         "originals": [_card(i) for i in originals],
         "price_board": price_board_quotes(db),
         "categories": [c for c in CATEGORIES if c in categories],
-        "links": (links := _links(db, row)),
+        "links": (links := _with_join(db, _links(db, row))),
         "growth": community_growth(db, links),  # real counts and history per linked network; None = not measured yet
         "site_url": row.site_url,
         "trading_bot": _trading_bot_open(db),  # the TRADING BOT tab shows only once the owner opens the funnel
         "predictions": get_settings().predictions_mode == "live",  # the Predictions link shows only once the owner turns it live
+        "telegram_join": _join_link(db),  # Growth Center: the website's own named invite link (joins from the site are attributed)
     }
+
+
+def _with_join(db: Session, links: dict[str, str | None]) -> dict[str, str | None]:
+    """Growth Center: the website's Telegram buttons use the named "website" invite link, so joins from the site are attributed."""
+    join = _join_link(db)
+    return {**links, "telegram": join} if join and links.get("telegram") else links
+
+
+def _join_link(db: Session) -> str | None:
+    if get_settings().growth_center_mode != "on":
+        return None
+    from app.growth_center import service as gc
+
+    return gc.website_link(db)
 
 
 def _trading_bot_open(db: Session) -> bool:
