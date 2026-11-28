@@ -288,11 +288,73 @@ def test_tick_posts_one_quiet_post_hides_the_split_and_reveals_it_at_the_lock(db
     assert "1 call so far" in cap and "%" not in cap  # the split stays hidden while open
     asyncio.run(engine.tick(db, live, bot, service._aware(q.locks_at), reader))
     db.refresh(q)
-    assert q.status == "locked" and "Higher 100%" in bot.edits[-1]
+    assert q.status == "locked" and any("Higher 100%" in e for e in bot.edits[-2:])  # the open weekly's 10-minute check may follow
     asyncio.run(engine.tick(db, live, bot, service._aware(q.settles_at) + timedelta(minutes=3), reader))
     asyncio.run(engine.tick(db, live, bot, service._aware(q.settles_at) + timedelta(minutes=14), reader))
     db.refresh(q)
     assert q.status == "settled" and "closed <b>higher</b>" in bot.edits[-1]
+
+
+def test_the_main_chat_tidy_up_never_deletes_the_call_or_the_announcement(db: Session, live: Any) -> None:
+    # 2026-11-28: Trading OS's tidy-up deleted the first live call and its announcement 5 minutes after posting
+    from app.tradingos import autodelete, signals
+
+    class NotingBot(FakeBot):  # the real client runs SENT_HOOKS with Telegram's result
+        mid = 100
+
+        def _r(self) -> dict[str, Any]:
+            NotingBot.mid += 1
+            r = {"message_id": NotingBot.mid, "chat": {"id": -100, "type": "supergroup", "username": "testgroup"}}
+            autodelete.note(r)
+            return r
+
+        async def send_photo(self, *a: Any, **kw: Any) -> dict[str, Any]:
+            await super().send_photo(*a, **kw)
+            return self._r()
+
+        async def send_message(self, *a: Any, **kw: Any) -> dict[str, Any]:
+            await super().send_message(*a, **kw)
+            return self._r()
+
+    s = signals.settings(db)
+    s.main_chat, s.publish_chat = "@testgroup", "@botchat"
+    db.commit()
+    autodelete._sent.clear()
+    tg._launched.clear()
+    bot = NotingBot()
+    asyncio.run(engine.tick(db, live, bot, NOW, _reader({DAY - timedelta(days=1): 60000.0, DAY: 61000.0})))
+    assert [k for k, _ in bot.sent] == ["message", "photo", "photo"]
+    assert asyncio.run(autodelete.run(db, bot, NOW))["queued"] == 0  # none of the three is ever deleted
+    bot._r()  # any other bot message in the main chat is still tidied up
+    assert asyncio.run(autodelete.run(db, bot, NOW))["queued"] == 1
+
+
+def test_a_deleted_group_post_is_noticed_and_posted_again_while_open(db: Session, live: Any) -> None:
+    from app.telegram.errors import TelegramRequestError
+
+    class GoneBot(FakeBot):
+        gone = False
+
+        async def edit_caption(self, *a: Any, **kw: Any) -> None:
+            if self.gone:
+                raise TelegramRequestError("Telegram rejected editMessageCaption: Bad Request: message to edit not found")
+            await super().edit_caption(*a, **kw)
+
+    bot, reader = GoneBot(), _reader({DAY - timedelta(days=1): 60000.0, DAY: 61000.0})
+    tg._launched.clear()
+    asyncio.run(engine.tick(db, live, bot, NOW, reader))
+    q = db.scalar(select(PredQuestion).where(PredQuestion.kind == "daily"))
+    assert q.tg_message_id == 42 and len(bot.sent) == 3
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=5), reader))
+    assert bot.edits == []  # no votes and checked recently: no edit
+    bot.gone = True  # someone deletes the post
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=11), reader))  # the 10-minute check notices
+    db.refresh(q)
+    assert q.tg_message_id is None and len(bot.sent) == 3
+    bot.gone = False
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=12), reader))
+    db.refresh(q)
+    assert q.tg_message_id == 42 and [k for k, _ in bot.sent[3:]] == ["photo", "photo"]  # posted again, no second announcement
 
 
 def test_buttons_refuse_bots_outsiders_and_rapid_taps(db: Session, live: Any) -> None:

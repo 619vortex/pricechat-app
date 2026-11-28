@@ -209,16 +209,26 @@ async def announce(db: Session, client: Any, settings: Any, q: PredQuestion, now
     chat = group_chat(settings)
     if not chat or q.tg_message_id:
         return False
-    if mode(settings) == "live" and _first_group_post(db, str(chat)):  # the launch: one announcement, just before the very first group call
-        _launched.add(str(chat))
-        try:
-            await client.send_message(chat, LAUNCH_TEXT, html=True)
-        except Exception as exc:  # noqa: BLE001 - the call itself still goes out
-            log.warning("predictions: launch announcement not sent (%s)", type(exc).__name__)
-    sent = await client.send_photo(chat, card_png(q), caption(db, q, now), buttons=vote_buttons(q), html=True)
+    from app.tradingos import autodelete  # the main-chat tidy-up must never delete these two posts
+
+    with autodelete.keep():
+        if mode(settings) == "live" and _first_group_post(db, str(chat)):  # the launch: one announcement, just before the very first group call
+            _launched.add(str(chat))
+            try:
+                await client.send_message(chat, LAUNCH_TEXT, html=True)
+            except Exception as exc:  # noqa: BLE001 - the call itself still goes out
+                log.warning("predictions: launch announcement not sent (%s)", type(exc).__name__)
+        sent = await client.send_photo(chat, card_png(q), caption(db, q, now), buttons=vote_buttons(q), html=True)
     q.tg_chat, q.tg_message_id, q.tg_shown, q.tg_edited_at = str(chat), int(sent.get("message_id") or 0) or None, 0, now
     db.commit()
+    log.info("predictions: posted %s to %s as message %s", q.slot, chat, q.tg_message_id)
     return True
+
+
+def _gone(exc: Exception) -> bool:
+    """Telegram's answer when the post to edit no longer exists (deleted by someone, or never there)."""
+    s = str(exc).lower()
+    return "message to edit not found" in s or "message_id_invalid" in s
 
 
 async def refresh(db: Session, client: Any, q: PredQuestion, now: datetime, force: bool = False) -> bool:
@@ -228,12 +238,20 @@ async def refresh(db: Session, client: Any, q: PredQuestion, now: datetime, forc
     total = sum(service.tallies(db, q).values())
     if q.status == "open" and not force:
         last = service._aware(q.tg_edited_at)
-        if total == q.tg_shown or (last is not None and (now - last).total_seconds() < rules.TALLY_EDIT_SECONDS):
+        age = (now - last).total_seconds() if last is not None else None
+        # an unchanged count is still re-checked every POST_CHECK_SECONDS: that edit is how a deleted post is noticed
+        if age is not None and (age < rules.TALLY_EDIT_SECONDS or (total == q.tg_shown and age < rules.POST_CHECK_SECONDS)):
             return False
     buttons = vote_buttons(q) if q.status == "open" else info_buttons()
     try:
         await client.edit_caption(q.tg_chat, int(q.tg_message_id), caption(db, q, now), buttons=buttons, html=True)
     except Exception as exc:  # noqa: BLE001 - "message is not modified" and friends: the next state change tries again
+        if _gone(exc):
+            # the post is gone from the group: forget it, so an open call is posted again on the next tick
+            log.warning("predictions: group post %s of %s no longer exists; it will be posted again while open", q.tg_message_id, q.slot)
+            q.tg_message_id, q.tg_edited_at = None, now
+            db.commit()
+            return False
         log.info("predictions: post edit skipped (%s)", type(exc).__name__)
     q.tg_shown, q.tg_edited_at = total, now
     db.commit()
