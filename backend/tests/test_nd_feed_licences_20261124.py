@@ -12,7 +12,9 @@ def test_every_feed_the_desk_reads_has_a_licence_class() -> None:
 
 def test_the_default_policy_is_unchanged() -> None:
     assert s.feeds_for(list(s.DEFAULT_FEEDS), {}) == s.feeds_for(list(s.DEFAULT_FEEDS), {"feeds_policy": "all"})
-    assert not {f["url"] for f in s.COMPLIANT_FEEDS} & {f["url"] for f in s.feeds_for(list(s.DEFAULT_FEEDS), {})}
+    # owner, 2026-11-29: the official primary sources are read under every policy; official_feeds False turns them off again
+    assert {f["url"] for f in s.COMPLIANT_FEEDS} <= {f["url"] for f in s.feeds_for(list(s.DEFAULT_FEEDS), {})}
+    assert not {f["url"] for f in s.COMPLIANT_FEEDS} - {f["url"] for f in s.DEFAULT_FEEDS} & {f["url"] for f in s.feeds_for(list(s.DEFAULT_FEEDS), {"official_feeds": False})}
 
 
 def test_the_compliant_policy_reads_only_permitted_feeds() -> None:

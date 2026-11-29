@@ -265,6 +265,7 @@ def test_the_tiered_feeds_are_added_to_the_stored_ones_unless_turned_off(monkeyp
     extra = [{"name": "CoinDesk", "url": "https://coindesk.test/rss", "tier": 2, "category": "crypto"}]
     monkeypatch.setattr(sources, "EXTRA_FEEDS", extra)
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
+    monkeypatch.setattr(sources, "COMPLIANT_FEEDS", [])
     stored = [{"name": "Decrypt", "url": "https://decrypt.test/feed", "tier": 2, "category": "crypto"}]
     assert [f["name"] for f in sources.feeds_for(stored, {})] == ["Decrypt", "CoinDesk"]
     assert [f["name"] for f in sources.feeds_for(stored + extra, {})] == ["Decrypt", "CoinDesk"]

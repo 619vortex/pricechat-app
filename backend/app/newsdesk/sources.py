@@ -223,8 +223,17 @@ def feeds_for(stored: list[dict[str, Any]], state: dict[str, Any]) -> list[dict[
     if state.get("extra_feeds") is False:
         return list(stored)
     have = {f.get("url") for f in stored}
-    extra = [*EXTRA_FEEDS, *(WORLDMONITOR_FEEDS if state.get("worldmonitor_feeds") is not False else [])]
-    return [*stored, *[f for f in extra if f["url"] not in have]]
+    # owner, 2026-11-29 ("add official sources and primary-source verification"): the official primary sources in COMPLIANT_FEEDS
+    # (regulators, governments, central banks, tier 0) are read under every policy, not only "compliant". state["official_feeds"] False
+    # turns them back off.
+    extra = [*EXTRA_FEEDS, *(COMPLIANT_FEEDS if state.get("official_feeds") is not False else []),
+             *(WORLDMONITOR_FEEDS if state.get("worldmonitor_feeds") is not False else [])]
+    out, seen = list(stored), set(have)
+    for f in extra:
+        if f["url"] not in seen:
+            seen.add(f["url"])
+            out.append(f)
+    return out
 
 
 def via(name: str) -> str | None:

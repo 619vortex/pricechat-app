@@ -148,6 +148,16 @@ async def fallback(db: Session, job: IntelJob, now: datetime | None = None, *, s
         except (anthropic_client.CloudUnavailable, channel.ChannelError) as e:
             rules_fallback(job)
             reason = f"cloud: {getattr(e, 'reason', str(e))}" + (f"; {reason}" if reason else "")
+    elif job.kind == "editor.decide":  # the AI editor: Claude under the same cap (the editor keeps its own day budget), else no decision
+        p = job.payload or {}
+        try:
+            out, model, cost = await anthropic_client.write_json(db, str(p.get("system") or ""), str(p.get("user") or ""), p.get("schema") or {},
+                                                                 purpose="editor.decide", max_tokens=400, settings=s, transport=transport)
+            job.result = {"output": channel.validate_output("editor.decide", out, s), "model": model, "cost_usd": round(cost, 6)}
+            job.result_by = "cloud"
+        except (anthropic_client.CloudUnavailable, channel.ChannelError) as e:
+            rules_fallback(job)
+            reason = f"cloud: {getattr(e, 'reason', str(e))}" + (f"; {reason}" if reason else "")
     else:
         rules_fallback(job)  # Phase 0 has no Railway embeddings yet (Phase 1: nomic on CPU)
         reason = "no cloud embeddings" + (f"; {reason}" if reason else "")

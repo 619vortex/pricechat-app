@@ -215,6 +215,33 @@ async def benchmark_read(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     return await bench.tick(db, utcnow())
 
 
+# --- the AI editor (owner, 2026-11-29; app/terminal/editor), shadow ----------------------------------------------------------------
+
+
+@router.get("/editor")
+def editor_view(db: DbSession, runtime: Runtime, days: int = Query(7, ge=1, le=30)) -> dict[str, Any]:
+    """Settings › AI Editor: learning progress, coverage, accuracy, speed, lessons, the authority criteria and recent decisions."""
+    from app.terminal import editor
+
+    return editor.record(db, utcnow(), days, runtime.settings)
+
+
+class EditorLabelInput(StrictInput):
+    verdict: Literal["right", "wrong"]
+    note: str = Field("", max_length=300)
+
+
+@router.post("/editor/decisions/{decision_id}/label")
+def editor_label(decision_id: int, payload: EditorLabelInput, db: DbSession) -> dict[str, Any]:
+    """The owner's verdict on one decision: it always wins over the automatic label, and teaches the editor (lessons, examples)."""
+    from app.terminal import editor
+
+    try:
+        return editor.owner_label(db, decision_id, payload.verdict, payload.note, utcnow())
+    except LookupError as e:
+        raise HTTPException(404, "No such decision") from e
+
+
 # --- the market lane (owner, 2026-11-29: market-first; app/newsdesk/marketlane) ------------------------------------------------------
 
 

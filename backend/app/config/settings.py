@@ -292,6 +292,10 @@ class Settings(BaseSettings):
     # ~1 request a minute in all) and compares their coverage with ours. Never posts, never reads X. off: nothing runs; on: it measures.
     terminal_benchmark: str = Field("off", pattern="^(off|on)$")
     job_benchmark_seconds: int = Field(300, ge=120)
+    # The AI editor (owner, 2026-11-29; app/terminal/editor): the model decides what is worth publishing, deterministic rules verify. off |
+    # shadow (records what it would publish and when; News Desk and Trending publish as before). Publishing authority is not wired yet.
+    terminal_editor: str = Field("off", pattern="^(off|shadow)$")
+    job_editor_seconds: int = Field(60, ge=30)
     # 2026-11-29: repetitive owner alerts (slow jobs, feeds, slots, brand, VPN traffic) wait for one daily health digest;
     # critical ones stay immediate (app/alerts.is_digest). false = every alert immediate, as before
     owner_alert_digest: bool = True

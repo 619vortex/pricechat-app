@@ -39,8 +39,8 @@ HEARTBEAT_FRESH = timedelta(seconds=60)
 LEASE = timedelta(seconds=120)
 MAX_CLAIM = 4
 WORKER_NAME = "Owner PC"
-KINDS = ("intel.analyze", "intel.embed", "growth.write")  # growth.write: the Growth Engine's Originals writer (app/growth/writer.py)
-CHAT_KINDS = ("intel.analyze", "growth.write")  # answered by the PC's chat model with a JSON schema
+KINDS = ("intel.analyze", "intel.embed", "growth.write", "editor.decide")  # editor.decide: the AI editor (app/terminal/editor.py), shadow  # growth.write: the Growth Engine's Originals writer (app/growth/writer.py)
+CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide")  # answered by the PC's chat model with a JSON schema
 GROWTH_TEXT_MAX = 1000
 PRIORITIES = ("breaking", "slot", "bulk")
 
@@ -191,7 +191,7 @@ def offer(job: IntelJob, nonce: str, settings: Any = None) -> dict[str, Any]:
         out.update({"system": prompt.SYSTEM, "user": prompt.user_message(str(p.get("title") or ""), str(p.get("summary") or ""),
                                                                           [str(o) for o in p.get("outlets") or []]),
                     "schema": prompt.json_schema(), "prompt_version": prompt.PROMPT_VERSION})
-    elif job.kind == "growth.write":  # the prompt was built by app.growth.writer when the job was queued (placeholders, no figures)
+    elif job.kind in ("growth.write", "editor.decide"):  # prompt and schema built when the job was queued (growth.writer / terminal.editor)
         out.update({"system": str(p.get("system") or ""), "user": str(p.get("user") or ""), "schema": p.get("schema") or {},
                     "prompt_version": str(p.get("prompt_version") or "")})
     else:
@@ -244,6 +244,13 @@ def validate_output(kind: str, output: Any, settings: Any = None) -> Any:
         if len(output["text"]) > GROWTH_TEXT_MAX:
             raise ChannelError(422, f"growth.write text longer than {GROWTH_TEXT_MAX} characters")
         return {"text": output["text"]}
+    if kind == "editor.decide":  # the AI editor's decision: app.terminal.editor.validate cleans it (publish | watch | skip, ...)
+        from app.terminal import editor
+
+        try:
+            return editor.validate(output)
+        except ValueError as e:
+            raise ChannelError(422, f"editor decision fails the schema ({e})") from e
     dim = int(_settings(settings).intel_embed_dim)
     if not isinstance(output, list) or len(output) != dim:
         raise ChannelError(422, f"embedding must be a list of {dim} numbers")
