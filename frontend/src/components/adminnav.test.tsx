@@ -126,6 +126,15 @@ describe("Admin shell", () => {
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["/trading-os", "/rank-rewards?tab=royal", "/approvals"]);
   });
 
+  it("lists the Invite Manager in the sidebar, right under Community (owner, 2026-11-29)", async () => {
+    serve(home());
+    const { container } = shell("/");
+    await flush();
+    const links = [...container.querySelectorAll('nav[aria-label="Admin sections"] .nav-link')].map((l) => l.textContent);
+    expect(links.indexOf("Invite Manager")).toBe(links.indexOf("Community") + 1);
+    expect(container.querySelector('nav[aria-label="Admin sections"] a[href="/invite-manager"]')).toBeTruthy();
+  });
+
   it("has a phone bottom bar with the six sections off Terminal", async () => {
     serve(home());
     const { container } = shell("/");

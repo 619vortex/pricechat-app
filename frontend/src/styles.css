@@ -61,6 +61,8 @@ code.env { margin: 0 4px 0 0; }
   color: var(--muted); text-decoration: none; font-weight: 550; font-size: 14.5px;
 }
 .nav-link:hover { background: var(--surface-2); color: var(--text); }
+/* a page listed in the sidebar under its section (NavPage.sidebar): indented, no icon */
+.nav-link.nav-sub { padding-left: 46px; font-size: 13.5px; }
 .nav-link.active { background: var(--surface-2); color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
 .nav-icon { width: 18px; text-align: center; opacity: 0.85; }
 .nav-label { flex: 1; }
