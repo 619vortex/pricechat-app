@@ -53,7 +53,7 @@ export const AREAS: NavArea[] = [
   {
     key: "community", label: "Community", short: "Community", icon: "community", todo: ["bot_access", "knight", "vip", "workers"], hub: true,
     pages: [
-      { to: "/community", label: "Community", about: "Members and what they ask for, Telegram, the Invite Manager, Telegram trading and the Pokémon market.", kind: "hub" },
+      { to: "/community", label: "Community", about: "Members and what they ask for, Telegram, Growth (the Invite Manager), Telegram trading and the Pokémon market.", kind: "hub" },
       { to: "/members", label: "Members", about: "Everyone with a Kiwi Passport: their rank, XP and linked accounts.", kind: "tool" },
       { to: "/predictions", label: "Predictions", about: "Free daily and weekly Bitcoin calls for Predictor XP: calls, votes, settlement, cancel and resolve.", kind: "tool" },
       { to: "/telegram", label: "Telegram", about: "What people are talking about in your Telegram chats.", match: ["/telegram/"], kind: "tool" },
@@ -64,8 +64,9 @@ export const AREAS: NavArea[] = [
       { to: "/workers", label: "Workers", about: "Paid helpers who invite people, and their reports.", kind: "panel", panel: "workers" },
       // owner, 2026-11-29: the Price Chat Invite Manager (desktop app on the PC) has its own tab; it replaces the old server-side Invite Bot
       // in the menu (/invite-bot and /invite-bot/send open it)
-      { to: "/invite-manager", label: "Invite Manager", about: "Your Price Chat Invite Manager from the PC: Telegram accounts, groups, members, invitations and conversations.",
-        match: ["/invite-manager/", "/invite-bot"], kind: "tool", sidebar: true },
+      // owner, 2026-11-29: named "Growth"; /invite-manager and /invite-bot open it
+      { to: "/growth", label: "Growth", about: "Your Price Chat Invite Manager from the PC: Telegram accounts, groups, members, invitations and conversations.",
+        match: ["/growth/", "/invite-manager", "/invite-bot"], kind: "tool", sidebar: true },
     ],
   },
   {

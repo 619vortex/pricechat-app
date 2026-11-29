@@ -108,9 +108,10 @@ export function AdminApp() {
             <Route path="pokemon/portfolio/phone/:token" element={<PhoneLinkPage />} />
             <Route path="telegram-trading" element={<TelegramTradingPage />} />
             <Route path="telegram" element={<CommunityPage />} />
-            <Route path="invite-manager" element={<InviteManagerPage />} />
-            <Route path="invite-bot" element={<Navigate to="/invite-manager" replace />} />
-            <Route path="invite-bot/send" element={<Navigate to="/invite-manager" replace />} />
+            <Route path="growth" element={<InviteManagerPage />} />
+            <Route path="invite-manager" element={<Navigate to="/growth" replace />} />
+            <Route path="invite-bot" element={<Navigate to="/growth" replace />} />
+            <Route path="invite-bot/send" element={<Navigate to="/growth" replace />} />
             <Route path="telegram/topics/:id" element={<TopicDetailPage />} />
             <Route path="analytics" element={<Overview />} />
             <Route path="activity" element={<SystemHub />} />

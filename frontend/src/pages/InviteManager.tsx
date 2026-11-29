@@ -23,7 +23,7 @@ export function InviteManagerPage() {
   const seen = st?.last_seen ? new Date(st.last_seen * 1000) : null;
   return (
     <div className="im-page">
-      <PageHeader title="Invite Manager" subtitle="Your Price Chat Invite Manager, running on your PC: accounts, groups, members, invitations and conversations."
+      <PageHeader title="Growth" subtitle="Your Price Chat Invite Manager, running on your PC: Telegram accounts, groups, members, invitations and conversations."
         actions={st ? <Badge tone={st.online ? "good" : "warn"}>{st.online ? "PC connected" : "PC offline"}</Badge> : null} />
       {failed && <div className="banner banner-error">Couldn't check the connection to your PC.</div>}
       {st && !st.online && (
