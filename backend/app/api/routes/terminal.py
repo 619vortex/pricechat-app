@@ -172,6 +172,69 @@ async def telegram(topic_id: int, payload: TelegramInput, db: DbSession, runtime
     return {**result, "story": feed.story_detail(db, t)}
 
 
+# --- the market lane (owner, 2026-11-29: market-first; app/newsdesk/marketlane) ------------------------------------------------------
+
+
+@router.get("/market")
+def market_lane(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Settings › Markets: the switch, every market with its lines and state, recent alerts, statistics waiting for approval, the lane's log."""
+    from app.newsdesk import marketlane
+
+    return marketlane.overview(db, runtime.settings)
+
+
+class MarketPauseInput(StrictInput):
+    which: Literal["all", "crypto", "metals", "stocks", "energy", "fx"]
+    on: bool
+    reason: str = Field("", max_length=200)
+
+
+@router.post("/market/pause")
+def market_pause(payload: MarketPauseInput, db: DbSession) -> dict[str, Any]:
+    """Pause or resume the whole lane or one class. Independent of the News Desk's market and liquidation pauses."""
+    from app.newsdesk import marketlane
+
+    return {"class_pause": marketlane.set_pause(db, payload.which, payload.on, payload.reason)}
+
+
+def _stat(db: DbSession, stat_id: int) -> Any:
+    from app.models.newsdesk import NdEvent
+
+    ev = db.get(NdEvent, stat_id)
+    if ev is None or ev.topic != "lane_stat":
+        raise HTTPException(404, "No such statistic.")
+    return ev
+
+
+@router.post("/market/stats/{stat_id}/approve")
+async def market_stat_approve(stat_id: int, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """The owner approves a statistic: its figures are re-read from Hyperliquid and it posts only if they still match (preview: to the owner)."""
+    from app.newsdesk import marketlane
+    from app.telegram.service import make_client
+
+    ev = _stat(db, stat_id)
+    client = make_client(runtime.settings)
+    try:
+        out = await marketlane.approve_stat(db, runtime.settings, client, ev, utcnow())
+    finally:
+        await client.aclose()
+    if not out.get("ok"):
+        raise HTTPException(409, out.get("why") or "Not posted.")
+    return out
+
+
+class StatRejectInput(StrictInput):
+    reason: str = Field("", max_length=300)
+
+
+@router.post("/market/stats/{stat_id}/reject")
+def market_stat_reject(stat_id: int, payload: StatRejectInput, db: DbSession) -> dict[str, Any]:
+    from app.newsdesk import marketlane
+
+    marketlane.reject_stat(db, _stat(db, stat_id), payload.reason)
+    return {"ok": True}
+
+
 class AutomationInput(StrictInput):
     on: bool
 

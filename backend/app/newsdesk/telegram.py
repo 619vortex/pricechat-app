@@ -5,6 +5,11 @@ when one happens. This lane delivers each released event once, with its own safe
 regular posts, 10 minutes between any two) and its own delivery record on the event. An update replies to the message it follows up.
 Neither lane's stop stops the other, and nothing here changes what X sends.
 
+Market-first (TERMINAL_MARKET_FIRST, owner 2026-11-29; app/newsdesk/tgformat and app/newsdesk/marketlane): live, this lane leaves market
+moves to the market lane, posts news only when it has a market link (or is a verified major event), never shows a link preview and writes
+every post in the one branded format; preview, the channel is unchanged and the owner's chat gets each post in the new format with its
+decision. X is never affected: X's words live in the event's package, which nothing here rewrites.
+
 Only a message id from Telegram counts as delivered. A send that may have reached Telegram is marked uncertain and never resent; a refused one is
 forgotten, so it can try again. A major story goes out as a Kiwi news card with the message as its caption.
 """
@@ -96,6 +101,13 @@ def over_limit(db: Session, s: NdTelegramSettings, now: datetime, slot: str = "r
         cap = max(s.max_per_day, len(plan.slot_hours) + 1 + plan.breaking_per_day + plan.market_breaking_per_day)
     else:
         cap = s.max_per_day
+    from app.config.settings import get_settings
+    from app.newsdesk import tgformat
+
+    if tgformat.mode(get_settings()) == "live":  # owner, 2026-11-29: 10-12 quality posts a day (the market lane's majors are never counted out)
+        from app.newsdesk import marketlane
+
+        cap = max(cap, marketlane.DAILY_TARGET)
     if day >= cap:
         return f"{day} posts in 24 hours, the limit"
     last = _aware(db.scalar(select(func.max(NdTelegramPost.created_at)).where(NdTelegramPost.status.in_(COUNTED))), now)
@@ -271,7 +283,11 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
         return None, f"no picture could be made ({type(e).__name__})"
     preview_url = ""
     text_ok = bool((ev.facts or {}).get("text_ok"))  # the owner released a held post as words alone, in the Terminal
-    if not image and not text_ok:  # owner, 2026-11-23: never a text-only post on its own. The source article's own preview, else held for review
+    from app.config.settings import get_settings
+    from app.newsdesk import tgformat
+
+    market_first = tgformat.mode(settings or get_settings()) == "live"  # no link previews: the lane draws the Price Chat card instead
+    if not image and not text_ok and not market_first:  # owner, 2026-11-23: never a text-only post on its own. The source article's own preview, else held for review
         from app.newsdesk import preview
 
         links = [x.url for x in pkg.links if x.kind != "pricechat"] if pkg is not None else []
@@ -539,9 +555,25 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         logger.warning("tgnews: can't post: %s", problem)
         return done(skipped=problem)
     out["bot"] = rights["bot"]
-    from app.newsdesk import render_queue
+    from app.newsdesk import render_queue, tgformat
 
-    for ev in due[:3]:
+    market_first = tgformat.mode(settings)
+    queue = list(due[:3])
+    for ev in queue:
+        if market_first == "live":  # owner, 2026-11-29: markets go on their own lane; news has to earn a place on a markets channel
+            if events.market_post(ev) and not (ev.facts or {}).get("lane"):
+                events.mark(ev, "telegram", "skipped", "market-first: the market lane covers market moves on Telegram")
+                db.commit()
+                continue
+            if ev.kind in ("news", "update") and (why_not := tgformat.news_problem(db, ev, now)):
+                events.mark(ev, "telegram", "skipped", f"market-first: {why_not}")
+                logger.info("tgnews: event %s not for the markets channel: %s", ev.id, why_not)
+                if why_not.startswith("no market link") and (sub := tgformat.substitute(db, now, {q.id for q in queue})) is not None:
+                    sub.tg_note = f"market-first: takes the place of event {ev.id} (held: no market link)"[:300]
+                    queue.append(sub)  # the best verified financial story the desk is holding, Telegram only
+                    logger.info("tgnews: event %s replaces held event %s on Telegram", sub.id, ev.id)
+                db.commit()
+                continue
         if render_queue.waiting(db, ev, now):  # its background is being painted on the GPU PC: a few minutes at most
             return done(skipped=f"event {ev.id}: waiting for its picture from the GPU PC")
         # owner, 2026-11-20: a market post's price, change, time and headline are re-read right before it is written (app/newsdesk/livedata);
@@ -571,6 +603,9 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
             continue
         if (ev.facts or {}).get("text_ok"):  # the owner released it as words alone (Terminal), in whichever format composed it
             message["text_ok"] = True
+        v2 = tgformat.compose(message, ev, now)  # the market-first caption (sent live; shown to the owner in preview)
+        if market_first == "live":
+            message["html"], message["plain"], message["preview"] = v2[0], v2[1], ""
         if not has_picture(message):  # owner, 2026-11-24: the branded Price Chat card before holding (app/newsdesk/newscard)
             from app.newsdesk import newscard
 
@@ -592,6 +627,8 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         if post is not None:
             events.mark(ev, "telegram", "delivered", "", post_id=post.id, message_id=post.message_id)
             db.commit()
+            if market_first == "preview":
+                await _preview_copy(db, client, ev, message, v2, now)
             from app.newsdesk import validation  # observes only: the post is already out
 
             validation.record_image(db, "telegram", str(post.message_id), ev, message.get("card"), (ev.facts or {}).get("visual") or {}, post.url or "")
@@ -602,13 +639,46 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
             await validation.second_look(db, "telegram", str(post.message_id), message.get("card"), ev.headline or ev.title or "",
                                          (ev.facts or {}).get("visual") or {}, settings=settings)  # optional; vision is off: nothing runs
             await validation.tick(db, now, settings=settings)
-            return done(sent=post.message_id, event=ev.id)
+            return done(sent=post.message_id, event=ev.id, telegram_only=ev.status != events.RELEASED)  # a market-first substitute: X isn't asked to follow
         row = db.scalar(select(NdTelegramPost).where(NdTelegramPost.story_link == f"event:{ev.id}"))
         if row is not None and row.status == "uncertain":
             events.mark(ev, "telegram", "uncertain", row.error or "", post_id=row.id)
             db.commit()
         return done(skipped=(s.state or {}).get("problem") or "Not delivered")
     return done(skipped="No event passed the checks")
+
+
+async def _preview_copy(db: Session, client: Any, ev: NdEvent, message: dict[str, Any], v2: tuple[str, str], now: datetime) -> None:
+    """Market-first preview: the post the channel just got, in the new format, to the owner's chat, with what the new rules would do."""
+    from app import alerts
+    from app.newsdesk import newscard, tgformat
+
+    chat = alerts.owner_chat(db)
+    if not chat:
+        return
+    if events.market_post(ev) and not (ev.facts or {}).get("lane"):
+        verdict = "would NOT post: the market lane covers market moves"
+    elif ev.kind in ("news", "update") and (why := tgformat.news_problem(db, ev, now - timedelta(seconds=1))):
+        verdict = f"would NOT post: {why}"
+        if why.startswith("no market link") and (sub := tgformat.substitute(db, now, {ev.id})) is not None:
+            verdict += f". In its place: {sub.headline or sub.title}"
+    else:
+        verdict = "would post"
+    card = message.get("card") if message.get("card") and not message.get("preview") else newscard.render(ev, now)
+    head = f"🔎 PREVIEW · channel message {ev.tg_message_id} · new rules: {verdict}" + "\n\n"
+    try:
+        if card:
+            await client.send_photo(chat, card, caption=html_escape_head(head) + v2[0], html=True, silent=True)
+        else:
+            await client.send_message(chat, html_escape_head(head) + v2[0], html=True, silent=True)
+    except Exception as e:  # noqa: BLE001 - a preview never affects the channel
+        logger.info("tgnews: market-first preview copy not sent (%s)", type(e).__name__)
+
+
+def html_escape_head(s: str) -> str:
+    import html as _html
+
+    return _html.escape(s, quote=False)
 
 
 # --- what Admin shows ---------------------------------------------------------------------------------------------

@@ -505,7 +505,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             out = await lane.tick(ctx.db, s, client, ctx.now)
         finally:
             await client.aclose()
-        if out.get("sent"):  # Telegram just posted: X posts the same event now, not on its own tick minutes later
+        if out.get("sent") and not out.get("telegram_only"):  # Telegram just posted: X posts the same event now, not on its own tick minutes later
             from app.newsdesk import engine as desk
 
             try:
@@ -513,6 +513,19 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             except Exception as e:  # noqa: BLE001 - X's own tick picks it up; Telegram's result stands
                 out["x"] = f"X follows on its own tick ({type(e).__name__})"
         return out
+
+    async def market_lane(ctx: JobContext) -> dict[str, Any]:
+        from app.newsdesk import marketlane
+
+        if s.terminal_market_first == "off":
+            raise JobSkipped("TERMINAL_MARKET_FIRST is off")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram bot token not set")
+        client = make_client(s)
+        try:
+            return await marketlane.tick(ctx.db, s, client, ctx.now)
+        finally:
+            await client.aclose()
 
     async def newsdesk_metrics(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import engine as desk
@@ -659,6 +672,9 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 s.job_newsdesk_seconds, newsdesk_tick, initial_delay_seconds=120, timeout_seconds=240),
         JobSpec("newsdesk.telegram", "News Desk: Telegram", "Post verified crypto stories to the announcement channel through the Price Chat bot, within its limits (Admin › X › News Desk)",
                 s.job_newsdesk_telegram_seconds, newsdesk_telegram, initial_delay_seconds=60, timeout_seconds=150),
+        # the Terminal's market lane (app/newsdesk/marketlane): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
+        JobSpec("newsdesk.market_lane", "Terminal: market lane", "Verified market moves to Telegram as they happen (Hyperliquid prices; off until TERMINAL_MARKET_FIRST is preview or live)",
+                s.job_market_lane_seconds, market_lane, initial_delay_seconds=90, timeout_seconds=150),
         JobSpec("newsdesk.metrics", "News Desk: post metrics", "Read impressions, likes and reposts of the last 3 days' posts (X charges per post read)",
                 86400, newsdesk_metrics, initial_delay_seconds=1800, timeout_seconds=120),
         # Trending Topics: under the newsdesk. prefix so production's SCHEDULER_ONLY_JOBS (which lists newsdesk.) runs it with no env change

@@ -1,0 +1,955 @@
+"""The Terminal's market lane (owner, 2026-11-29: "Make Terminal market-first"): market moves go to Telegram on their own lane, as soon as they
+are verified, instead of waiting for one of the News Desk's six news slots (7-day audit: 3 of 69 measured moves were posted; 36 of the
+other 66 died waiting for a slot or were held by an unrelated pause).
+
+Switch: TERMINAL_MARKET_FIRST = off | preview | live (app/config/settings.py). off: nothing here runs. preview: alerts go to the owner's chat
+with the bot (alerts.owner_chat), the channel is unchanged. live: alerts go to the channel. Telegram only: X never sees these posts (their
+events are never "released", so events.pending() for X can't pick them up, and x_status says so).
+
+Data: Hyperliquid's public info API only (licence-cleared, app/growth/sources.py). Crypto from the main perpetuals, everything else from the
+trade.xyz ("xyz") markets, whose oracle follows the underlying market while it is open (docs.trade.xyz: "When external markets are open, the
+externally-derived fair price is transmitted as the oracle price"). So a move is only measured while its market is open: US stocks and the
+S&P 500 in the New York cash session, metals and energy in futures hours, currencies 24/5, crypto always. No other price source is used.
+
+A move is posted when (all of these):
+1. Its size passes the asset's own line for that window. Lines come from the asset's own history while its market was open (90th percentile
+   of its daily moves over the last year, 98.5th of its 4-hour and 99.5th of its hourly moves), never below the class floor. So a 2% day is news for gold
+   and noise for Solana.
+2. It is verified: two readings of the oracle LANE_CONFIRM seconds apart both show it, the second within 35% of the first, and the market's
+   traded price agrees with its oracle (MARK_TOLERANCE). Otherwise the asset is held for HOLD_FOR with the reason logged.
+3. It isn't a repeat: one post per asset per COOLDOWN unless the move has grown by half (then it's posted as an extension), at most
+   MAX_PER_ASSET_DAY a day per asset.
+A major move (at least MAJOR_MULTIPLE times its line) is posted at once: no spacing, no daily cap, no quota. A significant one waits only
+LANE_GAP after the lane's last post: no move is held by the channel's daily target (DAILY_TARGET); the news lane gives way instead (owner,
+2026-11-29: "Prioritize significant moves, records and anomalies over posting quotas").
+
+Every post names the instrument for what it is (owner, 2026-11-29): outside crypto, "Gold perp" / "Hyperliquid's Nvidia perpetual", and says
+it tracks the market but isn't the official price (TRACKS). Moves of one class in the same direction found in the same pass are
+one post (US stocks with the S&P 500).
+
+Pauses are independent: the owner can pause one class (crypto, metals, stocks, energy, fx) or the whole lane; a data problem holds only the
+asset it concerns. The News Desk's liquidation and market pauses don't touch this lane. The emergency stop holds everything.
+
+Statistics (records, streaks) are drafted once a day per market from completed sessions and wait for the owner's approval in the Terminal
+(owner: "initially with manual approval"); approving re-reads the data and posts only if the figures still match.
+
+State lives in nd_telegram_settings row LANE_ROW (no migration): history of oracle readings, last posts, holds, pauses, calibration.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import statistics
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, Callable
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.db.base import utcnow
+from app.models.newsdesk import NdEvent, NdTelegramPost, NdTelegramSettings
+from app.newsdesk.markethours import NEW_YORK, US_HOLIDAYS
+
+logger = logging.getLogger(__name__)
+
+HL_API = "https://api.hyperliquid.xyz/info"
+LANE_ROW = 2  # nd_telegram_settings row 1 is the news lane's; row 2 is this lane's state
+LANE_CONFIRM = 40  # seconds between the two readings that verify a move
+MARK_TOLERANCE = 0.004  # the traded price must sit within 0.4% of the oracle
+HOLD_FOR = timedelta(minutes=30)
+COOLDOWN = timedelta(hours=6)
+GROWTH = 1.5  # a repeat within the cooldown must be this much bigger
+MAX_PER_ASSET_DAY = 3
+MAJOR_MULTIPLE = 2.0
+LANE_GAP = timedelta(minutes=15)  # between two non-major lane posts
+DAILY_TARGET = 12  # owner: 10-12 quality posts a day on the channel (lane + news); majors are never held by it
+HISTORY = timedelta(hours=26)
+HISTORY_STEP = timedelta(minutes=5)
+CALIBRATE_EVERY = timedelta(hours=24)
+STATS_AFTER = timedelta(minutes=20)  # statistics are drafted this long after a session closes
+SIGN = "@thepricechat"
+
+
+def _esc(s: str) -> str:
+    return html.escape(s, quote=False)
+
+CLASSES = {"crypto": "Crypto", "metals": "Metals", "stocks": "Stocks & indices", "energy": "Energy", "fx": "Currencies"}
+
+
+@dataclass(frozen=True)
+class Inst:
+    key: str
+    name: str
+    coin: str  # Hyperliquid coin ("BTC", "xyz:GOLD")
+    cls: str  # a CLASSES key
+    hours: str  # crypto | us_cash | futures | fx
+    windows: tuple[str, ...]  # "1h" "4h" "24h" "day" (day = since the previous New York session close)
+    fmt: str = "usd"  # usd | index | fx
+    decimals: int = 2
+    floors: dict[str, float] = field(default_factory=dict)  # the class minimum line per window (percent)
+
+
+def _f(**kw: float) -> dict[str, float]:
+    return dict(kw)
+
+
+CRYPTO_MAJOR = _f(h1=2.5, h4=3.5, h24=5.0)
+CRYPTO_ALT = _f(h1=3.5, h4=5.0, h24=7.0)
+INSTRUMENTS: dict[str, Inst] = {i.key: i for i in (
+    Inst("BTC", "Bitcoin", "BTC", "crypto", "crypto", ("1h", "4h", "24h"), "usd", 0, CRYPTO_MAJOR),
+    Inst("ETH", "Ether", "ETH", "crypto", "crypto", ("1h", "4h", "24h"), "usd", 2, CRYPTO_MAJOR),
+    Inst("SOL", "Solana", "SOL", "crypto", "crypto", ("1h", "4h", "24h"), "usd", 2, CRYPTO_ALT),
+    Inst("XRP", "XRP", "XRP", "crypto", "crypto", ("1h", "4h", "24h"), "usd", 4, CRYPTO_ALT),
+    Inst("GOLD", "Gold", "xyz:GOLD", "metals", "futures", ("1h", "24h"), "usd", 2, _f(h1=0.8, h24=1.8)),
+    Inst("SILVER", "Silver", "xyz:SILVER", "metals", "futures", ("1h", "24h"), "usd", 2, _f(h1=1.5, h24=3.5)),
+    # copper trades thinly on Hyperliquid (a replay of Nov 22-29 gave three hourly "majors" from single prints): 24-hour moves only.
+    # Platinum and palladium trade too little to measure reliably and are left out.
+    Inst("COPPER", "Copper", "xyz:COPPER", "metals", "futures", ("24h",), "usd", 3, _f(h24=2.5)),
+    Inst("SPX", "S&P 500", "xyz:SP500", "stocks", "us_cash", ("1h", "day"), "index", 2, _f(h1=0.8, day=1.5)),
+    Inst("NVDA", "Nvidia", "xyz:NVDA", "stocks", "us_cash", ("day",), "usd", 2, _f(day=5.0)),
+    Inst("TSLA", "Tesla", "xyz:TSLA", "stocks", "us_cash", ("day",), "usd", 2, _f(day=5.0)),
+    Inst("AAPL", "Apple", "xyz:AAPL", "stocks", "us_cash", ("day",), "usd", 2, _f(day=4.0)),
+    Inst("MSFT", "Microsoft", "xyz:MSFT", "stocks", "us_cash", ("day",), "usd", 2, _f(day=4.0)),
+    Inst("META", "Meta", "xyz:META", "stocks", "us_cash", ("day",), "usd", 2, _f(day=5.0)),
+    Inst("GOOGL", "Alphabet", "xyz:GOOGL", "stocks", "us_cash", ("day",), "usd", 2, _f(day=4.5)),
+    Inst("AMZN", "Amazon", "xyz:AMZN", "stocks", "us_cash", ("day",), "usd", 2, _f(day=4.5)),
+    Inst("AMD", "AMD", "xyz:AMD", "stocks", "us_cash", ("day",), "usd", 2, _f(day=6.0)),
+    Inst("COIN", "Coinbase", "xyz:COIN", "stocks", "us_cash", ("day",), "usd", 2, _f(day=8.0)),
+    Inst("MSTR", "Strategy (MSTR)", "xyz:MSTR", "stocks", "us_cash", ("day",), "usd", 2, _f(day=8.0)),
+    Inst("WTI", "WTI crude", "xyz:CL", "energy", "futures", ("1h", "24h"), "usd", 2, _f(h1=1.5, h24=3.5)),
+    Inst("BRENT", "Brent crude", "xyz:BRENTOIL", "energy", "futures", ("1h", "24h"), "usd", 2, _f(h1=1.5, h24=3.5)),
+    Inst("NATGAS", "Natural gas", "xyz:NATGAS", "energy", "futures", ("1h", "24h"), "usd", 3, _f(h1=2.5, h24=6.0)),
+    Inst("EURUSD", "EUR/USD", "xyz:EUR", "fx", "fx", ("1h", "24h"), "fx", 4, _f(h1=0.35, h24=0.8)),
+    Inst("USDJPY", "USD/JPY", "xyz:JPY", "fx", "fx", ("1h", "24h"), "fx", 2, _f(h1=0.45, h24=1.0)),
+    Inst("GBPUSD", "GBP/USD", "xyz:GBP", "fx", "fx", ("1h", "24h"), "fx", 4, _f(h1=0.35, h24=0.8)),
+)}
+WKEY = {"1h": "h1", "4h": "h4", "24h": "h24", "day": "day"}
+WSPAN = {"1h": timedelta(hours=1), "4h": timedelta(hours=4), "24h": timedelta(hours=24)}
+PCTL = {"1h": 0.995, "4h": 0.985, "24h": 0.90, "day": 0.90}
+
+
+# --- the data ------------------------------------------------------------------------------------------------------------------------
+
+
+class Reader:
+    """Hyperliquid's public info API. Tests pass a fake with the same two methods."""
+
+    def ctxs(self) -> dict[str, dict[str, float]]:
+        out: dict[str, dict[str, float]] = {}
+        for dex in ("", "xyz"):
+            body: dict[str, Any] = {"type": "metaAndAssetCtxs", **({"dex": dex} if dex else {})}
+            try:
+                r = httpx.post(HL_API, json=body, timeout=15.0)
+                r.raise_for_status()
+                meta, ctx = r.json()
+            except (httpx.HTTPError, ValueError, TypeError) as e:
+                logger.warning("market lane: Hyperliquid %s read failed: %s", dex or "main", type(e).__name__)
+                continue
+            for u, c in zip(meta.get("universe") or [], ctx or []):
+                try:
+                    out[str(u["name"])] = {"oracle": float(c["oraclePx"]), "mark": float(c.get("markPx") or c["oraclePx"])}
+                except (KeyError, TypeError, ValueError):
+                    continue
+        return out
+
+    def candles(self, coin: str, interval: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        try:
+            r = httpx.post(HL_API, json={"type": "candleSnapshot", "req": {"coin": coin, "interval": interval, "startTime": int(start.timestamp() * 1000),
+                                                                          "endTime": int(end.timestamp() * 1000)}}, timeout=20.0)
+            r.raise_for_status()
+            rows = r.json() or []
+        except (httpx.HTTPError, ValueError) as e:
+            logger.warning("market lane: candles %s %s failed: %s", coin, interval, type(e).__name__)
+            return []
+        out = []
+        for k in rows:
+            try:
+                out.append({"t": int(k["t"]), "T": int(k["T"]), "c": float(k["c"]), "o": float(k["o"]), "n": int(k.get("n") or 0)})
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
+
+# --- market hours ----------------------------------------------------------------------------------------------------------------------
+
+
+def _ny(now: datetime) -> datetime:
+    return now.astimezone(NEW_YORK)
+
+
+def is_open(inst: Inst, now: datetime) -> bool:
+    """Whether the underlying market is open, so the oracle follows it. Stocks: the New York cash session (from 5 minutes after the open,
+    so the open's own auction has printed). Futures: Sunday 18:00 to Friday 17:00 New York, without the daily 17:00-18:00 break. FX: Sunday
+    17:00 to Friday 17:00 New York. Crypto: always. US holidays close stocks, futures and currencies' US hours alike (kept simple: closed)."""
+    if inst.hours == "crypto":
+        return True
+    t = _ny(now)
+    if t.date().isoformat() in US_HOLIDAYS and inst.hours == "us_cash":
+        return False
+    wd, hm = t.weekday(), t.time()
+    if inst.hours == "us_cash":
+        return wd < 5 and time(9, 35) <= hm < time(16, 0)
+    start = time(18, 0) if inst.hours == "futures" else time(17, 0)
+    if wd == 5 or (wd == 4 and hm >= time(17, 0)) or (wd == 6 and hm < start):
+        return False
+    if inst.hours == "futures" and time(17, 0) <= hm < time(18, 0):
+        return False
+    return True
+
+
+def last_open_at(inst: Inst, t: datetime) -> datetime | None:
+    """The latest moment at or before t when the market was open (a 24-hour reference that falls in a weekend or a break uses the last
+    price before the market closed), or None within 4 days."""
+    x = t
+    for _ in range(4 * 24 * 12):
+        if is_open(inst, x):
+            return x
+        x -= timedelta(minutes=5)
+    return None
+
+
+def previous_close(inst: Inst, now: datetime) -> datetime:
+    """The previous New York cash close (16:00 ET) before today's session."""
+    d = _ny(now).date() - timedelta(days=1)
+    while d.weekday() >= 5 or d.isoformat() in US_HOLIDAYS:
+        d -= timedelta(days=1)
+    return datetime.combine(d, time(16, 0), tzinfo=NEW_YORK).astimezone(timezone.utc)
+
+
+# --- state --------------------------------------------------------------------------------------------------------------------------
+
+
+def state_row(db: Session) -> NdTelegramSettings:
+    row = db.get(NdTelegramSettings, LANE_ROW)
+    if row is None:
+        row = NdTelegramSettings(id=LANE_ROW, enabled=True, max_per_day=DAILY_TARGET, gap_minutes=15, state={})
+        db.add(row)
+        db.flush()
+    return row
+
+
+def mode(settings: Any) -> str:
+    return str(getattr(settings, "terminal_market_first", "off") or "off")
+
+
+def _ts(x: datetime) -> float:
+    return x.timestamp()
+
+
+def record(state: dict[str, Any], prices: dict[str, dict[str, float]], now: datetime) -> None:
+    """Keep one oracle reading per asset every HISTORY_STEP for HISTORY: the lane's own price memory (references for 1h/4h/24h)."""
+    hist = dict(state.get("hist") or {})
+    for key, inst in INSTRUMENTS.items():
+        p = prices.get(inst.coin)
+        if not p or not is_open(inst, now):
+            continue
+        series = [x for x in (hist.get(key) or []) if x[0] >= _ts(now - HISTORY)]
+        if not series or series[-1][0] <= _ts(now - HISTORY_STEP) + 1:
+            series.append([round(_ts(now)), p["oracle"]])
+        hist[key] = series
+    state["hist"] = hist
+
+
+def from_history(state: dict[str, Any], key: str, at: datetime, slack: timedelta = timedelta(minutes=10)) -> float | None:
+    best = None
+    for t, px in state.get("hist", {}).get(key) or []:
+        if t <= _ts(at) and _ts(at) - t <= slack.total_seconds():
+            best = px
+    return best
+
+
+def from_candles(reader: Any, inst: Inst, at: datetime) -> float | None:
+    """The close of the last 5-minute candle with trades ending at or before `at`, within 30 minutes of it."""
+    rows = reader.candles(inst.coin, "5m", at - timedelta(minutes=35), at)
+    good = [k for k in rows if k["T"] / 1000 <= _ts(at) + 1 and k["n"] > 0]
+    return good[-1]["c"] if good else None
+
+
+def reference(state: dict[str, Any], reader: Any, inst: Inst, window: str, now: datetime) -> tuple[float | None, datetime | None]:
+    if window == "day":
+        at = previous_close(inst, now)
+    else:
+        start = now - WSPAN[window]
+        at = last_open_at(inst, start)  # type: ignore[assignment]
+        if at is None:
+            return None, None
+        if window != "24h" and start - at > timedelta(minutes=10):
+            return None, None  # the market was shut then: a 1-hour or 4-hour move never reaches back across a closure
+    px = from_history(state, inst.key, at)
+    if px is None:
+        px = from_candles(reader, inst, at)
+    return px, at
+
+
+# --- calibration -----------------------------------------------------------------------------------------------------------------------
+
+
+def _pctl(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    s = sorted(values)
+    i = min(len(s) - 1, max(0, int(round(q * (len(s) - 1)))))
+    return s[i]
+
+
+def calibrate(reader: Any, inst: Inst, now: datetime) -> dict[str, Any]:
+    """The asset's own lines from its Hyperliquid history: daily (a year), 4-hour and hourly (Hyperliquid keeps about 5,000 candles). Each
+    line is at least the class floor (90th percentile of daily moves: about one session in ten; 98.5th of 4-hour, 99.5th of hourly moves).
+    Only hours and days when the market was open count. typical = the median absolute daily move over the last 90 days."""
+    out: dict[str, Any] = {"at": now.isoformat(), "lines": {}, "typical": None, "days": 0}
+    daily = reader.candles(inst.coin, "1d", now - timedelta(days=366), now)
+    # outside crypto only weekdays count: a weekend candle is the perpetual drifting while its market is shut, not the market
+    rets = [abs(b["c"] / a["c"] - 1) * 100 for a, b in zip(daily, daily[1:]) if a["c"] > 0
+            and (inst.hours == "crypto" or datetime.fromtimestamp(b["t"] / 1000, timezone.utc).weekday() < 5)]
+    out["days"] = len(rets)
+    if len(rets) >= 30:
+        out["typical"] = round(statistics.median(rets[-90:]), 3)
+    for w in inst.windows:
+        floor = inst.floors.get(WKEY[w], 0.0)
+        line = floor
+        if w in ("24h", "day") and len(rets) >= 60:
+            line = max(floor, _pctl(rets, PCTL[w]))
+        elif w in ("1h", "4h"):
+            rows = reader.candles(inst.coin, w, now - timedelta(days=200 if w == "1h" else 365), now)
+            r = [abs(b["c"] / a["c"] - 1) * 100 for a, b in zip(rows, rows[1:]) if a["c"] > 0 and b["n"] > 0
+                 and is_open(inst, datetime.fromtimestamp(b["t"] / 1000, timezone.utc)) and is_open(inst, datetime.fromtimestamp(b["T"] / 1000, timezone.utc))]
+            if len(r) >= 200:
+                line = max(floor, _pctl(r, PCTL[w]))
+        out["lines"][w] = round(line, 3)
+    return out
+
+
+def lines_of(state: dict[str, Any], reader: Any, inst: Inst, now: datetime, budget: list[int]) -> dict[str, Any]:
+    cal = dict(state.get("cal") or {})
+    c = cal.get(inst.key)
+    if (c is None or datetime.fromisoformat(c["at"]) < now - CALIBRATE_EVERY) and budget[0] > 0:
+        budget[0] -= 1
+        c = calibrate(reader, inst, now)
+        cal[inst.key] = c
+        state["cal"] = cal
+    return c or {"lines": {w: inst.floors.get(WKEY[w], 0.0) for w in inst.windows}, "typical": None, "days": 0}
+
+
+# --- detection --------------------------------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Move:
+    inst: Inst
+    window: str
+    pct: float
+    price: float
+    ref: float
+    ref_at: datetime
+    line: float
+    typical: float | None
+    major: bool = False
+    extension: bool = False
+
+    @property
+    def ratio(self) -> float:
+        return abs(self.pct) / self.line if self.line else 0.0
+
+    @property
+    def up(self) -> bool:
+        return self.pct > 0
+
+
+def measure(state: dict[str, Any], reader: Any, prices: dict[str, dict[str, float]], now: datetime, budget: list[int],
+            keys: list[str] | None = None) -> tuple[list[Move], dict[str, str]]:
+    """Moves past their line now (one per asset: the window that passes it by the most), and the assets held for a data problem."""
+    found: list[Move] = []
+    problems: dict[str, str] = {}
+    for key in keys or list(INSTRUMENTS):
+        inst = INSTRUMENTS[key]
+        p = prices.get(inst.coin)
+        if p is None or not is_open(inst, now):
+            continue
+        if p["oracle"] <= 0 or abs(p["mark"] / p["oracle"] - 1) > MARK_TOLERANCE:
+            problems[key] = f"traded price {p['mark']} is {abs(p['mark'] / p['oracle'] - 1):.2%} from the oracle {p['oracle']}"
+            continue
+        cal = lines_of(state, reader, inst, now, budget)
+        best: Move | None = None
+        for w in inst.windows:
+            if w == "day" and _ny(now).time() < time(9, 35):
+                continue
+            ref, at = reference(state, reader, inst, w, now)
+            if not ref or at is None:
+                continue
+            pct = (p["oracle"] / ref - 1) * 100
+            line = float(cal["lines"].get(w) or inst.floors.get(WKEY[w], 0.0))
+            if line <= 0 or abs(pct) < line:
+                continue
+            m = Move(inst, w, pct, p["oracle"], ref, at, line, cal.get("typical"))
+            if best is None or m.ratio > best.ratio:
+                best = m
+        if best is not None:
+            best.major = best.ratio >= MAJOR_MULTIPLE
+            found.append(best)
+    return found, problems
+
+
+def confirm(first: list[Move], prices: dict[str, dict[str, float]]) -> tuple[list[Move], dict[str, str]]:
+    """The second reading: the move still past its line, same direction, within 35% of the first reading, and the traded price agreeing."""
+    ok: list[Move] = []
+    problems: dict[str, str] = {}
+    for m in first:
+        p = prices.get(m.inst.coin)
+        if p is None:
+            problems[m.inst.key] = "no second reading"
+            continue
+        if abs(p["mark"] / p["oracle"] - 1) > MARK_TOLERANCE:
+            problems[m.inst.key] = "the traded price disagreed with the oracle on the second reading"
+            continue
+        pct2 = (p["oracle"] / m.ref - 1) * 100
+        if abs(pct2) < m.line or (pct2 > 0) != m.up:
+            continue  # gone already: not a problem with the data, just not a move any more
+        if abs(pct2 - m.pct) > 0.35 * abs(m.pct):
+            problems[m.inst.key] = f"the two readings disagree ({m.pct:+.2f}% then {pct2:+.2f}%)"
+            continue
+        m.pct, m.price = pct2, p["oracle"]
+        m.major = m.ratio >= MAJOR_MULTIPLE
+        ok.append(m)
+    return ok, problems
+
+
+def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[list[Move], list[tuple[Move, str]]]:
+    """Duplicates out: one post per asset per COOLDOWN unless it has grown by half; at most MAX_PER_ASSET_DAY a day."""
+    last = state.get("last") or {}
+    keep, drop = [], []
+    for m in moves:
+        prev = last.get(m.inst.key)
+        today = [x for x in (state.get("posted") or {}).get(m.inst.key, []) if x >= _ts(now - timedelta(days=1))]
+        if len(today) >= MAX_PER_ASSET_DAY and not m.major:
+            drop.append((m, f"{len(today)} posts on {m.inst.name} in 24 hours"))
+            continue
+        if prev and _ts(now) - prev["at"] < COOLDOWN.total_seconds():
+            same_way = (prev["pct"] > 0) == m.up
+            if same_way and abs(m.pct) < GROWTH * abs(prev["pct"]):
+                drop.append((m, f"already posted {prev['pct']:+.1f}% on {m.inst.name} {int((_ts(now) - prev['at']) // 60)} min ago"))
+                continue
+            if same_way:
+                m.extension = True
+            elif not m.major:
+                drop.append((m, "a reversal within the cooldown, not major"))
+                continue
+        keep.append(m)
+    return keep, drop
+
+
+def group(moves: list[Move]) -> list[list[Move]]:
+    """One post per class and direction found in the same pass, biggest (by multiple of its line) first; at most 4 markets in one post."""
+    buckets: dict[tuple[str, bool], list[Move]] = {}
+    for m in moves:
+        buckets.setdefault((m.inst.cls, m.up), []).append(m)
+    out = []
+    for ms in buckets.values():
+        ms.sort(key=lambda m: (m.inst.key != "SPX", -m.ratio))  # the S&P 500 leads a US stocks post
+        out.append(ms[:4])
+    out.sort(key=lambda g: -max(m.ratio for m in g))
+    return out
+
+
+# --- words and picture --------------------------------------------------------------------------------------------------------------------
+
+
+TRACKS = {  # owner, 2026-11-29: "Clearly distinguish Hyperliquid instruments from underlying spot prices and official stock prices."
+    "stocks": "It tracks {name} shares but isn't the official stock price.",
+    "index": "It tracks the {name} but isn't the official index level.",
+    "metals": "It tracks the spot price but isn't an official benchmark price.",
+    "energy": "It tracks the futures market but isn't the official settlement price.",
+    "fx": "It tracks the exchange rate but isn't an official fixing.",
+}
+
+
+def perp(inst: Inst) -> bool:
+    """Everything but crypto is a trade.xyz perpetual that tracks another market: always named as such."""
+    return inst.cls != "crypto"
+
+
+def label(inst: Inst) -> str:
+    """How a post names the instrument: "Gold perp", "S&P 500 perp", "Bitcoin"."""
+    return f"{inst.name} perp" if perp(inst) else inst.name
+
+
+def where(inst: Inst, price: str) -> str:
+    return f"Hyperliquid's {inst.name} perpetual is at {price}" if perp(inst) else f"{inst.name} is at {price} on Hyperliquid"
+
+
+def tracks(inst: Inst) -> str:
+    if not perp(inst):
+        return ""
+    key = "index" if inst.fmt == "index" else inst.cls
+    return TRACKS[key].format(name=inst.name)
+
+
+def price_text(inst: Inst, v: float) -> str:
+    if inst.fmt == "fx":
+        return f"{v:,.{inst.decimals}f}"
+    if inst.fmt == "index":
+        return f"{v:,.{inst.decimals}f}"
+    dec = inst.decimals if v < 1000 or inst.decimals == 0 else 0 if v >= 10000 else 2
+    return f"${v:,.{dec}f}"
+
+
+def pct_text(p: float) -> str:
+    return f"{'+' if p > 0 else '−'}{abs(p):.1f}%" if abs(p) >= 0.95 else f"{'+' if p > 0 else '−'}{abs(p):.2f}%"
+
+
+def window_words(m: Move, now: datetime) -> str:
+    if m.window == "day":
+        d = _ny(m.ref_at).date()
+        return "since " + ("yesterday's close" if (_ny(now).date() - d).days == 1 else f"{d:%A}'s close")
+    return {"1h": "in an hour", "4h": "in 4 hours", "24h": "in 24 hours"}[m.window]
+
+
+def headline(g: list[Move], now: datetime) -> str:
+    lead = g[0]
+    verb = ("surges" if lead.up else "plunges") if lead.major else ("rises" if lead.up else "falls")
+    return f"{label(lead.inst)} {verb} {abs(lead.pct):.1f}% {window_words(lead, now)}"
+
+
+def caption(g: list[Move], now: datetime) -> tuple[str, str]:
+    """(html, plain). Only what was measured: name, move, price, window, the multiple of a typical day; nothing else."""
+    lead = g[0]
+    head = headline(g, now)
+    tag = "BREAKING: " if lead.major else ""
+    body = f"{where(lead.inst, price_text(lead.inst, lead.price))}, {pct_text(lead.pct)} {window_words(lead, now)}."
+    if lead.typical and lead.window in ("24h", "day") and lead.typical > 0 and abs(lead.pct) / lead.typical >= 2:
+        body += f" That is {abs(lead.pct) / lead.typical:.1f} times a typical day over the last 90 days."
+    if lead.extension:
+        body += " The move has grown since our last alert."
+    if tracks(lead.inst):
+        body += " " + tracks(lead.inst)
+    also = [f"{label(m.inst)} {pct_text(m.pct)} ({price_text(m.inst, m.price)})" for m in g[1:]]
+    extra = f"Also: {', '.join(also)}." if also else ""
+    plain = "\n".join(x for x in (f"{tag}{head}", body, extra, "", SIGN) if x is not None)
+    htm = "\n".join(x for x in (f"{_esc(tag)}<b>{_esc(head)}</b>", _esc(body), _esc(extra), "", SIGN) if x is not None)
+    return htm.replace("\n\n\n", "\n\n"), plain.replace("\n\n\n", "\n\n")
+
+
+def card(g: list[Move], now: datetime, spark: list[float] | None = None) -> bytes:
+    """The Price Chat market card: the lead market's move, price and window, the others in the post below; prices from Hyperliquid."""
+    from app.predictions.cards import BG, GREEN, LINE, MUTED, RAISE, RED, SOFT, TEXT, _anton, _brand, _C, _inter  # noqa: F401
+
+    lead = g[0]
+    w, h = 1280, 720
+    c = _C(w, h)
+    col = GREEN if lead.up else RED
+    c.glow(w * 0.86, h * 0.1, 320, col, 52)
+    pad = 64
+    _brand(c, pad, 56, f"{'Major move' if lead.major else 'Market move'} · {CLASSES[lead.inst.cls]}")
+    c.text((w - pad, 70), f"{now:%d %b %Y · %H:%M} UTC", _inter(18, "SemiBold"), MUTED, anchor="ra")
+    name = label(lead.inst).upper()
+    c.text((pad, 120), name, c.fit(name, w - 2 * pad, 96, 48), TEXT)
+    big = pct_text(lead.pct)
+    c.text((pad, 212), big, c.fit(big, w * 0.56, 150, 80), col)
+    c.text((pad, 398), f"{price_text(lead.inst, lead.price)}  ·  {window_words(lead, now)}", _inter(32, "Bold"), SOFT)
+    if spark and len(spark) >= 8:
+        lo, hi = min(spark), max(spark)
+        x0, y0, x1, y1 = w * 0.62, 250, w - pad, 430
+        pts = [(x0 + (x1 - x0) * i / (len(spark) - 1), y1 - (y1 - y0) * ((v - lo) / (hi - lo) if hi > lo else 0.5)) for i, v in enumerate(spark)]
+        c.d.line([(x * 2, y * 2) for x, y in pts], fill=col, width=8, joint="curve")
+    y = 462
+    for m in g[1:4]:
+        c.rect((pad, y, pad + 520, y + 42), RAISE, r=14, outline=LINE, width=2)
+        c.text((pad + 18, y + 9), f"{label(m.inst)}  {pct_text(m.pct)}", _inter(22, "Bold"), GREEN if m.up else RED)
+        y += 50
+    c.d.line((pad * 2, (h - 70) * 2, (w - pad) * 2, (h - 70) * 2), fill=LINE, width=4)
+    c.text((pad, h - 52), "Price Chat Terminal", _inter(18, "Bold"), TEXT)
+    c.text((pad, h - 28), "Verified market move · not financial advice", _inter(14, "Medium"), MUTED)
+    c.text((w - pad, h - 40), "Hyperliquid perpetual prices, not official exchange prices" if any(perp(m.inst) for m in g) else "Prices: Hyperliquid",
+           _inter(14, "Medium"), MUTED, anchor="rm")
+    return c.png()
+
+
+def spark_of(state: dict[str, Any], key: str, since: datetime) -> list[float]:
+    return [px for t, px in state.get("hist", {}).get(key) or [] if t >= _ts(since)]
+
+
+# --- the pass ------------------------------------------------------------------------------------------------------------------------------
+
+
+def paused(state: dict[str, Any], inst: Inst, now: datetime) -> str:
+    cp = (state.get("class_pause") or {})
+    if cp.get("all"):
+        return f"the market lane is paused: {cp['all']}"
+    if cp.get(inst.cls):
+        return f"{CLASSES[inst.cls]} paused: {cp[inst.cls]}"
+    hold = (state.get("hold") or {}).get(inst.key)
+    if hold and hold["until"] > _ts(now):
+        return f"held for a data problem: {hold['why']}"
+    return ""
+
+
+def _log(state: dict[str, Any], now: datetime, what: str, **kw: Any) -> None:
+    state["log"] = [*(state.get("log") or []), {"at": now.isoformat(), "what": what, **kw}][-80:]
+
+
+def posts_24h(db: Session, now: datetime) -> int:
+    return int(db.scalar(select(func.count()).select_from(NdTelegramPost).where(NdTelegramPost.status.in_(("delivered", "publishing", "uncertain")),
+                                                                                 NdTelegramPost.created_at >= now - timedelta(days=1))) or 0)
+
+
+async def tick(db: Session, settings: Any, client: Any, now: datetime | None = None, *, reader: Any = None,
+               sleep: Callable[[float], Any] = asyncio.sleep) -> dict[str, Any]:
+    from app.newsdesk import engine
+
+    now = now or utcnow()
+    m = mode(settings)
+    out: dict[str, Any] = {"mode": m, "sent": []}
+    if m == "off":
+        return out
+    if (stop := engine.emergency_stop(db)):
+        out["skipped"] = stop
+        return out
+    reader = reader or Reader()
+    row = state_row(db)
+    state = dict(row.state or {})
+    prices = await asyncio.to_thread(reader.ctxs)
+    if not prices:
+        out["skipped"] = "no prices from Hyperliquid"
+        return out
+    record(state, prices, now)
+    active = [k for k, i in INSTRUMENTS.items() if not paused(state, i, now)]
+    budget = [3]  # calibrations per pass (each reads up to 3 candle series)
+    first, problems = await asyncio.to_thread(measure, state, reader, prices, now, budget, active)
+    if first:
+        await sleep(LANE_CONFIRM)
+        second = await asyncio.to_thread(reader.ctxs)
+        first, more = confirm(first, second)
+        problems.update(more)
+    holds = dict(state.get("hold") or {})
+    for key, why in problems.items():
+        holds[key] = {"until": _ts(now + HOLD_FOR), "why": why}
+        _log(state, now, "held", asset=key, why=why)
+    state["hold"] = holds
+    moves, dropped = screen(state, first, now)
+    for mv, why in dropped:
+        _log(state, now, "repeat", asset=mv.inst.key, pct=round(mv.pct, 2), why=why)
+    for g in group(moves):
+        lead = g[0]
+        major = any(x.major for x in g)
+        if not major:  # owner, 2026-11-29: significant moves come before posting quotas; news gives way to them (telegram.over_limit)
+            lp = state.get("last_post_at")
+            if lp and _ts(now) - lp < LANE_GAP.total_seconds():
+                _log(state, now, "spacing", asset=lead.inst.key, pct=round(lead.pct, 2), why="another market alert under 15 minutes ago")
+                continue
+        sent = await _publish(db, settings, client, state, g, now)
+        if sent is not None:
+            out["sent"].append(sent)
+            state["last_post_at"] = _ts(now)
+            for x in g:
+                state.setdefault("last", {})[x.inst.key] = {"at": _ts(now), "pct": x.pct, "window": x.window}
+                state.setdefault("posted", {})[x.inst.key] = [t for t in state.get("posted", {}).get(x.inst.key, []) if t >= _ts(now - timedelta(days=1))] + [_ts(now)]
+    try:
+        out["stats"] = await asyncio.to_thread(draft_stats, db, state, reader, now)
+    except Exception as e:  # noqa: BLE001 - statistics never stop alerts
+        logger.warning("market lane: statistics not drafted (%s)", type(e).__name__)
+    row.state = state
+    db.commit()
+    out["checked"] = len(active)
+    out["held"] = list(problems)
+    return out
+
+
+def _event(db: Session, g: list[Move], now: datetime, htm: str, plain: str) -> NdEvent:
+    lead = g[0]
+    key = f"lane:{lead.inst.key}:{lead.window}:{'up' if lead.up else 'down'}:{now:%Y%m%d%H%M}"
+    ev = NdEvent(key=key, kind="market", title=plain.split("\n")[0][:300], headline=plain.split("\n")[0][:300], summary=plain[:2000], topic="lane",
+                 label="BREAKING" if lead.major else "", evidence="two readings", category=lead.inst.cls, virality=0.0,
+                 sources=[{"name": "Hyperliquid", "url": "https://app.hyperliquid.xyz/"}],
+                 facts={"lane": True, "major": lead.major, "assets": [x.inst.key for x in g],
+                        "moves": [{"asset": x.inst.key, "coin": x.inst.coin, "window": x.window, "pct": round(x.pct, 3), "price": x.price, "ref": x.ref,
+                                   "ref_at": x.ref_at.isoformat(), "line": x.line, "typical": x.typical, "major": x.major, "extension": x.extension} for x in g],
+                        "data_source": "Hyperliquid oracle (two readings)", "html": htm},
+                 status="lane", first_seen=now, released_at=now, why=f"market lane: {'major' if lead.major else 'significant'} move",
+                 x_status="tg_only", x_note="market lane: Telegram only", tg_status="sending")
+    db.add(ev)
+    db.flush()
+    return ev
+
+
+async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime) -> dict[str, Any] | None:
+    from app import alerts
+    from app.newsdesk import engine
+    from app.newsdesk import telegram as tgl
+
+    htm, plain = caption(g, now)
+    png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))))
+    try:
+        ev = _event(db, g, now, htm, plain)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return None
+    if engine.emergency_stop(db):
+        tgl_mark(ev, "held", "emergency stop")
+        db.commit()
+        return None
+    if mode(settings) == "preview":
+        chat = alerts.owner_chat(db)
+        if not chat or client is None:
+            tgl_mark(ev, "preview", "no owner chat linked: logged only")
+            db.commit()
+            _log(state, now, "preview (logged)", asset=g[0].inst.key, pct=round(g[0].pct, 2), text=plain)
+            return {"event": ev.id, "preview": False}
+        try:
+            await client.send_photo(chat, png, caption="🔎 PREVIEW (not in the channel)\n" + htm, html=True, silent=True)
+            tgl_mark(ev, "preview", f"sent to the owner's chat {chat}")
+        except Exception as e:  # noqa: BLE001
+            tgl_mark(ev, "preview", f"preview not delivered: {type(e).__name__}")
+        db.commit()
+        _log(state, now, "preview", asset=g[0].inst.key, pct=round(g[0].pct, 2), event=ev.id)
+        return {"event": ev.id, "preview": True}
+    from app.members.telegram_missions import channel_handle
+
+    handle = channel_handle(db)
+    if not handle or client is None:
+        tgl_mark(ev, "held", "no announcement channel")
+        db.commit()
+        return None
+    rights, problem = await tgl.bot_rights(client, handle)
+    if rights is None:
+        tgl_mark(ev, "held", problem)
+        db.commit()
+        return None
+    s = tgl.settings_row(db)
+    message = {"link": f"lane:{ev.id}", "title": ev.title, "headline": ev.headline, "plain": plain, "html": htm, "source": "Hyperliquid", "sources": ev.sources,
+               "fingerprint": f"lane:{ev.key}"[:64], "writer": "market-lane", "card": png, "label": ev.label, "evidence": ev.evidence}
+    post = await tgl.send(db, s, client, message, handle, rights, now)
+    if post is None:
+        tgl_mark(ev, "held", (s.state or {}).get("problem") or "not delivered")
+        db.commit()
+        return None
+    ev.tg_status, ev.tg_post_id, ev.tg_message_id, ev.tg_note = "delivered", post.id, post.message_id, ""
+    db.commit()
+    _log(state, now, "posted", asset=g[0].inst.key, pct=round(g[0].pct, 2), event=ev.id, message=post.message_id)
+    logger.info("market lane POSTED %s %s message %s", g[0].inst.key, pct_text(g[0].pct), post.message_id)
+    return {"event": ev.id, "message": post.message_id}
+
+
+def tgl_mark(ev: NdEvent, status: str, note: str) -> None:
+    ev.tg_status, ev.tg_note = status, note[:300]
+
+
+# --- statistics (owner approval) ------------------------------------------------------------------------------------------------------------
+
+
+def session_closes(reader: Any, inst: Inst, now: datetime) -> list[tuple[date, float]]:
+    """Completed session closes: crypto at 00:00 UTC (daily candles); US stocks at 16:00 New York; futures and FX at 17:00 New York (from
+    hourly candles, so the close is the market's own, not the perpetual's midnight)."""
+    if inst.hours == "crypto":
+        rows = reader.candles(inst.coin, "1d", now - timedelta(days=400), now)
+        return [(datetime.fromtimestamp(k["t"] / 1000, timezone.utc).date(), k["c"]) for k in rows if k["T"] / 1000 < _ts(now)]
+    end_hour = 16 if inst.hours == "us_cash" else 17
+    rows = reader.candles(inst.coin, "1h", now - timedelta(days=205), now)
+    out = []
+    for k in rows:
+        close_at = datetime.fromtimestamp((k["T"] + 1) / 1000, timezone.utc).astimezone(NEW_YORK)
+        if close_at.minute == 0 and close_at.hour == end_hour and close_at.weekday() < 5 and close_at.date().isoformat() not in US_HOLIDAYS \
+                and k["T"] / 1000 < _ts(now):
+            out.append((close_at.date(), k["c"]))
+    return out
+
+
+def stats_for(inst: Inst, closes: list[tuple[date, float]]) -> list[dict[str, Any]]:
+    """Verified statistics from the latest completed session: the biggest one-session move since a date (at least 30 sessions back), and a
+    streak of 5+ sessions in one direction (the longest since a date). Only from closes in hand; the window is named."""
+    if len(closes) < 40:
+        return []
+    rets = [(closes[i][0], (closes[i][1] / closes[i - 1][1] - 1) * 100) for i in range(1, len(closes)) if closes[i - 1][1] > 0]
+    day, r = rets[-1]
+    out = []
+    prior = [(d, x) for d, x in rets[:-1] if (x > 0) == (r > 0) and abs(x) >= abs(r)]
+    since = prior[-1][0] if prior else None
+    back = len(rets) - 1 - (rets.index(next(p for p in rets if p[0] == since)) if since else -1)
+    if back >= 30:
+        word = "gain" if r > 0 else "drop"
+        what = f"since {since:%d %B %Y}".replace(" 0", " ") if since else f"in the {len(rets)} sessions of Hyperliquid data"
+        who = f"Hyperliquid's {inst.name} perpetual" if perp(inst) else f"{inst.name} on Hyperliquid"
+        body = f"{who} closed {pct_text(r)} on {day:%d %B}, its biggest one-day {word} {what}.".replace(" 0", " ")
+        out.append({"type": "biggest", "day": day.isoformat(), "pct": round(r, 2), "since": since.isoformat() if since else None, "sessions": back,
+                    "headline": f"{label(inst)}: biggest one-day {word} {what}", "body": f"{body} {tracks(inst)}".strip()})
+    n = 0
+    for _, x in reversed(rets):
+        if (x > 0) == (r > 0) and x != 0:
+            n += 1
+        else:
+            break
+    if n >= 5:
+        runs, cur, last_dir, longest_since = [], 0, None, None
+        for d, x in rets[:-n]:
+            if last_dir is None or (x > 0) == last_dir:
+                cur += 1
+            else:
+                runs.append((d, cur, last_dir))
+                cur = 1
+            last_dir = x > 0
+        prev = [d for d, k, up in runs if up == (r > 0) and k >= n]
+        longest_since = prev[-1] if prev else None
+        word = "up" if r > 0 else "down"
+        tail = f"the longest such run since {longest_since:%d %B %Y}".replace(" 0", " ") if longest_since else f"the longest in the {len(rets)} sessions of Hyperliquid data"
+        out.append({"type": "streak", "day": day.isoformat(), "sessions": n, "since": longest_since.isoformat() if longest_since else None,
+                    "headline": f"{label(inst)}: {n} {word} days in a row",
+                    "body": f"{(f'Hyperliquid' + chr(39) + f's {inst.name} perpetual') if perp(inst) else f'{inst.name} on Hyperliquid'} has closed {word} {n} sessions in a row, {tail}. {tracks(inst)}".strip()})
+    return out
+
+
+def draft_stats(db: Session, state: dict[str, Any], reader: Any, now: datetime, per_pass: int = 2) -> int:
+    """Draft today's statistics for a few markets per pass (after each market's close). They wait for the owner in the Terminal."""
+    done = dict(state.get("stats_day") or {})
+    made = 0
+    for key, inst in INSTRUMENTS.items():
+        if per_pass <= 0:
+            break
+        close_day = (now - STATS_AFTER).date() if inst.hours == "crypto" else (_ny(now - STATS_AFTER) - timedelta(hours=16 if inst.hours == "us_cash" else 17)).date()
+        if done.get(key) == close_day.isoformat():
+            continue
+        per_pass -= 1
+        done[key] = close_day.isoformat()
+        closes = session_closes(reader, inst, now)
+        for st in stats_for(inst, closes):
+            k = f"lanestat:{key}:{st['type']}:{st['day']}"
+            if db.scalar(select(NdEvent.id).where(NdEvent.key == k)) is not None:
+                continue
+            db.add(NdEvent(key=k, kind="data", title=st["headline"][:300], headline=st["headline"][:300], summary=st["body"], topic="lane_stat", label="",
+                           evidence="session closes", category=inst.cls, virality=0.0, sources=[{"name": "Hyperliquid", "url": "https://app.hyperliquid.xyz/"}],
+                           facts={"lane": True, "stat": st, "asset": key, "coin": inst.coin, "data_source": "Hyperliquid session closes"}, status="lane_stat",
+                           first_seen=now, released_at=None, why="statistic: waiting for the owner's approval", x_status="tg_only",
+                           x_note="market lane: Telegram only", tg_status="approval"))
+            made += 1
+    state["stats_day"] = done
+    db.flush()
+    return made
+
+
+def stat_caption(ev: NdEvent) -> tuple[str, str]:
+    st = (ev.facts or {}).get("stat") or {}
+    head, body = str(st.get("headline") or ev.headline), str(st.get("body") or ev.summary)
+    return f"<b>{_esc(head)}</b>\n{_esc(body)}\n\n{SIGN}", f"{head}\n{body}\n\n{SIGN}"
+
+
+def stat_card(ev: NdEvent, now: datetime) -> bytes:
+    from app.predictions.cards import GREEN, MUTED, RED, SOFT, TEXT, _brand, _C, _inter
+
+    st = (ev.facts or {}).get("stat") or {}
+    inst = INSTRUMENTS.get(str((ev.facts or {}).get("asset")))
+    up = (st.get("pct") or 0) >= 0 if st.get("type") == "biggest" else "up" in str(st.get("headline"))
+    col = GREEN if up else RED
+    w, h = 1280, 720
+    c = _C(w, h)
+    c.glow(w * 0.86, h * 0.1, 320, col, 46)
+    pad = 64
+    _brand(c, pad, 56, f"Statistic · {CLASSES.get(inst.cls, '') if inst else ''}")
+    big = pct_text(float(st["pct"])) if st.get("type") == "biggest" else f"{st.get('sessions')} IN A ROW"
+    c.text((pad, 130), (label(inst) if inst else "").upper(), c.fit((label(inst) if inst else "").upper(), w - 2 * pad, 90, 44), TEXT)
+    c.text((pad, 220), big, c.fit(big, w - 2 * pad, 150, 80), col)
+    lines = c.wrap(str(st.get("body") or ""), _inter(28, "SemiBold"), w - 2 * pad)
+    y = 420
+    for ln in lines[:3]:
+        c.text((pad, y), ln, _inter(28, "SemiBold"), SOFT)
+        y += 40
+    c.d.line((pad * 2, (h - 70) * 2, (w - pad) * 2, (h - 70) * 2), fill=(32, 44, 38), width=4)
+    c.text((pad, h - 52), "Price Chat Terminal", _inter(18, "Bold"), TEXT)
+    c.text((pad, h - 28), "Verified statistic · not financial advice", _inter(14, "Medium"), MUTED)
+    c.text((w - pad, h - 40), "Hyperliquid perpetual session closes, not official prices" if inst and perp(inst) else "Data: Hyperliquid session closes",
+           _inter(14, "Medium"), MUTED, anchor="rm")
+    return c.png()
+
+
+async def approve_stat(db: Session, settings: Any, client: Any, ev: NdEvent, now: datetime, reader: Any = None) -> dict[str, Any]:
+    """The owner approved a statistic: re-read the closes, recompute, post only if it still says the same."""
+    from app import alerts
+    from app.members.telegram_missions import channel_handle
+    from app.newsdesk import engine
+    from app.newsdesk import telegram as tgl
+
+    if ev.status != "lane_stat" or ev.tg_status not in ("approval", "held"):
+        return {"ok": False, "why": f"not waiting for approval ({ev.tg_status})"}
+    if (stop := engine.emergency_stop(db)):
+        return {"ok": False, "why": stop}
+    inst = INSTRUMENTS.get(str((ev.facts or {}).get("asset")))
+    st = (ev.facts or {}).get("stat") or {}
+    if inst is None:
+        return {"ok": False, "why": "unknown market"}
+    reader = reader or Reader()
+    closes = await asyncio.to_thread(session_closes, reader, inst, now)
+    again = next((x for x in stats_for(inst, closes) if x["type"] == st.get("type") and x["day"] == st.get("day")), None)
+    if again is None or again.get("headline") != st.get("headline") or again.get("body") != st.get("body"):
+        ev.tg_status, ev.tg_note = "skipped", "re-checked at approval: the figures no longer match"
+        db.commit()
+        return {"ok": False, "why": ev.tg_note}
+    htm, plain = stat_caption(ev)
+    png = stat_card(ev, now)
+    if mode(settings) != "live":
+        chat = alerts.owner_chat(db)
+        if not chat or client is None:
+            return {"ok": False, "why": "preview: no owner chat linked"}
+        await client.send_photo(chat, png, caption="🔎 PREVIEW (not in the channel)\n" + htm, html=True, silent=True)
+        ev.tg_status, ev.tg_note = "preview", "approved: sent to the owner's chat (preview)"
+        db.commit()
+        return {"ok": True, "preview": True}
+    handle = channel_handle(db)
+    rights, problem = await tgl.bot_rights(client, handle) if handle else (None, "no announcement channel")
+    if rights is None:
+        return {"ok": False, "why": problem}
+    s = tgl.settings_row(db)
+    post = await tgl.send(db, s, client, {"link": f"lane:{ev.id}", "title": ev.title, "headline": ev.headline, "plain": plain, "html": htm, "source": "Hyperliquid",
+                                          "sources": ev.sources, "fingerprint": f"lane:{ev.key}"[:64], "writer": "market-lane-stat", "card": png}, handle, rights, now)
+    if post is None:
+        return {"ok": False, "why": (s.state or {}).get("problem") or "not delivered"}
+    ev.tg_status, ev.tg_post_id, ev.tg_message_id, ev.tg_note, ev.released_at = "delivered", post.id, post.message_id, "approved by the owner", now
+    db.commit()
+    return {"ok": True, "message": post.message_id}
+
+
+def overview(db: Session, settings: Any, now: datetime | None = None) -> dict[str, Any]:
+    now = now or utcnow()
+    state = dict(state_row(db).state or {})
+    cal = state.get("cal") or {}
+    insts = []
+    for k, i in INSTRUMENTS.items():
+        c = cal.get(k) or {}
+        insts.append({"key": k, "name": i.name, "class": i.cls, "class_label": CLASSES[i.cls], "coin": i.coin, "open": is_open(i, now),
+                      "windows": list(i.windows), "lines": c.get("lines") or {w: i.floors.get(WKEY[w]) for w in i.windows}, "typical": c.get("typical"),
+                      "history_days": c.get("days"), "paused": paused(state, i, now), "last": (state.get("last") or {}).get(k)})
+    recent = list(db.scalars(select(NdEvent).where(NdEvent.topic == "lane").order_by(NdEvent.id.desc()).limit(30)))
+    stats = list(db.scalars(select(NdEvent).where(NdEvent.topic == "lane_stat").order_by(NdEvent.id.desc()).limit(40)))
+    return {"mode": mode(settings), "class_pause": state.get("class_pause") or {}, "instruments": insts, "log": list(reversed(state.get("log") or []))[:40],
+            "alerts": [{"id": e.id, "at": e.first_seen.isoformat() if e.first_seen else None, "headline": e.headline, "major": bool((e.facts or {}).get("major")),
+                        "status": e.tg_status, "note": e.tg_note, "message": e.tg_message_id, "moves": (e.facts or {}).get("moves")} for e in recent],
+            "stats": [{"id": e.id, "headline": e.headline, "body": e.summary, "status": e.tg_status, "note": e.tg_note, "asset": (e.facts or {}).get("asset"),
+                       "at": e.first_seen.isoformat() if e.first_seen else None} for e in stats],
+            "rules": {"confirm_seconds": LANE_CONFIRM, "mark_tolerance": MARK_TOLERANCE, "cooldown_hours": COOLDOWN.total_seconds() / 3600, "growth": GROWTH,
+                      "major_multiple": MAJOR_MULTIPLE, "daily_target": DAILY_TARGET, "lane_gap_minutes": LANE_GAP.total_seconds() / 60, "per_asset_day": MAX_PER_ASSET_DAY}}
+
+
+def set_pause(db: Session, which: str, on: bool, reason: str = "") -> dict[str, Any]:
+    if which != "all" and which not in CLASSES:
+        raise ValueError("unknown class")
+    row = state_row(db)
+    state = dict(row.state or {})
+    cp = dict(state.get("class_pause") or {})
+    if on:
+        cp[which] = (reason or "paused by the owner")[:200]
+    else:
+        cp.pop(which, None)
+    state["class_pause"] = cp
+    row.state = state
+    db.commit()
+    return cp
+
+
+def reject_stat(db: Session, ev: NdEvent, why: str = "") -> None:
+    ev.tg_status, ev.tg_note = "rejected", (why or "rejected by the owner")[:300]
+    db.commit()
+
+
+__all__ = ["CLASSES", "INSTRUMENTS", "Reader", "approve_stat", "card", "caption", "confirm", "group", "is_open", "measure", "overview", "screen", "set_pause",
+           "stats_for", "tick"]

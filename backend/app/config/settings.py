@@ -345,6 +345,11 @@ class Settings(BaseSettings):
     predictions_site_url: str = "https://pricechat.live"
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
+    # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.
+    # off: as before. preview: market alerts and the new-format copy of each channel post go to the owner's chat; the channel is unchanged.
+    # live: the market lane posts to the channel, news needs a market link, one branded format, no link previews, no public source lists.
+    terminal_market_first: str = Field("off", pattern="^(off|preview|live)$")
+    job_market_lane_seconds: int = Field(60, ge=30)
     # Trending Topics (app/trending): scan + publish tick, and Reddit's app-only OAuth (optional; without it Reddit is off unless the
     # owner opts in to the public JSON endpoints in Admin). The writer uses newsdesk_model.
     job_trending_seconds: int = Field(300, ge=120)
