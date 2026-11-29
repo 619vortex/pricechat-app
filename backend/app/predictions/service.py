@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.db.base import utcnow
 from app.models.members import LinkedIdentity, Member, ReputationEvent
 from app.models.predictions import PredQuestion, PredTgUser, PredVote
-from app.predictions import rules
+from app.predictions import markets, rules
 
 log = logging.getLogger(__name__)
 OPEN = ("open",)
@@ -123,7 +123,18 @@ def make_weekly(asset: str, monday: date, ref_close: float) -> PredQuestion:
 
 
 def name(asset: str) -> str:
-    return {"BTC": "Bitcoin", "ETH": "Ether", "SOL": "Solana"}.get(asset, asset)
+    return markets.name(asset)
+
+
+def make_timed(inst: markets.Instrument, plan: dict[str, Any], ref: float) -> PredQuestion:
+    """A daily call for a market with its own close (stocks, indices, metals, energy): settles on the Hyperliquid XYZ perpetual's price
+    at that market's closing / settlement time (markets.py), against the previous trading day's price at the same moment."""
+    d = plan["day"]
+    return PredQuestion(
+        slot=daily_slot(inst.key, d), kind="daily", qtype="direction", asset=inst.key, title=f"Will {inst.name} close higher today?",
+        options=[{"key": "up", "label": "Higher"}, {"key": "down", "label": "Lower"}], ref_price=ref, ref_day=plan["ref_day"],
+        settle_day=d, opens_at=plan["opens_at"], locks_at=plan["locks_at"], settles_at=plan["settles_at"], status="open",
+        evidence={"settle_at": plan["settles_at"].isoformat(), "ref_at": plan["ref_at"].isoformat(), "coin": inst.coin}, audit=[])
 
 
 def outcome_for(q: PredQuestion, close: float) -> str:
@@ -144,11 +155,14 @@ def label_of(q: PredQuestion, key: str | None) -> str:
     return next((str(o["label"]) for o in q.options if o["key"] == key), "Tie" if key == "tie" else str(key or ""))
 
 
-def current(db: Session, now: datetime | None = None) -> list[PredQuestion]:
-    """The calls taking votes now (open, not past their lock)."""
+def current(db: Session, now: datetime | None = None, assets: Any = None) -> list[PredQuestion]:
+    """The calls taking votes now (open, not past their lock), Bitcoin first. `assets`: only these instruments (None: all)."""
     now = now or utcnow()
-    return [q for q in db.scalars(select(PredQuestion).where(PredQuestion.status == "open").order_by(PredQuestion.locks_at))
-            if _aware(q.locks_at) > now]  # type: ignore[operator]
+    stmt = select(PredQuestion).where(PredQuestion.status == "open")
+    if assets is not None:
+        stmt = stmt.where(PredQuestion.asset.in_(list(assets)))
+    qs = [q for q in db.scalars(stmt.order_by(PredQuestion.locks_at)) if _aware(q.locks_at) > now]  # type: ignore[operator]
+    return sorted(qs, key=lambda q: (q.asset != "BTC", q.kind != "daily", _aware(q.locks_at)))
 
 
 def tallies(db: Session, q: PredQuestion) -> dict[str, int]:
@@ -321,9 +335,9 @@ def events_for(db: Session, v: PredVote, q: PredQuestion, history: list[tuple[Pr
     for n, ev in rules.STREAKS:
         if cur == n and start is not None:
             out.append((ev, f"pred:streak{n}:{start}"))
-    if q.kind == "daily":
+    if q.kind == "daily" and q.asset == "BTC":  # the perfect week is the Bitcoin daily call's (7 calls a week; other markets close at weekends)
         iso = q.settle_day.isocalendar()
-        week = [(hv, hq) for hv, hq in history if hq.kind == "daily" and hq.settle_day.isocalendar()[:2] == iso[:2]]
+        week = [(hv, hq) for hv, hq in history if hq.kind == "daily" and hq.asset == "BTC" and hq.settle_day.isocalendar()[:2] == iso[:2]]
         if len(week) == 7 and all(hv.option == hq.outcome for hv, hq in week):
             out.append(("predictions.perfect_week", f"pred:perfect:{iso[0]}-W{iso[1]:02d}"))
         days = sorted({hq.settle_day for _, hq in history if hq.kind == "daily"})
@@ -394,14 +408,14 @@ def pending_xp(db: Session, voter_key: str) -> int:
     return total
 
 
-def stats(db: Session, voter: Voter, now: datetime | None = None) -> dict[str, Any]:
+def stats(db: Session, voter: Voter, now: datetime | None = None, assets: Any = None) -> dict[str, Any]:
     now = now or utcnow()
     pairs = _settled_votes(db, voter.key)
     decided = [(v, q) for v, q in pairs if q.outcome != "tie"]
     right = sum(1 for v, q in decided if v.option == q.outcome)
     cur, best, _ = right_streak(pairs)
     xp = predictor_xp(db, voter.member) if voter.member is not None else 0
-    board = leaderboard(db, "week", now, limit=10_000)
+    board = leaderboard(db, "week", now, limit=10_000, assets=assets)
     pos = next((r["position"] for r in board["rows"] if r["voter_key"] == voter.key), None)
     return {"calls": len(pairs), "decided": len(decided), "right": right,
             "accuracy": round(right / len(decided), 4) if len(decided) >= rules.MIN_FOR_ACCURACY else None,
@@ -432,9 +446,10 @@ def period_start(period: str, now: datetime) -> date | None:
 
 
 def leaderboard(db: Session, period: str, now: datetime | None = None, limit: int = 50, linked_only: bool = False,
-                start: date | None = None, end: date | None = None) -> dict[str, Any]:
+                start: date | None = None, end: date | None = None, assets: Any = None) -> dict[str, Any]:
     """Prediction points (not XP) over settled calls in a calendar week / month / all time. Minimum settled calls to appear
-    (rules.MIN_CALLS). Ties: accuracy, then the earlier first call. Opted-out and banned members never appear."""
+    (rules.MIN_CALLS). Ties: accuracy, then the earlier first call. Opted-out and banned members never appear.
+    `assets`: only calls on these instruments (a category board passes its category's; the overall board every visible one)."""
     now = now or utcnow()
     start = start or period_start(period, now)
     q_stmt = select(PredVote, PredQuestion).join(PredQuestion, PredQuestion.id == PredVote.question_id).where(
@@ -443,6 +458,8 @@ def leaderboard(db: Session, period: str, now: datetime | None = None, limit: in
         q_stmt = q_stmt.where(PredQuestion.settle_day >= start)
     if end is not None:
         q_stmt = q_stmt.where(PredQuestion.settle_day <= end)
+    if assets is not None:
+        q_stmt = q_stmt.where(PredQuestion.asset.in_(list(assets)))
     agg: dict[str, dict[str, Any]] = {}
     shares: dict[int, float | None] = {}
     for v, q in db.execute(q_stmt):

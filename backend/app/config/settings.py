@@ -343,6 +343,11 @@ class Settings(BaseSettings):
         # first live call could not be posted. A retired or empty value can never be used: the community group is.
         return destinations.COMMUNITY if (not (v or "").strip() or destinations.problem(v)) else v.strip()
     predictions_site_url: str = "https://pricechat.live"
+    # Predictions beyond crypto (app/predictions/markets.py). off: Bitcoin only, exactly as launched. preview: every instrument is
+    # scheduled, but only preview members (and the preview chat, which gets the consolidated daily post) see anything but Bitcoin;
+    # public pages, boards and the group are unchanged. live: everyone, and the group's daily post becomes the consolidated one.
+    predictions_multi_mode: str = Field("off", pattern="^(off|preview|live)$")
+    predictions_multi_assets: str = ""  # comma-separated instrument keys; empty = every "ready" instrument
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.

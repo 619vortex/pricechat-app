@@ -5,6 +5,10 @@
 3. Lock calls at their lock time and reveal the split on the post.
 4. Settle locked calls from two matching reads of the closed daily candle (settle.py); edit the post with the result.
 5. Write the XP of settled votes that belong to a Passport (service.credit).
+
+Beyond crypto (PREDICTIONS_MULTI_MODE preview/live, markets.py): every active instrument gets its daily call on its own trading days,
+opening at 13:30 UTC with the rest; the oracle of a timed call is recorded at its settlement moment; Telegram carries one consolidated
+daily post (telegram.digest) instead of one post per call. With the expansion off, only Bitcoin is scheduled, exactly as before.
 """
 
 from __future__ import annotations
@@ -19,23 +23,26 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.predictions import PredQuestion
-from app.predictions import rules, service, settle
+from app.predictions import markets, rules, service, settle
 from app.predictions import telegram as tg
 
 log = logging.getLogger(__name__)
 
 
-def schedule(db: Session, now: datetime, reader: settle.Reader = settle.read_daily) -> list[PredQuestion]:
+def schedule(db: Session, now: datetime, reader: settle.Reader = settle.read_daily, settings: Any = None,
+             at_reader: settle.AtReader = settle.read_at) -> list[PredQuestion]:
     """Create the calls that should be open now and don't exist yet (idempotent by slot)."""
     made: list[PredQuestion] = []
     today = now.date()
-    for asset in rules.ASSETS:
+    keys = markets.active_keys(settings)
+    crypto = [k for k in keys if (markets.get(k) is None or not markets.get(k).timed)]  # type: ignore[union-attr]
+    for asset in crypto:  # Bitcoin first (the daily post is anchored on its call), then Ether and Solana when active
         plans = []
         if service.at(today, rules.DAILY_OPEN) <= now < service.at(today, rules.DAILY_LOCK):
             plans.append(("daily", service.daily_slot(asset, today), today))
         monday = today - timedelta(days=today.weekday())
         lock = service.at(monday + timedelta(days=rules.WEEKLY_LOCK_WEEKDAY), rules.WEEKLY_LOCK)
-        if service.at(monday, rules.WEEKLY_OPEN) <= now < lock:
+        if asset in rules.ASSETS and service.at(monday, rules.WEEKLY_OPEN) <= now < lock:  # the weekly range call is Bitcoin's only
             plans.append(("weekly", service.weekly_slot(asset, monday), monday))
         for kind, slot, day in plans:
             if db.scalar(select(PredQuestion.id).where(PredQuestion.slot == slot)) is not None:
@@ -53,21 +60,53 @@ def schedule(db: Session, now: datetime, reader: settle.Reader = settle.read_dai
                 db.rollback()
                 continue
             made.append(q)
+    for key in keys:
+        inst = markets.get(key)
+        if inst is not None and inst.timed:
+            tq = _schedule_timed(db, inst, now, at_reader)
+            if tq is not None:
+                made.append(tq)
     return made
 
 
-async def tick(db: Session, settings: Any, client: Any | None, now: datetime, reader: settle.Reader = settle.read_daily) -> dict[str, Any]:
+def _schedule_timed(db: Session, inst: markets.Instrument, now: datetime, at_reader: settle.AtReader) -> PredQuestion | None:
+    plan = markets.schedule_for(inst, now.date())
+    if plan is None or not (plan["opens_at"] <= now < plan["locks_at"]):
+        return None
+    slot = service.daily_slot(inst.key, plan["day"])
+    if db.scalar(select(PredQuestion.id).where(PredQuestion.slot == slot)) is not None:
+        return None
+    ref = settle.reference_at(inst.coin, plan["ref_at"], at_reader)
+    if ref is None:
+        log.info("predictions: reference price for %s not readable yet; retrying next tick", slot)
+        return None
+    q = service.make_timed(inst, plan, ref)
+    service._audit(q, "system", "opened", now, ref=ref, ref_at=plan["ref_at"].isoformat())
+    db.add(q)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return None
+    return q
+
+
+async def tick(db: Session, settings: Any, client: Any | None, now: datetime, reader: settle.Reader = settle.read_daily,
+               at_reader: settle.AtReader = settle.read_at, oracle: settle.OracleReader = settle.read_oracle) -> dict[str, Any]:
     out: dict[str, Any] = {"mode": tg.mode(settings)}
     if out["mode"] == "off":
         return out
     service.ensure_catalog(db)
-    made = await asyncio.to_thread(schedule, db, now, reader)
+    made = await asyncio.to_thread(schedule, db, now, reader, settings, at_reader)
     out["opened"] = [q.slot for q in made]
+    out["oracle"] = await asyncio.to_thread(settle.record_oracle, db, now, oracle)
     posted = 0
     for q in db.scalars(select(PredQuestion).where(PredQuestion.status == "open", PredQuestion.tg_message_id.is_(None))):
-        if client is not None and await tg.announce(db, client, settings, q, now):
+        if client is not None and tg.posts_alone(settings, q) and await tg.announce(db, client, settings, q, now):
             posted += 1
     out["posted"] = posted
+    if client is not None:
+        out["digest"] = await tg.digest(db, client, settings, now)
     locked = 0
     for q in list(db.scalars(select(PredQuestion).where(PredQuestion.status == "open"))):
         if now >= service._aware(q.locks_at):  # type: ignore[operator]
@@ -79,11 +118,12 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
                 await tg.refresh(db, client, q, now, force=True)
         elif client is not None:
             await tg.refresh(db, client, q, now)
-            await tg.remind(db, client, q, now)
+            if q.asset == "BTC":  # reminders stay one a call a day: the Bitcoin call (its post carries the featured markets too)
+                await tg.remind(db, client, q, now)
     out["locked"] = locked
     settled = []
     for q in settle.due_to_settle(db):
-        state = await asyncio.to_thread(settle.try_settle, db, q, now, reader)
+        state = await asyncio.to_thread(settle.try_settle, db, q, now, reader, at_reader)
         if state in ("settled", "held"):
             settled.append((q.id, state))
             if client is not None:

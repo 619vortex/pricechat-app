@@ -15,8 +15,41 @@ type Q = {
 };
 type List = { questions: Q[]; mode: string; group: string; preview_chat: boolean; preview_members: string[]; rules: Record<string, string>; players_week: number };
 
+type Cov = { mode: string; active: string[]; public: string[]; calendar_until: string; oracle_tolerance: number;
+  instruments: { key: string; name: string; category_label: string; coin: string; source: string; underlying: string; status: string; note: string;
+    rolls: boolean; active: boolean; upcoming: { day: string; call: boolean; why: string | null; locks_at?: string; settles_at?: string }[] }[] };
+
+/** Beyond crypto: every instrument, its settlement rule, whether it is scheduled, and the next 14 days (call or the reason for none). */
+function Coverage() {
+  const { data } = useApi(() => request<Cov>("/predictions/coverage?days=14"), 300_000);
+  if (!data) return null;
+  return (
+    <Card title="Markets and data coverage" actions={<Badge tone={data.mode === "live" ? "good" : data.mode === "preview" ? "warn" : "neutral"}>{`expansion ${data.mode}`}</Badge>}>
+      <div className="small stack">
+        <div>PREDICTIONS_MULTI_MODE is <b>{data.mode}</b>. Scheduled: {data.active.join(", ")}. Public: {data.public.join(", ")}.
+          {" "}Market calendar loaded to {data.calendar_until}. A settlement more than {(data.oracle_tolerance * 100).toFixed(1)}% from the oracle is held.</div>
+        <table className="small"><thead><tr><th>Market</th><th>Settles on</th><th>Status</th><th>Next 14 days</th></tr></thead><tbody>
+          {data.instruments.map((i) => (
+            <tr key={i.key}>
+              <td><b>{i.name}</b><div className="muted">{i.category_label} · {i.coin}</div></td>
+              <td>{i.source}<div className="muted">{i.underlying}{i.rolls ? " · rolls" : ""}</div></td>
+              <td><Badge tone={i.status === "ready" ? (i.active ? "good" : "neutral") : "warn"}>{i.status === "ready" ? (i.active ? "scheduled" : "off") : "needs owner"}</Badge>
+                {i.note && <div className="muted">{i.note}</div>}</td>
+              <td title={i.upcoming.filter((u) => !u.call).map((u) => `${u.day}: ${u.why}`).join("\n")}>
+                {i.upcoming.map((u) => <span key={u.day} aria-label={`${u.day}: ${u.call ? "call" : u.why}`}
+                  style={{ display: "inline-block", width: 10, height: 10, marginRight: 2, borderRadius: 2, background: u.call ? "#00e58f" : "rgba(255,255,255,.15)" }} />)}
+              </td>
+            </tr>
+          ))}
+        </tbody></table>
+        <a href="/api/predictions/preview/digest.png" target="_blank" rel="noreferrer">Today's consolidated Telegram post (image)</a>
+      </div>
+    </Card>
+  );
+}
+
 const TONE: Record<string, Tone> = { open: "good", locked: "info", held: "warn", settled: "neutral", void: "bad", scheduled: "info" };
-const usd = (v: number | null) => (v == null ? "—" : `$${Math.round(v).toLocaleString("en-US")}`);
+const usd = (v: number | null) => (v == null ? "—" : `$${v.toLocaleString("en-US", { maximumFractionDigits: v < 1000 ? 4 : 0 })}`);
 const t = (iso: string) => iso.slice(5, 16).replace("T", " ");
 
 function Row({ q, onChanged }: { q: Q; onChanged: () => void }) {
@@ -68,15 +101,16 @@ function Row({ q, onChanged }: { q: Q; onChanged: () => void }) {
 export function PredictionsAdminPage() {
   const { data, failure, loading, reload } = useApi(() => request<List>("/predictions/questions?limit=60"), 30_000);
   const [kind, setKind] = useState<"daily" | "weekly">("daily");
+  const [asset, setAsset] = useState("BTC");
   const [day, setDay] = useState(() => new Date().toISOString().slice(0, 10));
   const [err, setErr] = useState<unknown>(null);
   async function create() {
     setErr(null);
-    try { await request("/predictions/questions", { method: "POST", body: JSON.stringify({ kind, day }) }); await reload(); } catch (e) { setErr(e); }
+    try { await request("/predictions/questions", { method: "POST", body: JSON.stringify({ kind, day, asset }) }); await reload(); } catch (e) { setErr(e); }
   }
   return (
     <div className="stack">
-      <PageHeader title="Predictions" subtitle="Free daily and weekly Bitcoin calls for Predictor XP (never rank or money). Telegram and the Passport share one vote." />
+      <PageHeader title="Predictions" subtitle="Free daily and weekly market calls for Predictor XP (never rank or money). Telegram and the Passport share one vote." />
       {!data ? (loading ? <Loading /> : <ApiErrorBanner error={failure} />) : (
         <>
           <Card title="Switch" actions={<Badge tone={data.mode === "live" ? "good" : data.mode === "preview" ? "warn" : "neutral"}>{data.mode}</Badge>}>
@@ -85,9 +119,11 @@ export function PredictionsAdminPage() {
               <div className="muted">{data.players_week} players on this week's board. The switch is a Railway variable: changing it redeploys.</div>
             </div>
           </Card>
+          <Coverage />
           <Card title="Create a call for a day">
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }} className="small">
               <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as "daily" | "weekly")}><option value="daily">Daily</option><option value="weekly">Weekly (a Monday)</option></select>
+              <input aria-label="Market" value={asset} onChange={(e) => setAsset(e.target.value.toUpperCase())} style={{ width: 90 }} />
               <input aria-label="Day" type="date" value={day} onChange={(e) => setDay(e.target.value)} />
               <button className="btn primary" onClick={create}>Create</button>
               <span className="muted">The schedule creates them itself; use this for a missed day or a test. The reference close is read from Hyperliquid.</span>

@@ -147,6 +147,30 @@ def call_card(q: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
     return c.png()
 
 
+def digest_card(d: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
+    """The consolidated daily post's image: Bitcoin plus the featured markets, one row each. d: {day_label, settle_label,
+    rows: [{name, mark, category, ref_label, sub, lock_label}]}. Never draws a split (hidden until each lock)."""
+    c = _C(w, h)
+    c.glow(w * 0.86, h * 0.1, 300, GREEN, 46)
+    pad = 64
+    _brand(c, pad, 56, f"Today's calls · {d['day_label']}")
+    c.text((pad, 104), "HIGHER OR LOWER AT THE CLOSE?", c.fit("HIGHER OR LOWER AT THE CLOSE?", w - 2 * pad - 230, 64, 40), TEXT)
+    rows = d.get("rows") or []
+    top, row_h = 206, 118
+    for k, r in enumerate(rows[:3]):
+        y = top + k * (row_h + 12)
+        c.rect((pad, y, w - pad - 230, y + row_h), RAISE, r=22, outline=LINE, width=2)
+        c.text((pad + 28, y + 18), str(r.get("category") or "").upper(), _inter(15, "Bold"), GREEN if k == 0 else MUTED)
+        c.text((pad + 28, y + 40), str(r["name"]).upper(), c.fit(str(r["name"]).upper(), 420, 56, 34), TEXT)
+        c.text((pad + 500, y + 34), str(r["ref_label"]), _inter(30, "Bold"), TEXT)
+        c.text((pad + 500, y + 74), str(r.get("sub") or ""), _inter(18, "Medium"), MUTED)
+        c.text((w - pad - 258, y + row_h / 2), str(r["lock_label"]), _inter(19, "Bold"), GOLD, anchor="rm")
+    c.medal(w - pad - 95, 330, 95)
+    c.text((pad, h - 112), "Tap ▲ or ▼ under this post. Every other market's call is on the site.", _inter(20, "Medium"), MUTED)
+    _footer(c, pad, d["settle_label"])
+    return c.png()
+
+
 def result_card(r: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
     """A settled call. r: {kind, title, outcome_label, close_label, ref_label, right_share (0..1 or None), players, day_label, settle_label}."""
     c = _C(w, h)
