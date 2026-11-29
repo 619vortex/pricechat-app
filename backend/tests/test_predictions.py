@@ -619,3 +619,42 @@ def test_the_pinned_service_line_of_our_call_is_deleted_and_other_pin_lines_stay
                                                           (-100123, 901, "testgroup", 12345)])                     # someone else's pin
     asyncio.run(TelegramIngestor._predictions_pin_lines(stub))  # type: ignore[arg-type]
     assert bot.deleted == [(-100123, 900)]
+
+
+def test_admin_analytics_players_returning_assets_platforms_conversions_retention(db: Session, live: Any) -> None:
+    from app.models.members import LinkedIdentity
+    from app.predictions import analytics
+
+    q1 = _daily(db, DAY - timedelta(days=2))
+    q2 = _daily(db, DAY - timedelta(days=1))
+    q3 = _daily(db, DAY)
+
+    def vote(q: PredQuestion, key: str, via: str, at: datetime, tg: int | None = None, member: int | None = None, status: str = "counted") -> None:
+        db.add(PredVote(question_id=q.id, voter_key=key, via=via, voted_at=at, tg_user_id=tg, member_id=member, option="up", status=status))
+
+    d0 = NOW - timedelta(days=2)
+    vote(q1, "tg:1", "telegram", d0, tg=1)
+    vote(q1, "tg:2", "telegram", d0, tg=2)
+    vote(q1, "web:x", "web", d0)
+    vote(q2, "tg:1", "telegram", d0 + timedelta(days=1), tg=1)             # player 1 returns on day 1
+    vote(q3, "tg:2", "telegram", NOW, tg=2)                                 # player 2 returns on day 2
+    vote(q3, "tg:3", "telegram", NOW, tg=3)                                 # player 3 is new today
+    vote(q3, "dup:9", "telegram", NOW, tg=1, status="duplicate")            # never counted
+    db.add(PredTgUser(tg_user_id=2, first_name="Two", note="linked:77"))
+    db.commit()
+    db.add(LinkedIdentity(member_id=_member(db, "linked2")[0].id, platform="telegram", platform_user_id="2", verified_at=NOW - timedelta(hours=1)))
+    db.commit()
+    a = analytics.compute(db, NOW, days=7)
+    today, yday, first = a["daily"][-1], a["daily"][-2], a["daily"][-3]
+    assert (first["players"], first["new"], first["returning"]) == (3, 3, 0)
+    assert (yday["players"], yday["new"], yday["returning"]) == (1, 0, 1)
+    assert (today["players"], today["new"], today["returning"], today["votes"]) == (2, 1, 1, 2)  # the duplicate isn't counted
+    assert a["totals"]["players"] == 4 and a["totals"]["returning_players"] == 2
+    assert {r["platform"]: r["players"] for r in a["by_platform"]} == {"telegram": 3, "web": 1}
+    assert a["by_asset"][0]["asset"] == "BTC" and a["by_asset"][0]["votes"] == 6
+    c = a["conversions"]
+    assert (c["telegram_players"], c["linked"], c["rate"]) == (3, 1, 0.3333) and c["daily"][-1]["linked"] == 1
+    coh = {r["cohort"]: r for r in a["retention"]}
+    r0 = coh[(DAY - timedelta(days=2)).isoformat()]
+    assert r0["size"] == 3 and r0["d1"] == 0.3333 and r0["week"] is None and r0["week_partial"] == 0.6667
+    assert coh[DAY.isoformat()]["d1"] is None  # not due yet
