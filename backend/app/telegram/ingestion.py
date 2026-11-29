@@ -172,7 +172,8 @@ class TelegramIngestor:
             await self._workers()
             await self._welcomes()
             await self._predictions_pin_lines()
-            await self._private_group([u for u in access_updates if "callback_query" not in u])
+            await self._poll_answers([u["poll_answer"] for u in access_updates if "poll_answer" in u])
+            await self._private_group([u for u in access_updates if "callback_query" not in u and "poll_answer" not in u])
             from app.members.auth import TELEGRAM_CONFIRM_PREFIX
 
             cbs = [u["callback_query"] for u in access_updates if "callback_query" in u]
@@ -215,6 +216,10 @@ class TelegramIngestor:
                     max_update_id = max(max_update_id, uid)
                 if isinstance(update, dict) and "callback_query" in update:
                     access_updates.append(update)  # Trading OS signal buttons (handled after the commit)
+                    report.ignored_other += 1
+                    continue
+                if isinstance(update, dict) and "poll_answer" in update:
+                    access_updates.append(update)  # Predictions' native polls (handled after the commit); never stored as content
                     report.ignored_other += 1
                     continue
                 if isinstance(update, dict) and ("chat_join_request" in update or "chat_member" in update):
@@ -518,6 +523,21 @@ class TelegramIngestor:
             except Exception:  # noqa: BLE001
                 self._group_name = ""
         return self._group_name
+
+    async def _poll_answers(self, answers: list[dict]) -> None:
+        """Predictions' native polls: each vote, change or retraction (app/predictions/polls.handle_answer). Never breaks the sync."""
+        if not answers:
+            return
+        from app.config.settings import get_settings
+        from app.predictions import polls
+
+        settings = get_settings()
+        for pa in answers:
+            try:
+                await polls.handle_answer(self.db, self.client, settings, pa)
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Predictions poll answer not handled (%s)", type(exc).__name__)
 
     async def _predictions_pin_lines(self) -> None:
         """Delete Telegram's "pinned a message" line when the pin is our open daily Prediction (2026-11-29: pinned silently, no extra

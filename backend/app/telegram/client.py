@@ -34,7 +34,8 @@ logger = logging.getLogger(__name__)
 # Update types we ask Telegram for. Everything else is never delivered to us.
 # chat_join_request / chat_member: only acted on for the VIP Trading Bot private group (app/tradingbot/service.on_update).
 ALLOWED_UPDATES = ["message", "edited_message", "channel_post", "edited_channel_post", "my_chat_member", "chat_join_request", "chat_member",
-                   "callback_query"]  # callback_query: the ENTER / REJECT / AUTO buttons on Trading OS signal cards
+                   "callback_query",  # callback_query: the ENTER / REJECT / AUTO buttons on Trading OS signal cards
+                   "poll_answer"]  # Predictions' native polls (non-anonymous): each vote, change and retraction
 
 
 TEXT_LIMIT, CAPTION_LIMIT = 4096, 1024  # Telegram's limits, in UTF-16 units of the text it shows (after the HTML is parsed)
@@ -213,6 +214,36 @@ class TelegramBotClient:
         if not body.get("ok"):
             raise TelegramRequestError(str(body.get("description") or "sendDocument failed"))
         return _sent(body["result"])
+
+    async def send_poll(self, chat_id: int | str, question: str, options: list[str], *, description: str = "", media_png: bytes | None = None,
+                        close_date: int | None = None, buttons: list[list[dict[str, str]]] | None = None, silent: bool = True) -> dict[str, Any]:
+        """A non-anonymous regular poll whose results stay hidden until it closes (Predictions; Bot API 10.5: is_anonymous,
+        hide_results_until_closes, allows_revoting, close_date, description, media). With media_png the card is uploaded with it."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "question": question[:300],
+                                "options": _json.dumps([{"text": o[:100]} for o in options]),
+                                "is_anonymous": "false", "type": "regular", "allows_multiple_answers": "false", "allows_revoting": "true",
+                                "hide_results_until_closes": "true"}
+        if description:
+            data["description"] = description[:1024]
+        if close_date:
+            data["close_date"] = str(int(close_date))
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        if silent:
+            data["disable_notification"] = "true"
+        files = None
+        if media_png:
+            data["media"] = _json.dumps({"type": "photo", "media": "attach://card"})
+            files = {"card": ("card.png", media_png, "image/png")}
+        if files:
+            return _sent(await self._call("sendPoll", data, files=files))
+        return _sent(await self._call("sendPoll", data))
+
+    async def stop_poll(self, chat_id: int | str, message_id: int) -> dict[str, Any]:
+        """Close one of the bot's polls now; Telegram returns the closed poll."""
+        return await self._call("stopPoll", {"chat_id": chat_id, "message_id": message_id}) or {}
 
     async def pin_message(self, chat_id: int | str, message_id: int, silent: bool = True) -> None:
         """Pin one of the bot's messages (Predictions: the open daily call). silent: no notification to members. Other pinned

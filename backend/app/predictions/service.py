@@ -223,11 +223,29 @@ def vote(db: Session, q: PredQuestion, voter: Voter, option: str, via: str, now:
         db.add(v)
         db.commit()
         return {"changed": False, "first": True, "option": option, "label": label_of(q, option)}
+    if v.status == "withdrawn":  # a retracted poll answer, answered again: back in, as a change (its entry was already announced)
+        v.status, v.option, v.changed_at, v.changes, v.via = "counted", option, now, v.changes + 1, via
+        db.commit()
+        return {"changed": True, "first": False, "option": option, "label": label_of(q, option)}
     if v.option == option:
         return {"changed": False, "first": False, "option": option, "label": label_of(q, option)}
     v.option, v.changed_at, v.changes, v.via = option, now, v.changes + 1, via
     db.commit()
     return {"changed": True, "first": False, "option": option, "label": label_of(q, option)}
+
+
+def withdraw(db: Session, q: PredQuestion, voter: Voter, now: datetime | None = None) -> bool:
+    """A retracted poll answer before the lock: the vote stops counting (status "withdrawn"), the row stays (one per person and call).
+    After the lock nothing changes. True when a counted vote was withdrawn."""
+    now = now or utcnow()
+    if q.status != "open" or now >= _aware(q.locks_at):  # type: ignore[operator]
+        return False
+    v = db.scalar(select(PredVote).where(PredVote.question_id == q.id, PredVote.voter_key == voter.key, PredVote.status == "counted"))
+    if v is None:
+        return False
+    v.status, v.changed_at = "withdrawn", now
+    db.commit()
+    return True
 
 
 def my_vote(db: Session, q: PredQuestion, voter: Voter) -> PredVote | None:

@@ -106,6 +106,20 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
     for q in db.scalars(select(PredQuestion).where(PredQuestion.status == "open", PredQuestion.tg_message_id.is_(None))):
         if client is not None and tg.posts_alone(settings, q) and await tg.announce(db, client, settings, q, now):
             posted += 1
+    if client is not None:
+        from app.predictions import polls
+
+        try:
+            for q in polls.featured_due(db, settings, now):  # live polls + multi-asset: each featured market gets its own poll
+                if await polls.post(db, client, settings, q, now):
+                    posted += 1
+            if polls.mode(settings) == "preview":  # preview: today's polls go to the preview chat only
+                for q in db.scalars(select(PredQuestion).where(PredQuestion.status == "open", PredQuestion.asset.in_(["BTC"]))):
+                    if await polls.post(db, client, settings, q, now):
+                        posted += 1
+        except Exception as exc:  # noqa: BLE001 - the buttons and the rest of the tick go on
+            db.rollback()
+            log.warning("predictions: poll posting failed (%s)", str(exc)[:200])
     out["posted"] = posted
     if client is not None:
         out["digest"] = await tg.digest(db, client, settings, now)
@@ -117,6 +131,9 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
             db.commit()
             locked += 1
             if client is not None:
+                from app.predictions import polls
+
+                await polls.close(db, client, q, now)  # a native poll: closed at the lock (close_date normally already did)
                 await tg.unpin(db, client, q, now)
                 await tg.refresh(db, client, q, now, force=True)
                 try:

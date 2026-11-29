@@ -276,6 +276,9 @@ class Settings(BaseSettings):
     # public pages, boards and the group are unchanged. live: everyone, and the group's daily post becomes the consolidated one.
     predictions_multi_mode: str = Field("off", pattern="^(off|preview|live)$")
     predictions_multi_assets: str = ""  # comma-separated instrument keys; empty = every "ready" instrument
+    # Native Telegram polls instead of the custom buttons (app/predictions/polls.py). off: buttons. preview: polls go to the preview chat
+    # only. live: the group gets one non-anonymous poll per call (choices visible to the group after the lock; owner, 2026-11-29).
+    predictions_tg_polls: str = Field("off", pattern="^(off|preview|live)$")
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.

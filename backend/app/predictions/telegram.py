@@ -95,9 +95,14 @@ def allowed_assets(db: Session, settings: Any, chat_id: Any, user_id: int) -> tu
 
 
 def posts_alone(settings: Any, q: PredQuestion) -> bool:
-    """Whether a call gets a group post of its own: only Bitcoin's, and its daily call only while the consolidated post isn't live."""
+    """Whether a call gets a group post of its own: only Bitcoin's, and its daily call only while the consolidated post isn't live.
+    With native polls live, Bitcoin's calls always get their own poll (featured markets get theirs through polls.featured_due)."""
+    from app.predictions import polls
+
     if q.asset != "BTC":
         return False
+    if polls.mode(settings) == "live":
+        return True
     return not (q.kind == "daily" and markets.mode(settings) == "live")
 
 
@@ -248,7 +253,9 @@ def vote_buttons(q: PredQuestion) -> list[list[dict[str, str]]]:
     return rows + info_buttons()
 
 
-def info_buttons() -> list[list[dict[str, str]]]:
+def info_buttons(poll: bool = False) -> list[list[dict[str, str]]]:
+    if poll:  # under a native poll: no anonymous option (owner, 2026-11-29)
+        return [[{"text": "📊 My stats", "callback_data": f"{PREFIX}s"}, {"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}]]
     return [[{"text": "🕶 Stay anonymous", "callback_data": f"{PREFIX}anon"}, {"text": "📊 My stats", "callback_data": f"{PREFIX}s"},
              {"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}]]
 
@@ -272,6 +279,10 @@ def _first_group_post(db: Session, chat: str) -> bool:
 
 
 async def announce(db: Session, client: Any, settings: Any, q: PredQuestion, now: datetime) -> bool:
+    from app.predictions import polls
+
+    if polls.mode(settings) == "live":  # the group gets a native poll instead of the button post
+        return await polls.post(db, client, settings, q, now)
     chat = group_chat(settings)
     if not chat or q.tg_message_id:
         return False
@@ -376,6 +387,8 @@ async def refresh(db: Session, client: Any, q: PredQuestion, now: datetime, forc
     """Edit the group post to its current state. While open: only when the count changed, at most once a minute."""
     if not q.tg_message_id or not q.tg_chat:
         return False
+    if (q.evidence or {}).get("poll", {}).get("message_id") == q.tg_message_id:
+        return False  # a native poll can't be edited: Telegram shows its own count, and the results after it closes
     total = sum(service.tallies(db, q).values())
     if q.status == "open" and not force:
         last = service._aware(q.tg_edited_at)
@@ -579,9 +592,13 @@ def _sig(items: list[PredQuestion]) -> str:
 
 async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
     """Post or update today's consolidated post: "off" | "waiting" | "posted" | "edited" | "idle"."""
+    from app.predictions import polls
+
     chat = digest_chat(settings)
     if not chat:
         return "off"
+    if polls.mode(settings) == "live" and str(chat) == str(group_chat(settings) or ""):
+        return "polls"  # one native poll per market instead (polls.featured_due)
     out = "idle"
     for day in (now.date() - timedelta(days=1), now.date()):  # yesterday's post is still updated with its results
         anchor = _anchor(db, day)
@@ -813,7 +830,8 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         if not open_qs:
             body = "No call is open right now. The daily call opens at 13:30 UTC."
         elif group:
-            body = "Today's call is the latest Predictions post in this group: tap Higher or Lower on it. /stats for your record."
+            body = ("Today's polls are pinned in this group: vote there. /score for your record." if _polls_live(settings) else
+                    "Today's call is the latest Predictions post in this group: tap Higher or Lower on it. /stats for your record.")
         else:
             q = open_qs[0]
             mine = service.my_vote(db, q, voter)
@@ -836,6 +854,8 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         st = service.stats(db, voter, now, assets=markets.public_keys(settings))
         fire = "🔥" * min(5, st["streak"]) if st["streak"] else "🌱"
         body = f"{fire} <b>{e(author or 'Your')} streak</b>: {st['streak']} right in a row · best {st['best_streak']}"
+    elif word == "/anonymous" and _polls_live(settings):
+        body = "Predictions now run as native Telegram polls: after a poll locks, everyone's call is visible in it. There's no anonymous mode."
     elif word == "/anonymous":
         tu.anonymous = not tu.anonymous
         db.commit()
@@ -878,6 +898,12 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
     if group and sent.get("message_id"):
         asyncio.get_running_loop().call_later(rules.GROUP_REPLY_TTL, lambda: asyncio.ensure_future(_delete(client, chat_id, int(sent["message_id"]))))
     return True
+
+
+def _polls_live(settings: Any) -> bool:
+    from app.predictions import polls
+
+    return polls.mode(settings) == "live"
 
 
 async def _delete(client: Any, chat_id: int, message_id: int) -> None:
