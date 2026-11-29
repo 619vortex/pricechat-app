@@ -1,8 +1,9 @@
 """Price Chat Predictions: the once-a-minute tick (jobs.py "predictions.tick", registered only when PREDICTIONS_MODE isn't off).
 
 1. Open today's daily call at 13:30 UTC (and Monday's weekly call), with the reference close read from Hyperliquid, and post it.
-2. Keep each open post's count current (an edit, at most once a minute), send opt-in reminders an hour before the lock.
-3. Lock calls at their lock time and reveal the split on the post.
+2. Keep each open post's count current (an edit, at most once a minute), send opt-in reminders an hour before the lock; the open
+   daily call's post is pinned silently.
+3. Lock calls at their lock time, unpin the daily call's post (that message only), and reveal the split on the post.
 4. Settle locked calls from two matching reads of the closed daily candle (settle.py); edit the post with the result.
 5. Write the XP of settled votes that belong to a Passport (service.credit).
 """
@@ -76,11 +77,17 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
             db.commit()
             locked += 1
             if client is not None:
+                await tg.unpin(db, client, q, now)
                 await tg.refresh(db, client, q, now, force=True)
         elif client is not None:
             await tg.refresh(db, client, q, now)
+            await tg.pin(db, client, q, now)
             await tg.remind(db, client, q, now)
     out["locked"] = locked
+    if client is not None:  # a pin left over (an unpin that failed, or a lock while the bot was down): unpin it now
+        for q in list(db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.status != "open",
+                                                           PredQuestion.settle_day >= now.date() - timedelta(days=7)))):
+            await tg.unpin(db, client, q, now)
     settled = []
     for q in settle.due_to_settle(db):
         state = await asyncio.to_thread(settle.try_settle, db, q, now, reader)

@@ -214,6 +214,15 @@ class TelegramBotClient:
             raise TelegramRequestError(str(body.get("description") or "sendDocument failed"))
         return _sent(body["result"])
 
+    async def pin_message(self, chat_id: int | str, message_id: int, silent: bool = True) -> None:
+        """Pin one of the bot's messages (Predictions: the open daily call). silent: no notification to members. Other pinned
+        messages stay pinned (Telegram keeps a list of pins; this adds one)."""
+        await self._call("pinChatMessage", {"chat_id": chat_id, "message_id": message_id, "disable_notification": bool(silent)})
+
+    async def unpin_message(self, chat_id: int | str, message_id: int) -> None:
+        """Unpin exactly this message; every other pinned message stays."""
+        await self._call("unpinChatMessage", {"chat_id": chat_id, "message_id": message_id})
+
     async def delete_message(self, chat_id: int | str, message_id: int) -> None:
         """Only the bot's own messages (tradingos.autodelete: the main chat's, after a few minutes)."""
         await self._call("deleteMessage", {"chat_id": chat_id, "message_id": message_id})
