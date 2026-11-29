@@ -71,7 +71,7 @@ def request_id(scope: dict[str, Any]) -> str:
 
 
 def route_of(scope: dict[str, Any]) -> str:
-    """The matched route's template (/api/pokemon/cards/{card_id}); never the raw path (ids, tokens, names)."""
+    """The matched route's template (/api/members/predictions/{question_id}/vote); never the raw path (ids, tokens, names)."""
     route = scope.get("route")
     path = getattr(route, "path", None)
     return path if isinstance(path, str) and path else "unmatched"

@@ -3,7 +3,6 @@
 - Hyperliquid (app/tradingos/market.py): the biggest 24h moves among liquid perpetuals, extreme funding, and 7-day open
   interest swings from Price Chat's own recorder (app/tradingos/oi.py), each with a real 48-hour price chart.
 - CoinGecko's trending list (/search/trending: the most searched coins on CoinGecko in the last 24 hours).
-- The Pokémon Top 100 (app/pokemon/top100.py): a card entering the ranking.
 - The Price Chat community: this week's totals only (new members, verified missions). Never an individual member.
 
 Every number in a brief comes straight from the source; a brief also carries `stat` (the one number its "big number"
@@ -340,35 +339,6 @@ async def coingecko_trending(client: httpx.AsyncClient, now: datetime) -> list[A
                              "stat": {"value": i, "prefix": "#", "suffix": "", "decimals": 0, "kicker": "TRENDING ON COINGECKO"},
                              "images": [{"url": c["large"], "credit": "CoinGecko"}] if str(c.get("large") or "").startswith("https://") else [],
                              "sources": [{"name": "CoinGecko", "url": f"https://www.coingecko.com/en/coins/{c.get('id')}"}]}))
-    return out
-
-
-def top100_entries(db: Session, now: datetime) -> list[Any]:
-    from app.brand_manager.discovery import Topic
-    from app.models.pokemon import PokemonCard, PokemonTop100Event
-    from app.pokemon.service import card_out
-
-    out = []
-    rows = db.scalars(select(PokemonTop100Event).where(PokemonTop100Event.kind == "entered", PokemonTop100Event.at >= now - timedelta(days=7),
-                                                       PokemonTop100Event.rank.is_not(None)).order_by(PokemonTop100Event.rank).limit(3))
-    for e in rows:
-        card = db.get(PokemonCard, e.card_id)
-        if card is None:
-            continue
-        c = card_out(card, light=True)
-        name = f"{c['name']} ({c['set_name']}, {c['year']})"
-        out.append(Topic("pokemon_market", f"{c['name']} just entered the Price Chat Pokémon Top 100 at #{e.rank}", _key("pktop", c["id"], e.rank),
-                         0.95 + (100 - int(e.rank)) / 400, {
-                             "headline": f"{c['name']} enters the Pokémon Top 100 at #{e.rank}", "card": c,
-                             "facts": [{"text": f"{name} entered the Price Chat Pokémon Top 100 at rank #{e.rank} on {e.at:%B %d, %Y}.",
-                                        "source": "Price Chat Pokémon Top 100"},
-                                       {"text": "The Top 100 ranks vintage (1996-2003) PSA 10 cards by estimated market cap: PSA 10 market "
-                                                "price times PSA 10 population.", "source": "Price Chat Pokémon Top 100"},
-                                       {"text": "PSA 10 is PSA's highest grade, called Gem Mint.", "source": "PSA grading standards"}],
-                             "numbers": {"rank": int(e.rank), "year": c.get("year")},
-                             "stat": {"value": int(e.rank), "prefix": "#", "suffix": "", "decimals": 0, "kicker": "POKÉMON TOP 100"},
-                             "images": [{"url": c["image_url"], "credit": "Card image"}] if c.get("image_url") else [],
-                             "sources": [{"name": "Price Chat Pokémon Top 100", "url": "https://pricechat.live/pokemon"}]}))
     return out
 
 

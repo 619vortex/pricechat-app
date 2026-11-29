@@ -32,7 +32,7 @@ KNOWN_SECRETS: dict[str, str] = {
     "google_member_client_secret": "google_member_client_secret",
     # Email sign-in codes (Resend): sending access; a full-access key also lets the owner set up the domain from the dashboard
     "resend_api_key": "resend_api_key",
-    # Pokémon Portfolio: the AI condition assistant (Anthropic vision)
+    # Anthropic: the News Desk / Terminal / Trending writers and the Intelligence Engine's cloud model
     "anthropic_api_key": "anthropic_api_key",
     # News Desk image relevance check only (app/newsdesk/editor.vision); never used by any writer
     "newsdesk_vision_api_key": "newsdesk_vision_api_key",
@@ -42,17 +42,6 @@ KNOWN_SECRETS: dict[str, str] = {
     "x_member_client_secret": "x_member_client_secret",
     # Combot official API key (group admin) for importing legacy Telegram reputation
     "combot_api_key": "combot_api_key",
-    # Pokémon Vintage Market Cap data providers (app/providers/pokemon). Optional; each provider reports itself
-    # "not connected" until its own credential is present.
-    "psa_api_token": "psa_api_token",
-    "ebay_client_id": "ebay_client_id",
-    "ebay_client_secret": "ebay_client_secret",
-    "ebay_dev_id": "ebay_dev_id",
-    "pricecharting_api_key": "pricecharting_api_key",
-    "pokemontcg_api_key": "pokemontcg_api_key",
-    "gemrate_api_key": "gemrate_api_key",
-    "scrydex_api_key": "scrydex_api_key",
-    "scrydex_team_id": "scrydex_team_id",
     # Brand Manager: the TikTok app's client credentials (members' TikTok tokens are stored by app/brand_manager/tiktok.py)
     "tiktok_client_key": "tiktok_client_key",
     "tiktok_client_secret": "tiktok_client_secret",
@@ -62,7 +51,7 @@ KNOWN_SECRETS: dict[str, str] = {
 
 
 # .env names that differ from the store name (shown to the owner and written by Settings › API keys)
-ENV_NAMES: dict[str, str] = {"psa_api_token": "PSA_API_KEY"}
+ENV_NAMES: dict[str, str] = {}
 
 
 def env_name(name: str) -> str:

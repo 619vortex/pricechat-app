@@ -700,116 +700,6 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 TELEGRAM_SNAPSHOT_SECONDS, growth_snapshots, initial_delay_seconds=150, timeout_seconds=120),
     ]
 
-    # --- Pokémon Vintage Market Cap ------------------------------------------------------------------------------
-    async def pokemon_snapshot(ctx: JobContext) -> dict[str, Any]:
-        import asyncio
-
-        from sqlalchemy import func as sa_func
-
-        from app.models.pokemon import PokemonPopulation, PokemonSale
-        from app.pokemon import service as pokemon
-
-        if not (ctx.db.scalar(select(sa_func.count()).select_from(PokemonSale)) or ctx.db.scalar(select(sa_func.count()).select_from(PokemonPopulation))):
-            raise JobSkipped("No Pokémon sales or population data yet (Pokémon › Data sources)")
-        return {"snapshots": await asyncio.to_thread(pokemon.snapshot, ctx.db, ctx.now)}  # off the event loop: the API keeps answering
-
-    async def pokemon_sync(ctx: JobContext) -> dict[str, Any]:
-        """Licensed provider syncs (eBay listings / sold items if granted, PriceCharting reference prices). Each provider on its own."""
-        from app.pokemon.sync import sync_all
-        from app.providers.pokemon import PROVIDERS
-
-        if not any(PROVIDERS[k](s).status()[0] for k in ("ebay", "pricecharting")):
-            raise JobSkipped("No eBay or PriceCharting credentials (Pokémon › Data sources). Manual imports work without them.")
-        out = await sync_all(ctx.db, s, getattr(runtime, "pokemon_transport", None))
-        # a provider that failed must not hide behind the job's "success": name it in the result and the log
-        problems = {k: (v.get("error") or v.get("skipped")) for k, v in out.items() if isinstance(v, dict) and (v.get("error") or v.get("skipped"))}
-        if problems:
-            logger.warning("Pokémon sync: some providers did not sync: %s", "; ".join(f"{k}: {v}" for k, v in problems.items())[:500])
-        return {**out, "problems": problems}
-
-    async def pokemon_pulse(ctx: JobContext) -> dict[str, Any]:
-        """Market Pulse sidebar: one budget-checked X recent search, only when an admin enabled auto-refresh."""
-        from app.pokemon import pulse
-        from app.security.credentials import x_credentials
-        from app.social.x_service import make_x_client
-
-        if not pulse.config(ctx.db).enabled:
-            raise JobSkipped("Market Pulse auto-refresh is off (Pokémon Market › Market Pulse ⚙)")
-        if not x_credentials(s).app_only:
-            raise JobSkipped("X is not connected")
-        client = make_x_client(ctx.db, s, runtime.x)
-        try:
-            out = await pulse.refresh(ctx.db, client, ctx.now, force=True)
-        finally:
-            await client.aclose()
-        if not out.get("ok"):
-            raise JobSkipped(str(out.get("error")))
-        return out
-
-    async def pokemon_catalog(ctx: JobContext) -> dict[str, Any]:
-        """Whole catalogue from Scrydex, refreshed weekly: each hourly run does the sets that are due (a few dozen at most)."""
-        from app.pokemon import bulk
-        from app.providers.pokemon import PROVIDERS
-
-        if not PROVIDERS["scrydex"](s).status()[0]:
-            raise JobSkipped("Scrydex isn't connected (Pokémon › Data sources)")
-        out = await bulk.sync(ctx.db, s, max_sets=s.pokemon_catalog_sets_per_run, transport=getattr(runtime, "pokemon_transport", None),
-                              max_requests=s.pokemon_catalog_requests_per_run)
-        if not out["summary"]["sets"] and not out["error"]:
-            raise JobSkipped("Every set was refreshed in the last 7 days")
-        return out["summary"]
-
-    async def pokemon_warm(ctx: JobContext) -> dict[str, Any]:
-        """Keep the market's PSA 10 rows (the homepage) computed, so no visitor waits for the ~50k-card build: refresh-ahead,
-        each run rebuilds them (and the other 15-minute values) before they expire, visitors keep the current ones meanwhile."""
-        import asyncio
-
-        from app.pokemon import market
-
-        # seconds of CPU: in a worker thread, so the event loop (every API request, the job timeout) keeps running meanwhile
-        return {"rows": await asyncio.to_thread(market.warm, ctx.db, ctx.now, s)}
-
-    async def pokemon_market_expire(ctx: JobContext) -> dict[str, Any]:
-        """Card Marketplace: testnet payments waiting for confirmations are checked again (read-only chain calls, only when
-        the testnet is on); unpaid reservations past their time go back on sale; expired offers close."""
-        from app.market import service as market_service
-
-        rechecked = market_service.recheck_pending(ctx.db, s)
-        return {**market_service.expire(ctx.db, ctx.now), "testnet_rechecked": rechecked}
-
-    async def pokemon_exchange(ctx: JobContext) -> dict[str, Any]:
-        """Paper Exchange (paper trading only): the reference oracle every 15 min, the simulated market maker re-quotes
-        every minute, members' equity snapshot once a day. Light: a few queries per market, no API calls."""
-        from sqlalchemy import func, select
-
-        from app.exchange import ledger as ex_ledger, maker as ex_maker, oracle as ex_oracle, views as ex_views
-        from app.models.exchange import ExEquitySnapshot, ExMarket
-
-        if not s.exchange_enabled:
-            raise JobSkipped("The Paper Exchange is retired (EXCHANGE_ENABLED is off); its data is kept")
-        ex_ledger.ensure_markets(ctx.db)
-        out: dict[str, Any] = {}
-        oldest = ctx.db.scalar(select(func.min(ExMarket.ref_at)))
-        if oldest is None or (ctx.now - oldest).total_seconds() >= 900:
-            out["oracle"] = ex_oracle.refresh_all(ctx.db, ctx.now)
-        out["maker"] = {k: v.get("placed", 0) for k, v in ex_maker.requote_all(ctx.db, ctx.now).items()}
-        from app.exchange import perps as ex_perps
-
-        out["perps"] = {k: {"placed": v["placed"], "funding": (v["funding"] or {}).get("rate_ppm"), "unwound": v["unwound"]}
-                        for k, v in ex_perps.tick(ctx.db, ctx.now).items()}
-        if ctx.db.scalar(select(ExEquitySnapshot.id).where(ExEquitySnapshot.day == ctx.now.date()).limit(1)) is None:
-            out["equity_snapshots"] = ex_views.snapshot_equity(ctx.db, ctx.now)
-        return out
-
-    async def pokemon_exchange_auto(ctx: JobContext) -> dict[str, Any]:
-        """Paper Exchange: the owner's SIMULATED AUTO-TRADER (off by default; labelled SIM). One settings read when off."""
-        from app.exchange import auto as ex_auto, maker as ex_maker
-
-        pruned = ex_maker.prune(ctx.db, ctx.now)  # always: the maker's dead quotes must never fill the volume again
-        if not s.exchange_enabled:
-            return {"retired": True, "pruned_quotes": pruned}
-        return {**ex_auto.tick(ctx.db, ctx.now), "pruned_quotes": pruned}
-
     async def brand_tick(ctx: JobContext) -> dict[str, Any]:
         """Brand Manager: plans, publishes and measures for every brand with AUTO on (light: no AI, no rendering here)."""
         from app.brand_manager import engine as bm_engine
@@ -913,72 +803,12 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         finally:
             await tg.aclose()
 
-    async def vault_sync(ctx: JobContext) -> dict[str, Any]:
-        """Price Chat Vault: each enabled eBay seller's listings through the Browse API (budgeted), so the storefront's
-        prices and availability stay within eBay's 6-hour freshness rule."""
-        from sqlalchemy import select as _select
-
-        from app.models.vault import VaultSource
-        from app.providers.pokemon import PROVIDERS
-        from app.vault import service as vault_service
-        from app.vault.sync import sync_ebay_seller
-
-        vault_service.ensure_sources(ctx.db, s)
-        if not PROVIDERS["ebay"](s).status()[0]:
-            raise JobSkipped("eBay isn't connected (Pokémon › Data sources: add the eBay App ID and Cert ID)")
-        out = {}
-        for src in ctx.db.scalars(_select(VaultSource).where(VaultSource.kind == "ebay_seller", VaultSource.enabled.is_(True))).all():
-            r = await sync_ebay_seller(ctx.db, s, src, transport=getattr(runtime, "pokemon_transport", None), now=ctx.now)
-            out[src.key] = {k: r.get(k) for k in ("status", "seen", "new", "eligible", "ended", "calls")}
-        return out
-
     async def invites_poll(ctx: JobContext) -> dict[str, Any]:
         """Invite Bot: read new messages in approved groups and private chats (activity, opt-ins, opt-outs). Sends nothing."""
         from app.invites import service as invites_service
 
         out = await invites_service.poll(ctx.db, s)
         return {**out, "auto_started": invites_service.maybe_auto_send(ctx.db, s)}  # Auto mode: send to whoever just asked
-
-    async def pokemon_portfolios(ctx: JobContext) -> dict[str, Any]:
-        """Pokémon Portfolio: fetch current Scrydex prices (incl. raw conditions) for held cards that have none yet (capped
-        credits), then re-price every portfolio and record today's snapshot. Batched: bounded memory."""
-        from sqlalchemy import select as sel
-
-        from app.models.portfolio import PokemonHolding
-        from app.pokemon import scrydex_sync
-        from app.portfolio import service as portfolio
-
-        from app.portfolio import prices
-
-        missing = sorted(set(ctx.db.scalars(sel(PokemonHolding.card_id).where(
-            PokemonHolding.removed_at.is_(None), (PokemonHolding.value_reason.in_(list(prices.NEEDS_FETCH))) | (PokemonHolding.value_source == "none")))))
-        fetched: dict[str, int] = {}
-        for cid in missing[:100]:  # at most 100 cards a run; each at most once a day (prices.ensure remembers)
-            r = await prices.ensure(ctx.db, s, cid, None, getattr(runtime, "pokemon_transport", None))
-            fetched[r] = fetched.get(r, 0) + 1
-        return {"fetched": fetched, **portfolio.refresh_all(ctx.db, ctx.now)}
-
-    async def pokemon_top100(ctx: JobContext) -> dict[str, Any]:
-        """Reassess Top 100 eligibility after data refreshes; fetch Scrydex history for near-misses (capped credits); snapshot."""
-        from app.pokemon import top100
-        from app.providers.pokemon import PROVIDERS
-
-        import asyncio
-
-        improved = None
-        if PROVIDERS["scrydex"](s).status()[0]:
-            improved = await top100.improve(ctx.db, s, transport=getattr(runtime, "pokemon_transport", None))
-        return {"improve": improved, **await asyncio.to_thread(top100.record, ctx.db, ctx.now)}  # may rebuild the 50k rows: off the loop
-
-    async def pokemon_sales(ctx: JobContext) -> dict[str, Any]:
-        """Weekly: the last 10 days of Scrydex sold listings for the Top 100 and its nearest candidates -> verified sales."""
-        from app.pokemon import scrydex_sales
-        from app.providers.pokemon import PROVIDERS
-
-        if not PROVIDERS["scrydex"](s).status()[0]:
-            raise JobSkipped("Scrydex isn't connected (Pokémon › Data sources)")
-        out = await scrydex_sales.sync(ctx.db, s, days=10, transport=getattr(runtime, "pokemon_transport", None), max_requests=s.ebay_cards_per_sync + 50)
-        return out["summary"]
 
     def _backup_target(ctx: JobContext) -> None:
         url = ctx.db.get_bind().url
@@ -1107,20 +937,13 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 3600, system_backup_check, initial_delay_seconds=1200, timeout_seconds=120),
         JobSpec("system.restore_test", "Weekly backup restore test", "Weekly: downloads the newest database backup into a temporary folder, gunzips it, runs SQLite's full integrity check, reads its migration version and counts members and Kiwi VPN rows; the owner hears on Telegram if it fails. Never opens the live database",
                 7 * 86400, system_restore_test, initial_delay_seconds=5400, timeout_seconds=1800, retry_failed_seconds=86400),
-        JobSpec("system.retention", "Data retention", "Daily: deletes old rows from tables that only grow (Brand Manager log and metrics, referral clicks, skipped /signal ideas, finished price alerts, activity log, expired member sessions, read notifications, card-scan records, Pokémon sync run logs, Exchange oracle history thinned to a day's last, usage tallies), at most 5,000 per table a run; anything still in use or counted in all-time stats is kept (app/retention.py)",
+        JobSpec("system.retention", "Data retention", "Daily: deletes old rows from tables that only grow (Brand Manager log and metrics, referral clicks, skipped /signal ideas, finished price alerts, activity log, expired member sessions, read notifications, usage tallies), at most 5,000 per table a run; anything still in use or counted in all-time stats, and the retired Pokémon features' history, is kept (app/retention.py)",
                 86400, system_retention, initial_delay_seconds=1500, timeout_seconds=600),
-        JobSpec("pokemon.sales", "Pokémon verified sales (Scrydex sold listings)", "Weekly: completed sales of the Top 100 and nearby cards, each matched to the exact card + grade (~150 credits)",
-                7 * 86400, pokemon_sales, initial_delay_seconds=2400, timeout_seconds=900),
-        JobSpec("pokemon.top100", "Pokémon Top 100 assessment", "Every 6 h: re-checks every vintage card's PSA 10 data quality, fills missing Scrydex history for the closest candidates (capped credits) and snapshots the Top 100",
-                21600, pokemon_top100, initial_delay_seconds=1800, timeout_seconds=900),
-        JobSpec("pokemon.portfolios", "Pokémon Portfolio valuations", "Every 6 h: re-prices every portfolio from the market's data, fetches prices for held cards that have none (≤100 credits), records today's value snapshot",
-                21600, pokemon_portfolios, initial_delay_seconds=900, timeout_seconds=900),
-        JobSpec("pokemon.market_expire", "Card Marketplace expiries", "Every 2 min: releases unpaid reservations and closes expired offers",
-                120, pokemon_market_expire, initial_delay_seconds=60, timeout_seconds=120),
         JobSpec("brand.tick", "Brand Manager automation", "Every minute: plans TikTok videos for the next posting slots (topic discovery + research), queues them for the AI workers, sends finished videos to TikTok through the authorized flow, checks TikTok's processing status, collects analytics every 6 h",
                 s.bm_tick_seconds, brand_tick, initial_delay_seconds=75, timeout_seconds=170),
         JobSpec("tradingos.lunch_bot", "Earn › Arbitrage › Lunch Bot (paper)", "Every minute: reads pump.fun's newest launches and their bonding curves on Solana, paper-buys launches with early momentum and closes them at graduation, target, stop or timeout at real on-chain prices; every 10 runs measures the curve-to-pool price gap of recent graduations. Never signs or sends a transaction",
-                60, lunch_bot, initial_delay_seconds=90, timeout_seconds=55),
+                60, lunch_bot, initial_delay_seconds=90, timeout_seconds=55,
+                own_lane=True),  # its own loop: its DB work runs in a thread, and behind the one-at-a-time lane it starved
         JobSpec("tradingos.autodelete", "Trading OS: main-chat tidy-up", "Every minute: deletes the bot's own messages in the main chat a few minutes after they were sent (Admin › Trading OS; 0 = off). Bot Chat and private chats are never touched",
                 60, autodelete, initial_delay_seconds=50, timeout_seconds=50),
         JobSpec("tradingos.vortex_expire", "Trading OS: Vortex trade-check expiry", "Every 20 s: a /help <trade> check Vortex hasn't answered within 60 s gets the bot's own assessment instead (a late answer from Vortex is then ignored)",
@@ -1135,24 +958,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 600, funding_alerts, initial_delay_seconds=240, timeout_seconds=120),
         JobSpec("brand.trends", "Brand Manager trend scan", "Every 30 min: reads today's headlines from crypto and finance outlets (CoinDesk, Cointelegraph, Decrypt, The Block, CNBC, MarketWatch, FT, BBC Business) and CoinGecko's most-searched coins, and counts which words are new or rising against the past 7 days, for Content Studio's topics and scripts",
                 1800, brand_trends, initial_delay_seconds=120, timeout_seconds=120),
-        JobSpec("vault.sync", "Price Chat Vault: eBay seller sync", "Every 3 h: reads each approved seller's Japanese fixed-price listings through eBay's Browse API (within a daily call budget), classifies vintage cards for review, and re-checks approved listings' price and availability",
-                s.vault_sync_seconds, vault_sync, initial_delay_seconds=180, timeout_seconds=600),
-        JobSpec("pokemon.exchange", "Pokémon Paper Exchange", "Every minute: the simulated market maker re-quotes spot and perps around the reference, perp funding hourly, liquidations and the insurance fund's unwind; the reference oracle every 15 min; members' equity snapshot daily (paper trading only, no API calls)",
-                60, pokemon_exchange, initial_delay_seconds=45, timeout_seconds=55),
-        JobSpec("pokemon.exchange.auto", "Exchange auto-trader", "Every 15 s while the owner has it on: moves each card's simulated price path and the labelled SIMULATED AUTO-TRADER takes a few of the maker's quotes so charts form (paper trading only; off by default)",
-                15, pokemon_exchange_auto, initial_delay_seconds=30, timeout_seconds=14),
         JobSpec("invites.poll", "Invite Bot monitor", "Every 3 min: reads approved groups and private chats for activity, opt-ins and opt-outs; in Auto mode starts sending to people who asked",
                 180, invites_poll, initial_delay_seconds=90, timeout_seconds=170),
-        JobSpec("pokemon.warm", "Pokémon market cache", "Every 10 min: keeps the market homepage's rows computed (no API calls)",
-                600, pokemon_warm, initial_delay_seconds=20, timeout_seconds=300),
-        JobSpec("pokemon.catalog", "Pokémon catalogue refresh (Scrydex)", "Hourly: refreshes the sets whose prices are older than 7 days (all English + Japanese cards, ~480 credits a week)",
-                s.job_pokemon_catalog_seconds, pokemon_catalog, initial_delay_seconds=1200, timeout_seconds=900),
-        JobSpec("pokemon.pulse", "Pokémon Market Pulse (X)", "Every ~15 min when enabled: one budget-checked X search for card-market posts (sidebar only, never prices)",
-                s.job_pokemon_pulse_seconds, pokemon_pulse, initial_delay_seconds=300, timeout_seconds=60),
-        JobSpec("pokemon.snapshot", "Pokémon price snapshots", "Once a day: each card + grade's market price, confidence, population, est. market cap and volume (Price Chat's own history)",
-                s.job_pokemon_snapshot_seconds, pokemon_snapshot, initial_delay_seconds=600, timeout_seconds=300),
-        JobSpec("pokemon.sync", "Pokémon data sync", "Import sales / prices / population from connected, licensed Pokémon data providers",
-                s.job_pokemon_sync_seconds, pokemon_sync, initial_delay_seconds=900, timeout_seconds=600),
     ]
     if s.intel_enabled:  # Terminal Intelligence Engine channel: OFF by default, and then not even registered (docs/intelligence/)
         async def intel_tick(ctx: JobContext) -> dict[str, Any]:

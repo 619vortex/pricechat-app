@@ -293,6 +293,28 @@ def disconnect(db: Session, member: Member, platform: str) -> None:
     db.commit()
 
 
+def detach_exchange_account(db: Session, member_id: int) -> None:
+    """Before a member is deleted: the retired paper exchange's history is kept. Their open orders are closed (holds given
+    back) and their paper account stays, anonymous, so the double-entry ledger (and every counterparty's) stays whole."""
+    from sqlalchemy import update
+
+    from app.models.exchange import ExAccount, ExBalance, ExMarket, ExOrder
+
+    a = db.scalar(select(ExAccount).where(ExAccount.member_id == member_id))
+    if a is None:
+        return
+    now = utcnow()
+    for o in db.scalars(select(ExOrder).where(ExOrder.account_id == a.id, ExOrder.status == "open")).all():
+        if o.held:
+            asset = "USDT" if o.side == "buy" else db.scalar(select(ExMarket.symbol).where(ExMarket.id == o.market_id))
+            db.execute(update(ExBalance).where(ExBalance.account_id == a.id, ExBalance.asset == asset)
+                       .values(available=ExBalance.available + o.held, held=ExBalance.held - o.held))
+            o.held = 0
+        o.status, o.reason, o.updated_at = "cancelled", "member account deleted", now
+    a.member_id, a.name = None, "former member"
+    db.commit()
+
+
 def delete_member(db: Session, member: Member, actor: str = "member") -> None:
     """Delete the member and everything tied to them (identities, sessions, XP history, badges). Only an audit line
     without identity and the one-time-reward hashes remain."""
@@ -300,9 +322,7 @@ def delete_member(db: Session, member: Member, actor: str = "member") -> None:
     from app.models.members import MemberXToken
 
     db.query(MemberXToken).filter(MemberXToken.member_id == member.id).delete()
-    from app.exchange.ledger import detach_member
-
-    detach_member(db, member.id)  # the paper exchange keeps its ledger whole (an anonymous account)
+    detach_exchange_account(db, member.id)  # the retired paper exchange keeps its ledger whole (an anonymous account)
     db.delete(member)
     db.commit()
 

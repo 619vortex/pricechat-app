@@ -157,11 +157,11 @@ async def test_error_rate_alerts_once_then_recovers() -> None:
     w = ErrorWindow()
     dog = Watchdog(SessionLocal, w, settings=SETTINGS, transport=bot.transport)
     for _ in range(25):
-        w.record("/api/pokemon/cards/{card_id}", 500, "OperationalError", now=100.0)
+        w.record("/api/members/predictions/{question_id}/vote", 500, "OperationalError", now=100.0)
     for _ in range(3):  # three passes while it lasts: ONE message
         await dog.check(mono=110.0)
     assert len(bot.sent) == 1
-    assert "25 of 25 requests failed" in bot.sent[0] and "/api/pokemon/cards/{card_id}: 25" in bot.sent[0]
+    assert "25 of 25 requests failed" in bot.sent[0] and "/api/members/predictions/{question_id}/vote: 25" in bot.sent[0]
     assert "OperationalError x25" in bot.sent[0] and _is_open(observability.KEY_HTTP)
     await dog.check(mono=100.0 + 400)  # window empty again
     assert len(bot.sent) == 2 and bot.sent[1].startswith("Price Chat: recovered") and not _is_open(observability.KEY_HTTP)
@@ -187,7 +187,7 @@ async def _ok(ctx):  # type: ignore[no-untyped-def]
     return {}
 
 
-def _sched(name: str = "pokemon.sync", interval: int = 60) -> Scheduler:
+def _sched(name: str = "demo.sync", interval: int = 60) -> Scheduler:
     s = Scheduler(SessionLocal, [JobSpec(name, "Test job", "testing", interval, _ok, initial_delay_seconds=0)])
     s.sync_jobs()
     return s
@@ -196,28 +196,28 @@ def _sched(name: str = "pokemon.sync", interval: int = 60) -> Scheduler:
 async def test_scheduler_records_durations_per_run() -> None:
     s = _sched()
     for _ in range(2):
-        assert (await s.run_job("pokemon.sync")).status == "success"
-    assert len(s.durations["pokemon.sync"]) == 2
+        assert (await s.run_job("demo.sync")).status == "success"
+    assert len(s.durations["demo.sync"]) == 2
     with SessionLocal() as db:
-        assert db.get(ScheduledJob, "pokemon.sync").last_duration_ms is not None  # type: ignore[union-attr]
+        assert db.get(ScheduledJob, "demo.sync").last_duration_ms is not None  # type: ignore[union-attr]
 
 
 def test_slow_streak_needs_three_slow_runs_over_3x_median() -> None:
     s = _sched()
     for _ in range(6):
-        s.note_duration("pokemon.sync", 3000.0)
-    s.note_duration("pokemon.sync", 9500.0)
-    s.note_duration("pokemon.sync", 9800.0)
+        s.note_duration("demo.sync", 3000.0)
+    s.note_duration("demo.sync", 9500.0)
+    s.note_duration("demo.sync", 9800.0)
     assert s.slow_jobs() == {}  # two in a row: not yet
-    s.note_duration("pokemon.sync", 12000.0)
-    assert s.slow_jobs()["pokemon.sync"]["streak"] == 3 and s.slow_jobs()["pokemon.sync"]["median_ms"] == 3000.0
-    s.note_duration("pokemon.sync", 3100.0)  # a normal run ends the streak
+    s.note_duration("demo.sync", 12000.0)
+    assert s.slow_jobs()["demo.sync"]["streak"] == 3 and s.slow_jobs()["demo.sync"]["median_ms"] == 3000.0
+    s.note_duration("demo.sync", 3100.0)  # a normal run ends the streak
     assert s.slow_jobs() == {}
-    fast = _sched("pokemon.fast")
+    fast = _sched("demo.fast")
     for _ in range(6):
-        fast.note_duration("pokemon.fast", 20.0)
+        fast.note_duration("demo.fast", 20.0)
     for _ in range(4):
-        fast.note_duration("pokemon.fast", 900.0)  # 45x, but under a second or two: not news
+        fast.note_duration("demo.fast", 900.0)  # 45x, but under a second or two: not news
     assert fast.slow_jobs() == {}
 
 
@@ -227,11 +227,11 @@ async def test_slow_job_alert_and_recovery() -> None:
     s = _sched()
     dog = Watchdog(SessionLocal, ErrorWindow(), settings=SETTINGS, transport=bot.transport, scheduler=s)
     for ms in [2500.0] * 6 + [30000.0] * 3:
-        s.note_duration("pokemon.sync", ms)
+        s.note_duration("demo.sync", ms)
     await dog.check()
     await dog.check()
-    assert len(bot.sent) == 1 and "running slow" in bot.sent[0] and "Test job (pokemon.sync): 30.0s, usually 2.5s" in bot.sent[0]
-    s.note_duration("pokemon.sync", 2600.0)
+    assert len(bot.sent) == 1 and "running slow" in bot.sent[0] and "Test job (demo.sync): 30.0s, usually 2.5s" in bot.sent[0]
+    s.note_duration("demo.sync", 2600.0)
     await dog.check()
     assert len(bot.sent) == 2 and "usual speed again" in bot.sent[1] and not _is_open(observability.KEY_SLOW)
 
@@ -245,7 +245,7 @@ async def test_stalled_jobs_and_dead_scheduler_alert_then_recover() -> None:
     now = utcnow()
     s.started_at = now - timedelta(hours=3)
     with SessionLocal() as db:
-        row = db.get(ScheduledJob, "pokemon.sync")
+        row = db.get(ScheduledJob, "demo.sync")
         row.last_run_at = row.last_finished_at = now - timedelta(minutes=25)  # type: ignore[union-attr]  # < 3 x 10 min
         db.commit()
     dog = Watchdog(SessionLocal, ErrorWindow(), settings=SETTINGS, transport=bot.transport, scheduler=s)
@@ -254,9 +254,9 @@ async def test_stalled_jobs_and_dead_scheduler_alert_then_recover() -> None:
     with SessionLocal() as db:
         assert observability.stalled_jobs(db, s, now + timedelta(minutes=10)) and not observability.stalled_jobs(db, s, now)
     await dog.check(now=now + timedelta(minutes=10))  # 35 min > 3 x 10 min
-    assert len(bot.sent) == 1 and "not running" in bot.sent[0] and "Test job (pokemon.sync): last ran 35 min ago" in bot.sent[0]
+    assert len(bot.sent) == 1 and "not running" in bot.sent[0] and "Test job (demo.sync): last ran 35 min ago" in bot.sent[0]
     with SessionLocal() as db:  # a disabled job is never "stalled"
-        db.get(ScheduledJob, "pokemon.sync").enabled = False  # type: ignore[union-attr]
+        db.get(ScheduledJob, "demo.sync").enabled = False  # type: ignore[union-attr]
         db.commit()
     await dog.check(now=now + timedelta(minutes=11))
     assert len(bot.sent) == 2 and "on schedule again" in bot.sent[1]
@@ -323,7 +323,7 @@ def test_public_health_stays_minimal(client: TestClient) -> None:
 
 
 def test_startup_self_check(caplog: Any, monkeypatch: Any) -> None:
-    names = ["pokemon.sync", "vpn.sync", "tradingbot.affiliate", "system.alerts", "system.backup"]
+    names = ["demo.sync", "vpn.sync", "tradingbot.affiliate", "system.alerts", "system.backup"]
     caplog.set_level(logging.INFO, logger="pricechat.ops")
     with SessionLocal() as db:
         assert observability.startup_self_check(Settings(scheduler_only_jobs=""), names, db) == [] or observability.DPAPI is False
@@ -331,7 +331,7 @@ def test_startup_self_check(caplog: Any, monkeypatch: Any) -> None:
         db.commit()
         caplog.clear()  # without DPAPI (Linux) the first check above already warned about APP_ENCRYPTION_KEY
         monkeypatch.setattr(observability, "DPAPI", False)
-        problems = observability.startup_self_check(Settings(scheduler_only_jobs="pokemon.,system.", app_encryption_key=None), names, db)
+        problems = observability.startup_self_check(Settings(scheduler_only_jobs="demo.,system.", app_encryption_key=None), names, db)
     text = "; ".join(problems)
     assert "APP_ENCRYPTION_KEY" in text and "vpn.sync" in text and "'vpn.'" in text and "tradingbot.affiliate" in text
     assert "system.alerts" not in text  # covered by "system."

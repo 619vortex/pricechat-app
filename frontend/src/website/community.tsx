@@ -85,7 +85,7 @@ export function JoinPage() {
           <ul className="site-join-perks" aria-label="What you get">
             <li><span aria-hidden>▶</span> Watch Price Chat videos and read our posts for Kiwi XP</li>
             <li><span aria-hidden>🥝</span> Grow your Kiwi from The Egg to Mythic and unlock rewards along the way</li>
-            <li><span aria-hidden>🎁</span> Free virtual Pokémon packs, a daily streak and the leaderboard</li>
+            <li><span aria-hidden>🔥</span> A daily streak and the leaderboard</li>
           </ul>
         </div>
         <div className="site-join-box">

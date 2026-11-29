@@ -53,7 +53,7 @@ def test_old_rows_go_recent_and_in_use_rows_stay(db: Session) -> None:
     ids = (first.id, mid.id, since.id)
 
     out = retention.run(db, now)
-    new_tables = ("member_sessions", "member_notifications", "pokemon_scans", "pokemon_sync_logs", "ex_oracle_snapshots", "usage_counters")
+    new_tables = ("member_sessions", "member_notifications", "usage_counters")
     assert out == {"bm_events": 1, "bm_metrics": 1, "tb_referral_clicks": 1, "ts_signal_ideas": 1, "ts_price_alerts": 2, "activity_logs": 1,
                    **{t: 0 for t in new_tables}}
     assert {e.message for e in db.scalars(select(BmEvent))} == {"new", BOOTSTRAP_LOG}
@@ -73,13 +73,11 @@ def test_batch_limit_is_honoured(db: Session, monkeypatch) -> None:  # type: ign
     assert [retention.run(db, utcnow())["tb_referral_clicks"] for _ in range(4)] == [3, 3, 1, 0]
 
 
-def test_sessions_notifications_scans_logs_oracle_and_usage(db: Session) -> None:
-    """Expired sessions, read notifications, old scans and run logs, thinned oracle history and old usage tallies go; what
-    the product still reads stays (unread notifications, each provider's newest log, a day's last oracle evaluation, review flags)."""
-    from app.exchange.ledger import ensure_markets
+def test_sessions_notifications_and_usage_go_retired_pokemon_history_stays(db: Session) -> None:
+    """Expired sessions, read notifications and old usage tallies go; what the product still reads stays (unread
+    notifications). The retired Pokemon features' history (card scans, sync run logs) is never pruned."""
     from app.members import service as members
     from app.members.catalog import ensure_catalog
-    from app.models.exchange import ExOracleSnapshot
     from app.models.members import MemberNotification, MemberSession
     from app.models.pokemon import PokemonSyncLog
     from app.models.portfolio import PokemonScan
@@ -98,29 +96,15 @@ def test_sessions_notifications_scans_logs_oracle_and_usage(db: Session) -> None
                 MemberNotification(member_id=m.id, kind="xp", title="new read", created_at=new, read_at=new)])
     db.add_all([PokemonScan(member_id=m.id, at=old, image_sha256="x", status="ok"), PokemonScan(member_id=m.id, at=new, image_sha256="y", status="ok")])
     db.add_all([PokemonSyncLog(provider="scrydex", started_at=old - timedelta(days=1), status="ok"),
-                PokemonSyncLog(provider="psa", started_at=old, status="ok"),  # psa's newest: kept however old
-                PokemonSyncLog(provider="scrydex", started_at=old, status="ok"), PokemonSyncLog(provider="scrydex", started_at=new, status="ok")])
-    from app.pokemon import catalog as cards
-
-    cards.ensure_catalog(db)
-    mk = ensure_markets(db)[0]
-    day = old.replace(hour=0, minute=0, second=0, microsecond=0)
-    snaps = [ExOracleSnapshot(market_id=mk.id, at=day + timedelta(hours=h), status="ok", review=(h == 3), provenance={}) for h in (1, 2, 3, 4)]
-    db.add_all(snaps + [ExOracleSnapshot(market_id=mk.id, at=new, status="ok", provenance={}),
-                        ExOracleSnapshot(market_id=mk.id, at=new + timedelta(minutes=15), status="ok", provenance={})])
+                PokemonSyncLog(provider="scrydex", started_at=new, status="ok")])
     db.add_all([UsageCounter(day=old.strftime("%Y-%m-%d"), kind="model", key="k"), UsageCounter(day=new.strftime("%Y-%m-%d"), kind="model", key="k")])
     db.commit()
 
     out = retention.run(db, now)
-    assert {k: out[k] for k in ("member_sessions", "member_notifications", "pokemon_scans", "pokemon_sync_logs", "ex_oracle_snapshots",
-                                "usage_counters")} == {"member_sessions": 1, "member_notifications": 1, "pokemon_scans": 1,
-                                                       "pokemon_sync_logs": 2, "ex_oracle_snapshots": 2, "usage_counters": 1}
+    assert {k: out[k] for k in ("member_sessions", "member_notifications", "usage_counters")} ==         {"member_sessions": 1, "member_notifications": 1, "usage_counters": 1}
+    assert not {"pokemon_scans", "pokemon_sync_logs", "ex_oracle_snapshots"} & set(out)
     assert sorted(db.scalars(select(MemberSession.token_hash))) == ["b" * 64, "c" * 64]
     assert {"new read", "old unread"} <= set(db.scalars(select(MemberNotification.title))) and _count(db, MemberNotification, MemberNotification.title == "old read") == 0
-    assert _count(db, PokemonScan) == 1
-    assert sorted((p, s.date() == new.date()) for p, s in db.execute(select(PokemonSyncLog.provider, PokemonSyncLog.started_at))) ==         [("psa", False), ("scrydex", True)]
-    kept = set(db.scalars(select(ExOracleSnapshot.id).where(ExOracleSnapshot.at < now - timedelta(days=90))))
-    assert kept == {snaps[2].id, snaps[3].id}  # the review-flagged one and the day's last
-    assert _count(db, ExOracleSnapshot, ExOracleSnapshot.at >= now - timedelta(days=90)) == 2  # recent history untouched
+    assert _count(db, PokemonScan) == 2 and _count(db, PokemonSyncLog) == 2  # history kept
     assert _count(db, UsageCounter) == 1
     assert set(retention.run(db, now).values()) == {0}

@@ -1391,12 +1391,6 @@ a:hover .site-worth-subject { background-size: 100% 1.5px; }
 /* the floating Telegram chat button never covers the footer's small print on phones */
 @media (max-width: 640px) { .site-footer { padding-bottom: 84px; } }
 
-/* the Giveaway link: a gentle foil shimmer */
-.site-link-give { background: linear-gradient(100deg, #00e88c, #ffd24d, #ff7ad9, #7ad8ff, #00e88c); background-size: 300% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent !important; animation: give-shine 5s linear infinite; font-weight: 800; }
-@keyframes give-shine { to { background-position: 300% 0; } }
-@media (prefers-reduced-motion: reduce) { .site-link-give { animation: none; } }
-
 /* ---------- mobile menu: a real full-screen overlay below the header ----------
    Any blur/filter/transform on the header makes IT the menu's containing block (the menu then shrinks to the header's
    height and the page shows through). Whatever later sheets say, the open header has none. */

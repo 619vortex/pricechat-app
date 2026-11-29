@@ -30,14 +30,8 @@ os.environ["PORTFOLIO_BUCKET"] = ""
 os.environ["PORTFOLIO_UPLOAD_DIR"] = tempfile.mkdtemp(prefix="pricechat-uploads-")
 os.environ["TIMEZONE"] = "UTC"
 os.environ["SECRETS_FILE"] = str(Path(tempfile.mkdtemp(prefix="pricechat-secrets-")) / "secrets.dpapi")
-from app.providers.pokemon.pricecharting import PriceChartingProvider  # noqa: E402
-
-PriceChartingProvider.min_interval = 0.0  # no real API in tests: no pacing
-os.environ["SCRYDEX_CACHE_DIR"] = tempfile.mkdtemp(prefix="pricechat-scrydex-")
-os.environ["TCGDEX_CACHE_DIR"] = tempfile.mkdtemp(prefix="pricechat-tcgdex-")  # tests never touch the real cache
-for _k in ("X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET", "PSA_API_KEY", "PSA_API_TOKEN",
-           "EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "PRICECHARTING_API_KEY", "POKEMONTCG_API_KEY", "GEMRATE_API_KEY",
-           "SCRYDEX_API_KEY", "SCRYDEX_TEAM_ID", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"):  # never real keys in tests
+for _k in ("X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET",
+           "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"):  # never real keys in tests
     os.environ[_k] = ""
 
 import hashlib  # noqa: E402
@@ -256,9 +250,9 @@ def _fresh_database() -> Iterator[None]:
 
     rate_limit.reset_for_tests()
     health._cache["body"] = None
-    from app.pokemon import history
+    from app.services import cache as history
 
-    history.invalidate()  # computed market rows never outlive the database they were built from
+    history.invalidate()  # cached values never outlive the database they were built from
     reset_database()
     Path(os.environ["SECRETS_FILE"]).unlink(missing_ok=True)  # no saved secrets leak between tests
     yield

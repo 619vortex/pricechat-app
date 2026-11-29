@@ -345,9 +345,7 @@ def delete_member(public_id: str, payload: Reason, db: DbSession) -> dict[str, A
     m = _member(db, public_id)
     username = m.username
     ledger.audit(db, None, ACTOR, "member_deleted_by_staff", {"member_number": m.id, "reason": payload.reason})
-    from app.exchange.ledger import detach_member
-
-    detach_member(db, m.id)  # the paper exchange keeps its ledger whole (an anonymous account)
+    service.detach_exchange_account(db, m.id)  # the retired paper exchange keeps its ledger whole (an anonymous account)
     db.delete(m)
     db.commit()
     ActivityLogger(db).log("member_admin_action", f"Member account deleted ({payload.reason})", actor=ACTOR, details={"username": username})

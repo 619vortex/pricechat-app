@@ -15,7 +15,7 @@ const TG_TEXT: Record<string, [string, "good" | "warn" | "bad" | "neutral"]> = {
 };
 
 /** Community (owner-approved redesign, 2026-11-22): people and member products on one page. Was nine tabs. Requests from members are
- *  one list; rank rewards, VIP bot access and workers are panels; the Invite Manager (desktop app on the PC) is its own tab (2026-11-29); Members, Telegram, Telegram trading and Pokémon stay full
+ *  one list; rank rewards, VIP bot access and workers are panels; the Invite Manager (desktop app on the PC) is its own tab (2026-11-29); Members, Telegram and Telegram trading stay full
  *  tools one click away. Telegram trading's mainnet switch and emergency stop stay on its own page, with their confirmations; their
  *  state is shown here, never folded. */
 export function CommunityHub() {
@@ -27,7 +27,7 @@ export function CommunityHub() {
   const [tgText, tgTone] = TG_TEXT[home?.status.telegram ?? ""] ?? [home?.status.telegram ?? "…", "neutral"];
 
   return (
-    <Hub title="Community" about="Members and what they ask for, Telegram, Growth (the Invite Manager), Telegram trading and the Pokémon market."
+    <Hub title="Community" about="Members and what they ask for, Telegram, Growth (the Invite Manager) and Telegram trading."
       actions={<Link className="btn btn-sm btn-primary" to="/growth">Growth</Link>}>
       <HubCards>
         <HubCard title="Requests from members" count={requests.reduce((n, t) => n + t.count, 0)}>
@@ -53,10 +53,6 @@ export function CommunityHub() {
         </HubCard>
         <HubCard title="Telegram community" to="/telegram">
           <ul className="hub-facts"><li><span>Chats</span><Badge tone={tgTone}>{tgText}</Badge></li></ul>
-        </HubCard>
-        <HubCard title="Pokémon market" to="/pokemon" open="Card prices"
-          actions={<><Link className="btn btn-sm btn-ghost" to="/pokemon/marketplace">Marketplace queue</Link><Link className="btn btn-sm btn-ghost" to="/pokemon/vault">Vault queue</Link></>}>
-          <p className="muted small">Card prices and charts, the marketplace and the vault.</p>
         </HubCard>
       </HubCards>
 

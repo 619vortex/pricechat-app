@@ -2,7 +2,7 @@
 
 Nothing else bounds a request body: uvicorn reads whatever arrives, FastAPI loads a JSON body into memory and spools a
 multipart upload to a temp file BEFORE the route runs its sign-in check. So anyone, signed in or not, could send a
-multi-GB body to e.g. /api/members/portfolio/scan and fill the server's memory or disk. Routes behind the owner login
+multi-GB body to e.g. /api/members/me and fill the server's memory or disk. Routes behind the owner login
 are not limited here (the admin middleware refuses a request without the login before its body is read).
 
 Over the limit: 413. A declared Content-Length is checked before anything is read; a chunked body is counted as it
@@ -21,8 +21,7 @@ from app.security import admin_auth
 MB = 1024 * 1024
 DEFAULT = 1 * MB  # JSON bodies of the member and login APIs are a few KB
 WORKER = 8 * MB  # AI workers' scripts, progress and media lists
-UPLOAD = 16 * MB  # photo uploads (portfolio.photos.MAX_UPLOAD = 15 MB) + multipart overhead
-_UPLOADS = re.compile(r"^/api/members/(portfolio/scan|portfolio/holdings/\d+/photos|market/listings/\d+/photos)/?$")
+UPLOAD = 16 * MB  # a worker's thumbnail + multipart overhead (added to the video limit below)
 _WORKER_RESULT = re.compile(r"^/api/(brand-manager|short-market)/worker/jobs/\d+/result/?$")
 _WORKER = ("/api/brand-manager/worker/", "/api/short-market/worker/", "/api/newsdesk-worker/", "/api/invite-manager/pc/")
 _BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -38,8 +37,6 @@ def limit_for(method: str, path: str, video_mb: int) -> int | None:
         return None
     if _WORKER_RESULT.match(path):
         return video_mb * MB + UPLOAD  # the finished video (settings.bm_max_video_mb) + its thumbnail
-    if _UPLOADS.match(path):
-        return UPLOAD
     if path.startswith(_WORKER):
         return WORKER
     return DEFAULT

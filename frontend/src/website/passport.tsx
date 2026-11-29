@@ -199,16 +199,6 @@ function Passport() {
                       onSaved={async (name) => { await load(); setEditName(false); setNotice(`Saved ✓ You're now ${name}.`); }} />
         )}
 
-        {/* 0b. A Pokémon pack for every level up */}
-        {(p.level_packs ?? 0) > 0 && (
-          <a className="pp-levelpack" href="/giveaway">
-            <span className="pp-levelpack-icon" aria-hidden>🎁</span>
-            <span><b>{p.level_packs} Level-up {p.level_packs === 1 ? "pack" : "packs"} to open!</b>
-              <small>Every Kiwi level up earns a Pokémon pack: holo guaranteed.</small></span>
-            <span className="pp-levelpack-go">Open →</span>
-          </a>
-        )}
-
         {/* 1. The game: who you are, your rank and XP, the bar (labelled), your next mission, "2 / 5 today" */}
         {(() => {
           const play = <PassportPlay p={p} ranks={ranks} reload={load} rewardFrom={rewardFrom} onEditName={() => setEditName(true)} rules={rules}

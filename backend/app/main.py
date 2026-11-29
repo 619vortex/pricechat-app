@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -32,9 +31,6 @@ from app.api.routes import (
     model,
     opportunities,
     overview,
-    pokemon,
-    portfolio,
-    market,
     invites,
     invite_manager,
     settings,
@@ -48,8 +44,6 @@ from app.api.routes import (
     members_admin,
     x,
     youtube,
-    exchange,
-    vault,
     brand_manager,
     committee,
     kalshi,
@@ -109,9 +103,10 @@ from app.social.x_service import sync_runtime_from_db
 
 logger = logging.getLogger("pricechat")
 
-# visitors' Pokémon Market reads running at once (each holds a database connection; the pool is 10 + 30, app/db/session.py)
-MARKET_CONCURRENCY = 10
-MARKET_SLOT_WAIT_S = 8.0
+# the retired Pokémon features (cards, portfolios, card marketplace, paper exchange, vault, packs, play market): their API
+# paths answer 410 Gone; their tables are kept for history (app/models)
+RETIRED_API_PREFIXES = ("/api/pokemon/", "/api/members/portfolio", "/api/members/market/", "/api/market/admin", "/api/members/exchange",
+                        "/api/exchange/", "/api/members/vault", "/api/vault/", "/api/members/packs", "/api/members/play/")
 
 
 def _provider_status_code(exc: ProviderError) -> int:
@@ -234,23 +229,6 @@ def create_app(
             from app.newsdesk import editor as _editor
 
             app.state.vision_self_test = _asyncio.get_running_loop().create_task(_editor.self_test(app_settings))
-        if app_settings.is_production and initialize_database:
-            # build the market homepage's rows once now, in the background, so the first visitor after a deploy doesn't
-            # wait for the ~50k-card build (the scheduled warm-up only runs where background jobs are on)
-            import threading
-
-            def _warm_market() -> None:
-                try:
-                    from app.pokemon import market
-
-                    with SessionLocal() as db:
-                        market.warm_homepage(db.get_bind())
-                    logger.info("Market homepage warmed")
-                except Exception:  # noqa: BLE001 - a failed warm-up only means the first request builds it
-                    logger.warning("Market warm-up failed", exc_info=True)
-
-            threading.Thread(target=_warm_market, name="market-warm", daemon=True).start()
-
         logger.info(
             "Price Chat API ready: provider=%s model=%s embeddings=%s telegram=%s scheduler=%s",
             runtime.provider.name,
@@ -282,7 +260,6 @@ def create_app(
             return admin_auth.current(db, token) is not None
 
     allowed_origins = {o.rstrip("/") for o in app_settings.cors_origins} | {app_settings.members_public_url.rstrip("/")}
-    market_slots = app.state.market_slots = asyncio.Semaphore(MARKET_CONCURRENCY)
 
     from app.security.body_limit import BodyLimit
 
@@ -296,6 +273,8 @@ def create_app(
         APIs (with their own member sign-in) and the login itself. Enforced on the server, not by hiding links."""
         path, method = request.url.path, request.method
         if method != "OPTIONS" and path.startswith("/api/"):
+            if path.startswith(RETIRED_API_PREFIXES):
+                return JSONResponse(status_code=410, content={"detail": "This feature has been retired.", "code": "retired"})
             if request.cookies.get("pc_session", "").startswith(DESKTOP_TOKEN_PREFIX) and not desktop_token_may(path):
                 return JSONResponse(status_code=403, content={"detail": "The Kiwi VPN app can't do that.", "code": "desktop_scope"})
             if request.cookies.get("pc_session", "").startswith(REVIEW_TOKEN_PREFIX) and not review_token_may(path, method):
@@ -306,41 +285,7 @@ def create_app(
                 if origin and origin.rstrip("/") not in allowed_origins and not extension:  # a form or script on another site
                     return JSONResponse(status_code=403, content={"detail": "Cross-site request refused.", "code": "bad_origin"})
             if app_settings.admin_auth_required and not admin_auth.is_public(method, path):
-                from app.pokemon import public as market_public
-
                 admin = await run_in_threadpool(_admin_ok, request.cookies.get(admin_auth.COOKIE))
-                if not admin and market_public.is_public_get(method, path):
-                    # the public Pokémon Market tab: read-only, and cleaned of what visitors may not see
-                    refused = market_public.grade_refused(path, request.query_params)
-                    if refused:
-                        return JSONResponse(status_code=400, content={"detail": refused, "code": "grade_not_listed"})
-                    from app.security import rate_limit
-
-                    wait = rate_limit.retry_after("market", request)
-                    if wait is not None:
-                        return JSONResponse(status_code=429, content={"detail": "Too many requests. Please slow down.", "code": "rate_limited"},
-                                            headers={"Retry-After": str(wait)})
-                    # at most MARKET_CONCURRENCY visitor reads at once, so a crawler can never take every database connection
-                    # from the bot, the scheduler and members (a full house answers 503 after a short wait, not a 30 s pool timeout)
-                    try:
-                        await asyncio.wait_for(market_slots.acquire(), MARKET_SLOT_WAIT_S)
-                    except TimeoutError:
-                        return JSONResponse(status_code=503, content={"detail": "The market is busy. Please retry in a moment.", "code": "busy"},
-                                            headers={"Retry-After": "5"})
-                    try:
-                        response = await call_next(request)
-                    finally:
-                        market_slots.release()
-                    if response.status_code != 200 or not response.headers.get("content-type", "").startswith("application/json"):
-                        return response
-                    import json
-
-                    body = b"".join([chunk async for chunk in response.body_iterator])  # type: ignore[attr-defined]
-                    clean = market_public.sanitize(json.loads(body), path)
-                    # the public website marks its market reads (?pub=1), so only those addresses are kept at the edge: the
-                    # owner's dashboard asks without it and never gets a visitor's cleaned copy from the CDN
-                    cache = edge_cache.header(60) if request.query_params.get("pub") == "1" else "public, max-age=60"
-                    return JSONResponse(status_code=200, content=clean, headers={"Cache-Control": cache})
                 if not admin:
                     return JSONResponse(status_code=401, content={"detail": "Admin login required.", "code": "admin_auth"})
         return edge_cache.apply(request, await call_next(request))
@@ -391,7 +336,7 @@ def create_app(
     @app.exception_handler(OverflowError)
     @app.exception_handler(DataError)
     async def out_of_range(request: Request, exc: Exception) -> JSONResponse:
-        # an id / number too big for the database column (e.g. /api/pokemon/cards/99999999999999999999): the caller's input,
+        # an id / number too big for the database column (e.g. /api/predictions/99999999999999999999): the caller's input,
         # not a server fault. SQLite raises OverflowError while binding it, Postgres a DataError (numeric value out of range).
         logger.warning("Out-of-range value on %s %s: %s", request.method, request.url.path, type(exc).__name__)
         return JSONResponse(status_code=400, content={"detail": "A value in the request is out of range.", "code": "out_of_range"})
@@ -409,7 +354,7 @@ def create_app(
     for module in (
         health, overview, agent, brand, model, knowledge, content, connectors, activity, settings, api_keys,
         telegram, telegram_account, community, opportunities, jobs, x, social, growth, analytics, youtube, website,
-        members, members_admin, admin, pokemon, portfolio, market, exchange, vault, brand_manager, newsdesk, newsdesk_worker, intel, intel_worker, originals, trending, terminal, desktop, short_market, invites, invite_manager, system, tradingbot, tradingos, trading, kiwibrain, arbitrage, burner, workers, rewards, home, seo, vpn, vortex, committee, webhooks, kalshi, predictions,
+        members, members_admin, admin, brand_manager, newsdesk, newsdesk_worker, intel, intel_worker, originals, trending, terminal, desktop, short_market, invites, invite_manager, system, tradingbot, tradingos, trading, kiwibrain, arbitrage, burner, workers, rewards, home, seo, vpn, vortex, committee, webhooks, kalshi, predictions,
     ):
         app.include_router(module.router, prefix="/api")
 
