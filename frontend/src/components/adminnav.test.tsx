@@ -52,7 +52,7 @@ function expectedSection(path: string): string {
   if (["/content", "/brand-manager", "/short-market", "/brain", "/knowledge"].some(starts)) return "content";
   if (["/publishing", "/x", "/youtube", "/website", "/trading-os"].some(starts)) return "publishing";
   if (["/terminal", "/world-monitor"].some(starts)) return "terminal";
-  if (["/community", "/members", "/predictions", "/rank-rewards", "/workers", "/trading-bot", "/telegram", "/invite-bot", "/invite-manager", "/telegram-trading", "/pokemon"].some(starts)) return "community";
+  if (["/community", "/members", "/predictions", "/rank-rewards", "/workers", "/trading-bot", "/telegram", "/invite-bot", "/invite-manager", "/growth", "/telegram-trading", "/pokemon"].some(starts)) return "community";
   if (["/system", "/settings", "/api-keys", "/activity", "/vpn", "/kalshi", "/realm", "/intelligence"].some(starts)) return "system";
   throw new Error(`no section expected for ${path}`);
 }
@@ -126,13 +126,13 @@ describe("Admin shell", () => {
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["/trading-os", "/rank-rewards?tab=royal", "/approvals"]);
   });
 
-  it("lists the Invite Manager in the sidebar, right under Community (owner, 2026-11-29)", async () => {
+  it("lists Growth (the Invite Manager) in the sidebar, right under Community (owner, 2026-11-29)", async () => {
     serve(home());
     const { container } = shell("/");
     await flush();
     const links = [...container.querySelectorAll('nav[aria-label="Admin sections"] .nav-link')].map((l) => l.textContent);
-    expect(links.indexOf("Invite Manager")).toBe(links.indexOf("Community") + 1);
-    expect(container.querySelector('nav[aria-label="Admin sections"] a[href="/invite-manager"]')).toBeTruthy();
+    expect(links.indexOf("Growth")).toBe(links.indexOf("Community") + 1);
+    expect(container.querySelector('nav[aria-label="Admin sections"] a[href="/growth"]')).toBeTruthy();
   });
 
   it("has a phone bottom bar with the six sections off Terminal", async () => {

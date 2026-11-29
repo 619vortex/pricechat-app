@@ -27,8 +27,8 @@ export function CommunityHub() {
   const [tgText, tgTone] = TG_TEXT[home?.status.telegram ?? ""] ?? [home?.status.telegram ?? "…", "neutral"];
 
   return (
-    <Hub title="Community" about="Members and what they ask for, Telegram, the Invite Manager, Telegram trading and the Pokémon market."
-      actions={<Link className="btn btn-sm btn-primary" to="/invite-manager">Invite Manager</Link>}>
+    <Hub title="Community" about="Members and what they ask for, Telegram, Growth (the Invite Manager), Telegram trading and the Pokémon market."
+      actions={<Link className="btn btn-sm btn-primary" to="/growth">Growth</Link>}>
       <HubCards>
         <HubCard title="Requests from members" count={requests.reduce((n, t) => n + t.count, 0)}>
           <TodoList items={requests} empty="No requests waiting: VIP bot access, reward claims and worker reports are all handled." />
@@ -48,7 +48,7 @@ export function CommunityHub() {
           ) : <p className="muted small">{tg.failure ? "Couldn't load Telegram trading." : "Loading…"}</p>}
           <p className="muted small">The switches are on the Telegram trading page, with their confirmations.</p>
         </HubCard>
-        <HubCard title="Invite Manager" to="/invite-manager" open="Open">
+        <HubCard title="Growth" to="/growth" open="Open">
           <p className="muted small">Your Invite Manager from the PC: Telegram accounts, groups, members, invitations and conversations.</p>
         </HubCard>
         <HubCard title="Telegram community" to="/telegram">
