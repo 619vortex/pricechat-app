@@ -258,6 +258,97 @@ async def flush_pending(db: Session, *, settings: Settings | None = None, transp
         return 0
 
 
+# --- the daily health digest (owner, 2026-11-29: "Consolidate repetitive owner notifications into a daily health digest. Critical
+# failures remain immediate.") ----------------------------------------------------------------------------------------------------------
+# Routing is by alert key, decided here for every caller of notify_owner. Default: immediate. Only the kinds below, which repeat and
+# flap without needing action within the hour, wait for the digest. A ":recovered" message follows the kind it recovers from.
+DIGEST_PREFIX = "digest:"
+DIGEST_LAST_KEY = "digest:last"
+DIGEST_HOUR_UTC = 5  # 09:00 Dubai
+DIGEST_MAX = 40
+DIGEST_KINDS = ("ops:slow_jobs", "ops:newsdesk_feeds", "ops:silence:newsdesk", "ops:silence:telegram", "newsdesk:slot:", "newsdesk:delivery:",
+                "newsdesk:skipped", "newsdesk:lost:", "validation:", "trending:source:", "brand:", "tiktok:", "vpn:traffic:", "job:")
+CRITICAL_JOBS = ("job:system.", "job:predictions.", "job:vpn.", "job:tradingos.", "job:tradingbot.", "job:members.verify", "job:workers.verify")
+
+
+def is_digest(key: str) -> bool:
+    """True when `key` goes to the daily digest; False = the owner hears at once."""
+    base = key[: -len(":recovered")] if key.endswith(":recovered") else key
+    if base.startswith(CRITICAL_JOBS) or base.startswith("ops:silence:backup"):
+        return False
+    return base.startswith(DIGEST_KINDS)
+
+
+def _queue_digest(db: Session, key: str, text: str, now: datetime) -> None:
+    dkey = (DIGEST_PREFIX + key)[:128]
+    row = db.get(OwnerAlert, dkey)
+    if row is None:
+        row = OwnerAlert(key=dkey, sent_count=0)
+        db.add(row)
+    row.last_sent_at, row.sent_count, row.last_text, row.open = now, (row.sent_count or 0) + 1, text[:2000], True
+
+
+def digest_items(db: Session) -> list[OwnerAlert]:
+    return sorted(db.scalars(select(OwnerAlert).where(OwnerAlert.key.like(DIGEST_PREFIX + "%"), OwnerAlert.key != DIGEST_LAST_KEY,
+                                                     OwnerAlert.open.is_(True))),
+                  key=lambda r: _aware(r.last_sent_at) if r.last_sent_at else datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+
+
+def _area(key: str) -> str:
+    k = key[len(DIGEST_PREFIX):]
+    for prefix, name in (("ops:", "Server and jobs"), ("job:", "Server and jobs"), ("newsdesk:", "News Desk"), ("validation:", "News Desk"),
+                         ("trending:", "Trending"), ("brand:", "Brand Manager"), ("tiktok:", "Brand Manager"), ("vpn:", "Kiwi VPN")):
+        if k.startswith(prefix):
+            return name
+    return "Other"
+
+
+async def send_digest(db: Session, *, settings: Settings | None = None, transport: Any = None, now: datetime | None = None,
+                      force: bool = False) -> int:
+    """Once a day (from DIGEST_HOUR_UTC): everything queued since the last digest, grouped by area, newest first, in one message.
+    Returns how many items were sent. Never raises; nothing queued = nothing sent."""
+    now = now or utcnow()
+    try:
+        last = db.get(OwnerAlert, DIGEST_LAST_KEY)
+        last_at = _aware(last.last_sent_at) if last is not None and last.last_sent_at else None
+        due = now.hour >= DIGEST_HOUR_UTC and (last_at is None or last_at.date() < now.date())
+        if not (force or due):
+            return 0
+        rows = digest_items(db)
+        if last is None:
+            last = OwnerAlert(key=DIGEST_LAST_KEY, sent_count=0)
+            db.add(last)
+        last.last_sent_at = now
+        if not rows:
+            db.commit()
+            return 0
+        chat = owner_chat(db)
+        if chat is None:
+            db.commit()
+            return 0
+        groups: dict[str, list[str]] = {}
+        for r in rows[:DIGEST_MAX]:
+            times = f" (x{r.sent_count})" if (r.sent_count or 0) > 1 else ""
+            groups.setdefault(_area(r.key), []).append(f"- {_when(_aware(r.last_sent_at)) if r.last_sent_at else '?'}{times}: "
+                                                         f"{(r.last_text or '').strip().splitlines()[0][:300] if (r.last_text or '').strip() else ''}")
+        body = "\n\n".join(f"{area}\n" + "\n".join(lines) for area, lines in groups.items())
+        more = f"\n(+{len(rows) - DIGEST_MAX} more)" if len(rows) > DIGEST_MAX else ""
+        text = (f"Price Chat daily health digest: {len(rows)} item(s) since the last one. Critical problems are still sent at once.\n\n"
+                + body + more)[:3900]
+        await send_text(settings or get_settings(), chat, text, transport)
+        for r in rows:
+            r.open = False
+        last.sent_count = (last.sent_count or 0) + 1
+        last.last_text = f"{len(rows)} item(s)"
+        db.commit()
+        logger.info("Owner alerts: daily health digest sent (%d items)", len(rows))
+        return len(rows)
+    except Exception as exc:  # noqa: BLE001 - tried again on the next check
+        db.rollback()
+        logger.warning("Owner alerts: daily health digest not sent (%s)", type(exc).__name__)
+        return 0
+
+
 def _when(now: datetime) -> str:
     return now.strftime("%Y-%m-%d %H:%M UTC")
 
@@ -287,6 +378,18 @@ async def notify_owner(db: Session, key: str, text: str, *, settings: Settings |
         row = db.get(OwnerAlert, key)
         if cooldown and row is not None and row.last_sent_at is not None and now - _aware(row.last_sent_at) < window:
             return False
+        if (settings or get_settings()).owner_alert_digest and is_digest(key):  # repetitive and not urgent: kept for the daily health digest (send_digest), the cooldown applies as if sent
+            _queue_digest(db, key, text, now)
+            row = db.get(OwnerAlert, key)
+            if row is None:
+                row = OwnerAlert(key=key)
+                db.add(row)
+            row.last_sent_at, row.sent_count, row.last_text = now, (row.sent_count or 0) + 1, text[:2000]
+            if open_ is not None:
+                row.open = open_
+            db.commit()
+            logger.info("Owner alert queued for the daily digest [%s]", key)
+            return True
         chat = owner_chat(db) or await discover_owner_chat(db, settings=settings, transport=transport, now=now)
         if chat is None:
             _queue_pending(db, key, text, now, "no owner Telegram chat set")

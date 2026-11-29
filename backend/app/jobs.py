@@ -1036,7 +1036,10 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         from app import alerts
 
         await alerts.discover_owner_chat(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)  # no chat set: find it (30 min)
-        return await alerts.check_brand_accounts(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        out = await alerts.check_brand_accounts(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        # the daily health digest (2026-11-29): the repetitive alerts of the last day in one message, from 05:00 UTC
+        out["digest"] = await alerts.send_digest(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        return out
 
     async def system_retention(ctx: JobContext) -> dict[str, Any]:
         """Delete rows past their retention window from tables that only grow (app/retention.py)."""

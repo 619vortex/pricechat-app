@@ -221,6 +221,13 @@ def create_app(
         else:
             observability.startup_self_check(app_settings, [s.name for s in specs])
         if app_settings.is_production and initialize_database:
+            # 2026-11-29 resource audit: what takes space on the volume and in the database, one log line, in the background
+            import threading as _threading
+
+            from app import ops_storage
+
+            _threading.Thread(target=lambda: ops_storage.report(app_settings), name="storage-report", daemon=True).start()
+        if app_settings.is_production and initialize_database:
             # the Visual Editor's production self-test (2026-11-19): is visual verification working on this server? (logs one line)
             import asyncio as _asyncio
 

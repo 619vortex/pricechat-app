@@ -35,7 +35,9 @@ export function InviteManagerPage() {
       {st?.online && (
         <p className="muted small">Connected{st.agent.accounts ? ` · ${st.agent.accounts} accounts` : ""}. Actions here run on your PC with the app's own rules (consent check, daily limits, pauses).</p>
       )}
-      <iframe className="im-frame" title="Price Chat Invite Manager" src="/invite-manager-app/index.html" />
+      {/* only while the PC is connected: the app's own screens poll every few seconds, and with the PC closed every poll was a 503
+          (2026-11-29: ~1,200 an hour). Offline, nothing is loaded; it appears within 10 s of the app opening. */}
+      {st?.online && <iframe className="im-frame" title="Price Chat Invite Manager" src="/invite-manager-app/index.html" />}
     </div>
   );
 }

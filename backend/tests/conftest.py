@@ -15,6 +15,7 @@ os.environ["TELEGRAM_LISTEN_SECONDS"] = "0"  # tests run one batch per pass (the
 os.environ["MODEL_TIER_FAST"] = "fast-model"
 os.environ["MODEL_TIER_STRONG"] = "strong-model"
 os.environ["SCHEDULER_ENABLED"] = "false"
+os.environ["OWNER_ALERT_DIGEST"] = "false"  # alerts immediate in tests; test_reliability_20261129 turns the digest on
 os.environ["SCHEDULER_DISABLED_JOBS"] = ""  # this machine's .env may switch jobs off (production runs them): tests see every job
 os.environ["SCHEDULER_ONLY_JOBS"] = ""
 os.environ["GOOGLE_MEMBER_CLIENT_ID"] = ""  # tests configure the sign-in client themselves
