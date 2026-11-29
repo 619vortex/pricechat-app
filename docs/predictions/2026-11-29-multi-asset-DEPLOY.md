@@ -19,7 +19,7 @@ Owner decisions still open (docs/predictions/2026-11-29-multi-asset.md):
 ## Steps
 
 1. Backend suite and frontend suite on this branch.
-2. `railway up --service api --ci` from `D:/pc-wt/pred-release/backend`. The worktree must be linked first (copy the `D:\pc-wt\market-first\backend` entry in `~/.railway/config.json`). Keep `TERMINAL_MARKET_FIRST` at its current value.
+2. `railway up --service api --ci` from `D:/pc-wt/pred-release/backend`. The worktree must be linked first (copy the `D:\pc-wt\pred-pin\backend` entry in `~/.railway/config.json`). Keep `TERMINAL_MARKET_FIRST` at its current value.
 3. `npx vercel --prod --yes` from `D:/pc-wt/pred-release/frontend`. Copy `.vercel/` from the market-first worktree first.
 4. Preview:
    - Set `PREDICTIONS_MULTI_MODE=preview`. Every market is scheduled.
