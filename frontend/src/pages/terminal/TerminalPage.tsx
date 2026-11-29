@@ -17,6 +17,7 @@ const NewsDesk = lazy(() => import("../x/NewsDesk").then((m) => ({ default: m.Ne
 const Trending = lazy(() => import("../x/TrendingTopics").then((m) => ({ default: m.TrendingTopics })));
 const Validation = lazy(() => import("./ValidationTab").then((m) => ({ default: m.ValidationTab })));
 const Markets = lazy(() => import("./MarketsTab").then((m) => ({ default: m.MarketsTab })));
+const Bench = lazy(() => import("./BenchmarkTab").then((m) => ({ default: m.BenchmarkTab })));
 const WorldMonitor = lazy(() => import("../WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
 
 type DeskInfo = { id: number; status: string; headline: string; why: string; x_status: string; tg_status: string; released_at: string | null; x_note?: string; tg_note?: string };
@@ -525,7 +526,7 @@ function StoryBody({ id, onChanged, onClose }: { id: number; onChanged: () => vo
 
 // --- settings --------------------------------------------------------------------------------------------------------------------------
 
-const TABS = [{ key: "general", label: "General" }, { key: "markets", label: "Markets" }, { key: "newsdesk", label: "News Desk" }, { key: "trending", label: "Trending" },
+const TABS = [{ key: "general", label: "General" }, { key: "markets", label: "Markets" }, { key: "benchmark", label: "Benchmark" }, { key: "newsdesk", label: "News Desk" }, { key: "trending", label: "Trending" },
   { key: "x", label: "X Intelligence" }, { key: "monitor", label: "World Monitor" }, { key: "validation", label: "Validation" }, { key: "diagnostics", label: "Diagnostics" }] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -568,6 +569,7 @@ function SettingsDrawer({ data, onClose, run }: { data: T2Overview | null; onClo
         )}
         <Suspense fallback={<p className="t2-meta">Loading…</p>}>
           {tab === "markets" && <Markets />}
+          {tab === "benchmark" && <Bench />}
           {tab === "newsdesk" && <NewsDesk />}
           {tab === "trending" && <Trending />}
           {tab === "x" && <XIntel />}

@@ -288,6 +288,10 @@ class Settings(BaseSettings):
     # Community › Invite Manager (app/invite_manager/relay): SHA-256 of the desktop Invite Manager's panel-link token (the token is only on the PC)
     invite_manager_pc_token_sha256: str = ""
     job_market_lane_seconds: int = Field(60, ge=30)
+    # The Terminal benchmark (owner, 2026-11-29; app/terminal/benchmark): reads other desks' PUBLIC Telegram previews (t.me/s, no login,
+    # ~1 request a minute in all) and compares their coverage with ours. Never posts, never reads X. off: nothing runs; on: it measures.
+    terminal_benchmark: str = Field("off", pattern="^(off|on)$")
+    job_benchmark_seconds: int = Field(300, ge=120)
     # 2026-11-29: repetitive owner alerts (slow jobs, feeds, slots, brand, VPN traffic) wait for one daily health digest;
     # critical ones stay immediate (app/alerts.is_digest). false = every alert immediate, as before
     owner_alert_digest: bool = True

@@ -172,6 +172,49 @@ async def telegram(topic_id: int, payload: TelegramInput, db: DbSession, runtime
     return {**result, "story": feed.story_detail(db, t)}
 
 
+# --- the benchmark (owner, 2026-11-29: "an independent intelligence source"; app/terminal/benchmark) ---------------------------------
+
+
+@router.get("/benchmark")
+def benchmark_view(db: DbSession, runtime: Runtime, days: int = Query(7, ge=1, le=30)) -> dict[str, Any]:
+    """Settings › Benchmark: competitor performance, missed opportunities, publishing speed, stories we broke first, leads, proposals."""
+    from app.terminal import benchmark as bench
+
+    return {"mode": runtime.settings.terminal_benchmark, **bench.dashboard(db, utcnow(), days)}
+
+
+class ProposalInput(StrictInput):
+    decision: Literal["accepted", "rejected", "done", "open"]
+
+
+@router.post("/benchmark/proposals/{proposal_id}")
+def benchmark_proposal(proposal_id: str, payload: ProposalInput, db: DbSession) -> dict[str, Any]:
+    """The owner's decision on one learning-loop proposal. Accepting keeps its baseline so the metric can be followed; nothing changes a
+    rule by itself."""
+    from app.terminal import benchmark as bench
+
+    if not proposal_id.isalnum() or len(proposal_id) > 16:
+        raise HTTPException(404, "No such proposal")
+    view = bench.dashboard(db, utcnow(), 7)
+    p = next((x for x in view["proposals"] if x["id"] == proposal_id), None)
+    if p is None:
+        raise HTTPException(404, "No such proposal")
+    entry = bench.decide(db, proposal_id, payload.decision, utcnow(), baseline=p["baseline"] if payload.decision == "accepted" else None,
+                         target=p["target"] if payload.decision == "accepted" else None)
+    db.commit()
+    return {"id": proposal_id, **entry}
+
+
+@router.post("/benchmark/read")
+async def benchmark_read(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Read the channels now (each at most once per interval) and re-judge. Refused while TERMINAL_BENCHMARK is off."""
+    from app.terminal import benchmark as bench
+
+    if runtime.settings.terminal_benchmark == "off":
+        raise HTTPException(409, "TERMINAL_BENCHMARK is off")
+    return await bench.tick(db, utcnow())
+
+
 # --- the market lane (owner, 2026-11-29: market-first; app/newsdesk/marketlane) ------------------------------------------------------
 
 

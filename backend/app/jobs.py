@@ -527,6 +527,13 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         finally:
             await client.aclose()
 
+    async def benchmark(ctx: JobContext) -> dict[str, Any]:
+        from app.terminal import benchmark as bench
+
+        if s.terminal_benchmark == "off":
+            raise JobSkipped("TERMINAL_BENCHMARK is off")
+        return await bench.tick(ctx.db, ctx.now)
+
     async def newsdesk_metrics(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import engine as desk
 
@@ -675,6 +682,9 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         # the Terminal's market lane (app/newsdesk/marketlane): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
         JobSpec("newsdesk.market_lane", "Terminal: market lane", "Verified market moves to Telegram as they happen (Hyperliquid prices; off until TERMINAL_MARKET_FIRST is preview or live)",
                 s.job_market_lane_seconds, market_lane, initial_delay_seconds=90, timeout_seconds=150),
+        # the Terminal benchmark (app/terminal/benchmark): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
+        JobSpec("newsdesk.benchmark", "Terminal: benchmark", "Other news desks' public Telegram posts compared with ours: missed stories, delays, stories we broke first (reads t.me public previews only; off until TERMINAL_BENCHMARK=on)",
+                s.job_benchmark_seconds, benchmark, initial_delay_seconds=150, timeout_seconds=120),
         JobSpec("newsdesk.metrics", "News Desk: post metrics", "Read impressions, likes and reposts of the last 3 days' posts (X charges per post read)",
                 86400, newsdesk_metrics, initial_delay_seconds=1800, timeout_seconds=120),
         # Trending Topics: under the newsdesk. prefix so production's SCHEDULER_ONLY_JOBS (which lists newsdesk.) runs it with no env change
