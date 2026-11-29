@@ -10,6 +10,11 @@ Quiet by design:
 - A command used in the group gets a short reply that deletes itself after a minute. Everything else is in private chats, and only
   for members who turned it on (reminders, personal results).
 - The bot never mutes or bans anyone (telegram/moderation.NO_MUTES).
+
+Beyond crypto (PREDICTIONS_MULTI_MODE): the group still gets ONE post a day. Once the expansion is live, the daily post is the
+consolidated one (digest): today's Bitcoin call plus two featured markets that rotate by day across categories, each with its own
+Higher / Lower buttons, and a link to every call on the site. In preview that post goes only to PREDICTIONS_PREVIEW_CHAT and the
+group keeps its usual Bitcoin post. Calls on other markets never get a post of their own.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
 from app.models.predictions import PredQuestion, PredTgUser, PredVote
-from app.predictions import cards, rules, service
+from app.predictions import cards, markets, rules, service
 
 log = logging.getLogger(__name__)
 PREFIX = "pd:"
@@ -70,6 +75,49 @@ def preview_allows(db: Session, settings: Any, chat_id: Any, user_id: int) -> bo
     if member is not None and (member.username or "").lower() in preview_members(settings):
         return True
     return bool(user_id) and db.scalar(select(PredTgUser.id).where(PredTgUser.tg_user_id == user_id)) is not None
+
+
+def allowed_assets(db: Session, settings: Any, chat_id: Any, user_id: int) -> tuple[str, ...]:
+    """The instruments this Telegram user may see and call: all active ones once the expansion is live; in its preview, all of them
+    in the preview chat or for a preview Passport, Bitcoin only for everyone else."""
+    if markets.mode(settings) == "live":
+        return markets.active_keys(settings)
+    if markets.mode(settings) == "preview":
+        test_chat = str(getattr(settings, "predictions_preview_chat", "") or "").strip()
+        if test_chat and str(chat_id) == test_chat:
+            return markets.active_keys(settings)
+        member = service.member_for_tg(db, user_id) if user_id else None
+        if member is not None and (member.username or "").lower() in preview_members(settings):
+            return markets.active_keys(settings)
+    return ("BTC",)
+
+
+def posts_alone(settings: Any, q: PredQuestion) -> bool:
+    """Whether a call gets a group post of its own: only Bitcoin's, and its daily call only while the consolidated post isn't live."""
+    if q.asset != "BTC":
+        return False
+    return not (q.kind == "daily" and markets.mode(settings) == "live")
+
+
+def rules_text(settings: Any) -> str:
+    if markets.mode(settings) == "live":
+        return ("Free game, XP only. Tap Higher or Lower before a call locks. Crypto settles on the Hyperliquid daily close, other "
+                "markets on their Hyperliquid perpetual at that market's close. Tie: no winner.")
+    return RULES_TEXT
+
+
+def px(q: PredQuestion, v: float | None) -> str:
+    return markets.fmt_price(q.asset, v)
+
+
+def ref_words(q: PredQuestion) -> str:
+    """ "yesterday's close" / "Friday's 4 pm New York close" / "Sunday's close" """
+    inst = markets.get(q.asset)
+    if q.kind == "weekly":
+        return "Sunday's close"
+    if inst is None or not inst.timed or q.ref_day is None:
+        return "yesterday's close"
+    return f"{q.ref_day:%A}'s {inst.settle_words.removeprefix('at the ')}"
 
 
 def e(s: Any) -> str:
@@ -115,12 +163,19 @@ def lock_label(q: PredQuestion) -> str:
     return _time(t) if q.kind == "daily" else f"{t:%a} {_time(t)}"  # type: ignore[arg-type]
 
 
+def settle_label(q: PredQuestion) -> str:
+    inst = markets.get(q.asset)
+    if inst is None or not inst.timed:
+        return f"Hyperliquid {q.asset} perpetual · {'daily close 00:00 UTC' if q.kind == 'daily' else 'Sunday close 00:00 UTC'}"
+    return inst.source.replace(" perpetual, ", " perpetual · ")
+
+
 def card_png(q: PredQuestion) -> bytes:
-    ref = f"vs {'yesterday' if q.kind == 'daily' else 'Sunday'}'s close {service.money(q.ref_price or 0)}"
+    ref = f"vs {ref_words(q)} {px(q, q.ref_price or 0)}"
     iso = q.settle_day.isocalendar()
     return cards.call_card({"kind": q.kind, "title": q.title, "ref_label": ref, "lock_label": lock_label(q),
                             "options": [str(o["label"]) for o in q.options],
-                            "settle_label": f"Hyperliquid {q.asset} perpetual · {'daily close 00:00 UTC' if q.kind == 'daily' else 'Sunday close 00:00 UTC'}",
+                            "settle_label": settle_label(q),
                             "day_label": cards.day_label(q.settle_day) if q.kind == "daily" else f"Week {iso[1]}"})
 
 
@@ -133,12 +188,12 @@ def result_line(db: Session, q: PredQuestion) -> str:
     t = service.tallies(db, q)
     total = sum(t.values())
     if q.outcome == "tie":
-        return f"🤝 {cards.day_label(q.settle_day)}: an exact tie at {service.money(q.settle_price or 0)}. No winner; taking part still counts."
+        return f"🤝 {cards.day_label(q.settle_day)}: {service.name(q.asset)}, an exact tie at {px(q, q.settle_price or 0)}. No winner; taking part still counts."
     share = f" {t.get(str(q.outcome), 0) / total:.0%} called it." if total else ""
     if q.qtype == "direction":
         return (f"✅ {cards.day_label(q.settle_day)}: {service.name(q.asset)} closed <b>{e(service.label_of(q, q.outcome).lower())}</b> "
-                f"({service.money(q.settle_price or 0)} vs {service.money(q.ref_price or 0)}).{share}")
-    return f"✅ Week {q.settle_day.isocalendar()[1]}: {service.name(q.asset)} closed Sunday at {service.money(q.settle_price or 0)}: <b>{e(service.label_of(q, q.outcome))}</b>.{share}"
+                f"({px(q, q.settle_price or 0)} vs {px(q, q.ref_price or 0)}).{share}")
+    return f"✅ Week {q.settle_day.isocalendar()[1]}: {service.name(q.asset)} closed Sunday at {px(q, q.settle_price or 0)}: <b>{e(service.label_of(q, q.outcome))}</b>.{share}"
 
 
 def caption(db: Session, q: PredQuestion, now: datetime) -> str:
@@ -151,7 +206,8 @@ def caption(db: Session, q: PredQuestion, now: datetime) -> str:
         lines = [result_line(db, prev)] if prev is not None else []
         if q.kind == "weekly":
             lines += _last_week_top(db, q)
-        lines += [head, f"Reference: {service.money(q.ref_price or 0)} ({'yesterday' if q.kind == 'daily' else 'Sunday'}'s Hyperliquid close)",
+        lines += [head, f"Reference: {px(q, q.ref_price or 0)} ({ref_words(q)} on Hyperliquid)" if q.asset != "BTC" else
+                  f"Reference: {service.money(q.ref_price or 0)} ({'yesterday' if q.kind == 'daily' else 'Sunday'}'s Hyperliquid close)",
                   f"🔒 Locks {lock_label(q)} · {total:,} call{'s' if total != 1 else ''} so far · split shown at the lock",
                   "<i>Free game for XP. Not financial advice.</i>"]
         return "\n".join(x for x in lines if x)
@@ -303,6 +359,192 @@ async def personal_results(db: Session, client: Any, q: PredQuestion) -> int:
     return n
 
 
+# --- the consolidated daily post (beyond crypto) -------------------------------------------------------------------------------------
+
+DIGEST_WAIT = timedelta(minutes=10)  # the post waits this long after 13:30 UTC for every market's call to exist
+FEATURED = 2
+
+
+def digest_chat(settings: Any) -> str | None:
+    """Where the consolidated post goes: the group once the expansion is live, the preview chat while it is in preview."""
+    if mode(settings) == "off" or markets.mode(settings) == "off":
+        return None
+    if markets.mode(settings) == "live":
+        return group_chat(settings)
+    return str(getattr(settings, "predictions_preview_chat", "") or "").strip() or None
+
+
+def _anchor(db: Session, day: Any) -> PredQuestion | None:
+    return db.scalar(select(PredQuestion).where(PredQuestion.slot == service.daily_slot("BTC", day)))
+
+
+def featured_for(db: Session, day: Any, keys: tuple[str, ...]) -> list[PredQuestion]:
+    """Today's two featured calls (besides Bitcoin): one each from two different categories, rotating by day. Markets other than
+    crypto come first, so on a weekday the post shows two of metals / stocks / energy; at weekends it falls back to Ether and Solana."""
+    qs = [q for q in db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.settle_day == day,
+                                                          PredQuestion.asset != "BTC", PredQuestion.asset.in_(list(keys))))]
+    groups: dict[str, list[PredQuestion]] = {}
+    for q in sorted(qs, key=lambda q: list(markets.INSTRUMENTS).index(q.asset) if q.asset in markets.INSTRUMENTS else 99):
+        groups.setdefault(markets.category_of(q.asset), []).append(q)
+    cats = [c for c in markets.CATEGORIES if c in groups and c != "crypto"] + (["crypto"] if "crypto" in groups else [])
+    if not cats:
+        return []
+    i = day.toordinal()
+    non_crypto = [c for c in cats if c != "crypto"]
+    order = (non_crypto[i % len(non_crypto):] + non_crypto[:i % len(non_crypto)] if non_crypto else []) + (["crypto"] if "crypto" in groups else [])
+    picks: list[PredQuestion] = []
+    rnd = 0
+    while len(picks) < FEATURED and rnd < 6:
+        for c in order:
+            g = groups[c]
+            cand = g[(i // max(1, len(order)) + rnd) % len(g)]
+            if cand not in picks:
+                picks.append(cand)
+            if len(picks) >= FEATURED:
+                break
+        rnd += 1
+    return picks
+
+
+def _digest_items(db: Session, anchor: PredQuestion, state: dict[str, Any]) -> list[PredQuestion]:
+    ids = [int(x) for x in state.get("featured") or []]
+    feat = [q for q in (db.get(PredQuestion, x) for x in ids) if q is not None]
+    return [anchor, *feat]
+
+
+def _digest_line(db: Session, q: PredQuestion) -> str:
+    t = service.tallies(db, q)
+    total = sum(t.values())
+    nm = f"<b>{e(service.name(q.asset))}</b>"
+    if q.status == "open":
+        return f"{nm} vs {px(q, q.ref_price)} ({e(ref_words(q))}) · locks {lock_label(q)}"
+    if q.status in ("locked", "held"):
+        split = " · ".join(f"{e(o['label'])} {t.get(str(o['key']), 0) / total:.0%}" for o in q.options) if total else "no calls"
+        return f"{nm} 🔒 {split}" + (" · being checked" if q.status == "held" else "")
+    if q.status == "void":
+        return f"{nm}: cancelled ({e(q.void_reason)})"
+    if q.outcome == "tie":
+        return f"{nm} 🤝 tie at {px(q, q.settle_price)}"
+    share = f" · {t.get(str(q.outcome), 0) / total:.0%} called it" if total else ""
+    return f"{nm} ✅ {e(service.label_of(q, q.outcome).lower())}: {px(q, q.settle_price)} vs {px(q, q.ref_price)}{share}"
+
+
+def digest_caption(db: Session, settings: Any, anchor: PredQuestion, state: dict[str, Any], now: datetime) -> str:
+    items = _digest_items(db, anchor, state)
+    lines = []
+    prev = _anchor(db, anchor.settle_day - timedelta(days=1))
+    if prev is not None and anchor.status == "open":
+        pstate = ((prev.evidence or {}).get("digest") or {}).get(str(digest_chat(settings))) or {}
+        done = [q for q in _digest_items(db, prev, pstate) if q.status in ("settled", "void")]
+        if done:
+            lines.append("Yesterday: " + " · ".join(_digest_line(db, q) for q in done))
+    lines.append(f"🎯 <b>Today's calls · {cards.day_label(anchor.settle_day)}</b>")
+    lines += [_digest_line(db, q) for q in items]
+    more = len([q for q in service.current(db, now, assets=allowed_for_chat(settings)) if q.kind == "daily"]) - sum(1 for q in items if q.status == "open")
+    site = settings.predictions_site_url.rstrip("/").removeprefix("https://")
+    if more > 0 and anchor.status == "open":
+        lines.append(f"➕ {more} more call{'s' if more != 1 else ''} today on {site}/predictions")
+    total = sum(sum(service.tallies(db, q).values()) for q in items)
+    if anchor.status == "open":
+        lines.append(f"👥 {total:,} call{'s' if total != 1 else ''} so far · each split shown at its lock")
+    lines.append("<i>Free game for XP. Not financial advice.</i>")
+    return "\n".join(lines)
+
+
+def allowed_for_chat(settings: Any) -> tuple[str, ...]:
+    return markets.active_keys(settings) if markets.mode(settings) != "off" else ("BTC",)
+
+
+def digest_buttons(settings: Any, items: list[PredQuestion]) -> list[list[dict[str, str]]]:
+    rows: list[list[dict[str, str]]] = []
+    for q in items:
+        if q.status != "open":
+            continue
+        mark = (markets.get(q.asset).mark if markets.get(q.asset) else q.asset)  # type: ignore[union-attr]
+        rows.append([{"text": f"▲ {mark} higher", "callback_data": f"{PREFIX}v:{q.id}:up"},
+                     {"text": f"▼ {mark} lower", "callback_data": f"{PREFIX}v:{q.id}:down"}])
+    site = settings.predictions_site_url.rstrip("/")
+    rows.append([{"text": "🌐 Every market's call", "url": f"{site}/predictions"}])
+    return rows + info_buttons()
+
+
+def digest_card(db: Session, anchor: PredQuestion, items: list[PredQuestion]) -> bytes:
+    rows = [{"name": service.name(q.asset), "mark": (markets.get(q.asset).mark if markets.get(q.asset) else q.asset),  # type: ignore[union-attr]
+             "ref_label": f"vs {px(q, q.ref_price)}", "sub": ref_words(q), "lock_label": f"Locks {lock_label(q)}",
+             "category": markets.CATEGORIES.get(markets.category_of(q.asset), "")} for q in items]
+    return cards.digest_card({"day_label": cards.day_label(anchor.settle_day), "rows": rows,
+                              "settle_label": "Hyperliquid perpetuals · each settles at its own market's close"})
+
+
+def _sig(items: list[PredQuestion]) -> str:
+    return ",".join(f"{q.id}:{q.status}" for q in items)
+
+
+async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
+    """Post or update today's consolidated post: "off" | "waiting" | "posted" | "edited" | "idle"."""
+    chat = digest_chat(settings)
+    if not chat:
+        return "off"
+    out = "idle"
+    for day in (now.date() - timedelta(days=1), now.date()):  # yesterday's post is still updated with its results
+        anchor = _anchor(db, day)
+        if anchor is None:
+            continue
+        ev = dict(anchor.evidence or {})
+        states = dict(ev.get("digest") or {})
+        state = dict(states.get(str(chat)) or {})
+        if not state.get("message_id"):
+            if anchor.status != "open" or day != now.date() or state.get("final"):
+                continue
+            if anchor.tg_chat == str(chat) and anchor.tg_message_id:
+                continue  # the Bitcoin call already has its own post in this chat today (the expansion went live mid-day)
+            keys = allowed_for_chat(settings)
+            due = [k for k in keys if k != "BTC" and markets.get(k) is not None and markets.schedule_for(markets.get(k), day) is not None]  # type: ignore[arg-type]
+            have = {q.asset for q in db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.settle_day == day))}
+            if any(k not in have for k in due) and now < markets.opens_at(day) + DIGEST_WAIT:
+                out = "waiting"
+                continue
+            if not state.get("featured"):
+                state["featured"] = [q.id for q in featured_for(db, day, keys)]
+            items = _digest_items(db, anchor, state)
+            from app.tradingos import autodelete  # the main-chat tidy-up must never delete this post
+
+            with autodelete.keep():
+                sent = await client.send_photo(chat, digest_card(db, anchor, items), digest_caption(db, settings, anchor, state, now),
+                                               buttons=digest_buttons(settings, items), html=True)
+            state.update(message_id=int(sent.get("message_id") or 0) or None, edited_at=now.isoformat(), sig=_sig(items),
+                         shown=sum(sum(service.tallies(db, q).values()) for q in items))
+            log.info("predictions: consolidated post for %s sent to %s as message %s", day, chat, state["message_id"])
+            out = "posted"
+        else:
+            if state.get("final"):
+                continue
+            items = _digest_items(db, anchor, state)
+            total = sum(sum(service.tallies(db, q).values()) for q in items)
+            last = datetime.fromisoformat(state["edited_at"]) if state.get("edited_at") else None
+            age = (now - last).total_seconds() if last is not None else 1e9
+            changed = _sig(items) != state.get("sig")
+            if not changed and (age < rules.TALLY_EDIT_SECONDS or (total == state.get("shown") and age < rules.POST_CHECK_SECONDS)):
+                continue
+            try:
+                await client.edit_caption(chat, int(state["message_id"]), digest_caption(db, settings, anchor, state, now),
+                                          buttons=digest_buttons(settings, items), html=True)
+            except Exception as exc:  # noqa: BLE001
+                if _gone(exc):
+                    log.warning("predictions: consolidated post %s is gone; it is posted again while today's calls are open", state["message_id"])
+                    state["message_id"] = None
+                else:
+                    log.info("predictions: consolidated post edit skipped (%s)", type(exc).__name__)
+            state.update(edited_at=now.isoformat(), sig=_sig(items), shown=total)
+            if all(q.status in ("settled", "void") for q in items):
+                state["final"] = True
+            out = "edited"
+        states[str(chat)] = state
+        anchor.evidence = {**ev, "digest": states}
+        db.commit()
+    return out
+
+
 # --- buttons -------------------------------------------------------------------------------------------------------------------------
 
 
@@ -342,7 +584,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     parts = data[len(PREFIX):].split(":")
     if parts[0] == "v" and len(parts) == 3:
         q = db.get(PredQuestion, int(parts[1])) if parts[1].isdigit() else None
-        if q is None:
+        if q is None or q.asset not in allowed_assets(db, settings, chat_id, uid):
             await client.answer_callback(cq["id"], "That call no longer exists.")
             return True
         if mode(settings) == "live" and not await _in_group(db, client, settings, tu, now):
@@ -365,14 +607,14 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await client.answer_callback(cq["id"], f"Your call {verb} {res['label']}. You can change it until {lock_label(q)}. {tail}"[:200])
         return True
     if parts[0] == "s":
-        st = service.stats(db, voter, now)
+        st = service.stats(db, voter, now, assets=markets.public_keys(settings))
         text = stats_text(st)
         if member is None:
             text += " · Link a Passport at pricechat.live to keep your XP."
         await client.answer_callback(cq["id"], text[:200], alert=True)
         return True
     if parts[0] == "r":
-        await client.answer_callback(cq["id"], RULES_TEXT[:200], alert=True)
+        await client.answer_callback(cq["id"], rules_text(settings)[:200], alert=True)
         return True
     if parts[0] in ("rem", "res") and len(parts) == 2:
         on = parts[1] == "on"
@@ -426,7 +668,7 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
     site = settings.predictions_site_url.rstrip("/")
     buttons: list[list[dict[str, str]]] | None = None
     if word in ("/predict", "/start"):
-        open_qs = service.current(db, now)
+        open_qs = service.current(db, now, assets=allowed_assets(db, settings, chat_id, user_id))
         if not open_qs:
             body = "No call is open right now. The daily call opens at 13:30 UTC."
         elif group:
@@ -434,11 +676,13 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         else:
             q = open_qs[0]
             mine = service.my_vote(db, q, voter)
-            body = f"<b>{e(q.title)}</b>\nReference {service.money(q.ref_price or 0)} · locks {lock_label(q)}" + (
+            body = f"<b>{e(q.title)}</b>\nReference {px(q, q.ref_price or 0)} · locks {lock_label(q)}" + (
                 f"\nYour call: <b>{e(service.label_of(q, mine.option))}</b> (tap to change)" if mine else "")
+            if len(open_qs) > 1:
+                body += f"\n➕ {len(open_qs) - 1} more open call{'s' if len(open_qs) > 2 else ''}: {site}/predictions"
             buttons = vote_buttons(q)
     elif word in ("/stats", "/rank"):
-        st = service.stats(db, voter, now)
+        st = service.stats(db, voter, now, assets=markets.public_keys(settings))
         lvl = st["level"]
         nxt = f" · {lvl['next_at'] - lvl['xp']} XP to {lvl['next_name']}" if lvl["next_at"] else ""
         if word == "/rank":
@@ -455,7 +699,7 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
                        [{"text": f"🔔 Reminders: {'on' if tu.reminders else 'off'}", "callback_data": f"{PREFIX}rem:{'off' if tu.reminders else 'on'}"},
                         {"text": f"📬 Results: {'on' if tu.results_dm else 'off'}", "callback_data": f"{PREFIX}res:{'off' if tu.results_dm else 'on'}"}]]
     elif word == "/leaderboard":
-        board = service.leaderboard(db, "week", now, limit=10)
+        board = service.leaderboard(db, "week", now, limit=10, assets=markets.public_keys(settings))
         rows = "\n".join(f"{r['position']}. {e(r['name'])} · {r['points']} pts · {r['right']}/{r['decided']}" for r in board["rows"]) or \
             f"Nobody has {board['min_calls']} settled calls this week yet."
         body = f"🏆 <b>This week</b> (Mon–Sun UTC, {board['min_calls']}+ calls)\n{rows}\nMonth and all time: {site}/passport"

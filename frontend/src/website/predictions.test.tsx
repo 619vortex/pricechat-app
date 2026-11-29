@@ -75,3 +75,54 @@ describe("Passport › Predictions", () => {
     expect(card.textContent).toContain("No sign-up needed");
   });
 });
+
+describe("Passport › Predictions beyond crypto", () => {
+  const gold = q({ id: 9, asset: "GOLD", title: "Will Gold close higher today?", ref_price: 3660.4, decimals: 2, category: "metals", asset_name: "Gold",
+    ref_label: "Friday's 1:30 pm New York settle", source: "Hyperliquid XYZ Gold perpetual, at the 1:30 pm New York settle" });
+  const nvda = q({ id: 10, asset: "NVDA", title: "Will Nvidia close higher today?", ref_price: 148.58, decimals: 2, category: "stocks", asset_name: "Nvidia",
+    ref_label: "Friday's 4 pm New York close", source: "Hyperliquid XYZ Nvidia perpetual, at the 4 pm New York close" });
+  const multi = () => data({
+    open: [q({ category: "crypto", asset_name: "Bitcoin" }), gold, nvda],
+    categories: [{ key: "crypto", label: "Crypto", assets: ["BTC"] }, { key: "metals", label: "Metals", assets: ["GOLD"] },
+      { key: "stocks", label: "Stocks & indices", assets: ["NVDA"] }, { key: "energy", label: "Energy", assets: ["WTI"] }],
+    markets: [{ key: "WTI", name: "WTI crude", category: "energy", source: "x", today: "futures roll: no call while the contract changes" }],
+  });
+
+  it("shows every market's call with its own decimals, filters by category and explains a market without a call", async () => {
+    serve();
+    render(<PredictionsTab data={multi()} reload={async () => {}} />);
+    await settle();
+    expect(screen.getByTestId("market-GOLD").textContent).toContain("$3,660.40");
+    expect(screen.getByTestId("market-GOLD").textContent).toContain("1:30 pm New York settle");
+    expect(screen.getByText(/futures roll: no call/)).toBeTruthy();
+    const tabs = screen.getAllByRole("tablist", { name: "Market category" })[0];
+    fireEvent.click(Array.from(tabs.querySelectorAll("button")).find((b) => b.textContent === "Metals")!);
+    expect(screen.queryByTestId("market-NVDA")).toBeNull();
+    expect(screen.queryByTestId("call-daily")).toBeNull();  // Bitcoin's card belongs to Crypto
+    expect(screen.getByTestId("market-GOLD")).toBeTruthy();
+  });
+
+  it("a market's buttons vote on that market; boards switch between overall and a category", async () => {
+    serve();
+    render(<PredictionsTab data={multi()} reload={async () => {}} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Gold: Lower" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("POST /api/members/predictions/9/vote") && c.includes('"option":"down"'))).toBe(true);
+    expect(screen.getByText("Overall leaderboard")).toBeTruthy();
+    expect(calls.some((c) => c.includes("leaderboard?period=week&category=all"))).toBe(true);
+    const boardTabs = screen.getAllByRole("tablist", { name: "Market category" })[1];
+    fireEvent.click(Array.from(boardTabs.querySelectorAll("button")).find((b) => b.textContent === "Energy")!);
+    await settle();
+    expect(calls.some((c) => c.includes("category=energy"))).toBe(true);
+    expect(screen.getByText("Energy leaderboard")).toBeTruthy();
+  });
+
+  it("without categories the page is exactly the Bitcoin page (no filters, no grid)", async () => {
+    serve();
+    render(<PredictionsTab data={data()} reload={async () => {}} />);
+    await settle();
+    expect(screen.queryByRole("tablist", { name: "Market category" })).toBeNull();
+    expect(calls.some((c) => c.includes("category="))).toBe(false);
+  });
+});
