@@ -10,6 +10,7 @@ import { XPage } from "./pages/XPage";  // the overview uses it too
 const ContentHub = lazy(() => import("./pages/hubs/ContentHub").then((m) => ({ default: m.ContentHub })));
 const CommunityPage = lazy(() => import("./pages/Community").then((m) => ({ default: m.CommunityPage })));
 const TopicDetailPage = lazy(() => import("./pages/TopicDetail").then((m) => ({ default: m.TopicDetailPage })));
+const InviteManagerPage = lazy(() => import("./pages/InviteManager").then((m) => ({ default: m.InviteManagerPage })));
 const CommunityHub = lazy(() => import("./pages/hubs/CommunityHub").then((m) => ({ default: m.CommunityHub })));
 const SystemHub = lazy(() => import("./pages/hubs/SystemHub").then((m) => ({ default: m.SystemHub })));
 const PublishingHub = lazy(() => import("./pages/hubs/PublishingHub").then((m) => ({ default: m.PublishingHub })));
@@ -107,8 +108,9 @@ export function AdminApp() {
             <Route path="pokemon/portfolio/phone/:token" element={<PhoneLinkPage />} />
             <Route path="telegram-trading" element={<TelegramTradingPage />} />
             <Route path="telegram" element={<CommunityPage />} />
-            <Route path="invite-bot" element={<CommunityHub />} />
-            <Route path="invite-bot/send" element={<CommunityHub />} />
+            <Route path="invite-manager" element={<InviteManagerPage />} />
+            <Route path="invite-bot" element={<Navigate to="/invite-manager" replace />} />
+            <Route path="invite-bot/send" element={<Navigate to="/invite-manager" replace />} />
             <Route path="telegram/topics/:id" element={<TopicDetailPage />} />
             <Route path="analytics" element={<Overview />} />
             <Route path="activity" element={<SystemHub />} />

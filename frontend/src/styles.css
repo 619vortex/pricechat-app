@@ -682,3 +682,6 @@ tr.is-selected td { background: var(--surface-2); }
   .hub-cards { grid-template-columns: minmax(0, 1fr); }
   .hub-panel-body { padding: 10px; }
 }
+/* Community › Invite Manager: the desktop app's own interface, framed (its styles stay inside the frame) */
+.im-page { display: grid; gap: 12px; }
+.im-frame { width: 100%; height: calc(100vh - 210px); min-height: 560px; border: 1px solid var(--border); border-radius: 12px; background: #101216; }
