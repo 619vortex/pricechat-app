@@ -162,6 +162,14 @@ def admin_list(db: DbSession, limit: int = Query(40, ge=1, le=200)) -> dict[str,
             "players_week": service.leaderboard(db, "week", now, limit=0)["players"]}
 
 
+@admin.get("/analytics")
+def admin_analytics(db: DbSession, days: int = Query(30, ge=7, le=180)) -> dict[str, Any]:
+    """Players, returning players, participation by asset and platform, Telegram-to-Passport conversions, activity and retention."""
+    from app.predictions import analytics
+
+    return analytics.compute(db, utcnow(), days)
+
+
 def _by_via(db: DbSession, qid: int) -> dict[str, int]:
     out: dict[str, int] = {}
     for via, status in db.execute(select(PredVote.via, PredVote.status).where(PredVote.question_id == qid)):

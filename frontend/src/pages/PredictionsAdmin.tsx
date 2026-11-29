@@ -2,6 +2,7 @@ import { useState } from "react";
 import { request } from "../api/client";
 import { useApi } from "../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, type Tone } from "../components/ui";
+import { PredictionsAnalytics } from "./PredictionsAnalytics";
 
 /** Admin › Community › Predictions: every call with its votes (by source), settlement evidence and audit trail; create a call for a day,
  *  resolve a held call by hand (with a logged reason), cancel (void: no XP, XP already written is reversed). The feature flag
@@ -85,6 +86,7 @@ export function PredictionsAdminPage() {
               <div className="muted">{data.players_week} players on this week's board. The switch is a Railway variable: changing it redeploys.</div>
             </div>
           </Card>
+          <PredictionsAnalytics />
           <Card title="Create a call for a day">
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }} className="small">
               <select aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as "daily" | "weekly")}><option value="daily">Daily</option><option value="weekly">Weekly (a Monday)</option></select>
