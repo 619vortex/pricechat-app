@@ -11,6 +11,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app import alerts, observability
+from app.scheduler import scheduler as scheduler_mod
 from app.config.settings import Settings
 from app.db.base import utcnow
 from app.db.session import SessionLocal
@@ -211,8 +212,11 @@ def test_slow_streak_needs_three_slow_runs_over_3x_median() -> None:
     assert s.slow_jobs() == {}  # two in a row: not yet
     s.note_duration("demo.sync", 12000.0)
     assert s.slow_jobs()["demo.sync"]["streak"] == 3 and s.slow_jobs()["demo.sync"]["median_ms"] == 3000.0
-    s.note_duration("demo.sync", 3100.0)  # a normal run ends the streak
-    assert s.slow_jobs() == {}
+    s.note_duration("demo.sync", 3100.0)  # one normal run is not a recovery (2026-11-29: the alert flapped)
+    assert "demo.sync" in s.slow_jobs()
+    for _ in range(scheduler_mod.SLOW_CLEAR_RUNS - 1):
+        s.note_duration("demo.sync", 3100.0)
+    assert s.slow_jobs() == {}  # SLOW_CLEAR_RUNS normal runs in a row end it
     fast = _sched("demo.fast")
     for _ in range(6):
         fast.note_duration("demo.fast", 20.0)
@@ -231,7 +235,8 @@ async def test_slow_job_alert_and_recovery() -> None:
     await dog.check()
     await dog.check()
     assert len(bot.sent) == 1 and "running slow" in bot.sent[0] and "Test job (demo.sync): 30.0s, usually 2.5s" in bot.sent[0]
-    s.note_duration("demo.sync", 2600.0)
+    for _ in range(scheduler_mod.SLOW_CLEAR_RUNS):
+        s.note_duration("demo.sync", 2600.0)
     await dog.check()
     assert len(bot.sent) == 2 and "usual speed again" in bot.sent[1] and not _is_open(observability.KEY_SLOW)
 
