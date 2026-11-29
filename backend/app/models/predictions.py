@@ -64,6 +64,7 @@ class PredVote(IdMixin, TimestampMixin, Base):
     changes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     status: Mapped[str] = mapped_column(String(12), default="counted", server_default="counted", nullable=False)  # counted|duplicate
     credited_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # XP written to the ledger (linked members only)
+    announced_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # the group entry announcement handled it (0126)
 
 
 class PredTgUser(IdMixin, TimestampMixin, Base):
@@ -79,4 +80,5 @@ class PredTgUser(IdMixin, TimestampMixin, Base):
     dm_ok: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)  # has started the bot privately
     reminders: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)  # opt-in
     results_dm: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)  # opt-in
+    anonymous: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)  # never named in the group (0126)
     note: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)

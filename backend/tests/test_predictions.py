@@ -291,10 +291,10 @@ def test_tick_posts_one_quiet_post_hides_the_split_and_reveals_it_at_the_lock(db
     q = db.scalar(select(PredQuestion).where(PredQuestion.kind == "daily"))
     asyncio.run(tg.handle_callback(db, bot, live, _cq(f"pd:v:{q.id}:up"), NOW + timedelta(minutes=2)))
     text, alert = bot.answers[-1]
-    assert text.startswith("Your call is Higher") and "pending until you link a Passport" in text and not alert
+    assert text.startswith("Your call is Higher") and "waits for a Passport link" in text and "name shows in the group" in text and not alert
     assert bot.sent == []  # a vote adds no message to the group
     cap = tg.caption(db, q, NOW)
-    assert "1 call so far" in cap and "%" not in cap  # the split stays hidden while open
+    assert "<b>1</b> player: Tess" in cap and "%" not in cap and "Higher" not in cap  # who entered, never their call
     asyncio.run(engine.tick(db, live, bot, service._aware(q.locks_at), reader))
     db.refresh(q)
     assert q.status == "locked" and any("Higher 100%" in e for e in bot.edits[-2:])  # the open weekly's 10-minute check may follow
@@ -396,9 +396,10 @@ def test_commands_are_quiet_in_the_group_and_reminders_are_opt_in(db: Session, l
     assert bot.sent[0][1]["buttons"] is None  # the group reply has no buttons (and deletes itself after a minute)
     tu = db.scalar(select(PredTgUser).where(PredTgUser.tg_user_id == 600))
     assert tu.reminders and tu.dm_ok
-    n = asyncio.run(tg.remind(db, bot, q, service._aware(q.locks_at) - timedelta(minutes=59)))
-    assert n == 1 and "locks at 20:00 UTC" in bot.sent[-1][1]["text"]
-    assert asyncio.run(tg.remind(db, bot, q, service._aware(q.locks_at) - timedelta(minutes=30))) == 0  # once per call
+    assert asyncio.run(tg.remind(db, bot, q, service._aware(q.locks_at) - timedelta(minutes=31))) == 0  # 30 minutes before (owner, 2026-11-29)
+    n = asyncio.run(tg.remind(db, bot, q, service._aware(q.locks_at) - timedelta(minutes=29)))
+    assert n == 1 and "locks at 20:00 UTC" in bot.sent[-1][1]["text"] and "30 minutes left" in bot.sent[-1][1]["text"]
+    assert asyncio.run(tg.remind(db, bot, q, service._aware(q.locks_at) - timedelta(minutes=10))) == 0  # once per call
 
 
 def test_off_means_off(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -583,7 +584,7 @@ def test_message_is_not_modified_is_not_a_failure_and_live_counts_update(db: Ses
     for uid in (601, 602):  # two votes: the next tick shows them
         asyncio.run(tg.handle_callback(db, bot, live, _cq(f"pd:v:{daily.id}:up", uid=uid), NOW + timedelta(minutes=12)))
     asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=13), reader))
-    assert "2 calls so far" in bot.shown[daily.tg_message_id]
+    assert "<b>2</b> players" in bot.shown[daily.tg_message_id]
     asyncio.run(tg.handle_callback(db, bot, live, _cq(f"pd:v:{daily.id}:down", uid=603), NOW + timedelta(minutes=13)))
     bot.fail_next = True  # a real refusal: the count isn't marked as shown, so it's tried again
     asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=14), reader))
@@ -591,7 +592,7 @@ def test_message_is_not_modified_is_not_a_failure_and_live_counts_update(db: Ses
     assert daily.tg_shown == 2 and any("failed" in r.getMessage() for r in caplog.records)
     asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=15), reader))
     db.refresh(daily)
-    assert daily.tg_shown == 3 and "3 calls so far" in bot.shown[daily.tg_message_id]
+    assert daily.tg_shown == 3 and "<b>3</b> players" in bot.shown[daily.tg_message_id]
 
 
 def test_yesterdays_accuracy_carries_the_number_of_players(db: Session, live: Any) -> None:

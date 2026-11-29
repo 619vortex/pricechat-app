@@ -40,3 +40,9 @@ For a full rollback, redeploy `D:/pc-wt/pred-pin/backend` (production as of 2026
 ## Timing
 
 Avoid 13:25–13:35 UTC (the daily Predictions open) and the X experiment's slots (13:30, 17:00, 21:00 UTC) for any deploy before Dec 4.
+
+## Community game (2026-11-29 evening)
+
+Migration `0126_predictions_community` (pred_tg_users.anonymous, pred_votes.announced_at). Startup runs it. After it, a rollback must be
+a build that knows 0126 (any later build of this branch); an older build would stop at startup on the unknown revision. To turn the
+game messages off without a rollback, set `PREDICTIONS_MODE=preview`.

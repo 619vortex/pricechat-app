@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.models.predictions import PredQuestion
 from app.predictions import markets, rules, service, settle
+from app.predictions import community
 from app.predictions import telegram as tg
 
 log = logging.getLogger(__name__)
@@ -118,6 +119,11 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
             if client is not None:
                 await tg.unpin(db, client, q, now)
                 await tg.refresh(db, client, q, now, force=True)
+                try:
+                    await community.announce_lock(db, client, settings, q, now)  # the split, once
+                except Exception as exc:  # noqa: BLE001
+                    db.rollback()
+                    log.warning("predictions: lock announcement failed (%s)", type(exc).__name__)
         elif client is not None:
             await tg.refresh(db, client, q, now)
             await tg.pin(db, client, q, now)  # the open daily call with its own post (2026-11-29)
@@ -137,6 +143,13 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
                 await tg.refresh(db, client, q, now, force=True)
                 if state == "settled":
                     await tg.personal_results(db, client, q)
+                    try:
+                        await community.announce_result(db, client, settings, q, now)  # winners, XP, streaks: once, kept
+                    except Exception as exc:  # noqa: BLE001
+                        db.rollback()
+                        log.warning("predictions: result announcement failed (%s)", type(exc).__name__)
     out["settled"] = settled
+    if client is not None:
+        out["community"] = await community.tick(db, client, settings, now)  # entries, milestones, the 30-minute reminder, the weekly board
     out["credit"] = await asyncio.to_thread(service.credit, db, now)
     return out

@@ -113,61 +113,74 @@ def _footer(c: _C, pad: float, source: str) -> None:
     c.text((c.w - pad, c.h - 40), source, _inter(14, "Medium"), MUTED, anchor="rm")
 
 
-def call_card(q: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
-    """The group post's image: the question, the reference, the lock time. q: {kind, title, ref_label, lock_label, options:[labels],
-    settle_label, day_label}. The vote split is never drawn on it (hidden until lock)."""
+def _art_canvas(w: int, h: int, asset: str) -> _C:
+    from app.predictions import art
+
     c = _C(w, h)
-    c.glow(w * 0.86, h * 0.12, 300, GREEN, 46)
-    pad = 64
-    _brand(c, pad, 56, f"{'Daily' if q['kind'] == 'daily' else 'Weekly'} call · {q['day_label']}")
-    font = _anton(86)
-    lines = c.wrap(q["title"].upper(), font, w - 2 * pad - 200)
-    y = 124
-    for ln in lines[:3]:
-        c.text((pad, y), ln, font, TEXT)
-        y += 96
-    c.text((pad, y + 16), q["ref_label"], _inter(26, "SemiBold"), SOFT)
-    # the options as pills
-    x, py = pad, y + 74
-    for i, lab in enumerate(q["options"]):
-        f = _inter(26, "Bold")
-        shown = ("▲ " if q["kind"] == "daily" and i == 0 else "▼ " if q["kind"] == "daily" else "") + lab
-        pw = c.tw(shown, f) + 56  # measured with its arrow, so the label sits inside its pill
-        if x + pw > w - pad:
-            x, py = pad, py + 70
-        col = GREEN if (q["kind"] == "daily" and i == 0) else (RED if q["kind"] == "daily" else SOFT)
-        c.rect((x, py, x + pw, py + 54), RAISE, r=27, outline=LINE, width=2)
-        c.text((x + 28, py + 13), shown, f, col)
-        x += pw + 14
-    c.rect((w - pad - 300, 60, w - pad, 108), RAISE, r=24, outline=LINE, width=2)
-    c.text((w - pad - 150, 84), f"Locks {q['lock_label']}", _inter(20, "Bold"), GOLD, anchor="mm")
-    c.medal(w - pad - 95, h - 205, 95)
-    c.text((pad, h - 112), "Tap a button under this post. Your call stays private until voting locks.", _inter(20, "Medium"), MUTED)
-    _footer(c, pad, q["settle_label"])
+    art.background(c.img, asset)
+    return c
+
+
+def call_card(q: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
+    """The group post's image (2026-11-29, owner: asset imagery, minimal text): the asset's emblem and its real 30-day price line, the
+    asset name, one short question, the reference and the lock. q: {kind, asset, name, title, ref_label, lock_label, options, settle_label,
+    day_label, closes?}. The vote split is never drawn on it (hidden until lock)."""
+    from app.predictions import art
+
+    asset = str(q.get("asset") or "BTC")
+    main, light, _ = art.palette(asset)
+    c = _art_canvas(w, h, asset)
+    S = SS
+    art.glow(c.img, w * 0.73 * S, h * 0.42 * S, 330 * S, main, 70)
+    drew = art.sparkline(c.img, (w * 0.06 * S, h * 0.6 * S, w * 0.96 * S, h * 0.8 * S), q.get("closes") or [], main)
+    art.emblem(c.img, asset, w * 0.75 * S, h * 0.38 * S, 150 * S, font_for=lambda px: _inter(px // S, "Bold"))
+    pad = 72
+    kicker = f"{'DAILY' if q['kind'] == 'daily' else 'WEEKLY'} PREDICTION · {str(q['day_label']).upper()}"
+    c.text((pad, 70), kicker, _inter(18, "Bold"), main)
+    name = str(q.get("name") or asset).upper()
+    c.text((pad, 104), name, c.fit(name, w * 0.52, 120, 70), TEXT)
+    question = "Higher or lower?" if q["kind"] == "daily" else "Where does it close Sunday?"
+    c.text((pad, 250), question, _inter(44, "Bold"), light)
+    c.text((pad, 314), f"{q['ref_label']}  ·  🔒 {q['lock_label']}".replace("🔒 ", "locks "), _inter(26, "SemiBold"), SOFT)
+    if drew:
+        c.text((w * 0.96, h * 0.8 - 210), "30 days", _inter(14, "SemiBold"), MUTED, anchor="ra")
+    c.medal(pad + 16, h - 46, 16)
+    c.text((pad + 42, h - 58), "Price Chat Predictions", _inter(18, "Bold"), TEXT)
+    c.text((w - pad, h - 50), q["settle_label"], _inter(14, "Medium"), MUTED, anchor="rm")
     return c.png()
 
 
 def digest_card(d: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
-    """The consolidated daily post's image: Bitcoin plus the featured markets, one row each. d: {day_label, settle_label,
-    rows: [{name, mark, category, ref_label, sub, lock_label}]}. Never draws a split (hidden until each lock)."""
-    c = _C(w, h)
-    c.glow(w * 0.86, h * 0.1, 300, GREEN, 46)
-    pad = 64
-    _brand(c, pad, 56, f"Today's calls · {d['day_label']}")
-    c.text((pad, 104), "HIGHER OR LOWER AT THE CLOSE?", c.fit("HIGHER OR LOWER AT THE CLOSE?", w - 2 * pad - 230, 64, 40), TEXT)
-    rows = d.get("rows") or []
-    top, row_h = 206, 118
-    for k, r in enumerate(rows[:3]):
-        y = top + k * (row_h + 12)
-        c.rect((pad, y, w - pad - 230, y + row_h), RAISE, r=22, outline=LINE, width=2)
-        c.text((pad + 28, y + 18), str(r.get("category") or "").upper(), _inter(15, "Bold"), GREEN if k == 0 else MUTED)
-        c.text((pad + 28, y + 40), str(r["name"]).upper(), c.fit(str(r["name"]).upper(), 420, 56, 34), TEXT)
-        c.text((pad + 500, y + 34), str(r["ref_label"]), _inter(30, "Bold"), TEXT)
-        c.text((pad + 500, y + 74), str(r.get("sub") or ""), _inter(18, "Medium"), MUTED)
-        c.text((w - pad - 258, y + row_h / 2), str(r["lock_label"]), _inter(19, "Bold"), GOLD, anchor="rm")
-    c.medal(w - pad - 95, 330, 95)
-    c.text((pad, h - 112), "Tap ▲ or ▼ under this post. Every other market's call is on the site.", _inter(20, "Medium"), MUTED)
-    _footer(c, pad, d["settle_label"])
+    """The consolidated daily post's image: one panel per market (emblem, name, real 30-day line, reference, lock). d: {day_label,
+    settle_label, rows: [{name, asset, mark, category, ref_label, sub, lock_label, closes?}]}. Never draws a split (hidden until each lock)."""
+    from app.predictions import art
+
+    rows = (d.get("rows") or [])[:3]
+    first = str(rows[0].get("asset") or "BTC") if rows else "BTC"
+    c = _art_canvas(w, h, first)
+    S = SS
+    pad = 56
+    c.text((pad, 52), f"TODAY'S PREDICTIONS · {str(d['day_label']).upper()}", _inter(18, "Bold"), GREEN)
+    c.text((pad, 82), "HIGHER OR LOWER?", _anton(64), TEXT)
+    n = max(1, len(rows))
+    gap = 22
+    pw = (w - 2 * pad - gap * (n - 1)) / n
+    top, ph = 186, h - 186 - 96
+    for k, r in enumerate(rows):
+        asset = str(r.get("asset") or r.get("mark") or "BTC")
+        main, light, tint = art.palette(asset)
+        x0 = pad + k * (pw + gap)
+        c.rect((x0, top, x0 + pw, top + ph), tuple(int(v * 0.9) for v in tint), r=26, outline=LINE, width=2)
+        art.glow(c.img, (x0 + pw / 2) * S, (top + 120) * S, 120 * S, main, 60)
+        art.sparkline(c.img, ((x0 + 22) * S, (top + ph - 150) * S, (x0 + pw - 22) * S, (top + ph - 90) * S), r.get("closes") or [], main)
+        art.emblem(c.img, asset, (x0 + pw / 2) * S, (top + 118) * S, 72 * S, font_for=lambda px: _inter(px // S, "Bold"))
+        label = str(r["name"]).upper()
+        c.text((x0 + pw / 2, top + 222), label, c.fit(label, pw - 40, 46, 28), TEXT, anchor="ma")
+        c.text((x0 + pw / 2, top + ph - 62), str(r["ref_label"]), _inter(24, "Bold"), light, anchor="ma")
+        c.text((x0 + pw / 2, top + ph - 30), str(r["lock_label"]), _inter(17, "SemiBold"), SOFT, anchor="ma")
+    c.medal(pad + 16, h - 46, 16)
+    c.text((pad + 42, h - 58), "Price Chat Predictions", _inter(18, "Bold"), TEXT)
+    c.text((w - pad, h - 50), d["settle_label"], _inter(14, "Medium"), MUTED, anchor="rm")
     return c.png()
 
 

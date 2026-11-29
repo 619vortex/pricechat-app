@@ -38,7 +38,7 @@ from app.predictions import cards, markets, rules, service
 
 log = logging.getLogger(__name__)
 PREFIX = "pd:"
-COMMANDS = {"/predict", "/rank", "/stats", "/leaderboard", "/remind"}
+COMMANDS = {"/predict", "/rank", "/stats", "/score", "/leaderboard", "/players", "/results", "/streak", "/remind", "/anonymous"}
 RULES_TEXT = ("Free game, XP only. Tap Higher or Lower before the lock (20:00 UTC daily). Settles on the Hyperliquid BTC daily close. "
               "Exact tie: no winner. Change your call until the lock.")
 _taps: dict[int, deque[float]] = {}
@@ -173,11 +173,14 @@ def settle_label(q: PredQuestion) -> str:
 
 
 def card_png(q: PredQuestion) -> bytes:
-    ref = f"vs {ref_words(q)} {px(q, q.ref_price or 0)}"
+    from app.predictions import settle
+
+    ref = f"vs {px(q, q.ref_price or 0)}"
     iso = q.settle_day.isocalendar()
-    return cards.call_card({"kind": q.kind, "title": q.title, "ref_label": ref, "lock_label": lock_label(q),
-                            "options": [str(o["label"]) for o in q.options],
-                            "settle_label": settle_label(q),
+    inst = markets.get(q.asset)
+    return cards.call_card({"kind": q.kind, "title": q.title, "ref_label": ref, "lock_label": lock_label(q), "asset": q.asset,
+                            "name": service.name(q.asset), "options": [str(o["label"]) for o in q.options],
+                            "settle_label": settle_label(q), "closes": settle.history(inst.coin if inst else q.asset),
                             "day_label": cards.day_label(q.settle_day) if q.kind == "daily" else f"Week {iso[1]}"})
 
 
@@ -210,10 +213,12 @@ def caption(db: Session, q: PredQuestion, now: datetime) -> str:
         lines = [result_line(db, prev)] if prev is not None else []
         if q.kind == "weekly":
             lines += _last_week_top(db, q)
-        lines += [head, f"Reference: {px(q, q.ref_price or 0)} ({ref_words(q)} on Hyperliquid)" if q.asset != "BTC" else
-                  f"Reference: {service.money(q.ref_price or 0)} ({'yesterday' if q.kind == 'daily' else 'Sunday'}'s Hyperliquid close)",
-                  f"🔒 Locks {lock_label(q)} · {total:,} call{'s' if total != 1 else ''} so far · split shown at the lock",
-                  "<i>Free game for XP. Not financial advice.</i>"]
+        from app.predictions import community
+
+        lines += [head, f"vs {px(q, q.ref_price or 0)} · 🔒 locks {lock_label(q)}" if q.asset != "BTC" else
+                  f"vs {service.money(q.ref_price or 0)} ({'yesterday' if q.kind == 'daily' else 'Sunday'}'s close) · 🔒 locks {lock_label(q)}",
+                  community.players_line(db, [q]),
+                  f"<i>{community.PRIVACY_NOTE} Calls stay private until the lock. Free XP game, not advice.</i>"]
         return "\n".join(x for x in lines if x)
     if q.status in ("locked", "held"):
         split = " · ".join(f"{e(o['label'])} {t.get(str(o['key']), 0) / total:.0%}" for o in q.options) if total else "no calls"
@@ -244,7 +249,8 @@ def vote_buttons(q: PredQuestion) -> list[list[dict[str, str]]]:
 
 
 def info_buttons() -> list[list[dict[str, str]]]:
-    return [[{"text": "📊 My stats", "callback_data": f"{PREFIX}s"}, {"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}]]
+    return [[{"text": "🕶 Stay anonymous", "callback_data": f"{PREFIX}anon"}, {"text": "📊 My stats", "callback_data": f"{PREFIX}s"},
+             {"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}]]
 
 
 # --- posting ----------------------------------------------------------------------------------------------------------------------
@@ -400,7 +406,7 @@ async def refresh(db: Session, client: Any, q: PredQuestion, now: datetime, forc
 
 
 async def remind(db: Session, client: Any, q: PredQuestion, now: datetime) -> int:
-    """Opt-in private reminders an hour before the lock, to those who haven't called it yet. Once per call."""
+    """Opt-in private reminders 30 minutes before the lock, to those who haven't called it yet. Once per call."""
     if q.reminded_at is not None or q.status != "open" or now < service._aware(q.locks_at) - timedelta(minutes=rules.REMIND_BEFORE_LOCK_MIN):  # type: ignore[operator]
         return 0
     q.reminded_at = now
@@ -415,7 +421,7 @@ async def remind(db: Session, client: Any, q: PredQuestion, now: datetime) -> in
         if m is not None and m.id in voted_members:
             continue
         try:
-            await client.send_message(tu.tg_user_id, f"🔔 {e(q.title)} locks at {lock_label(q)}: about an hour left, and you haven't called it yet.",
+            await client.send_message(tu.tg_user_id, f"🔔 {e(q.title)} locks at {lock_label(q)}: 30 minutes left, and you haven't called it yet.",
                                       buttons=vote_buttons(q)[:-1] + [[{"text": "🔕 Stop reminders", "callback_data": f"{PREFIX}rem:off"}]], html=True)
             n += 1
         except Exception as exc:  # noqa: BLE001 - a blocked bot etc.: stop writing to them
@@ -529,10 +535,13 @@ def digest_caption(db: Session, settings: Any, anchor: PredQuestion, state: dict
     site = settings.predictions_site_url.rstrip("/").removeprefix("https://")
     if more > 0 and anchor.status == "open":
         lines.append(f"➕ {more} more call{'s' if more != 1 else ''} today on {site}/predictions")
-    total = sum(sum(service.tallies(db, q).values()) for q in items)
     if anchor.status == "open":
-        lines.append(f"👥 {total:,} call{'s' if total != 1 else ''} so far · each split shown at its lock")
-    lines.append("<i>Free game for XP. Not financial advice.</i>")
+        from app.predictions import community
+
+        lines.append(community.players_line(db, items))
+        lines.append(f"<i>{community.PRIVACY_NOTE} Each split shows at its lock. Free XP game, not advice.</i>")
+    else:
+        lines.append("<i>Free game for XP. Not financial advice.</i>")
     return "\n".join(lines)
 
 
@@ -554,8 +563,11 @@ def digest_buttons(settings: Any, items: list[PredQuestion]) -> list[list[dict[s
 
 
 def digest_card(db: Session, anchor: PredQuestion, items: list[PredQuestion]) -> bytes:
+    from app.predictions import settle
+
     rows = [{"name": service.name(q.asset), "mark": (markets.get(q.asset).mark if markets.get(q.asset) else q.asset),  # type: ignore[union-attr]
-             "ref_label": f"vs {px(q, q.ref_price)}", "sub": ref_words(q), "lock_label": f"Locks {lock_label(q)}",
+             "asset": q.asset, "ref_label": f"vs {px(q, q.ref_price)}", "sub": ref_words(q), "lock_label": f"Locks {lock_label(q)}",
+             "closes": settle.history(markets.get(q.asset).coin if markets.get(q.asset) else q.asset),  # type: ignore[union-attr]
              "category": markets.CATEGORIES.get(markets.category_of(q.asset), "")} for q in items]
     return cards.digest_card({"day_label": cards.day_label(anchor.settle_day), "rows": rows,
                               "settle_label": "Hyperliquid perpetuals · each settles at its own market's close"})
@@ -720,11 +732,20 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         except service.PredictionError as err:
             await client.answer_callback(cq["id"], str(err))
             return True
-        xp = rules.XP[f"predictions.{q.kind}_play"]
-        verb = "changed to" if res["changed"] else ("is" if not res["first"] else "is")
-        tail = (f"+{xp} XP when it settles." if member is not None else
-                f"+{xp} XP when it settles, pending until you link a Passport (tap My stats).")
-        await client.answer_callback(cq["id"], f"Your call {verb} {res['label']}. You can change it until {lock_label(q)}. {tail}"[:200])
+        verb = "changed to" if res["changed"] else "is"
+        if res["first"]:
+            seen = ("You're anonymous: counted, never named." if tu.anonymous else
+                    "You're in! Your name shows in the group (never your call). 🕶 to hide it.")
+        else:
+            seen = "Private until the lock."
+        pending = "" if member is not None else " XP waits for a Passport link (My stats)."
+        await client.answer_callback(cq["id"], f"Your call {verb} {res['label']}. {seen} Change it until {lock_label(q)}.{pending}"[:200])
+        return True
+    if parts[0] == "anon":
+        tu.anonymous = not tu.anonymous
+        db.commit()
+        await client.answer_callback(cq["id"], "🕶 You're anonymous now: counted, never named in the group." if tu.anonymous else
+                                     "👋 Your name shows again in the group's player list (never your call).", alert=True)
         return True
     if parts[0] == "s":
         st = service.stats(db, voter, now, assets=markets.public_keys(settings))
@@ -801,11 +822,33 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
             if len(open_qs) > 1:
                 body += f"\n➕ {len(open_qs) - 1} more open call{'s' if len(open_qs) > 2 else ''}: {site}/predictions"
             buttons = vote_buttons(q)
-    elif word in ("/stats", "/rank"):
+    elif word == "/players":
+        from app.predictions import community
+
+        qs = service.current(db, now, assets=allowed_assets(db, settings, chat_id, user_id))
+        body = (f"🎯 <b>Today's players</b>\n{community.players_line(db, qs, limit=30)}" if qs else
+                "No call is open right now. The daily call opens at 13:30 UTC.")
+    elif word == "/results":
+        done = list(db.scalars(select(PredQuestion).where(PredQuestion.status == "settled", PredQuestion.asset.in_(list(markets.public_keys(settings))))
+                               .order_by(PredQuestion.settled_at.desc()).limit(3)))
+        body = ("📈 <b>Latest results</b>\n" + "\n".join(result_line(db, q) for q in done)) if done else "No call has settled yet."
+    elif word == "/streak":
+        st = service.stats(db, voter, now, assets=markets.public_keys(settings))
+        fire = "🔥" * min(5, st["streak"]) if st["streak"] else "🌱"
+        body = f"{fire} <b>{e(author or 'Your')} streak</b>: {st['streak']} right in a row · best {st['best_streak']}"
+    elif word == "/anonymous":
+        tu.anonymous = not tu.anonymous
+        db.commit()
+        body = ("🕶 You're anonymous: counted in Predictions, never named in the group." if tu.anonymous else
+                "👋 Your name shows in the group's player list again (never your call).")
+    elif word in ("/stats", "/rank", "/score"):
         st = service.stats(db, voter, now, assets=markets.public_keys(settings))
         lvl = st["level"]
         nxt = f" · {lvl['next_at'] - lvl['xp']} XP to {lvl['next_name']}" if lvl["next_at"] else ""
-        if word == "/rank":
+        if word == "/score":
+            body = (f"🎯 <b>{e(author or 'Your')} score</b>: {st['right']} right of {st['calls']} · {st['xp']} XP · "
+                    + (f"#{st['week_position']} this week" if st["week_position"] else "not on this week's board yet"))
+        elif word == "/rank":
             body = f"🏅 {e(author or 'You')}: <b>{lvl['name']}</b> (Predictor level {lvl['level']}){nxt}\n" + (
                 f"#{st['week_position']} of {st['week_players']} this week" if st["week_position"] else
                 f"Not on this week's board yet ({rules.MIN_CALLS['week']} calls needed)")
@@ -830,7 +873,7 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         else:
             tu.reminders = arg != "off"
             db.commit()
-            body = f"🔔 Reminders {'on' if tu.reminders else 'off'}: an hour before a call locks, if you haven't called it."
+            body = f"🔔 Reminders {'on' if tu.reminders else 'off'}: 30 minutes before a call locks, if you haven't called it."
     sent = await client.send_message(chat_id, body, buttons=buttons, html=True, reply_to=reply_to if group else None, silent=group)
     if group and sent.get("message_id"):
         asyncio.get_running_loop().call_later(rules.GROUP_REPLY_TTL, lambda: asyncio.ensure_future(_delete(client, chat_id, int(sent["message_id"]))))

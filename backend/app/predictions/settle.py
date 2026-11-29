@@ -133,6 +133,35 @@ def record_oracle(db: Session, now: datetime, oracle: OracleReader = read_oracle
     return n
 
 
+_HISTORY: dict[tuple[str, date], list[float]] = {}
+
+
+def history(coin: str, days: int = 30) -> list[float]:
+    """The last `days` daily closes of `coin` from Hyperliquid (one request, cached per coin and day) for the cards' price line. [] when
+    unreadable, and under the test runner (no network in tests)."""
+    import os
+
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return []
+    today = datetime.now(timezone.utc).date()
+    key = (coin, today)
+    if key in _HISTORY:
+        return _HISTORY[key]
+    start = datetime.combine(today - timedelta(days=days), datetime.min.time(), tzinfo=timezone.utc)
+    try:
+        r = httpx.post(HL_API, json={"type": "candleSnapshot", "req": {"coin": coin, "interval": "1d", "startTime": int(start.timestamp() * 1000),
+                                                                      "endTime": int(datetime.now(timezone.utc).timestamp() * 1000)}},
+                       timeout=8.0, headers={"Content-Type": "application/json"})
+        r.raise_for_status()
+        closes = [float(c["c"]) for c in (r.json() or []) if c.get("c")]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+        log.info("predictions: price history for the card unavailable (%s)", type(e).__name__)
+        closes = []
+    if closes:
+        _HISTORY[key] = closes
+    return closes
+
+
 def reference_close(coin: str, day: date, reader: Reader = read_daily) -> float | None:
     c = reader(coin, day)
     return float(c["close"]) if c else None
