@@ -5,7 +5,8 @@
 export type NavIconKey = "overview" | "content" | "publishing" | "terminal" | "community" | "system";
 /** `kind` (sections that have a one-page hub): "hub" is the section's page; "panel" is shown on the hub, folded, and its old address
  *  opens the hub with that panel open (`panel` names it); "tool" is a full screen of its own, one click from the hub, with a back link. */
-export interface NavPage { to: string; label: string; about: string; match?: string[]; kind?: "hub" | "panel" | "tool"; panel?: string }
+/** `sidebar`: also listed in the sidebar, indented under its section (owner, 2026-11-29: the Invite Manager as its own tab under Community). */
+export interface NavPage { to: string; label: string; about: string; match?: string[]; kind?: "hub" | "panel" | "tool"; panel?: string; sidebar?: boolean }
 /** `hub`: the section is one page (its first page) with no tabs; its other pages are panels on it or tools one click away. */
 export interface NavArea { key: string; label: string; short: string; icon: NavIconKey; pages: NavPage[]; todo?: string[]; hub?: boolean }
 
@@ -64,7 +65,7 @@ export const AREAS: NavArea[] = [
       // owner, 2026-11-29: the Price Chat Invite Manager (desktop app on the PC) has its own tab; it replaces the old server-side Invite Bot
       // in the menu (/invite-bot and /invite-bot/send open it)
       { to: "/invite-manager", label: "Invite Manager", about: "Your Price Chat Invite Manager from the PC: Telegram accounts, groups, members, invitations and conversations.",
-        match: ["/invite-manager/", "/invite-bot"], kind: "tool" },
+        match: ["/invite-manager/", "/invite-bot"], kind: "tool", sidebar: true },
     ],
   },
   {
