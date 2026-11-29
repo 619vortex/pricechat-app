@@ -655,6 +655,9 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
     db.commit()
     out["checked"] = len(active)
     out["held"] = list(problems)
+    open_now = sum(1 for k in active if is_open(INSTRUMENTS[k], now))
+    logger.info("market lane pass: mode=%s open=%d/%d moves=%d held=%s repeats=%d sent=%d stats=%s", m, open_now, len(active), len(moves),
+                ",".join(problems) or "-", len(dropped), len(out["sent"]), out.get("stats", 0))
     return out
 
 
