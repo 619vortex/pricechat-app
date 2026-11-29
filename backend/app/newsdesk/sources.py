@@ -135,6 +135,14 @@ WORLDMONITOR_NAMES = {f["name"].lower() for f in WORLDMONITOR_FEEDS}
 # feeds that died: dropped even when stored in Admin (MarketWatch's market pulse has had nothing new since 3 Jul 2025)
 RETIRED_FEEDS = {"https://feeds.content.dowjones.io/public/rss/mw_marketpulse"}
 STALE_AFTER = timedelta(days=7)  # a feed whose newest item is older than this is broken, whatever its HTTP status says
+# feeds that publish on a release calendar, not continuously (2026-11-29: BLS's "Latest Numbers" feed changes only on a major
+# release, 8-14 days apart, so the 7-day rule called it broken from 27 Nov and its failure streak crashed the desk). By URL, so a
+# copy stored in Admin gets the same rule.
+STALE_AFTER_BY_URL = {"https://www.bls.gov/feed/bls_latest.rss": timedelta(days=35)}
+
+
+def stale_after(feed: dict) -> timedelta:
+    return STALE_AFTER_BY_URL.get(str(feed.get("url") or ""), STALE_AFTER)
 
 
 # --- feed licences (owner, 2026-11-24: "use only commercially permitted feeds"; audit docs/newsdesk/feed-licences/) -------

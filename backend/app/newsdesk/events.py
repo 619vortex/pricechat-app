@@ -20,6 +20,7 @@ asset's move goes out once in six hours (as news or as prices) unless it escalat
 extraordinary. An update needs a real development (a bigger figure, an arrest, a halt, an official confirmation) and replies to the original.
 """
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
@@ -496,7 +497,9 @@ async def decide(db: Session, now: datetime, *, quotes: dict[str, sources.Quote]
         out["markets"] += await _offer_move(db, m, recent, now, adj, p, second_opinion, market, daily, quotes)
     if liquidations and enabled.get("crypto", True):
         try:
-            out["markets"] += _offer_liquidations(db, recent, now, adj, p)
+            # in a worker thread: judging a flush reads OKX and Hyperliquid with blocking HTTP (up to ~18 s per coin, once an hour per
+            # coin), which stalled every job, request and websocket on the event loop (2026-11-29 hourly slow-job alerts)
+            out["markets"] += await asyncio.to_thread(_offer_liquidations, db, recent, now, adj, p)
         except Exception as e:  # noqa: BLE001 - the optional source never stops the rest
             logger.info("newsdesk events: liquidations: %s", type(e).__name__)
             db.rollback()

@@ -175,7 +175,7 @@ async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: da
             continue
         items, problem = got
         newest = max((it["at"] for it in items if it.get("at")), default=None)
-        if not problem and newest is not None and now - (newest if newest.tzinfo else newest.replace(tzinfo=now.tzinfo)) > sources.STALE_AFTER:
+        if not problem and newest is not None and now - (newest if newest.tzinfo else newest.replace(tzinfo=now.tzinfo)) > sources.stale_after(feed):
             problem = f"stale: newest item {newest:%d %b %Y}"
         elif not problem and not items:
             problem = "no items"

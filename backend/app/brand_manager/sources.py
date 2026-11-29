@@ -122,7 +122,11 @@ def hyperliquid(db: Session, md: Any, now: datetime) -> list[Any]:
                              "stat": {"value": abs(round(pct, 1)), "prefix": "+" if pct > 0 else "-", "suffix": "%", "decimals": 1,
                                       "kicker": "OPEN INTEREST · 7D"},
                              "chart": _chart(md, m.coin), "market_visual_hint": "oi", "images": [], "sources": [HL_SOURCE]}))
-    out += liquidation_topics(db, now, {m.coin for m in top})
+    # liquidations are stored under the venues' coin (PEPE), the market list uses Hyperliquid's (kPEPE): compare like with like
+    # (2026-11-29: every flush on a 1000-multiplier coin was dropped here)
+    from app.tradingos.structure import liq_coin
+
+    out += liquidation_topics(db, now, {liq_coin(m.coin) for m in top} | {m.coin for m in top})
     return out
 
 
@@ -155,6 +159,9 @@ def hour_market(coin: str, since_ms: int, fetch: Any = None) -> dict[str, float]
                     return r.json()
         start = since_ms - 7 * 24 * 3_600_000
         rows = fetch({"type": "candleSnapshot", "req": {"coin": coin, "interval": "1h", "startTime": start, "endTime": since_ms + 2 * 3_600_000}}) or []
+        if len(rows) < 26 and not coin.startswith("k"):  # a 1000-multiplier coin is kPEPE on Hyperliquid, PEPE in the liquidation record
+            rows = fetch({"type": "candleSnapshot", "req": {"coin": "k" + coin, "interval": "1h", "startTime": start,
+                                                            "endTime": since_ms + 2 * 3_600_000}}) or rows
         bars = [(int(b["t"]), float(b["h"]), float(b["l"]), float(b["o"]), float(b["c"]), float(b["v"])) for b in rows]
         bars.sort()
         if len(bars) < 26:

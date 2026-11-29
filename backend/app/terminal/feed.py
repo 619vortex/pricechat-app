@@ -3,7 +3,7 @@ the latency ledger, source health) and the owner's one-click actions, which all 
 
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -23,6 +23,44 @@ WINDOW = timedelta(hours=24)
 LANES = ("breaking", "emerging", "disruption", "rumor", "watch", "published", "rejected")
 ALERT_VIRAL = 75.0  # a rumour this viral is worth a person's look now
 X_ALERT_ACCOUNTS = 3  # a narrative three or more watched X accounts are posting about: a rapidly emerging event
+# 2026-11-29 (owner: "Filter irrelevant Emerging on X alerts"): the count was over the whole day and checked nothing else, so a
+# Black Hawk landing alerted 16 h after the first post. Now the accounts must post within X_ALERT_WINDOW of each other, the story must
+# be young, and it must have a concrete consequence (newsdesk.newsworthy) unless X itself is loud enough to be breaking news.
+X_ALERT_WINDOW = timedelta(minutes=90)
+X_ALERT_MAX_AGE = timedelta(hours=3)
+X_ALERT_LOUD_ACCOUNTS, X_ALERT_LOUD_WINDOW = 5, timedelta(minutes=30)
+
+
+def _at(x: dict[str, Any]) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(x.get("at")))
+    except (TypeError, ValueError):
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def x_accounts_within(xs: list[dict[str, Any]], window: timedelta, now: datetime) -> int:
+    """Distinct watched X accounts that posted in the last `window`."""
+    return len({str(x.get("outlet") or "").lower() for x in xs if (d := _at(x)) is not None and now - d <= window})
+
+
+def x_alert_ok(t: TtTopic, xs: list[dict[str, Any]], term: dict[str, Any], now: datetime) -> bool:
+    """Is this X narrative worth the owner's phone right now?"""
+    first = t.first_seen if t.first_seen is None or t.first_seen.tzinfo else t.first_seen.replace(tzinfo=timezone.utc)
+    if first is not None and now - first > X_ALERT_MAX_AGE:
+        return False
+    if x_accounts_within(xs, X_ALERT_WINDOW, now) < X_ALERT_ACCOUNTS:
+        return False
+    viral = float((term.get("viral") or {}).get("score") or 0)
+    if viral >= ALERT_VIRAL or x_accounts_within(xs, X_ALERT_LOUD_WINDOW, now) >= X_ALERT_LOUD_ACCOUNTS:
+        return True  # loud enough on X to be breaking news before anyone has written up the consequence
+    from app.newsdesk import newsworthy
+
+    summary = next((str(x.get("summary") or "") for x in xs if x.get("summary")), "")
+    try:
+        return bool(newsworthy.assess(t.title or "", summary).ok)
+    except Exception:  # noqa: BLE001 - a broken check never pages the owner
+        return False
 
 
 def _iso(d: datetime | None) -> str | None:
@@ -313,7 +351,7 @@ async def alerts(db: Session, settings: Settings, topics: list[TtTopic], now: da
         xs = [x for x in (t.sources or []) if x.get("source") == "x_accounts"]
         x_indep = len({str(x.get("outlet") or "").lower() for x in xs})
         kind = ("fast" if term.get("fast") else "rumor" if term.get("rumor") and float((term.get("viral") or {}).get("score") or 0) >= ALERT_VIRAL
-                else "x" if x_indep >= X_ALERT_ACCOUNTS else None)
+                else "x" if x_indep >= X_ALERT_ACCOUNTS and x_alert_ok(t, xs, term, now) else None)
         if kind is None or (t.id, kind) in done:
             continue
         ev, vi = term.get("evidence") or {}, term.get("viral") or {}

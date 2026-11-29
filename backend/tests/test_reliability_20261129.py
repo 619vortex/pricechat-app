@@ -74,3 +74,71 @@ def test_digest_alerts_are_queued_then_sent_once_a_day_and_critical_ones_go_at_o
     assert len(sent) == 2 and sent[1].startswith("Price Chat daily health digest: 3 item(s)") and "Server and jobs" in sent[1]
     assert asyncio.run(alerts.send_digest(db, now=nxt + timedelta(hours=3))) == 0
     assert all(not r.open for r in db.query(OwnerAlert).filter(OwnerAlert.key.like("digest:ops%")))
+
+
+# --- BLS freshness, liquidation mapping, Emerging on X, slow-job recovery ----------------------------------------------------------
+
+def test_bls_is_judged_on_its_release_cycle_not_the_7_day_rule() -> None:
+    from app.newsdesk import sources
+
+    assert sources.stale_after({"url": "https://www.bls.gov/feed/bls_latest.rss"}) == timedelta(days=35)
+    assert sources.stale_after({"url": "https://example.com/rss"}) == sources.STALE_AFTER
+
+
+@pytest.mark.parametrize("symbol,coin,mult", [
+    ("BTC-USDT-SWAP", "BTC", 1), ("BTCUSDT", "BTC", 1), ("1000PEPEUSDT", "PEPE", 1000), ("SHIB1000USDT", "SHIB", 1000),
+    ("1MBABYDOGEUSDT", "BABYDOGE", 1_000_000), ("BTCPERP", "BTC", 1), ("BTCUSD_PERP", "BTC", 1), ("1INCHUSDT", "1INCH", 1),
+    ("10000LADYSUSDT", "LADYS", 10_000), ("1000000MOGUSDT", "MOG", 1_000_000), ("ETHUSDC", "ETH", 1)])
+def test_liquidation_symbols_map_to_the_coin_and_its_unit(symbol: str, coin: str, mult: int) -> None:
+    from app.tradingos import liqtape
+
+    assert liqtape.base_and_mult(symbol) == (coin, mult)
+
+
+def test_a_multiplier_contract_is_stored_per_coin() -> None:
+    from app.tradingos.liqtape import LiqTape
+
+    t = LiqTape()
+    t.push("binance", "1000PEPEUSDT", 1, "long", 0.012, 50_000, 600.0)
+    row = t.drain()[0]
+    assert (row["coin"], round(row["px"], 9), row["qty"], row["usd"]) == ("PEPE", 0.000012, 50_000_000, 600.0)
+
+
+def _topic(title: str, first_seen: datetime) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(title=title, first_seen=first_seen)
+
+
+def _xs(n: int, minutes_ago: float) -> list[dict[str, Any]]:
+    return [{"source": "x_accounts", "outlet": f"acct{i}", "at": (NOW - timedelta(minutes=minutes_ago)).isoformat()} for i in range(n)]
+
+
+def test_emerging_on_x_needs_a_young_concentrated_consequential_story() -> None:
+    from app.terminal import feed
+
+    fluff = "U.S. Army UH-60 Black Hawk pilots land on the flight deck of U.S. Navy destroyer"
+    # 2026-11-29: alerted 16 h after the first post, three accounts over a day, no consequence
+    assert feed.x_alert_ok(_topic(fluff, NOW - timedelta(hours=16)), _xs(3, 600), {}, NOW) is False
+    assert feed.x_alert_ok(_topic(fluff, NOW - timedelta(minutes=40)), _xs(3, 20), {}, NOW) is False  # young, but no consequence
+    assert feed.x_alert_ok(_topic(fluff, NOW - timedelta(minutes=40)), _xs(3, 300), {}, NOW) is False  # posts not concentrated
+    # loud on X: breaking before anyone writes the consequence
+    assert feed.x_alert_ok(_topic(fluff, NOW - timedelta(minutes=20)), _xs(5, 10), {}, NOW) is True
+    assert feed.x_alert_ok(_topic(fluff, NOW - timedelta(minutes=20)), _xs(3, 10), {"viral": {"score": 90}}, NOW) is True
+
+
+def test_a_slow_job_recovers_only_after_several_normal_runs() -> None:
+    from app.scheduler import scheduler as sch
+
+    s = sch.Scheduler.__new__(sch.Scheduler)
+    s.durations, s.slow = {}, {}
+    for _ in range(10):
+        s.note_duration("j", 1000)
+    for _ in range(sch.SLOW_RUNS):
+        s.note_duration("j", 10_000)
+    assert "j" in s.slow_jobs()
+    for _ in range(sch.SLOW_CLEAR_RUNS - 1):
+        s.note_duration("j", 1000)
+    assert "j" in s.slow_jobs()  # not "recovered" after one normal run
+    s.note_duration("j", 1000)
+    assert "j" not in s.slow_jobs()
