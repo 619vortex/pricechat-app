@@ -3,8 +3,7 @@
 
 Sources: crypto news RSS feeds (CoinDesk, Cointelegraph, Decrypt: headlines + summaries, linked, never copied in full),
 CoinGecko market data and its trending list, Hyperliquid (big moves, funding, open interest: app/brand_manager/sources.py),
-Price Chat's own Pokémon market (verified sales from every marketplace and auction house, validated 30-day moves up and
-down with their price history, Top 100 entries), a hand-checked fact bank, Price Chat's own YouTube videos and the
+a hand-checked fact bank, Price Chat's own YouTube videos and the
 community's weekly totals. Not used: TikTok trend scraping (no such authorized API) and Google Trends (no
 official API).
 
@@ -47,7 +46,7 @@ class Topic:
 
     @property
     def template(self) -> str:
-        return CATEGORIES[self.category]["template"]
+        return CATEGORIES[self.category]["template"] if self.category in CATEGORIES else "breaking_news"
 
 
 def _key(*parts: Any) -> str:
@@ -171,92 +170,6 @@ async def research_chart(client: httpx.AsyncClient, brief: dict[str, Any]) -> No
                           "source": "CoinGecko"}
 
 
-# --- Pokémon (Price Chat's own market data) -----------------------------------------------------------------------------
-
-MAX_MOVE_PCT = 150.0  # a vintage card "up 36,915%" is a data glitch, not news
-MIN_PRICE_CENTS = 5_000  # $50: smaller moves on cheap cards are noise
-MIN_SALES_30D = 2  # the move must rest on at least two verified sales
-
-
-def plausible_move(r: dict[str, Any]) -> bool:
-    ch, price = r.get("change_30d"), r.get("market_price")
-    return (ch is not None and price is not None and 5.0 <= abs(ch) <= MAX_MOVE_PCT and price >= MIN_PRICE_CENTS
-            and int(r.get("sales_30d") or 0) >= MIN_SALES_30D)
-
-
-def _card_chart(r: dict[str, Any], c: dict[str, Any]) -> dict[str, Any] | None:
-    """The card's own 30-day price line (verified sales / provider valuations), only when real observations fall in it."""
-    sp = r.get("sparkline") or {}
-    pts = [[int(t), round(v / 100, 2)] for t, v in sp.get("points") or [] if v is not None]
-    if sp.get("carried_only") or len(pts) < 3:
-        return None
-    return {"points": pts, "label": f"{c['name']} {r.get('label') or 'PSA 10'} · 30 days · Price Chat Pokémon Market"}
-
-
-def pokemon(db: Session, now: datetime) -> list[Topic]:
-    from app.models.pokemon import PokemonCard, PokemonSale
-    from app.pokemon import market
-    from app.pokemon.service import card_out
-
-    topics: list[Topic] = []
-    week = now.strftime("%G-W%V")
-    for direction, limit in (("gainers", 6), ("losers", 3)):
-        try:
-            rows = market.movers(db, market.DEFAULT_GRADE, direction, "30d", 40, now)["rows"]
-        except Exception:  # noqa: BLE001 - the market may have no data yet
-            logger.exception("pokemon movers")
-            rows = []
-        picked = 0
-        for r in rows:
-            c, ch, price = r["card"], r.get("change_30d"), r.get("market_price")
-            if ch is None or price is None or not plausible_move(r):
-                continue  # a thin or glitchy price series: never a story
-            if picked >= limit:
-                break
-            picked += 1
-            up = ch > 0
-            name = f"{c['name']} ({c['set_name']}, {c['year']})"
-            facts = [{"text": f"{name} {r.get('label') or 'PSA 10'} market price: {_money(price)}.", "source": "Price Chat Pokémon Market"},
-                     {"text": f"30-day change: {ch:+.1f}%, from verified sales.", "source": "Price Chat Pokémon Market"}]
-            if r.get("population"):
-                facts.append({"text": f"{r.get('label') or 'PSA 10'} population: {r['population']:,}.", "source": "PSA population report"})
-            if r.get("last_sale"):
-                facts.append({"text": f"Last verified sale: {_money(r['last_sale'])}.", "source": "Price Chat Pokémon Market"})
-            if str(r.get("label") or "PSA 10").startswith("PSA 10"):
-                facts.append({"text": "PSA 10 is PSA's highest grade, called Gem Mint.", "source": "PSA grading standards"})
-            word = "up" if up else "down"
-            topics.append(Topic("pokemon_market", f"{c['name']} {r.get('label') or 'PSA 10'} is {word} {abs(ch):.0f}% in 30 days",
-                                _key("pkmove", c["id"], week), (0.9 if up else 0.85) + min(abs(ch), 80) / 80, {
-                                    "headline": f"{c['name']} {word} {abs(ch):.1f}% in 30 days", "facts": facts, "card": c,
-                                    "numbers": {"market_price_usd": round(price / 100, 2), "change_30d_pct": round(ch, 1),
-                                                **({"population": r["population"]} if r.get("population") else {}),
-                                                **({"last_sale_usd": round(r["last_sale"] / 100, 2)} if r.get("last_sale") else {})},
-                                    "stat": {"value": abs(round(ch, 1)), "prefix": "+" if up else "-", "suffix": "%", "decimals": 1, "kicker": "30-DAY MOVE"},
-                                    "chart": _card_chart(r, c),
-                                    "images": [{"url": c["image_url"], "credit": "Card image"}] if c.get("image_url") else [],
-                                    "sources": [{"name": "Price Chat Pokémon Market", "url": f"https://pricechat.live/pokemon/cards/{c['id']}"}]}))
-    since = now - timedelta(days=7)
-    sales = db.execute(select(PokemonSale, PokemonCard).join(PokemonCard, PokemonCard.id == PokemonSale.card_id)
-                       .where(PokemonSale.verified.is_(True), PokemonSale.excluded.is_(False), PokemonSale.sale_date >= since,
-                              PokemonSale.sale_price_usd_cents >= 100_000).order_by(PokemonSale.sale_price_usd_cents.desc()).limit(5)).all()
-    for s, card in sales:
-        c = card_out(card, light=True)
-        grade = f"{s.grading_company} {s.grade}" if s.grading_company != "RAW" else f"raw {s.grade}"
-        where = s.auction_house or s.source
-        facts = [{"text": f"{c['name']} ({c['set_name']}, {c['year']}) {grade} sold for {_money(s.sale_price_usd_cents)} on {s.sale_date:%B %d, %Y}.",
-                  "source": where},
-                 {"text": f"Sale type: {s.sale_type or 'sale'} via {where}.", "source": where}]
-        if s.grading_company == "PSA" and str(s.grade) == "10":
-            facts.append({"text": "PSA 10 is PSA's highest grade, called Gem Mint.", "source": "PSA grading standards"})
-        topics.append(Topic("pokemon_rare", f"A {c['name']} {grade} just sold for {_money(s.sale_price_usd_cents)}", _key("pksale", s.id),
-                            0.8 + min(s.sale_price_usd_cents / 1_000_000, 2.0) / 2, {
-                                "headline": f"{c['name']} {grade} sold for {_money(s.sale_price_usd_cents)}", "facts": facts, "card": c,
-                                "numbers": {"sale_usd": round(s.sale_price_usd_cents / 100, 2), "year": c["year"]},
-                                "images": [{"url": c["image_url"], "credit": "Card image"}] if c.get("image_url") else [],
-                                "sources": [{"name": where, "url": s.url or f"https://pricechat.live/pokemon/cards/{c['id']}"}]}))
-    return topics
-
-
 # --- facts + Price Chat's own content -------------------------------------------------------------------------------------
 
 
@@ -342,9 +255,6 @@ async def discover(db: Session, brand_id: int, strategy: dict[str, Any], perf: d
             from app.tradingos import market as hl
 
             topics += await asyncio.to_thread(sources.hyperliquid, db, hl.data(), now)
-        if cats & {"pokemon_market", "pokemon_rare"}:
-            topics += pokemon(db, now)
-            topics += sources.top100_entries(db, now)
         recent = recent_videos(db, brand_id, int(strategy.get("duplicate_days", 14)), now)
         if "facts" in cats:
             topics += facts_topic({v.topic_key for v in recent_videos(db, brand_id, 60, now)}, now)

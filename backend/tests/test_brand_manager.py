@@ -166,10 +166,10 @@ def test_hashtags_mix_brand_story_and_niche_tags() -> None:
     from app.brand_manager import hashtags
 
     st = brands.defaults.merged({})
-    card = {"headline": "Charizard ex PSA 10 sold for $1,200", "card": {"name": "Charizard ex"}, "facts": [{"text": "Charizard ex PSA 10 sold."}]}
-    tags = hashtags.build(["#Charizard EX!!", "#fyp", "#tothemoon", "#pokemonInvesting"], st, "pokemon_rare", card)
-    assert tags == ["#pricechat", "#charizard", "#psa10", "#charizardex", "#pokemoncards"]
-    # a brand that still has the first defaults saved gets the new ones (no #crypto on Pokémon videos)
+    story = {"headline": "Solana jumps 12%", "coin": {"name": "Solana", "symbol": "SOL"}, "facts": [{"text": "Solana rose 12% today."}]}
+    tags = hashtags.build(["#Solana Season!!", "#fyp", "#tothemoon", "#solanaInvesting"], st, "crypto_market", story)
+    assert tags[:3] == ["#pricechat", "#solana", "#sol"] and "#fyp" not in tags and "#tothemoon" not in tags and len(tags) <= 5
+    # a brand that still has the first defaults saved gets the new ones (no #crypto on every video)
     old = brands.defaults.merged({"hashtags": {"always": ["#crypto", "#pricechat"], "max": 5}})
     assert old["hashtags"]["always"] == ["#pricechat"]
     assert hashtags.build([], {**st, "hashtags": {"always": [], "per_category": {}, "max": 2}}, "crypto_market", TOPIC.brief) == ["#bitcoin", "#btc"]
@@ -404,7 +404,7 @@ def test_settings_validate_and_merge(client: TestClient) -> None:
     assert r["strategy"]["videos_per_day"] == 2 and r["strategy"]["min_seconds"] == 20 and "unknown" not in r["strategy"]
     assert r["strategy"]["watermark"] is False  # TikTok forbids apps adding watermarks: off unless the owner turns it on
     st = client.get(f"{P}/brand").json()
-    assert set(st["templates"]) == {"breaking_news", "price_alert", "pokemon_spotlight", "top_facts", "youtube_highlight"}
+    assert set(st["templates"]) == {"breaking_news", "price_alert", "top_facts", "youtube_highlight"}
 
 
 def _brand_fields_in_frontend() -> list[str]:
@@ -438,7 +438,7 @@ def test_settings_page_saves_every_tab_with_the_backend_schema(client: TestClien
 
     save({}, {"voice_name": "bm_george", "voice_speed": 1.05, "creative": {**got["strategy"]["creative"], "narrator": "documentary"}})  # voice first
     general = save({"name": "Price Chat", "cta": "Follow for daily market stories.", "colors": ["#00e58f", "#050706", "#e6c46e"]})
-    content = save({}, {"min_seconds": 25, "max_seconds": 45, "categories": ["pokemon_rare", "crypto_news"]})
+    content = save({}, {"min_seconds": 25, "max_seconds": 45, "categories": ["facts", "crypto_news"]})
     publishing = save({}, {"post_times": ["09:00", "18:30"], "timezone": "Europe/London", "approval_required": True})
     ai = save({}, {"llm": "ollama", "quality": "high"})
     safety_ = save({"avoid": ["politics"]}, {"banned_topics": ["price prediction"], "require_sources": True})
@@ -474,14 +474,6 @@ def test_spelled_out_numbers_are_checked_too() -> None:
 
 def test_spoken_decimals() -> None:
     assert safety.numbers("three hundred and eighty six point three million dollars; the point is") == [386.3e6]
-
-
-def test_glitchy_pokemon_moves_are_never_topics() -> None:
-    ok = {"change_30d": 24.0, "market_price": 98_500, "sales_30d": 4}
-    assert discovery.plausible_move(ok)
-    assert not discovery.plausible_move({**ok, "change_30d": 36915.0})  # the "Caterpie +36,915%" glitch
-    assert not discovery.plausible_move({**ok, "sales_30d": 1})          # one sale is not a trend
-    assert not discovery.plausible_move({**ok, "market_price": 1_200})   # $12 card: noise
 
 
 def test_bootstrap_worker_registers_on_first_contact_from_its_token_hash(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

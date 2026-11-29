@@ -16,20 +16,6 @@ const SystemHub = lazy(() => import("./pages/hubs/SystemHub").then((m) => ({ def
 const PublishingHub = lazy(() => import("./pages/hubs/PublishingHub").then((m) => ({ default: m.PublishingHub })));
 const MembersPage = lazy(() => import("./pages/Members").then((m) => ({ default: m.MembersPage })));
 const PredictionsAdminPage = lazy(() => import("./pages/PredictionsAdmin").then((m) => ({ default: m.PredictionsAdminPage })));
-const MarketHome = lazy(() => import("./pages/pokemon/MarketHome").then((m) => ({ default: m.MarketHome })));
-const lp = () => import("./pages/pokemon/ListPages");
-const GradesPage = lazy(() => lp().then((m) => ({ default: m.GradesPage })));
-const MoversPage = lazy(() => lp().then((m) => ({ default: m.MoversPage })));
-const QualityPage = lazy(() => lp().then((m) => ({ default: m.QualityPage })));
-const RecentPage = lazy(() => lp().then((m) => ({ default: m.RecentPage })));
-const SetsPage = lazy(() => lp().then((m) => ({ default: m.SetsPage })));
-const TrendingPage = lazy(() => lp().then((m) => ({ default: m.TrendingPage })));
-const YearsPage = lazy(() => lp().then((m) => ({ default: m.YearsPage })));
-const PokemonCardPage = lazy(() => import("./pages/pokemon/PokemonCardPage").then((m) => ({ default: m.PokemonCardPage })));
-const PokemonWatchlist = lazy(() => import("./pages/pokemon/PokemonWatchlist").then((m) => ({ default: m.PokemonWatchlist })));
-const PokemonSources = lazy(() => import("./pages/pokemon/PokemonSources").then((m) => ({ default: m.PokemonSources })));
-const MarketplaceAdmin = lazy(() => import("./pages/pokemon/MarketplaceAdmin").then((m) => ({ default: m.MarketplaceAdmin })));
-const VaultAdmin = lazy(() => import("./pages/pokemon/VaultAdmin").then((m) => ({ default: m.VaultAdmin })));
 const BrandManagerPage = lazy(() => import("./pages/brand/BrandManager").then((m) => ({ default: m.BrandManagerPage })));
 const ShortMarketPage = lazy(() => import("./pages/shortmarket/ShortMarket").then((m) => ({ default: m.ShortMarketPage })));
 const RealmAdminPage = lazy(() => import("./pages/RealmAdmin").then((m) => ({ default: m.RealmAdminPage })));
@@ -43,13 +29,6 @@ const WorldMonitorPage = lazy(() => import("./pages/WorldMonitorPage").then((m) 
 const IntelShadowPage = lazy(() => import("./pages/IntelShadowPage").then((m) => ({ default: m.IntelShadowPage })));
 const OriginalsPage = lazy(() => import("./pages/x/OriginalsPage").then((m) => ({ default: m.OriginalsPage })));
 const TradingOSPage = lazy(() => import("./pages/TradingOS").then((m) => ({ default: m.TradingOSPage })));
-const pf = () => import("./pages/pokemon/portfolio");
-const PortfolioPage = lazy(() => pf().then((m) => ({ default: m.PortfolioPage })));
-const AddCardsPage = lazy(() => pf().then((m) => ({ default: m.AddCardsPage })));
-const PublicPortfolioPage = lazy(() => pf().then((m) => ({ default: m.PublicPortfolioPage })));
-const ExplorePage = lazy(() => pf().then((m) => ({ default: m.ExplorePage })));
-const PhoneLinkPage = lazy(() => pf().then((m) => ({ default: m.PhoneLinkPage })));
-
 /** The internal dashboard, under /admin, behind the owner login (the server protects every admin API either way). */
 export function AdminApp() {
   return (
@@ -87,25 +66,6 @@ export function AdminApp() {
             <Route path="kalshi" element={<SystemHub />} />
             <Route path="arena" element={<Navigate to="/realm" replace />} />
             <Route path="trading-os" element={<TradingOSPage />} />
-            <Route path="pokemon" element={<MarketHome />} />
-            <Route path="pokemon/trending" element={<TrendingPage />} />
-            <Route path="pokemon/gainers" element={<MoversPage direction="gainers" />} />
-            <Route path="pokemon/losers" element={<MoversPage direction="losers" />} />
-            <Route path="pokemon/recent" element={<RecentPage />} />
-            <Route path="pokemon/years" element={<YearsPage />} />
-            <Route path="pokemon/sets" element={<SetsPage />} />
-            <Route path="pokemon/grades" element={<GradesPage />} />
-            <Route path="pokemon/quality" element={<QualityPage />} />
-            <Route path="pokemon/cards/:id" element={<PokemonCardPage />} />
-            <Route path="pokemon/watchlist" element={<PokemonWatchlist />} />
-            <Route path="pokemon/sources" element={<PokemonSources />} />
-            <Route path="pokemon/marketplace" element={<MarketplaceAdmin />} />
-            <Route path="pokemon/vault" element={<VaultAdmin />} />
-            <Route path="pokemon/portfolio" element={<PortfolioPage />} />
-            <Route path="pokemon/portfolio/add" element={<AddCardsPage />} />
-            <Route path="pokemon/portfolio/u/:username" element={<PublicPortfolioPage />} />
-            <Route path="pokemon/portfolios" element={<ExplorePage />} />
-            <Route path="pokemon/portfolio/phone/:token" element={<PhoneLinkPage />} />
             <Route path="telegram-trading" element={<TelegramTradingPage />} />
             <Route path="telegram" element={<CommunityPage />} />
             <Route path="growth" element={<InviteManagerPage />} />

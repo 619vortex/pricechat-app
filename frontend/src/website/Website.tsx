@@ -247,7 +247,6 @@ export function SiteHeader({ home, base, solid = false }: { home: HomeData | nul
     return home?.categories.includes(n.key) ? [{ label: n.label, href: `/content?category=${n.key}` }] : [];
   });
   const social = socials(home);
-  const onGive = typeof location !== "undefined" && location.pathname.startsWith("/giveaway");
   const onBot = typeof location !== "undefined" && (location.pathname.startsWith("/earn") || location.pathname.startsWith("/trading-bot"));
   const showBot = !!home?.trading_bot || onBot;  // the tab appears once the owner opens the funnel
   const onPred = typeof location !== "undefined" && location.pathname.startsWith("/predictions");
@@ -273,9 +272,6 @@ export function SiteHeader({ home, base, solid = false }: { home: HomeData | nul
               Predictions
             </a>
           )}
-          <a href="/giveaway" className={`site-link site-link-give${onGive ? " is-current" : ""}`} aria-current={onGive ? "page" : undefined}>
-            Open Packs
-          </a>
           {showBot && (
             <a href="/earn" className={`site-link site-link-bot${onBot ? " is-current" : ""}`} aria-current={onBot ? "page" : undefined}>
               Earn
@@ -322,9 +318,6 @@ export function SiteHeader({ home, base, solid = false }: { home: HomeData | nul
               🛡️ Kiwi VPN
             </a>
           )}
-          <a href="/giveaway" onClick={() => setOpen(false)}>
-            🎁 Open Packs
-          </a>
           <a href="/leaderboard" onClick={() => setOpen(false)}>
             Leaderboard
           </a>
@@ -405,7 +398,7 @@ function Hero() {
   );
 }
 
-/** The first viewport's way in (audit UX-3): the free Passport (or your own, once signed in) and the Pokémon market. */
+/** The first viewport's way in (audit UX-3): the free Passport (or your own, once signed in). */
 function HeroActions() {
   const member = useSession();
   return (
@@ -414,7 +407,6 @@ function HeroActions() {
          onClick={member ? undefined : (e) => { e.preventDefault(); openLogin(); }}>
         {member ? "Your Kiwi Passport" : "Get your free Kiwi Passport"}
       </a>
-      <a className="site-more site-link" href="/pokemon">Explore the Pokémon market <span aria-hidden>→</span></a>
     </div>
   );
 }

@@ -163,8 +163,8 @@ describe("Brand Manager", () => {
   });
 
   it("Content Studio v2: pick a narrator, edit a scene and regenerate it with the same script; the quality report is shown", async () => {
-    const video = { id: 7, topic: "Mewtwo PSA 10 sold for $17,225", category: "pokemon_rare", category_label: "Rare sale", template: "pokemon_spotlight",
-      template_label: "C · Pokémon Spotlight", status: "ready", score: 1, slot_at: null, title: "Mewtwo PSA 10", hashtags: [], duration: 30, has_video: true,
+    const video = { id: 7, topic: "Mewtwo PSA 10 sold for $17,225", category: "crypto_market", category_label: "Market update", template: "price_alert",
+      template_label: "B · Crypto Price Alert", status: "ready", score: 1, slot_at: null, title: "Mewtwo PSA 10", hashtags: [], duration: 30, has_video: true,
       has_thumb: true, publish_mode: "drafts", publish_status: null, published_at: null, metrics: null, error: null, created_at: now, stages: {}, approved: false,
       private: false, generation: 2, brief: { facts: [] }, qc: null, post_settings: null, sources: [], events: [], creative: {},
       script: { title: "Mewtwo PSA 10", segments: [{ scene: "price_reveal", visual: "price_reveal", beat: "hook", text: "Someone paid $17,225 for cardboard.", screen: "$17,225" },
@@ -174,7 +174,7 @@ describe("Brand Manager", () => {
                      checks: [{ id: "facts", label: "No unsupported numbers on screen", status: "pass", detail: "every number on screen is in the research" },
                               { id: "frame", label: "Graphics fit the frame", status: "warn", detail: "bright content at the frame edge in: 2 card_detail" }] } };
     const options = { defaults: { engine: "motion" }, options: {
-      engine: { motion: "Motion graphics (v2)", classic: "Classic slides (v1)" }, style: { auto: "Auto", pokemon: "Pokémon card sale" },
+      engine: { motion: "Motion graphics (v2)", classic: "Classic slides (v1)" }, style: { auto: "Auto", crypto: "Crypto news" },
       tone: { auto: "Auto", funny: "Funny" }, narrator: { auto: "Auto", documentary: "Documentary (calm, British)" }, intensity: { auto: "Auto" },
       music: { auto: "Auto" }, captions: { auto: "Auto", boxed: "Boxed word" }, preset: { "": "None" },
       visual: { price_reveal: "Price reveal", card_entrance: "Card entrance (3D)", punchline: "Kinetic text" } } };

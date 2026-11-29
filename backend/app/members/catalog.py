@@ -66,15 +66,6 @@ RULES: list[dict[str, Any]] = [
          description="Once per tier: $10, $100, $1,000 and $10,000 deposited into your own Hyperliquid account (read from "
                      "Hyperliquid's deposit records, never your balance)."),
     dict(event_type="wallet.verified", label=WALLET_LABEL, xp=0, max_per_member=1, verification_source="wallet", description=WALLET_DESCRIPTION),
-    # --- Pokémon Portfolio: modest, once each (adding and deleting cards can never farm XP) -------------------------
-    dict(event_type="portfolio.first_card", label="Started a Pokémon Portfolio", xp=15, max_per_member=1, verification_source="website",
-         description="Once, when the first card is added to your Pokémon Portfolio."),
-    dict(event_type="portfolio.first_scan", label="Scanned a Pokémon card", xp=10, max_per_member=1, verification_source="website",
-         description="Once, the first time a scanned card is added to your portfolio."),
-    dict(event_type="portfolio.public", label="Shared your Pokémon Portfolio", xp=10, max_per_member=1, verification_source="website",
-         description="Once, the first time you make your portfolio public."),
-    dict(event_type="pack.open", label="Opened a Giveaway pack", xp=5, daily_cap=100, verification_source="packs",
-         description="+5 XP per free virtual pack opened in the Pack Giveaway, up to 100 XP a day (20 packs). Just for fun: no money, no real cards."),
     dict(event_type="streak.day", label="Daily streak", xp=0, daily_cap=500, verification_source="streak",
          description="Once per UTC day, on your first completed task. Grows each day in a row: +5 on day 1, +2 more each day (max +25), "
                      "plus milestone bonuses on days 3, 7, 14, 30, 60 and 100. Missing a day starts again from day 1."),

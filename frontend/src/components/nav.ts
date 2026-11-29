@@ -53,12 +53,11 @@ export const AREAS: NavArea[] = [
   {
     key: "community", label: "Community", short: "Community", icon: "community", todo: ["bot_access", "knight", "vip", "workers"], hub: true,
     pages: [
-      { to: "/community", label: "Community", about: "Members and what they ask for, Telegram, Growth (the Invite Manager), Telegram trading and the Pokémon market.", kind: "hub" },
+      { to: "/community", label: "Community", about: "Members and what they ask for, Telegram, Growth (the Invite Manager) and Telegram trading.", kind: "hub" },
       { to: "/members", label: "Members", about: "Everyone with a Kiwi Passport: their rank, XP and linked accounts.", kind: "tool" },
       { to: "/predictions", label: "Predictions", about: "Free daily and weekly Bitcoin calls for Predictor XP: calls, votes, settlement, cancel and resolve.", kind: "tool" },
       { to: "/telegram", label: "Telegram", about: "What people are talking about in your Telegram chats.", match: ["/telegram/"], kind: "tool" },
       { to: "/telegram-trading", label: "Telegram trading", about: "Members trading on Hyperliquid from the Telegram bot: mainnet switch, emergency stop, referral codes.", kind: "tool" },
-      { to: "/pokemon", label: "Pokémon Market", about: "Card prices, the marketplace and the vault.", match: ["/pokemon/"], kind: "tool" },
       { to: "/rank-rewards", label: "Rank rewards", about: "What each Kiwi rank unlocks, and reward claims waiting for you.", kind: "panel", panel: "rewards" },
       { to: "/trading-bot", label: "VIP bot access", about: "Who asked to join the VIP trading bot, and the rules to get in.", kind: "panel", panel: "vip" },
       { to: "/workers", label: "Workers", about: "Paid helpers who invite people, and their reports.", kind: "panel", panel: "workers" },

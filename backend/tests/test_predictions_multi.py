@@ -72,6 +72,8 @@ class Bot:
         self.edits: list[str] = []
         self.answers: list[str] = []
         self.n = 100
+        self.pins: list[tuple[Any, int, bool]] = []
+        self.unpins: list[tuple[Any, int]] = []
 
     async def send_photo(self, chat: Any, png: bytes, caption: str, buttons: Any = None, **kw: Any) -> dict[str, Any]:
         assert png[:4] == b"\x89PNG"
@@ -94,6 +96,12 @@ class Bot:
 
     async def delete_message(self, chat: Any, mid: int) -> None:
         pass
+
+    async def pin_message(self, chat: Any, mid: int, silent: bool = True) -> None:
+        self.pins.append((chat, mid, silent))
+
+    async def unpin_message(self, chat: Any, mid: int) -> None:
+        self.unpins.append((chat, mid))
 
 
 def _member(db: Session, name: str) -> tuple[Member, str]:
@@ -216,6 +224,32 @@ def test_live_replaces_the_bitcoin_post_with_one_consolidated_post(db: Session, 
     assert len(caps) == 2  # Monday: the weekly Bitcoin call (as before) + the ONE consolidated daily post; no per-market posts
     assert sum("Today's calls" in c for c in caps) == 1 and sum("Where does Bitcoin close Sunday" in c for c in caps) == 1
     assert "Crypto settles on the Hyperliquid daily close" in tg.rules_text(s)
+
+
+def test_the_groups_consolidated_post_is_pinned_while_bitcoin_is_open_and_only_it_is_unpinned(db: Session, s: Any,
+                                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(s, "predictions_multi_mode", "live")
+    bot = Bot()
+    reader = _at_reader()
+    asyncio.run(engine.tick(db, s, bot, NOW, _daily_reader, reader, _no_oracle))
+    asyncio.run(engine.tick(db, s, bot, NOW + timedelta(minutes=1), _daily_reader, reader, _no_oracle))
+    digest_mid = next(i for i, m in enumerate(bot.sent, start=101) if m["chat"] == "@testgroup" and "Today's calls" in m["caption"])
+    assert bot.pins == [("@testgroup", digest_mid, True)]  # the consolidated post, silently; the weekly post isn't pinned
+    asyncio.run(engine.tick(db, s, bot, NOW + timedelta(minutes=30), _daily_reader, reader, _no_oracle))
+    assert len(bot.pins) == 1
+    assert ("@testgroup", digest_mid) in tg.pinned_message_ids(db)
+    btc = db.scalar(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.asset == "BTC"))
+    lock = service._aware(btc.locks_at)
+    asyncio.run(engine.tick(db, s, bot, lock, _daily_reader, reader, _no_oracle))
+    asyncio.run(engine.tick(db, s, bot, lock + timedelta(minutes=11), _daily_reader, reader, _no_oracle))
+    assert bot.unpins == [("@testgroup", digest_mid)] and ("@testgroup", digest_mid) not in tg.pinned_message_ids(db)
+
+
+def test_the_preview_consolidated_post_is_never_pinned(db: Session, s: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(s, "predictions_multi_mode", "preview")
+    bot = Bot()
+    asyncio.run(engine.tick(db, s, bot, NOW, _daily_reader, _at_reader(), _no_oracle))
+    assert [c for c, _, _ in bot.pins] == ["@testgroup"]  # only the group's own Bitcoin post; never the preview chat's
 
 
 def test_featured_markets_rotate_across_categories(db: Session, s: Any, monkeypatch: pytest.MonkeyPatch) -> None:

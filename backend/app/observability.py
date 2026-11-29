@@ -71,7 +71,7 @@ def request_id(scope: dict[str, Any]) -> str:
 
 
 def route_of(scope: dict[str, Any]) -> str:
-    """The matched route's template (/api/pokemon/cards/{card_id}); never the raw path (ids, tokens, names)."""
+    """The matched route's template (/api/members/predictions/{question_id}/vote); never the raw path (ids, tokens, names)."""
     route = scope.get("route")
     path = getattr(route, "path", None)
     return path if isinstance(path, str) and path else "unmatched"
@@ -445,6 +445,7 @@ class Watchdog:
             if slow:
                 lines = "\n".join(f"- {sched.specs[n].label} ({n}): {_secs(v['last_ms'] / 1000)}, usually {_secs(v['median_ms'] / 1000)}"
                                   f" ({int(v['streak'])} runs in a row)" for n, v in sorted(slow.items()) if n in sched.specs)
+                logger.info("ops watchdog: slow jobs: %s", lines.replace("\n", " | "))
                 out["alerts"] += await self._problem(db, KEY_SLOW, f"Price Chat alert: background jobs running slow\n{lines}\n"
                                                                     f"Time: {_when(now)}")
             else:

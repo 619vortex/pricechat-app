@@ -10,6 +10,8 @@ Quiet by design:
 - A command used in the group gets a short reply that deletes itself after a minute. Everything else is in private chats, and only
   for members who turned it on (reminders, personal results).
 - The bot never mutes or bans anyone (telegram/moderation.NO_MUTES).
+- The open DAILY call is pinned silently (no notification) and unpinned, that message only, when it locks; other pins stay
+  (2026-11-29). Telegram's "pinned a message" service line for it is deleted (telegram/ingestion). Pin state: q.evidence["pin"].
 
 Beyond crypto (PREDICTIONS_MULTI_MODE): the group still gets ONE post a day. Once the expansion is live, the daily post is the
 consolidated one (digest): today's Bitcoin call plus two featured markets that rotate by day across categories, each with its own
@@ -180,7 +182,7 @@ def card_png(q: PredQuestion) -> bytes:
 
 
 def result_line(db: Session, q: PredQuestion) -> str:
-    """One line for a settled call: "✅ Thu: Bitcoin closed higher ($62,315 vs $61,840). 58% called it." """
+    """One line for a settled call: "✅ Thu: Bitcoin closed higher ($62,315 vs $61,840). 7 of 12 players called it (58%)." """
     if q.status == "void":
         return f"Cancelled: {e(q.title)} ({e(q.void_reason)}). No XP for it."
     if q.status != "settled":
@@ -189,7 +191,9 @@ def result_line(db: Session, q: PredQuestion) -> str:
     total = sum(t.values())
     if q.outcome == "tie":
         return f"🤝 {cards.day_label(q.settle_day)}: {service.name(q.asset)}, an exact tie at {px(q, q.settle_price or 0)}. No winner; taking part still counts."
-    share = f" {t.get(str(q.outcome), 0) / total:.0%} called it." if total else ""
+    right = t.get(str(q.outcome), 0)
+    # with how many took part: "100% called it" from one player is misleading without it (owner, 2026-11-29)
+    share = (f" {right:,} of {total:,} player{'s' if total != 1 else ''} called it ({right / total:.0%})." if total else " No calls.")
     if q.qtype == "direction":
         return (f"✅ {cards.day_label(q.settle_day)}: {service.name(q.asset)} closed <b>{e(service.label_of(q, q.outcome).lower())}</b> "
                 f"({px(q, q.settle_price or 0)} vs {px(q, q.ref_price or 0)}).{share}")
@@ -287,6 +291,81 @@ def _gone(exc: Exception) -> bool:
     return "message to edit not found" in s or "message_id_invalid" in s
 
 
+def _unchanged(exc: Exception) -> bool:
+    """Telegram's answer to an edit that changes nothing: the post exists and already shows this (the 10-minute check)."""
+    return "message is not modified" in str(exc).lower()
+
+
+# --- the pin (2026-11-29): the open daily call is pinned silently and unpinned (only it) at the lock ---------------------------------
+
+
+def _pin(q: PredQuestion) -> dict[str, Any]:
+    return dict((q.evidence or {}).get("pin") or {})
+
+
+def _set_pin(db: Session, q: PredQuestion, pin: dict[str, Any]) -> None:
+    ev = dict(q.evidence or {})
+    ev["pin"] = pin
+    q.evidence = ev  # a new dict, so the JSON column is saved
+    db.commit()
+
+
+def pinned_message_ids(db: Session) -> set[tuple[str, int]]:
+    """(chat, message id) of every call the bot pinned and hasn't unpinned: telegram/ingestion deletes their "pinned" service lines."""
+    out: set[tuple[str, int]] = set()
+    for q in db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.tg_message_id.is_not(None))):
+        p = _pin(q)
+        if p.get("message_id") and not p.get("unpinned_at"):
+            out.add((str(p.get("chat")), int(p["message_id"])))
+    for q in db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.asset == "BTC")
+                        .order_by(PredQuestion.settle_day.desc()).limit(3)):  # consolidated posts are kept on the Bitcoin call
+        for st in dict((q.evidence or {}).get("digest") or {}).values():
+            p = dict((st or {}).get("pin") or {})
+            if p.get("pinned_at") and not p.get("unpinned_at"):
+                out.add((str(p.get("chat")), int(p["message_id"])))
+    return out
+
+
+async def pin(db: Session, client: Any, q: PredQuestion, now: datetime) -> bool:
+    """Pin the open daily call's post, silently, once per post (a reposted post is pinned again). Failure is logged, never raised."""
+    if q.kind != "daily" or q.status != "open" or not q.tg_message_id or not q.tg_chat:
+        return False
+    p = _pin(q)
+    if p.get("pinned_at") and p.get("message_id") == int(q.tg_message_id) and not p.get("unpinned_at"):
+        return False  # already pinned
+    if p.get("failed_at") and p.get("message_id") == int(q.tg_message_id):
+        last = service._aware(datetime.fromisoformat(p["failed_at"]))
+        if last is not None and (now - last).total_seconds() < rules.POST_CHECK_SECONDS:
+            return False  # no pin right (or another refusal): try again in 10 minutes, not every tick
+    try:
+        await client.pin_message(q.tg_chat, int(q.tg_message_id), silent=True)
+    except Exception as exc:  # noqa: BLE001 - the call works without the pin
+        log.warning("predictions: could not pin %s (message %s): %s", q.slot, q.tg_message_id, str(exc)[:200])
+        _set_pin(db, q, {"chat": q.tg_chat, "message_id": int(q.tg_message_id), "failed_at": now.isoformat(), "error": str(exc)[:200]})
+        return False
+    _set_pin(db, q, {"chat": q.tg_chat, "message_id": int(q.tg_message_id), "pinned_at": now.isoformat()})
+    log.info("predictions: pinned %s (message %s) in %s, silently", q.slot, q.tg_message_id, q.tg_chat)
+    return True
+
+
+async def unpin(db: Session, client: Any, q: PredQuestion, now: datetime) -> bool:
+    """Unpin exactly this call's post (other pinned messages stay). Once; a failure is retried on the next tick."""
+    p = _pin(q)
+    if not p.get("pinned_at") or p.get("unpinned_at"):
+        return False
+    try:
+        await client.unpin_message(p["chat"], int(p["message_id"]))
+    except Exception as exc:  # noqa: BLE001
+        s = str(exc).lower()
+        if "message to unpin not found" not in s and "message not found" not in s and "not pinned" not in s:
+            log.warning("predictions: could not unpin %s (message %s): %s", q.slot, p.get("message_id"), str(exc)[:200])
+            return False
+    p["unpinned_at"] = now.isoformat()
+    _set_pin(db, q, p)
+    log.info("predictions: unpinned %s (message %s)", q.slot, p.get("message_id"))
+    return True
+
+
 async def refresh(db: Session, client: Any, q: PredQuestion, now: datetime, force: bool = False) -> bool:
     """Edit the group post to its current state. While open: only when the count changed, at most once a minute."""
     if not q.tg_message_id or not q.tg_chat:
@@ -301,14 +380,20 @@ async def refresh(db: Session, client: Any, q: PredQuestion, now: datetime, forc
     buttons = vote_buttons(q) if q.status == "open" else info_buttons()
     try:
         await client.edit_caption(q.tg_chat, int(q.tg_message_id), caption(db, q, now), buttons=buttons, html=True)
-    except Exception as exc:  # noqa: BLE001 - "message is not modified" and friends: the next state change tries again
+    except Exception as exc:  # noqa: BLE001
         if _gone(exc):
             # the post is gone from the group: forget it, so an open call is posted again on the next tick
             log.warning("predictions: group post %s of %s no longer exists; it will be posted again while open", q.tg_message_id, q.slot)
             q.tg_message_id, q.tg_edited_at = None, now
             db.commit()
             return False
-        log.info("predictions: post edit skipped (%s)", type(exc).__name__)
+        if not _unchanged(exc):
+            # a real refusal (rate limit, network, a bad caption): keep the old count so the next tick tries again
+            log.warning("predictions: post edit of %s failed: %s", q.slot, str(exc)[:200])
+            q.tg_edited_at = now  # no retry before TALLY_EDIT_SECONDS
+            db.commit()
+            return False
+        # "message is not modified": the post exists and already shows this count; nothing to do (was logged as a failure)
     q.tg_shown, q.tg_edited_at = total, now
     db.commit()
     return True
@@ -533,16 +618,51 @@ async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
                 if _gone(exc):
                     log.warning("predictions: consolidated post %s is gone; it is posted again while today's calls are open", state["message_id"])
                     state["message_id"] = None
-                else:
-                    log.info("predictions: consolidated post edit skipped (%s)", type(exc).__name__)
+                elif not _unchanged(exc):  # a real refusal: keep the old count and signature so the next tick tries again
+                    log.warning("predictions: consolidated post edit failed: %s", str(exc)[:200])
+                    states[str(chat)] = {**state, "edited_at": now.isoformat()}
+                    anchor.evidence = {**ev, "digest": states}
+                    db.commit()
+                    continue
             state.update(edited_at=now.isoformat(), sig=_sig(items), shown=total)
             if all(q.status in ("settled", "void") for q in items):
                 state["final"] = True
             out = "edited"
+        if state.get("message_id") and str(chat) == str(group_chat(settings) or ""):  # the group's consolidated post: pinned while open
+            await _digest_pin(client, chat, state, anchor, now)
         states[str(chat)] = state
         anchor.evidence = {**ev, "digest": states}
         db.commit()
     return out
+
+
+async def _digest_pin(client: Any, chat: Any, state: dict[str, Any], anchor: PredQuestion, now: datetime) -> None:
+    """The consolidated post is pinned silently while today's Bitcoin call is open and unpinned (that message only) once it locks."""
+    p = dict(state.get("pin") or {})
+    mid = int(state["message_id"])
+    if anchor.status == "open":
+        if p.get("pinned_at") and p.get("message_id") == mid and not p.get("unpinned_at"):
+            return
+        if p.get("failed_at") and p.get("message_id") == mid and (now - datetime.fromisoformat(p["failed_at"])).total_seconds() < rules.POST_CHECK_SECONDS:
+            return
+        try:
+            await client.pin_message(chat, mid, silent=True)
+            state["pin"] = {"chat": str(chat), "message_id": mid, "pinned_at": now.isoformat()}
+            log.info("predictions: pinned the consolidated post (message %s) in %s, silently", mid, chat)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("predictions: could not pin the consolidated post %s: %s", mid, str(exc)[:200])
+            state["pin"] = {"chat": str(chat), "message_id": mid, "failed_at": now.isoformat(), "error": str(exc)[:200]}
+    elif p.get("pinned_at") and not p.get("unpinned_at"):
+        try:
+            await client.unpin_message(chat, int(p["message_id"]))
+        except Exception as exc:  # noqa: BLE001
+            s = str(exc).lower()
+            if "not found" not in s and "not pinned" not in s:
+                log.warning("predictions: could not unpin the consolidated post %s: %s", p.get("message_id"), str(exc)[:200])
+                return
+        p["unpinned_at"] = now.isoformat()
+        state["pin"] = p
+        log.info("predictions: unpinned the consolidated post (message %s)", p.get("message_id"))
 
 
 # --- buttons -------------------------------------------------------------------------------------------------------------------------

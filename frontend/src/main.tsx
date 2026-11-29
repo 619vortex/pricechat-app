@@ -29,9 +29,7 @@ const passport = () => import("./website/passport");
 const ProfilePage = lazy(() => passport().then((m) => ({ default: m.ProfilePage })));
 const PublicProfilePage = lazy(() => passport().then((m) => ({ default: m.PublicProfilePage })));
 const LeaderboardPage = lazy(() => community().then((m) => ({ default: m.LeaderboardPage })));
-const GiveawayPage = lazy(() => import("./website/giveaway").then((m) => ({ default: m.GiveawayPage })));
 const LegalPage = lazy(() => community().then((m) => ({ default: m.LegalPage })));
-const PublicMarket = lazy(() => import("./website/market").then((m) => ({ default: m.PublicMarket })));
 const TradingBotPage = lazy(() => import("./website/tradingbot").then((m) => ({ default: m.TradingBotPage })));
 const KiwiBrainPage = lazy(() => import("./website/kiwibrain").then((m) => ({ default: m.KiwiBrainPage })));
 const LunchPage = lazy(() => import("./website/arbitrage").then((m) => ({ default: m.LunchPage })));
@@ -59,7 +57,6 @@ function PublicSite() {
         <Route path="join/:code" element={page(<JoinPage />)} />
         <Route path="leaderboard" element={page(<LeaderboardPage />)} />
         <Route path="predictions" element={page(<PredictionsPage />)} />
-        <Route path="giveaway" element={page(<GiveawayPage />)} />
         <Route path="earn" element={page(<TradingBotPage />)} />
         <Route path="earn/brain" element={page(<KiwiBrainPage />)} />
         <Route path="earn/lunch" element={page(<LunchPage />)} />
@@ -80,7 +77,6 @@ function PublicSite() {
         <Route path="vpn/delete-account" element={page(<VpnDeleteAccountPage />)} />
         <Route path="arena" element={<Navigate to="/passport#realm" replace />} />
         <Route path="realm" element={<Navigate to="/passport#realm" replace />} />
-        <Route path="pokemon/*" element={page(<PublicMarket />)} />
         <Route path="u/:username" element={page(<PublicProfilePage />)} />
         {/* earlier addresses (links already shared, OAuth return pages) */}
         <Route path="website/preview" element={page(<Website />)} />

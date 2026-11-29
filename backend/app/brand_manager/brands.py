@@ -23,11 +23,11 @@ def ensure_default(db: Session) -> BmBrand:
     src = db.scalar(select(BrandProfile).limit(1))
     b = BmBrand(
         name=(src.brand_name if src else "") or "Price Chat", website="https://pricechat.live",
-        description=(src.description if src else "") or "Price Chat is a crypto and collectibles community: market news, prices and the Pokémon card market.",
-        audience=(src.audience if src else "") or "Crypto traders and Pokémon card collectors, 18-40, who want fast, accurate market news.",
+        description=(src.description if src else "") or "Price Chat is a crypto and markets community: market news, prices and the stories behind them.",
+        audience=(src.audience if src else "") or "Crypto traders and market watchers, 18-40, who want fast, accurate market news.",
         industry="Crypto & collectibles media", language="English",
         personality=(src.personality if src else "") or "Fast, clear, confident and honest. Plain English, no hype, no financial advice.",
-        topics=list(src.topics_of_interest) if src and src.topics_of_interest else ["Bitcoin", "altcoins", "crypto news", "Pokémon card market"],
+        topics=list(src.topics_of_interest) if src and src.topics_of_interest else ["Bitcoin", "altcoins", "crypto news", "markets"],
         avoid=list(src.topics_to_avoid) if src and src.topics_to_avoid else ["price predictions", "financial advice", "politics"],
         colors=["#00e58f", "#050706", "#e6c46e"], logo_url="", examples=[], cta="Follow Price Chat for daily market news.",
         competitors=[], strategy={}, is_default=True,

@@ -1,6 +1,9 @@
 # Deploying multi-asset Predictions
 
 Branch `owner/release/pred-multi` = `owner/feat/market-first` (the Terminal market-first build, deployed in preview on 2026-11-29) + `owner/feat/predictions-multi`.
+Since 2026-11-29 evening it also carries production: `owner/fix/reliability-1129` (Invite Manager tab, reliability pass) and `owner/fix/pred-pin`
+(daily call pinned silently while open, unpinned at the lock; edit fix; players count). In live multi mode the pin moves to the
+consolidated post (pinned while today's Bitcoin call is open, unpinned when it locks; never in the preview chat).
 No database migration. Both features sit behind their own switches.
 
 ## What changes for members
@@ -32,7 +35,7 @@ Owner decisions still open (docs/predictions/2026-11-29-multi-asset.md):
 ## Rollback
 
 Set `PREDICTIONS_MULTI_MODE=off`. Bitcoin-only Predictions continue, and calls already open on other markets still lock and settle.
-For a full rollback, redeploy `D:/pc-wt/market-first/backend` (market-first only).
+For a full rollback, redeploy `D:/pc-wt/pred-pin/backend` (production as of 2026-11-29 14:46 UTC, Railway 9e11bb3c).
 
 ## Timing
 

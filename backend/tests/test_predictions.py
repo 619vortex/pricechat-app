@@ -238,6 +238,9 @@ class FakeBot:
         self.answers: list[tuple[str, bool]] = []
         self.edits: list[str] = []
         self.member_status = "member"
+        self.pins: list[tuple[Any, int, bool]] = []
+        self.unpins: list[tuple[Any, int]] = []
+        self.deleted: list[tuple[Any, int]] = []
 
     async def send_photo(self, chat: Any, png: bytes, caption: str, buttons: Any = None, **kw: Any) -> dict[str, Any]:
         assert png[:4] == b"\x89PNG"
@@ -258,7 +261,13 @@ class FakeBot:
         return {"status": self.member_status}
 
     async def delete_message(self, chat: Any, mid: int) -> None:
-        pass
+        self.deleted.append((chat, mid))
+
+    async def pin_message(self, chat: Any, mid: int, silent: bool = True) -> None:
+        self.pins.append((chat, mid, silent))
+
+    async def unpin_message(self, chat: Any, mid: int) -> None:
+        self.unpins.append((chat, mid))
 
 
 def _cq(data: str, uid: int = 555, **frm: Any) -> dict[str, Any]:
@@ -460,3 +469,153 @@ def test_passport_api_flag_preview_and_one_shared_vote(client: TestClient, db: S
     assert client.get("/api/members/predictions/card.png").headers["content-type"] == "image/png"
     client.cookies.set("pc_session", other_token)
     assert client.get("/api/members/predictions").status_code == 404  # preview: only the listed members
+
+
+
+# --- 2026-11-29: the pin, the edit errors, participants -------------------------------------------------------------------------------
+
+
+class SeqBot(FakeBot):
+    """Each post gets its own message id (the daily and the weekly call are different messages)."""
+
+    mid = 40
+
+    async def send_photo(self, *a: Any, **kw: Any) -> dict[str, Any]:
+        await super().send_photo(*a, **kw)
+        SeqBot.mid += 1
+        return {"message_id": SeqBot.mid}
+
+
+def _open_tick(db: Session, live: Any, bot: Any) -> tuple[PredQuestion, PredQuestion, settle.Reader]:
+    reader = _reader({DAY - timedelta(days=1): 60000.0, DAY: 61000.0})
+    tg._launched.clear()
+    asyncio.run(engine.tick(db, live, bot, NOW, reader))
+    daily = db.scalar(select(PredQuestion).where(PredQuestion.kind == "daily"))
+    weekly = db.scalar(select(PredQuestion).where(PredQuestion.kind == "weekly"))
+    return daily, weekly, reader
+
+
+def test_the_open_daily_call_is_pinned_silently_once_and_only_it_is_unpinned_at_the_lock(db: Session, live: Any) -> None:
+    bot = SeqBot()
+    daily, weekly, reader = _open_tick(db, live, bot)
+    assert bot.pins == [("@testgroup", daily.tg_message_id, True)]  # the daily only, no notification
+    assert weekly.tg_message_id not in [m for _, m, _ in bot.pins]
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=1), reader))
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=30), reader))
+    assert len(bot.pins) == 1  # once
+    assert bot.unpins == []
+    assert tg.pinned_message_ids(db) == {("@testgroup", daily.tg_message_id)}
+    asyncio.run(engine.tick(db, live, bot, service._aware(daily.locks_at), reader))
+    db.refresh(daily)
+    assert daily.status == "locked" and bot.unpins == [("@testgroup", daily.tg_message_id)]  # that message only: other pins stay
+    asyncio.run(engine.tick(db, live, bot, service._aware(daily.locks_at) + timedelta(minutes=1), reader))
+    assert len(bot.unpins) == 1 and tg.pinned_message_ids(db) == set()
+
+
+def test_a_refused_pin_is_logged_and_retried_in_10_minutes_and_a_failed_unpin_on_the_next_tick(db: Session, live: Any) -> None:
+    from app.telegram.errors import TelegramRequestError
+
+    class NoRight(SeqBot):
+        refuse = True
+        refuse_unpin = False
+
+        async def pin_message(self, chat: Any, mid: int, silent: bool = True) -> None:
+            if self.refuse:
+                raise TelegramRequestError("Telegram rejected pinChatMessage: Bad Request: not enough rights to manage pinned messages")
+            await super().pin_message(chat, mid, silent)
+
+        async def unpin_message(self, chat: Any, mid: int) -> None:
+            if self.refuse_unpin:
+                raise TelegramRequestError("Telegram rejected unpinChatMessage: Bad Request: not enough rights")
+            await super().unpin_message(chat, mid)
+
+    bot = NoRight()
+    daily, _, reader = _open_tick(db, live, bot)  # no exception: the call is posted anyway
+    assert daily.tg_message_id and bot.pins == [] and "not enough rights" in daily.evidence["pin"]["error"]
+    bot.refuse = False
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=5), reader))
+    assert bot.pins == []  # not every tick
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=11), reader))
+    assert len(bot.pins) == 1
+    bot.refuse_unpin = True
+    asyncio.run(engine.tick(db, live, bot, service._aware(daily.locks_at), reader))
+    assert bot.unpins == [] and tg.pinned_message_ids(db) == {("@testgroup", daily.tg_message_id)}
+    bot.refuse_unpin = False
+    asyncio.run(engine.tick(db, live, bot, service._aware(daily.locks_at) + timedelta(minutes=1), reader))
+    assert bot.unpins == [("@testgroup", daily.tg_message_id)]  # the leftover pin is cleared
+
+
+def test_message_is_not_modified_is_not_a_failure_and_live_counts_update(db: Session, live: Any, caplog: Any) -> None:
+    import logging
+
+    from app.telegram.errors import TelegramRequestError
+
+    class RealishBot(SeqBot):
+        """Telegram refuses an edit that changes nothing, like the real API."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.shown: dict[int, str] = {}
+            self.fail_next = False
+
+        async def send_photo(self, chat: Any, png: bytes, caption: str, buttons: Any = None, **kw: Any) -> dict[str, Any]:
+            r = await super().send_photo(chat, png, caption, buttons, **kw)
+            self.shown[r["message_id"]] = caption
+            return r
+
+        async def edit_caption(self, chat: Any, mid: int, caption: str, buttons: Any = None, **kw: Any) -> None:
+            if self.fail_next:
+                self.fail_next = False
+                raise TelegramRequestError("Telegram rejected editMessageCaption: Bad Request: can't parse entities")
+            if self.shown.get(mid) == caption:
+                raise TelegramRequestError("Telegram rejected editMessageCaption: Bad Request: message is not modified: specified new "
+                                           "message content and reply markup are exactly the same")
+            self.shown[mid] = caption
+            await super().edit_caption(chat, mid, caption, buttons, **kw)
+
+    bot = RealishBot()
+    daily, _, reader = _open_tick(db, live, bot)
+    caplog.set_level(logging.INFO, logger="app.predictions.telegram")
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=11), reader))  # the 10-minute check with no new votes
+    db.refresh(daily)
+    assert daily.tg_message_id is not None  # the post is known to exist
+    assert not [r for r in caplog.records if "edit" in r.getMessage() and ("skipped" in r.getMessage() or "failed" in r.getMessage())]
+    for uid in (601, 602):  # two votes: the next tick shows them
+        asyncio.run(tg.handle_callback(db, bot, live, _cq(f"pd:v:{daily.id}:up", uid=uid), NOW + timedelta(minutes=12)))
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=13), reader))
+    assert "2 calls so far" in bot.shown[daily.tg_message_id]
+    asyncio.run(tg.handle_callback(db, bot, live, _cq(f"pd:v:{daily.id}:down", uid=603), NOW + timedelta(minutes=13)))
+    bot.fail_next = True  # a real refusal: the count isn't marked as shown, so it's tried again
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=14), reader))
+    db.refresh(daily)
+    assert daily.tg_shown == 2 and any("failed" in r.getMessage() for r in caplog.records)
+    asyncio.run(engine.tick(db, live, bot, NOW + timedelta(minutes=15), reader))
+    db.refresh(daily)
+    assert daily.tg_shown == 3 and "3 calls so far" in bot.shown[daily.tg_message_id]
+
+
+def test_yesterdays_accuracy_carries_the_number_of_players(db: Session, live: Any) -> None:
+    q = _daily(db)
+    q.status, q.outcome, q.settle_price = "settled", "down", 59000.0
+    db.commit()
+    assert tg.result_line(db, q).endswith("No calls.")
+    db.add(PredVote(question_id=q.id, voter_key="tg:1", option="down", tg_user_id=1, via="telegram", voted_at=NOW))
+    db.commit()
+    assert "1 of 1 player called it (100%)." in tg.result_line(db, q)
+    for i, opt in ((2, "up"), (3, "down"), (4, "up")):
+        db.add(PredVote(question_id=q.id, voter_key=f"tg:{i}", option=opt, tg_user_id=i, via="telegram", voted_at=NOW))
+    db.commit()
+    assert "2 of 4 players called it (50%)." in tg.result_line(db, q)
+
+
+def test_the_pinned_service_line_of_our_call_is_deleted_and_other_pin_lines_stay(db: Session, live: Any) -> None:
+    from types import SimpleNamespace
+
+    from app.telegram.ingestion import TelegramIngestor
+
+    bot = SeqBot()
+    daily, _, _ = _open_tick(db, live, bot)
+    stub = SimpleNamespace(db=db, client=bot, _pin_lines=[(-100123, 900, "testgroup", int(daily.tg_message_id)),  # our call's line
+                                                          (-100123, 901, "testgroup", 12345)])                     # someone else's pin
+    asyncio.run(TelegramIngestor._predictions_pin_lines(stub))  # type: ignore[arg-type]
+    assert bot.deleted == [(-100123, 900)]

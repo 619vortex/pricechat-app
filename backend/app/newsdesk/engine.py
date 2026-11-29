@@ -112,17 +112,33 @@ FEED_REST_FIRST = timedelta(minutes=10)
 FEED_REST_MAX = timedelta(hours=1)
 
 
+def feed_rest(fails: int) -> timedelta:
+    """How long a feed with `fails` failures in a row rests: FEED_REST_FIRST doubling up to FEED_REST_MAX. The doubling is capped
+    BEFORE it is multiplied (2026-11-29: a feed with a few dozen failures made 10 min x 2**n overflow timedelta, and the
+    OverflowError took down every News Desk tick and the Telegram lane with it)."""
+    steps = max(0, fails - FEED_REST_AFTER)
+    cap = max(0, int(FEED_REST_MAX / FEED_REST_FIRST).bit_length())  # enough doublings to reach the maximum
+    return min(FEED_REST_MAX, FEED_REST_FIRST * 2 ** min(steps, cap))
+
+
 def feed_resting(prev: dict[str, Any], now: datetime) -> bool:
-    """Skip this feed this tick? Only after FEED_REST_AFTER failures in a row, and only until its rest is over."""
-    fails, checked = int(prev.get("fails") or 0), prev.get("checked")
+    """Skip this feed this tick? Only after FEED_REST_AFTER failures in a row, and only until its rest is over. A malformed health
+    record (not a dict, a non-number fail count, an unreadable time) counts as no record: the feed is simply read."""
+    if not isinstance(prev, dict):
+        return False
+    try:
+        fails = int(prev.get("fails") or 0)
+    except (TypeError, ValueError):
+        return False
+    checked = prev.get("checked")
     if fails < FEED_REST_AFTER or not checked:
         return False
     try:
-        last = datetime.fromisoformat(checked)
+        last = datetime.fromisoformat(str(checked))
     except (TypeError, ValueError):
         return False
     last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
-    return now - last < min(FEED_REST_MAX, FEED_REST_FIRST * 2 ** (fails - FEED_REST_AFTER))
+    return now - last < feed_rest(fails)
 
 
 async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: datetime) -> dict[str, Any]:
@@ -139,10 +155,15 @@ async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: da
     gate = asyncio.Semaphore(8)  # fetched in parallel (35+ feeds; one slow site never holds up the tick), stored in list order below
 
     async def fetch(feed: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None] | None:
-        if feed_resting(before_health.get(feed["url"]) or {}, now):
-            return None
-        async with gate:
-            return await sources.fetch_feed(client, feed)
+        # one feed's problem (a malformed health record, a parser bug) is that feed's problem: it never takes the tick down
+        try:
+            if feed_resting(before_health.get(feed["url"]) or {}, now):
+                return None
+            async with gate:
+                return await sources.fetch_feed(client, feed)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("newsdesk: feed %s isolated this tick (%s)", feed.get("name") or feed.get("url"), type(e).__name__)
+            return [], f"error: {type(e).__name__}"
 
     fetched = await asyncio.gather(*(fetch(f) for f in feeds))
     started, resting, recovered = [], [], []  # logged once each, not every tick
@@ -154,7 +175,7 @@ async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: da
             continue
         items, problem = got
         newest = max((it["at"] for it in items if it.get("at")), default=None)
-        if not problem and newest is not None and now - (newest if newest.tzinfo else newest.replace(tzinfo=now.tzinfo)) > sources.STALE_AFTER:
+        if not problem and newest is not None and now - (newest if newest.tzinfo else newest.replace(tzinfo=now.tzinfo)) > sources.stale_after(feed):
             problem = f"stale: newest item {newest:%d %b %Y}"
         elif not problem and not items:
             problem = "no items"

@@ -39,7 +39,7 @@ BATCH = 200
 # Modules that call protect() (directly or via app.tradingos.exchange.enc). Adding one means adding its columns below.
 SEALING_MODULES = {
     "app/security/secrets.py", "app/invites/service.py", "app/members/auth.py", "app/members/rewards.py",
-    "app/members/x_actions.py", "app/tradingbot/service.py", "app/market/service.py", "app/tradingos/exchange.py",
+    "app/members/x_actions.py", "app/tradingbot/service.py", "app/tradingos/exchange.py",
     "app/vpn/service.py",
 }
 
@@ -66,7 +66,7 @@ def columns() -> list[tuple[Any, str, tuple[Callable[[str], bytes], Callable[[by
         (MemberXToken, "refresh_token", _B64),
         (RewardSettings, "vip_invite_enc", _B64),  # Royal VIP invite link (members/rewards.py)
         (TbApplication, "invite_link_enc", _B64),  # trading bot group invite links (tradingbot/service.py)
-        (MarketRedemption, "address_enc", _LATIN1),  # shipping addresses (market/service.py)
+        (MarketRedemption, "address_enc", _LATIN1),  # shipping addresses (the retired card marketplace: kept as history, still rekeyed)
         (TrAccount, "testnet_agent_key", _B64),  # Hyperliquid API-wallet keys (tradingos/exchange.py enc)
         (TrAccount, "mainnet_agent_key", _B64),
         (VpnServer, "agent_token_enc", _B64),  # Kiwi VPN node agent tokens (vpn/service.py)

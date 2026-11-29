@@ -96,6 +96,7 @@ class TelegramIngestor:
         self._wk_updates: list[dict] = []  # Worker System: community join updates seen in this batch
         self._wk_starts: list[tuple[int, int, str, str | None, bool]] = []  # Worker System: (chat, user, code, username, is_bot)
         self._welcome: dict[int, list[str]] = {}  # signal group chat id -> names of people who just joined it
+        self._pin_lines: list[tuple[int, int, str, int]] = []  # Predictions: "bot pinned a message" lines (chat, line id, @name, pinned id)
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
@@ -170,6 +171,7 @@ class TelegramIngestor:
             await self._link_owner()
             await self._workers()
             await self._welcomes()
+            await self._predictions_pin_lines()
             await self._private_group([u for u in access_updates if "callback_query" not in u])
             from app.members.auth import TELEGRAM_CONFIRM_PREFIX
 
@@ -240,6 +242,13 @@ class TelegramIngestor:
         return access_updates
 
     def _handle(self, update: object, sources: dict[int, TelegramSource], report: SyncReport) -> None:
+        if isinstance(update, dict) and (update.get("message") or {}).get("pinned_message") and ((update.get("message") or {}).get("from") or {}).get("is_bot"):
+            m = update["message"]  # a bot pinned something: if it's our daily call, its service line is removed after the commit
+            try:
+                self._pin_lines.append((int(m["chat"]["id"]), int(m["message_id"]), str(m["chat"].get("username") or ""),
+                                        int(m["pinned_message"].get("message_id") or 0)))
+            except (KeyError, TypeError, ValueError):
+                pass
         if isinstance(update, dict) and (update.get("message") or {}).get("new_chat_members"):
             self._wk_updates.append(update)  # Worker System: who joined the community (after the commit)
         joined = new_members_in_signal_group(update, self._signal_group())
@@ -509,6 +518,28 @@ class TelegramIngestor:
             except Exception:  # noqa: BLE001
                 self._group_name = ""
         return self._group_name
+
+    async def _predictions_pin_lines(self) -> None:
+        """Delete Telegram's "pinned a message" line when the pin is our open daily Prediction (2026-11-29: pinned silently, no extra
+        line in the chat). Only those lines; any other pin's line stays. Never breaks the sync."""
+        pending, self._pin_lines = self._pin_lines, []
+        if not pending:
+            return
+        from app.predictions import telegram as predictions
+
+        try:
+            ours = predictions.pinned_message_ids(self.db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Predictions pin lines not checked (%s)", type(exc).__name__)
+            return
+        ours_by_id = {(c.lstrip("@").lower(), mid) for c, mid in ours} | {(c, mid) for c, mid in ours}
+        for chat_id, line_id, username, pinned_id in pending:
+            if (username.lower(), pinned_id) not in ours_by_id and (str(chat_id), pinned_id) not in ours_by_id:
+                continue
+            try:
+                await self.client.delete_message(chat_id, line_id)
+            except Exception as exc:  # noqa: BLE001 - e.g. no delete right: the line simply stays
+                logger.info("Predictions pin line not deleted (%s)", type(exc).__name__)
 
     async def _welcomes(self) -> None:
         """New people in the signal group: one short welcome with a Start button (the private setup comes after Start)."""

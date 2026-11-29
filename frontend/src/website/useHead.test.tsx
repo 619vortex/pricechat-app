@@ -16,7 +16,7 @@ beforeEach(() => { document.head.innerHTML = staticHead(); document.title = "Pri
 afterEach(() => { cleanup(); document.head.innerHTML = ""; });
 
 describe("useHead with index.html's static tags", () => {
-  const card: HeadInfo = { title: "Blastoise · PSA 10 Price · Price Chat", description: "Blastoise card", path: "/pokemon/cards/5",
+  const card: HeadInfo = { title: "kiwi_fan · Kiwi Passport · Price Chat", description: "Kiwi Chick", path: "/u/kiwi_fan",
     siteUrl: "https://pricechat.live", image: "/cards/u/b5292d9dcf0b2022.webp" };
 
   it("keeps exactly one of each OG / X tag, with the page's own values", () => {
@@ -25,7 +25,7 @@ describe("useHead with index.html's static tags", () => {
     for (const key of ["og:title", "og:description", "og:url", "og:image", "og:type", "og:site_name"]) expect(all(`meta[property="${key}"]`)).toHaveLength(1);
     for (const key of ["twitter:title", "twitter:description", "twitter:image", "twitter:card"]) expect(all(`meta[name="${key}"]`)).toHaveLength(1);
     expect(all('meta[property="og:title"]')).toEqual([card.title]);
-    expect(all('meta[property="og:url"]')).toEqual(["https://pricechat.live/pokemon/cards/5"]);
+    expect(all('meta[property="og:url"]')).toEqual(["https://pricechat.live/u/kiwi_fan"]);
     expect(all('meta[property="og:image"]')).toEqual(["https://pricechat.live/cards/u/b5292d9dcf0b2022.webp"]);
     expect(all('meta[name="twitter:image"]')).toEqual(["https://pricechat.live/cards/u/b5292d9dcf0b2022.webp"]);
     expect(all('meta[property="og:image:width"], meta[property="og:image:alt"]')).toEqual([]);  // the home picture's size isn't this one's

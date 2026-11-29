@@ -119,7 +119,7 @@ def expire_leases(db: Session, now: datetime) -> int:
 
 def _payload(db: Session, job: BmJob, v: BmVideo, b: BmBrand, a: BmAutomation | None) -> dict[str, Any]:
     st = brands.strategy(b)
-    tpl = defaults.TEMPLATES[v.template]
+    tpl = defaults.TEMPLATES.get(v.template) or defaults.TEMPLATES["breaking_news"]  # a retired template (Pokémon spotlight): the default look
     insights = (a.insights or {}) if a else {}
     return {
         "job_id": job.id, "video_id": v.id, "generation": v.generation, "category": v.category, "template": v.template, "topic": v.topic,

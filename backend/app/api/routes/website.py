@@ -157,14 +157,14 @@ HOME_KEY = ("website-home",)
 @router.get("/website/home")
 def home(db: DbSession) -> dict[str, Any]:
     """Everything the homepage needs in one read. Empty lists mean "hide that section"."""
-    from app.pokemon import history
+    from app.services import cache as history
 
     return history.cached(HOME_KEY, lambda: _home(db), ttl=HOME_TTL)
 
 
 def _home_changed() -> None:
     """A dashboard edit shows on the next homepage read, not after HOME_TTL."""
-    from app.pokemon import history
+    from app.services import cache as history
 
     history.forget(HOME_KEY)
 
@@ -339,7 +339,7 @@ def website_chat(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """The latest messages of the PUBLIC Price Chat Telegram group, read-only, for the website's chat bubble. Only a
     public group (one with a @username, so anyone can already read it in Telegram) is ever shown; first names only;
     bot accounts and /commands left out. Members chat in Telegram itself (the link)."""
-    from app.pokemon import history
+    from app.services import cache as history
     from app.models.social_intel import GrowthSnapshot
     from app.models.telegram import TelegramMessage, TelegramSource
 

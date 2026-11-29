@@ -37,7 +37,7 @@
   ],
   "rewrites": [
     {
-      "source": "/:page(content|passport|join|leaderboard|giveaway|earn|trading-bot|learn|arena|realm|pokemon|u|website|privacy|terms|disclaimer|contact|admin|brain|knowledge|x|approvals|youtube|members|telegram|analytics|activity|settings|api-keys|brand-manager|short-market|invite-bot|invite-manager|affiliate|workers|rank-rewards|trading-os|overview|vpn)/:rest*",
+      "source": "/:page(content|passport|join|leaderboard|earn|trading-bot|learn|arena|realm|u|website|privacy|terms|disclaimer|contact|admin|brain|knowledge|x|approvals|youtube|members|telegram|analytics|activity|settings|api-keys|brand-manager|short-market|invite-bot|invite-manager|affiliate|workers|rank-rewards|trading-os|overview|vpn)/:rest*",
       "has": [
         {
           "type": "header",
@@ -48,7 +48,7 @@
       "destination": "/api/seo-shell?path=:page/:rest*"
     },
     {
-      "source": "/:page(pokemon|u|website|earn|giveaway|leaderboard|learn|join|content|vpn|privacy|terms|disclaimer|contact)/:rest*",
+      "source": "/:page(u|website|earn|leaderboard|learn|join|content|vpn|privacy|terms|disclaimer|contact)/:rest*",
       "has": [
         {
           "type": "header",
@@ -75,7 +75,7 @@
       "destination": "https://api-production-b1be.up.railway.app/api/:path*"
     },
     {
-      "source": "/:page(content|passport|join|leaderboard|giveaway|earn|trading-bot|learn|arena|realm|pokemon|u|website|privacy|terms|disclaimer|contact|admin|brain|knowledge|x|approvals|youtube|members|telegram|analytics|activity|settings|api-keys|brand-manager|short-market|invite-bot|invite-manager|affiliate|workers|rank-rewards|trading-os|overview|vpn|predictions)/:rest*",
+      "source": "/:page(content|passport|join|leaderboard|earn|trading-bot|learn|arena|realm|u|website|privacy|terms|disclaimer|contact|admin|brain|knowledge|x|approvals|youtube|members|telegram|analytics|activity|settings|api-keys|brand-manager|short-market|invite-bot|invite-manager|affiliate|workers|rank-rewards|trading-os|overview|vpn|predictions)/:rest*",
       "destination": "/index.html"
     }
   ],

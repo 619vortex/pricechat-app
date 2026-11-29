@@ -52,7 +52,7 @@ function expectedSection(path: string): string {
   if (["/content", "/brand-manager", "/short-market", "/brain", "/knowledge"].some(starts)) return "content";
   if (["/publishing", "/x", "/youtube", "/website", "/trading-os"].some(starts)) return "publishing";
   if (["/terminal", "/world-monitor"].some(starts)) return "terminal";
-  if (["/community", "/members", "/predictions", "/rank-rewards", "/workers", "/trading-bot", "/telegram", "/invite-bot", "/invite-manager", "/growth", "/telegram-trading", "/pokemon"].some(starts)) return "community";
+  if (["/community", "/members", "/predictions", "/rank-rewards", "/workers", "/trading-bot", "/telegram", "/invite-bot", "/invite-manager", "/growth", "/telegram-trading"].some(starts)) return "community";
   if (["/system", "/settings", "/api-keys", "/activity", "/vpn", "/kalshi", "/realm", "/intelligence"].some(starts)) return "system";
   throw new Error(`no section expected for ${path}`);
 }
@@ -61,7 +61,7 @@ describe("Admin navigation map", () => {
   it("puts every route in AdminApp.tsx in its approved section", () => {
     const src = readFileSync(resolve(__dirname, "../AdminApp.tsx"), "utf-8");
     const paths = [...src.matchAll(/<Route path="([^"]+)"/g)].map((m) => m[1]).filter((p) => p !== "*" && p !== "arena");  // arena redirects to /realm
-    expect(paths.length).toBeGreaterThan(50);
+    expect(paths.length).toBeGreaterThan(35);
     for (const raw of ["", ...paths]) {
       const concrete = "/" + raw.replace(/\/\*$/, "").replace(/:[a-z]+/g, "x");
       expect([raw, locate(concrete).area.key]).toEqual([raw, expectedSection(raw)]);
@@ -71,7 +71,7 @@ describe("Admin navigation map", () => {
 
   it("treats only Price Chat Terminal's routes as Terminal", () => {
     for (const p of ["/terminal", "/terminal/newsdesk", "/terminal/trending", "/terminal/x", "/world-monitor"]) expect(isTerminalPath(p)).toBe(true);
-    for (const p of ["/", "/x", "/trading-os", "/settings", "/pokemon/cards/1"]) expect(isTerminalPath(p)).toBe(false);
+    for (const p of ["/", "/x", "/trading-os", "/settings", "/members/1"]) expect(isTerminalPath(p)).toBe(false);
     expect(AREAS.find((a) => a.key === "terminal")!.pages).toEqual([
       { to: "/terminal", label: "Terminal", about: "Breaking news, emerging stories and everything Price Chat publishes, on one page.", match: ["/terminal/", "/world-monitor"] },
     ]);

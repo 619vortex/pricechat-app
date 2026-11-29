@@ -45,12 +45,12 @@ describe("Admin layout", () => {
     // owner-approved redesign, 2026-11-22: six sections, Price Chat Terminal its own section, left as it was
     expect(AREAS.map((a) => a.label)).toEqual(["Overview", "Content", "Publishing", "Price Chat Terminal", "Community", "System"]);
     for (const p of ["/trading-os", "/trading-bot", "/affiliate", "/members", "/rank-rewards", "/workers", "/realm", "/telegram", "/growth",
-      "/publishing", "/community", "/system", "/x", "/youtube", "/brand-manager", "/short-market", "/approvals", "/content", "/brain", "/knowledge", "/pokemon", "/website", "/analytics",
+      "/publishing", "/community", "/system", "/x", "/youtube", "/brand-manager", "/short-market", "/approvals", "/content", "/brain", "/knowledge", "/website", "/analytics",
       "/settings", "/api-keys", "/activity"]) {
       expect(locate(p).page.to).toBe(p);
     }
     expect(locate("/telegram/topics/4").page.to).toBe("/telegram");
-    expect(locate("/pokemon/cards/9").area.key).toBe("community");
+    expect(locate("/members/9").area.key).toBe("community");
     expect(locate("/vpn").area.key).toBe("system");
     expect(locate("/world-monitor").area.key).toBe("terminal");
     expect(locate("/terminal").area.key).toBe("terminal");
