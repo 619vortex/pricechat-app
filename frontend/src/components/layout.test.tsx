@@ -44,7 +44,7 @@ describe("Admin layout", () => {
   it("keeps the sidebar short: six sections, every old page still reachable", () => {
     // owner-approved redesign, 2026-11-22: six sections, Price Chat Terminal its own section, left as it was
     expect(AREAS.map((a) => a.label)).toEqual(["Overview", "Content", "Publishing", "Price Chat Terminal", "Community", "System"]);
-    for (const p of ["/trading-os", "/trading-bot", "/affiliate", "/members", "/rank-rewards", "/workers", "/realm", "/telegram", "/invite-bot", "/invite-bot/send",
+    for (const p of ["/trading-os", "/trading-bot", "/affiliate", "/members", "/rank-rewards", "/workers", "/realm", "/telegram", "/invite-manager",
       "/publishing", "/community", "/system", "/x", "/youtube", "/brand-manager", "/short-market", "/approvals", "/content", "/brain", "/knowledge", "/pokemon", "/website", "/analytics",
       "/settings", "/api-keys", "/activity"]) {
       expect(locate(p).page.to).toBe(p);
@@ -56,7 +56,8 @@ describe("Admin layout", () => {
     expect(locate("/terminal").area.key).toBe("terminal");
     expect(locate("/world-monitor").page.to).toBe("/terminal");  // Terminal 2.0: one page, the rest in its Settings drawer
     expect(locate("/terminal/newsdesk").page.to).toBe("/terminal");
-    expect(locate("/invite-bot/send").page.label).toBe("Send invites");
+    expect(locate("/invite-bot/send").page.to).toBe("/invite-manager");  // the old Invite Bot addresses open the Invite Manager tab
+    expect(locate("/invite-manager").area.key).toBe("community");
   });
 
   it("opens a full tool with a back link to its section instead of tabs, and keeps the waiting count on the sidebar", async () => {

@@ -354,6 +354,8 @@ class Settings(BaseSettings):
     # off: as before. preview: market alerts and the new-format copy of each channel post go to the owner's chat; the channel is unchanged.
     # live: the market lane posts to the channel, news needs a market link, one branded format, no link previews, no public source lists.
     terminal_market_first: str = Field("off", pattern="^(off|preview|live)$")
+    # Community › Invite Manager (app/invite_manager/relay): SHA-256 of the desktop Invite Manager's panel-link token (the token is only on the PC)
+    invite_manager_pc_token_sha256: str = ""
     job_market_lane_seconds: int = Field(60, ge=30)
     # Trending Topics (app/trending): scan + publish tick, and Reddit's app-only OAuth (optional; without it Reddit is off unless the
     # owner opts in to the public JSON endpoints in Admin). The writer uses newsdesk_model.
