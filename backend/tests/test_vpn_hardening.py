@@ -381,7 +381,8 @@ def test_kiwi_migrations_follow_productions_trending_revision(tmp_path: Path) ->
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(alembic_config())
-    assert script.get_heads() == ["0129_editor_intelligence"]  # 0129: AI editor signals, lessons, embeddings (additive, 2026-11-30)
+    assert script.get_heads() == ["0130_terminal_findings"]  # 0130: Terminal original findings (additive, 2026-11-30)
+    assert script.get_revision("0130_terminal_findings").down_revision == "0129_editor_intelligence"
     assert script.get_revision("0129_editor_intelligence").down_revision == "0128_ai_editor"
     assert script.get_revision("0128_ai_editor").down_revision == "0127_terminal_benchmark"
     assert script.get_revision("0127_terminal_benchmark").down_revision == "0126_predictions_community"
