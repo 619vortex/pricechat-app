@@ -40,8 +40,10 @@ def switch(settings: Any) -> str:
 
 
 def shadow_days(state: dict[str, Any], now: datetime) -> float:
-    started = state.get("started_at")
-    return (now - datetime.fromisoformat(started)).total_seconds() / 86400 if started else 0.0
+    """Days of the evaluation, counted from reliable operation (app/terminal/edhealth.track), not from the deploy (owner, 2026-11-30)."""
+    from app.terminal import edhealth
+
+    return edhealth.eval_days(state, now)
 
 
 def armed(settings: Any, state: dict[str, Any], now: datetime) -> tuple[bool, str]:
@@ -50,7 +52,7 @@ def armed(settings: Any, state: dict[str, Any], now: datetime) -> tuple[bool, st
         return False, "publishing switch is off (TERMINAL_EDITOR_PUBLISH)"
     days = shadow_days(state, now)
     if days < SHADOW_DAYS:
-        return False, f"shadow week not over ({days:.1f} of {SHADOW_DAYS} days): the switch is refused until then"
+        return False, f"shadow week not over ({days:.1f} of {SHADOW_DAYS} days of reliable operation): the switch is refused until then"
     return True, ""
 
 

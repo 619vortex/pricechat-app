@@ -76,7 +76,7 @@ BENCH_DESK = "benchmark"
 PRIMARY_LANES = ("filing", "exchange", "market", "anomaly", "record", "cross")
 MARKET_LANES = ("market", "anomaly", "record", "cross")
 RETRY_AFTER = timedelta(minutes=5)  # a story no model answered is asked again this long after, once a model is available
-RETRIES = 3
+RETRIES = 12  # with back-off (5, 10, 20, 40, then every 80 min) until the story expires at 24 h: nothing is dropped while it can still be decided
 DENIAL = re.compile(r"\b(denies|denied|deny|refutes?|false report|fake|not true|retracts?|retracted|correction|debunk(ed|s)?|walks? back|"
                     r"no plans? to|clarif(y|ies|ied) that)\b", re.I)
 
@@ -626,8 +626,9 @@ def availability(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
     from app.intel import channel
 
     pc = channel.pc_online(db, now, settings)
-    cloud = cloud_ok(settings) and _cloud_spent_today(db, now) < EDITOR_CLOUD_DAY_USD
-    return {"pc": bool(pc), "cloud": bool(cloud), "any": bool(pc or cloud)}
+    key = cloud_ok(settings)
+    cloud = key and _cloud_spent_today(db, now) < EDITOR_CLOUD_DAY_USD
+    return {"pc": bool(pc), "cloud": bool(cloud), "any": bool(pc or cloud), "cloud_key": bool(key)}
 
 
 def enqueue(db: Session, now: datetime, settings: Any, state: dict[str, Any]) -> int:
@@ -641,7 +642,8 @@ def enqueue(db: Session, now: datetime, settings: Any, state: dict[str, Any]) ->
     if av["any"]:
         for d in db.scalars(select(EdDecision).where(EdDecision.status == "no_ai", EdDecision.first_seen >= now - EXPIRE)):
             f = d.facts or {}
-            if int(f.get("retries") or 0) < RETRIES and (not f.get("no_ai_at") or now - datetime.fromisoformat(f["no_ai_at"]) >= RETRY_AFTER):
+            wait = RETRY_AFTER * (2 ** min(int(f.get("retries") or 0), 4))
+            if int(f.get("retries") or 0) < RETRIES and (not f.get("no_ai_at") or now - datetime.fromisoformat(f["no_ai_at"]) >= wait):
                 d.facts = {**f, "retries": int(f.get("retries") or 0) + 1}
                 todo.append(d)
     todo.sort(key=lambda d: (d.confirmed_at is None, d.status == "no_ai", d.lane == "lead", -(_utc(d.first_seen).timestamp() if d.first_seen else 0)))  # type: ignore[union-attr]
@@ -828,16 +830,39 @@ def lessons(db: Session, now: datetime, days: int = 14) -> list[dict[str, Any]]:
 LESSONS_EVERY = timedelta(hours=6)
 
 
+def _stage(state: dict[str, Any], name: str, fn: Any, default: Any) -> Any:
+    """One part of the pass; a failure is logged and recorded, and the other parts (learning above all) still run."""
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001
+        logger.exception("ai editor: %s failed", name)
+        errs = dict(state.get("errors") or {})
+        errs[name] = {"at": datetime.now(timezone.utc).isoformat(), "error": f"{type(e).__name__}: {str(e)[:160]}"}
+        state["errors"] = errs
+        return default
+
+
 async def tick(db: Session, now: datetime, settings: Any, client: Any = None) -> dict[str, Any]:
-    from app.terminal import edmemory, edpublish
+    from app.terminal import edhealth, edmemory, edpublish
 
     st, state = _state(db, now)
     state.setdefault("started_at", now.isoformat())
-    made = cluster(db, now, state)
-    got = collect(db, now, settings, state)
-    asked = enqueue(db, now, settings, state)
-    emb = edmemory.embed_queue(db, now, settings)
+    made = _stage(state, "stories", lambda: cluster(db, now, state), {})
+    got = _stage(state, "collect", lambda: collect(db, now, settings, state), {})
     av = availability(db, now, settings)
+    moved = _stage(state, "switch", lambda: edhealth.reroute(db, now, settings, av), 0)
+    asked = _stage(state, "ask", lambda: enqueue(db, now, settings, state), 0)
+    emb = _stage(state, "embeddings", lambda: edmemory.embed_queue(db, now, settings), {})
+    stuck_n = _stage(state, "stuck", lambda: edhealth.stuck(db, now), 0)
+    healthy = av["any"] and not stuck_n
+    edhealth.track(state, now, healthy, "no model available" if not av["any"] else f"{stuck_n} editor jobs stuck over {int(edhealth.STUCK_AFTER.total_seconds() // 60)} min")
+    waiting = int(db.scalar(select(func.count()).select_from(EdDecision).where(EdDecision.first_seen >= now - EXPIRE,
+                                                                                EdDecision.status.in_(("new", "asked", "redecide", "no_ai")))) or 0)
+    alerted = ""
+    try:
+        alerted = await edhealth.alert(db, now, settings, state, av, waiting)
+    except Exception:  # noqa: BLE001 - an alert problem never stops the pass
+        logger.exception("ai editor: no-model alert failed")
     day = now.date().isoformat()
     avail = dict(state.get("avail") or {})
     a = dict(avail.get(day) or {"ticks": 0, "pc": 0, "cloud": 0, "none": 0})
@@ -847,11 +872,11 @@ async def tick(db: Session, now: datetime, settings: Any, client: Any = None) ->
     state["avail"] = {k: v for k, v in avail.items() if k >= (now - timedelta(days=14)).date().isoformat()}
     labelled = 0
     if not state.get("labelled_at") or now - datetime.fromisoformat(state["labelled_at"]) >= timedelta(minutes=15):
-        labelled = label(db, now)
+        labelled = _stage(state, "labels", lambda: label(db, now), 0)
         state["labelled_at"] = now.isoformat()
     if not state.get("lessons_at") or now - datetime.fromisoformat(state["lessons_at"]) >= LESSONS_EVERY:
-        state["lessons"] = lessons(db, now)  # ed1's daily lessons, shown only when no ed_lessons lesson is active
-        state["lesson_changes"] = edmemory.refresh_lessons(db, now)
+        state["lessons"] = _stage(state, "lessons_v1", lambda: lessons(db, now), state.get("lessons") or [])  # ed1's, shown only when no ed_lessons lesson is active
+        state["lesson_changes"] = _stage(state, "lessons", lambda: edmemory.refresh_lessons(db, now), {})
         state["lessons_at"] = now.isoformat()
         if state.get("lessons_day") != day:
             state["lessons_day"] = day
@@ -870,7 +895,8 @@ async def tick(db: Session, now: datetime, settings: Any, client: Any = None) ->
                 sent += int(bool(res.get("sent")))
                 db.commit()
     state["last_pass"] = {"at": now.isoformat(), "stories": made, "decisions": got, "asked": asked, "labelled": labelled, "embeddings": emb,
-                          "model": "pc" if av["pc"] else "cloud" if av["cloud"] else "none (waiting for the PC)", "sent": sent}
+                          "model": "pc" if av["pc"] else "cloud" if av["cloud"] else "none (waiting for the PC)", "sent": sent, "to_cloud": moved,
+                          "waiting": waiting, "alert": alerted, "healthy": healthy}
     _save(st, state, now)
     db.commit()
     logger.info("ai editor pass (shadow): stories=%s decisions=%s asked=%s labelled=%s model=%s embeddings=%s", made, got, asked, labelled,
@@ -941,7 +967,9 @@ def _record_ed1(db: Session, now: datetime, days: int = 7, settings: Any = None)
     _, state = _state(db, now)
     floor_blocks = Counter((d.floor_reason or "").split(" (")[0].split(":")[0] for d in decided if d.floor in ("block", "wait") and not d.would_publish_at)
     cov = coverage(db, since, now)
-    gate = {"days_in_shadow": (now - datetime.fromisoformat(state["started_at"])).days if state.get("started_at") else 0,
+    from app.terminal import edhealth
+
+    gate = {"days_in_shadow": int(edhealth.eval_days(state, now)),  # counted from reliable operation (edhealth.track), not the deploy
             "coverage_ok": (cov["ai_pct"] or 0) >= 70.0, "precision_ok": (_pct(sum(1 for d in pub if d.label), len(pub)) or 0) >= 60.0,
             "speed_ok": (_median(speed) or 99) <= 5.0, "labelled_ok": len(labelled) >= 200}
     gate["ready"] = all(v for k, v in gate.items() if k.endswith("_ok")) and gate["days_in_shadow"] >= 7
@@ -1072,13 +1100,23 @@ def live(db: Session, now: datetime, settings: Any = None) -> dict[str, Any]:
     speed = [(_utc(d.would_publish_at) - _utc(d.confirmed_at)).total_seconds() / 60.0 for d in released if d.would_publish_at >= d.confirmed_at]  # type: ignore[operator]
     lessons = list(db.scalars(select(EdLesson).where(EdLesson.status == "active")))
     cov = coverage(db, since, now)
+    from app import alerts
+    from app.terminal import edhealth
+
     days = edpublish.shadow_days(state, now)
-    av = availability(db, now, settings) if settings is not None else {"pc": False, "cloud": False, "any": False}
+    av = availability(db, now, settings) if settings is not None else {"pc": False, "cloud": False, "any": False, "cloud_key": False}
+    rel = state.get("reliability") or {}
     waiting = int(db.scalar(select(func.count()).select_from(EdDecision).where(EdDecision.first_seen >= now - EXPIRE,
                                                                                 EdDecision.status.in_(("new", "asked", "redecide", "no_ai")))) or 0)
     today = now.date().isoformat()
     return {"mode": mode(settings), "publish_switch": edpublish.switch(settings), "shadow_days": round(days, 1), "shadow_needed": edpublish.SHADOW_DAYS,
             "model": "pc" if av["pc"] else "cloud" if av["cloud"] else "none", "waiting": waiting, "last_pass": state.get("last_pass"),
+            "availability": {"pc": av["pc"], "cloud": av["cloud"], "cloud_key": av.get("cloud_key", False), "alert_open": alerts._is_open(db, edhealth.ALERT_KEY)},
+            "usage": edhealth.usage(db, now, settings),
+            "evaluation": {"started_at": rel.get("eval_started_at"), "up_since": rel.get("up_since"), "outage_since": rel.get("outage_since"),
+                           "outage_why": rel.get("outage_why"), "resets": (rel.get("resets") or [])[-5:], "outages": (rel.get("outages") or [])[-5:],
+                           "reliable_for_min": int(edhealth.RELIABLE_FOR.total_seconds() // 60), "reset_after_min": int(edhealth.OUTAGE_RESET.total_seconds() // 60)},
+            "learning": {"labelled_at": state.get("labelled_at"), "lessons_at": state.get("lessons_at"), "errors": state.get("errors") or {}},
             "today": {"decided": sum(1 for d in rows if d.decided_at and _utc(d.decided_at).date().isoformat() == today),  # type: ignore[union-attr]
                       "would_publish": int((state.get("today") or {}).get(today, 0)),
                       "signals": int(db.scalar(select(func.count()).select_from(EdSignal).where(EdSignal.at >= now.replace(hour=0, minute=0, second=0, microsecond=0))) or 0)},

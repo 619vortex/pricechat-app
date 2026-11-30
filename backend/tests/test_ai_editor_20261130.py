@@ -372,15 +372,16 @@ def test_original_first_exclusive_and_contradiction(db: Session) -> None:
 def test_pipeline_drafts_and_checks_in_shadow_and_never_sends_in_the_first_week(db: Session) -> None:
     s = settings(terminal_editor_publish="telegram")
     st, state = ed._state(db, NOW)
-    state["started_at"] = (NOW - timedelta(days=2)).isoformat()
+    state["started_at"] = (NOW - timedelta(days=9)).isoformat()  # deployed long ago: doesn't count
+    state["reliability"] = {"eval_started_at": (NOW - timedelta(days=2)).isoformat()}
     d = EdDecision(key="story:400", lane="news", title="SEC approves spot Solana ETFs", first_seen=NOW, status="decided", version=1, decision="publish",
                    urgency="breaking", beat="regulation", sources=[{"name": "SEC", "tier": 0, "title": "SEC approves spot Solana ETFs", "link": "https://sec.gov/x"}],
                    facts={}, outcome={})
     p = edpublish.prepare(db, d, NOW, s, state)
     assert p["status"] == "dry_run" and p["text"] == "🚨 BREAKING: SEC approves spot Solana ETFs\n\nvia SEC" and p["link"] == "https://sec.gov/x"
-    assert "shadow week not over (2.0 of 7 days)" in p["why_not_sent"]
+    assert "shadow week not over (2.0 of 7 days of reliable operation)" in p["why_not_sent"]
     assert edpublish.armed(s, state, NOW)[0] is False
-    state["started_at"] = (NOW - timedelta(days=8)).isoformat()
+    state["reliability"] = {"eval_started_at": (NOW - timedelta(days=8)).isoformat()}
     assert edpublish.armed(s, state, NOW) == (True, "")
     assert edpublish.armed(settings(), state, NOW)[0] is False  # the switch defaults to off
     bad = EdDecision(key="story:401", lane="news", title="Fed cuts rates by 50 bps", first_seen=NOW, status="decided", version=1, decision="publish",

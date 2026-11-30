@@ -20,7 +20,13 @@ export type EditorLiveData = { mode: string; publish_switch: string; shadow_days
   today: { decided: number; would_publish: number; signals: number };
   progress: { judged: number; judged_target: number; coverage_pct: number | null; coverage_target: number; precision_pct: number | null; precision_target: number;
     speed_min: number | null; speed_target: number; originals: number; lessons_active: number; lessons_helping: number };
-  activity: EditorActivity[] };
+  activity: EditorActivity[];
+  availability?: { pc: boolean; cloud: boolean; cloud_key: boolean; alert_open: boolean };
+  usage?: { today: { pc: number; cloud: number; unanswered: number }; last_hour: { decided: number; seconds_pc: number | null; seconds_cloud: number | null };
+    pending: { total: number; waiting_for_model: number; to_retry: number; oldest_min: number | null };
+    cost: { spent_usd: number; cap_usd: number; decisions: number; per_decision_usd: number; left_usd: number; intel_today_usd: number | null; intel_cap_usd: number | null } };
+  evaluation?: { started_at: string | null; up_since: string | null; outage_since: string | null; outage_why: string | null; resets: { at: string; why: string }[];
+    reliable_for_min: number; reset_after_min: number } };
 
 const KIND: Record<string, { label: string; tone: string }> = {
   publish: { label: "Publish", tone: "ok" }, watch: { label: "Watch", tone: "cool" }, skip: { label: "Skip", tone: "mute" },
@@ -49,11 +55,18 @@ export function EditorLive({ onOpen }: { onOpen?: () => void }) {
   if (data.mode === "off" || !data.progress || !Array.isArray(data.activity)) return null;
   const p = data.progress;
   const shadowPct = Math.min(100, Math.round((100 * data.shadow_days) / data.shadow_needed));
+  const ev = data.evaluation;
+  const u = data.usage;
+  const av = data.availability;
+  const usd = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
+  const evalText = !ev ? null : ev.started_at ? `Evaluation since ${ev.started_at.slice(5, 16).replace("T", " ")} UTC (reliable operation)`
+    : ev.outage_since ? `Evaluation paused: ${ev.outage_why ?? "outage"} since ${ago(ev.outage_since)}; it restarts after ${ev.reliable_for_min} min of reliable operation`
+    : `Evaluation starts after ${ev.reliable_for_min} min of reliable operation${ev.up_since ? ` (running ${ago(ev.up_since).replace(" ago", "")})` : ""}`;
   return (
     <section className="ed-live" aria-label="AI editor" data-testid="editor-live">
       <header className="ed-head">
         <span className="ed-title"><span className={`ed-pip m-${data.model}`} />AI Editor</span>
-        <span className="ed-badge">SHADOW · day {Math.min(data.shadow_needed, Math.floor(data.shadow_days) + 1)} of {data.shadow_needed}</span>
+        <span className="ed-badge">{ev && !ev.started_at ? "SHADOW · evaluation not started" : `SHADOW · day ${Math.min(data.shadow_needed, Math.floor(data.shadow_days) + 1)} of ${data.shadow_needed}`}</span>
         <span className="t2-meta">{MODEL[data.model] ?? data.model}{data.waiting ? ` · ${data.waiting} waiting` : ""}</span>
         <span className="t2-grow" />
         <span className="t2-meta">Today: {data.today.decided} decided · {data.today.would_publish} would post · {data.today.signals} signals</span>
@@ -61,8 +74,22 @@ export function EditorLive({ onOpen }: { onOpen?: () => void }) {
       </header>
       <div className="ed-shadow" title="Publishing stays off until the shadow week is over and you approve it">
         <div className="ed-track"><div className="ed-fill shadow" style={{ width: `${shadowPct}%` }} /></div>
-        <span className="t2-meta">Never posts: publishing switch {data.publish_switch === "off" ? "off" : data.publish_switch}, X untouched</span>
+        <span className="t2-meta">{evalText ? `${evalText} · ` : ""}Never posts: publishing switch {data.publish_switch === "off" ? "off" : data.publish_switch}, X untouched</span>
       </div>
+      {av && !av.pc && !av.cloud && (
+        <div className="t2-alert bad ed-down" role="alert">
+          <strong>No AI model available</strong>
+          <span>Your PC is offline and {av.cloud_key ? "today's $1 cloud budget is used up" : "there is no cloud fallback key"}. Stories wait and none are lost (up to 24 h).
+            {av.cloud_key ? "" : " Add the \"Terminal AI editor\" key in Admin › Settings › API keys."}{av.alert_open ? " You were alerted on Telegram." : ""}</span>
+        </div>)}
+      {u && (
+        <div className="ed-health" aria-label="AI availability and usage">
+          <div><span className="ed-k">Models</span><strong>PC {av?.pc ? "online" : "offline"} · cloud {av?.cloud ? "ready" : av?.cloud_key ? "budget used" : "no key"}</strong></div>
+          <div><span className="ed-k">Pending</span><strong>{u.pending.total}</strong><span className="t2-meta">{u.pending.to_retry ? `${u.pending.to_retry} to retry` : "none to retry"}{u.pending.oldest_min != null ? ` · oldest ${u.pending.oldest_min} min` : ""}</span></div>
+          <div><span className="ed-k">Speed (last hour)</span><strong>{u.last_hour.decided} decided</strong><span className="t2-meta">PC {u.last_hour.seconds_pc ?? "—"} s · cloud {u.last_hour.seconds_cloud ?? "—"} s</span></div>
+          <div><span className="ed-k">Today</span><strong>{u.today.pc} PC · {u.today.cloud} cloud</strong><span className="t2-meta">{u.today.unanswered} unanswered (asked again)</span></div>
+          <div><span className="ed-k">Cloud cost today</span><strong>{usd(u.cost.spent_usd)} of {usd(u.cost.cap_usd)}</strong><span className="t2-meta">~{usd(u.cost.per_decision_usd).replace(".00", "")} a decision{u.cost.intel_cap_usd != null ? ` · all AI ${usd(u.cost.intel_today_usd)} of ${usd(u.cost.intel_cap_usd)}` : ""}</span></div>
+        </div>)}
       <div className="ed-grid">
         <div className="ed-progress" aria-label="Learning progress">
           <Bar label="Judged decisions" value={p.judged} target={p.judged_target} unit="" />

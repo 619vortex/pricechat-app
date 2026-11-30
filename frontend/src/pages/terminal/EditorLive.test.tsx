@@ -55,4 +55,25 @@ describe("Terminal front page › AI editor band", () => {
     await settle();
     expect(screen.queryByTestId("editor-live")).toBeNull();
   });
+
+  it("shows availability, the pending queue, speed, model usage, costs and the evaluation clock", async () => {
+    serve(live({ model: "none", shadow_days: 0,
+      availability: { pc: false, cloud: false, cloud_key: false, alert_open: true },
+      usage: { today: { pc: 30, cloud: 4, unanswered: 2 }, last_hour: { decided: 12, seconds_pc: 4.2, seconds_cloud: 2.1 },
+        pending: { total: 9, waiting_for_model: 6, to_retry: 3, oldest_min: 47 },
+        cost: { spent_usd: 0.02, cap_usd: 1, decisions: 4, per_decision_usd: 0.004, left_usd: 0.98, intel_today_usd: 0.31, intel_cap_usd: 3 } },
+      evaluation: { started_at: null, up_since: null, outage_since: new Date(Date.now() - 15 * 60_000).toISOString(), outage_why: "no model available", resets: [],
+        reliable_for_min: 60, reset_after_min: 60 } }));
+    render(<EditorLive />);
+    await settle();
+    expect(screen.getByText("SHADOW · evaluation not started")).toBeTruthy();
+    expect(screen.getByText(/Evaluation paused: no model available since 15m ago/)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("No AI model available");
+    expect(screen.getByRole("alert").textContent).toContain("You were alerted on Telegram.");
+    expect(screen.getByText("PC offline · cloud no key")).toBeTruthy();
+    expect(screen.getByText("3 to retry · oldest 47 min")).toBeTruthy();
+    expect(screen.getByText("PC 4.2 s · cloud 2.1 s")).toBeTruthy();
+    expect(screen.getByText("30 PC · 4 cloud")).toBeTruthy();
+    expect(screen.getByText("$0.02 of $1.00")).toBeTruthy();
+  });
 });
