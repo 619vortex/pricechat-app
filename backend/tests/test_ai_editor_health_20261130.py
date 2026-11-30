@@ -115,3 +115,19 @@ def test_live_view_shows_availability_usage_costs_and_the_evaluation(db: Session
     assert v["usage"]["pending"]["to_retry"] == 1 and v["usage"]["pending"]["oldest_min"] == 30
     assert v["usage"]["cost"]["cap_usd"] == 1.0 and v["usage"]["cost"]["spent_usd"] == 0
     assert v["evaluation"]["reliable_for_min"] == 60 and v["shadow_days"] == 0.0
+
+
+def test_a_busy_pc_counts_as_available(db: Session) -> None:
+    import hashlib
+
+    from app.models.intel import IntelWorker
+
+    token = hashlib.sha256(b"pci_test").hexdigest()
+    s = settings(intel_worker_token_sha256=token, anthropic_api_key=SecretStr(""))
+    db.add(IntelWorker(name="pc", token_hash=token, enabled=True, last_seen_at=NOW - timedelta(seconds=20), info={"models": ["qwen3.8:27b"], "busy": True}))
+    db.commit()
+    assert channel.pc_online(db, NOW, s) is False  # the router doesn't offer a busy PC a new job
+    assert ed.availability(db, NOW, s)["pc"] is True  # but it is there: no outage, no alert
+    db.scalar(select(IntelWorker)).last_seen_at = NOW - timedelta(minutes=5)
+    db.commit()
+    assert ed.availability(db, NOW, s)["pc"] is False

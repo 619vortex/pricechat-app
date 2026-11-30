@@ -622,10 +622,23 @@ def cloud_ok(settings: Any) -> bool:
     return bool(anthropic_client._key(settings, "terminal_editor_api_key") or anthropic_client._key(settings))
 
 
+def pc_alive(db: Session, now: datetime, settings: Any) -> bool:
+    """The PC is there and has its models, even while busy on a job. channel.pc_online says "not online" while the worker reports busy
+    (right for offering it a new job), which made the editor's availability flicker every other pass (2026-11-30 05:48 UTC)."""
+    from app.intel import channel
+    from app.models.intel import IntelWorker
+
+    configured = (channel._settings(settings).intel_worker_token_sha256 or "").strip().lower()
+    if not configured:
+        return False
+    w = db.scalar(select(IntelWorker).where(IntelWorker.token_hash == configured, IntelWorker.enabled.is_(True)))
+    return bool(w is not None and channel.fresh(w, now) and (w.info or {}).get("models"))
+
+
 def availability(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
     from app.intel import channel
 
-    pc = channel.pc_online(db, now, settings)
+    pc = channel.pc_online(db, now, settings) or pc_alive(db, now, settings)
     key = cloud_ok(settings)
     cloud = key and _cloud_spent_today(db, now) < EDITOR_CLOUD_DAY_USD
     return {"pc": bool(pc), "cloud": bool(cloud), "any": bool(pc or cloud), "cloud_key": bool(key)}
