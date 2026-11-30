@@ -514,6 +514,14 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 out["x"] = f"X follows on its own tick ({type(e).__name__})"
         return out
 
+    async def approved_retractions(ctx: JobContext) -> dict[str, Any]:
+        """Owner-approved deletions (ND_APPROVED_RETRACTIONS): Admin's Corrections path run in production, audited (app/newsdesk/corrections)."""
+        from app.newsdesk import corrections
+
+        if not (s.nd_approved_retractions or "").strip():
+            raise JobSkipped("no approved retractions")
+        return await corrections.run_approved(ctx.db, s.nd_approved_retractions, settings=s, x_runtime=runtime.x)
+
     async def market_lane(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import marketlane
 
@@ -705,6 +713,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         JobSpec("newsdesk.telegram", "News Desk: Telegram", "Post verified crypto stories to the announcement channel through the Price Chat bot, within its limits (Admin › X › News Desk)",
                 s.job_newsdesk_telegram_seconds, newsdesk_telegram, initial_delay_seconds=60, timeout_seconds=150),
         # the Terminal's market lane (app/newsdesk/marketlane): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
+        JobSpec("newsdesk.retractions", "News Desk: approved retractions", "Owner-approved deletions of published posts, through Corrections (audited)",
+                120, approved_retractions, initial_delay_seconds=45, timeout_seconds=120),
         JobSpec("newsdesk.market_lane", "Terminal: market lane", "Verified market moves to Telegram as they happen (Hyperliquid prices; off until TERMINAL_MARKET_FIRST is preview or live)",
                 s.job_market_lane_seconds, market_lane, initial_delay_seconds=90, timeout_seconds=150),
         # the Terminal benchmark (app/terminal/benchmark): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change

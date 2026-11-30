@@ -533,6 +533,14 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         if not following and not (s.categories or {}).get(ev.category, True):
             events.mark(ev, "x", "skipped", f"the {ev.category} category is off on X")
             continue
+        if ev.kind in ("news", "update") and str(getattr(settings, "terminal_x_news_rules", "off")) == "live":
+            from app.newsdesk import tgformat  # owner, 2026-11-30 (hippo, X 2127434375599939631): financial relevance on X too
+
+            if (why_x := tgformat.news_problem(None, ev, now)):  # no repeat check here: X keeps its own (newsworthy.told)
+                events.mark(ev, "x", "skipped", f"financial relevance: {why_x}")
+                logger.info("newsdesk: event %s not for X: %s", ev.id, why_x)
+                db.commit()
+                continue
         cap = 10**6 if following else s.target_per_day + s.max_breaking_per_day  # following: Telegram's limits already decided it
         if (ev.facts or {}).get("major") or (ev.facts or {}).get("market_major"):
             cap = 10**6  # owner, 2026-11-24: no daily count on genuinely major news (the X spend guards still apply at the send)

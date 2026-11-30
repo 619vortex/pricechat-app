@@ -288,6 +288,12 @@ class Settings(BaseSettings):
     # owner, 2026-11-30 (hippo post, Telegram 245): the market-first NEWS rules and format live on the channel on their own, without the market
     # lane posting (TERMINAL_MARKET_FIRST stays preview for the lane). Telegram only.
     terminal_tg_news_rules: str = Field("off", pattern="^(off|live)$")
+    # owner, 2026-11-30: the same financial-relevance filter on the News Desk's X posts (not Trending Topics or the X pilot: the growth
+    # experiment is untouched)
+    terminal_x_news_rules: str = Field("off", pattern="^(off|live)$")
+    # owner-approved retractions run once in production through app/newsdesk/corrections (preview -> token -> execute, audited):
+    # "<event id>:<action>+<action>;..." e.g. "1500:tg_delete+x_delete"
+    nd_approved_retractions: str = ""
     # Community › Invite Manager (app/invite_manager/relay): SHA-256 of the desktop Invite Manager's panel-link token (the token is only on the PC)
     invite_manager_pc_token_sha256: str = ""
     job_market_lane_seconds: int = Field(60, ge=30)

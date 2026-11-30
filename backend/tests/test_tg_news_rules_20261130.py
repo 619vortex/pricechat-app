@@ -88,3 +88,66 @@ async def test_desk_market_posts_still_go_out_while_the_lane_only_previews(clien
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     assert "market lane covers" not in (ev.tg_note or "")  # not handed to a lane that isn't posting
+
+
+# --- X gets the same financial-relevance filter (TERMINAL_X_NEWS_RULES=live); Trending / the X pilot aren't this path -----------------------
+
+from app.newsdesk import engine as desk  # noqa: E402
+
+
+def _x_ready(db: Session, head: str, cat: str) -> NdEvent:
+    ev = NdEvent(key=f"story:{head[:30]}", kind="news", title=head, headline=head, summary="", topic="x", category=cat, status="released",
+                 released_at=BETWEEN, first_seen=BETWEEN - timedelta(hours=1), evidence="two outlets", facts={},
+                 sources=[{"name": "BBC", "url": "https://www.bbc.com/news/x"}], x_status="pending", tg_status="skipped")
+    db.add(ev)
+    db.commit()
+    return ev
+
+
+async def test_x_skips_a_story_with_no_market_link(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "terminal_x_news_rules", "live")
+    ev = _x_ready(db, HIPPO, "world")
+    await desk.deliver_x(db, desk.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(seconds=30))
+    db.expire_all()
+    ev = db.get(NdEvent, ev.id)
+    assert ev.x_status == "skipped" and (ev.x_note or "").startswith("financial relevance: no market link")
+
+
+async def test_x_rule_off_leaves_x_as_it_was(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "terminal_x_news_rules", "off")
+    ev = _x_ready(db, HIPPO, "world")
+    await desk.deliver_x(db, desk.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(seconds=30))
+    db.expire_all()
+    assert "financial relevance" not in (db.get(NdEvent, ev.id).x_note or "")
+
+
+# --- owner-approved retractions through Corrections (ND_APPROVED_RETRACTIONS) ----------------------------------------------------------
+
+from app.models.newsdesk import NdPost  # noqa: E402
+from app.newsdesk import corrections  # noqa: E402
+from tests.test_newsdesk_corrections_20261121 import Tg as CorrTg, X as CorrX, go_live, tg_event  # noqa: E402
+
+
+async def test_approved_retraction_deletes_both_posts_once_and_audits(db: Session) -> None:
+    ev = tg_event(db, message_id=245, text="Russian tourist killed in South Africa hippo attack.")
+    post = NdPost(kind="news", category="world", status="published", text="Russian tourist killed in South Africa hippo attack", key="k-hippo",
+                  x_id="2127434375599939631")
+    db.add(post)
+    db.flush()
+    ev.x_post_id, ev.x_status = post.id, "published"
+    db.commit()
+    go_live(db)
+    tg, x = CorrTg(), CorrX()
+    out = await corrections.run_approved(db, f"{ev.id}:tg_delete+x_delete", settings=get_settings(), tg=tg, x_runtime=x.runtime)
+    assert out == {f"{ev.id}:tg_delete": "done", f"{ev.id}:x_delete": "done"}, out
+    assert tg.methods == ["delete_message"] and [c[0] for c in x.calls] == ["DELETE"]
+    again = await corrections.run_approved(db, f"{ev.id}:tg_delete+x_delete", settings=get_settings(), tg=tg, x_runtime=x.runtime)
+    assert set(again.values()) == {"already deleted"} and tg.methods == ["delete_message"]  # never twice
+    rows = [r for r in corrections.audit_list(db) if r["outcome"] == "done"]
+    assert {r["action"] for r in rows} == {"tg_delete", "x_delete"}
+
+
+async def test_only_deletions_and_real_events(db: Session) -> None:
+    ev = tg_event(db, message_id=246)
+    out = await corrections.run_approved(db, f"{ev.id}:tg_edit;999999:tg_delete", settings=get_settings(), tg=CorrTg())
+    assert out[f"{ev.id}:tg_edit"].startswith("only deletions") and out["999999:tg_delete"] == "no such event"
