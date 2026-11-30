@@ -584,6 +584,16 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         out: dict[str, Any] = {"read": await xe.read_comments(ctx.db, s, runtime.x)}
         if s.x_engagement_test == "on":
             out["drafts"] = xe.draft_replies(ctx.db, s, ctx.now)
+        from app.models.newsdesk import NdSettings
+        from app.social import x_conversion
+
+        st = ctx.db.get(NdSettings, 1)
+        day = ctx.now.date().isoformat()
+        if st is not None and (st.state or {}).get("x_engagement_logged") != day:  # once a day: the audit, readable in the logs
+            x_conversion.log_report({"engagement": xe.engagement_summary(ctx.db, ctx.now, 30), "read": out["read"]})
+            st.state = {**(st.state or {}), "x_engagement_logged": day}
+            ctx.db.commit()
+        logger.info("x engagement pass: %s", {k: v for k, v in out.items()})
         return out
 
     async def market_lane(ctx: JobContext) -> dict[str, Any]:
