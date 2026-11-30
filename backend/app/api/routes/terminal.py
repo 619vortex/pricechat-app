@@ -239,6 +239,15 @@ def editor_live(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     return editor.live(db, utcnow(), runtime.settings)
 
 
+@router.get("/radar")
+def radar_view(db: DbSession) -> dict[str, Any]:
+    """The Intelligence Radar at the bottom of the Terminal (owner, 2026-12-01): the last week of stories, primary signals, findings and
+    community topics by sector and age, and the subjects that keep coming back (threads). Read only."""
+    from app.terminal import radar
+
+    return radar.view(db, utcnow())
+
+
 @router.post("/editor/decisions/{decision_id}/label")
 def editor_label(decision_id: int, payload: EditorLabelInput, db: DbSession) -> dict[str, Any]:
     """The owner's verdict on one decision: it always wins over the automatic label, and teaches the editor (lessons, examples)."""

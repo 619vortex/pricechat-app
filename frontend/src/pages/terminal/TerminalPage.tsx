@@ -20,6 +20,7 @@ const Markets = lazy(() => import("./MarketsTab").then((m) => ({ default: m.Mark
 const Bench = lazy(() => import("./BenchmarkTab").then((m) => ({ default: m.BenchmarkTab })));
 const Findings = lazy(() => import("./FindingsTab").then((m) => ({ default: m.FindingsTab })));
 import { EditorLive } from "./EditorLive";
+import { IntelRadar } from "./IntelRadar";
 const Editor = lazy(() => import("./EditorTab").then((m) => ({ default: m.EditorTab })));
 const WorldMonitor = lazy(() => import("../WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
 
@@ -171,6 +172,7 @@ export function TerminalPage() {
               <ul className="t2-list">{shown.map((i, n) => <FeedCard key={i.key} i={i} n={n} onOpen={() => setOpen(i)} />)}</ul>
             )}
           </section>
+          <IntelRadar />
         </>
       )}
       {open && <StoryPanel item={open} onClose={() => setOpen(null)} onChanged={() => void reload()} />}
