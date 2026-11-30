@@ -9,9 +9,12 @@ Primary sources (read by tick(), the job newsdesk.signals, every SIGNALS_SECONDS
 stops the others; health is in the Terminal):
 - SEC EDGAR: the "latest filings" 8-K feed (sec.gov's public Atom page, the same plain User-Agent the News Desk already uses for sec.gov).
   Kept only for companies our readers follow (WATCH_COMPANIES) and material items (MATERIAL_ITEMS); item 9.01 alone never counts.
-- Exchange announcements from the exchanges' own public endpoints: OKX (new listings, delistings, deposit/withdrawal suspensions),
-  Bybit (new listings, delistings), Upbit (new trading support / end of trading notices; Korean titles turned into a plain English line
-  from the ticker and markets only), Binance (new listings; Binance refuses US servers, so on Railway this source is usually "blocked").
+- Exchange announcements from the exchanges' own public channels: Upbit's notices API (new trading support / end of trading; Korean
+  titles turned into a plain English line from the ticker and markets only), Binance's announcement API (new listings), and for Bybit
+  and OKX, whose APIs refuse Railway's US servers (Bybit 403, OKX 400 on 2026-11-30), their official announcement channels' public
+  Telegram previews (t.me/s/Bybit_Announcements, 373K subscribers; t.me/s/OKXAnnouncements, 914K; both linked from the exchanges' own
+  sites): the page Telegram serves to anyone, read the same way as the Terminal benchmark. Only listing, delisting, suspension and halt
+  posts count (TG_EVENT); promotions and campaigns never do.
 - Listings we detect ourselves: a new base asset in Coinbase Exchange's public product list, a new Hyperliquid perpetual (main and xyz).
   The first read of each list is the baseline: nothing already listed is ever reported as new.
 
@@ -76,11 +79,9 @@ ITEM = re.compile(r"Item\s+(\d\.\d\d)\s*:\s*([^<\n]+)", re.I)
 SEC_TITLE = re.compile(r"^8-K(?:/A)?\s+-\s+(.+?)\s+\((\d{10})\)\s+\(Filer\)", re.I)
 
 # --- exchanges ------------------------------------------------------------------------------------------------------------------------
-OKX_ANN = "https://www.okx.com/api/v5/support/announcements?annType={t}&page=1"
-OKX_TYPES = {"announcements-new-listings": "listing", "announcements-delistings": "delisting",
-             "announcements-deposit-withdrawal-suspension-resumption": "suspension"}
-BYBIT_ANN = "https://api.bybit.com/v5/announcements/index?locale=en-US&limit=20&type={t}"
-BYBIT_TYPES = {"new_crypto": "listing", "delistings": "delisting"}
+TG_CHANNELS = {"bybit": ("Bybit_Announcements", "Bybit"), "okx": ("OKXAnnouncements", "OKX")}  # official channels (see the module doc)
+TG_EVENT = re.compile(r"\b(listing|will list|to list|lists|delist(s|ing|ed)?|suspen(d|ds|sion)|halt(s|ed)?|(spot|futures|perpetual|margin) trading is now live|"
+                      r"now (live|available) for (spot|futures|perpetual) trading|launch(es)? .{0,40}(perpetual|spot|futures))\b", re.I)
 UPBIT_ANN = "https://api-manager.upbit.com/api/v1/announcements?os=web&page=1&per_page=20&category=trade"
 BINANCE_ANN = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20"
 COINBASE_PRODUCTS = "https://api.exchange.coinbase.com/products"
@@ -93,7 +94,7 @@ NOISE = re.compile(r"\b(campaign|competition|airdrop|giveaway|rewards?|promo|lau
 
 # per-source minimum interval (seconds); the job itself runs every SIGNALS_SECONDS
 INTERVAL = {"sec": 120, "okx": 180, "bybit": 300, "upbit": 180, "binance": 300, "coinbase": 900, "hyperliquid": 900}
-SOURCE_NAMES = {"sec": "SEC EDGAR", "okx": "OKX", "bybit": "Bybit", "upbit": "Upbit", "binance": "Binance", "coinbase": "Coinbase",
+SOURCE_NAMES = {"sec": "SEC EDGAR", "okx": "OKX (official channel)", "bybit": "Bybit (official channel)", "upbit": "Upbit", "binance": "Binance", "coinbase": "Coinbase",
                 "hyperliquid": "Hyperliquid"}
 
 # --- market intelligence --------------------------------------------------------------------------------------------------------------
@@ -198,32 +199,19 @@ def sec_signal(f: dict[str, Any]) -> dict[str, Any] | None:
 
 # ================================================================== exchanges
 
-def okx_signals(payload: dict[str, Any], kind: str) -> list[dict[str, Any]]:
-    out = []
-    for block in payload.get("data") or []:
-        for a in block.get("details") or []:
-            title = str(a.get("title") or "").strip()
-            if not title or NOISE.search(title):
-                continue
-            try:
-                at = datetime.fromtimestamp(int(a.get("pTime")) / 1000, timezone.utc)
-            except (TypeError, ValueError):
-                continue
-            out.append({"key": f"okx:{a.get('url') or title}", "title": f"OKX: {title}", "url": a.get("url"), "at": at, "facts": {"exchange": "OKX", "type": kind}})
-    return out
+def channel_signals(page: str, channel: str, exchange: str) -> list[dict[str, Any]]:
+    """Listing / delisting / suspension posts from an exchange's official channel preview (app/terminal/benchmark.parse_preview)."""
+    from app.terminal import benchmark as bench
 
-
-def bybit_signals(payload: dict[str, Any], kind: str) -> list[dict[str, Any]]:
     out = []
-    for a in ((payload.get("result") or {}).get("list") or []):
-        title = str(a.get("title") or "").strip()
-        if not title or NOISE.search(title):
+    for p in bench.parse_preview(page, channel):
+        head = bench.headline_of(p["text"])
+        if not head or NOISE.search(head) or not TG_EVENT.search(head):
             continue
-        try:
-            at = datetime.fromtimestamp(int(a.get("publishTime") or a.get("dateTimestamp")) / 1000, timezone.utc)
-        except (TypeError, ValueError):
-            continue
-        out.append({"key": f"bybit:{a.get('url') or title}", "title": f"Bybit: {title}", "url": a.get("url"), "at": at, "facts": {"exchange": "Bybit", "type": kind}})
+        kind = "delisting" if re.search(r"delist", head, re.I) else "suspension" if re.search(r"suspen|halt", head, re.I) else "listing"
+        link = next((u for u in p.get("links") or [] if exchange.lower() in u.lower()), None)
+        out.append({"key": f"tg:{channel}:{p['message_id']}", "title": f"{exchange}: {head}", "url": link or f"https://t.me/{channel}/{p['message_id']}",
+                    "at": p["posted_at"], "facts": {"exchange": exchange, "type": kind, "channel": channel, "message_id": p["message_id"]}})
     return out
 
 
@@ -484,27 +472,22 @@ async def read_sources(db: Session, client: httpx.AsyncClient, now: datetime, st
                 found.append({**s, "kind": "filing", "source": "SEC EDGAR", "src": "sec"})
         _health(state, "sec", now, None, len(filings))
 
+    async def channel(src: str) -> None:
+        from app.terminal import benchmark as bench
+
+        handle, exchange = TG_CHANNELS[src]
+        page, err = await bench.fetch(client, handle)
+        if err:
+            return _health(state, src, now, err)
+        got = channel_signals(page or "", handle, exchange)
+        found.extend({**s, "kind": "exchange", "source": exchange, "src": src} for s in got)
+        _health(state, src, now, None, len(got))
+
     async def okx() -> None:
-        n = 0
-        for t, kind in OKX_TYPES.items():
-            text, err = await _get(client, OKX_ANN.format(t=t))
-            if err:
-                return _health(state, "okx", now, err)
-            for s in okx_signals(json.loads(text), kind):
-                found.append({**s, "kind": "exchange", "source": "OKX", "src": "okx"})
-                n += 1
-        _health(state, "okx", now, None, n)
+        await channel("okx")
 
     async def bybit() -> None:
-        n = 0
-        for t, kind in BYBIT_TYPES.items():
-            text, err = await _get(client, BYBIT_ANN.format(t=t))
-            if err:
-                return _health(state, "bybit", now, err)
-            for s in bybit_signals(json.loads(text), kind):
-                found.append({**s, "kind": "exchange", "source": "Bybit", "src": "bybit"})
-                n += 1
-        _health(state, "bybit", now, None, n)
+        await channel("bybit")
 
     async def upbit() -> None:
         text, err = await _get(client, UPBIT_ANN)

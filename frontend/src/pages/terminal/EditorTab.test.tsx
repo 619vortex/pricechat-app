@@ -87,4 +87,23 @@ describe("Terminal › Settings › AI Editor", () => {
     await settle();
     expect(calls).toContain('POST /api/terminal/editor/decisions/7/label {"verdict":"inaccurate"}');
   });
+
+  it("shows the daily intelligence report and whether decisions improve day by day", async () => {
+    const day = (d: string, f1: number) => ({ day: d, final: true, stories: 90, judged: 40, released: 12,
+      quality: { agreement_pct: 70, precision_pct: 62.5, recall_pct: 55, f1 }, coverage: { wg_in_scope: 20, editor: 13, editor_pct: 65, rules_pct: 5 },
+      missed: { held_back: 4, never_seen: 3, examples: ["Ukraine passes bill to legalize Bitcoin"] }, false_positives: { n: 3, of: 8, examples: ["Jim Cramer says buy"] },
+      originals: { first: 2, exclusive: 1, examples: ["Coinbase files 8-K"], median_lead_min: 14 }, competitors: { shared: 9, we_first: 2, they_first: 7, median_min: 21 },
+      lessons: { activated: ["Publish confirmed regulation stories"], retired: [], helping: [] }, breaking_refused: 2, stale_blocked: 1 });
+    serve(rec({ reports: { latest: day("2026-11-30", 58.5), days: [day("2026-11-29", 52), day("2026-11-30", 58.5)],
+      trend: { verdict: "no clear change", why: "F1 +6.5 points a day over 2 days", days: [] } } }));
+    render(<EditorTab />);
+    await settle();
+    expect(screen.getByText("Daily intelligence report · 2026-11-30")).toBeTruthy();
+    expect(screen.getByText("no clear change")).toBeTruthy();
+    expect(screen.getByText(/13\/20 Watcher.Guru stories/)).toBeTruthy();
+    expect(screen.getByText(/2 first \(median 14 min ahead\), 1 no desk had/)).toBeTruthy();
+    expect(screen.getByText(/9 shared · we first 2× · they first 7× · median \+21 min/)).toBeTruthy();
+    expect(screen.getByText(/2 kept from being breaking · 1 stale ones held/)).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Day by day" })).toBeTruthy();
+  });
 });

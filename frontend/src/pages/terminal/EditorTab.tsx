@@ -15,7 +15,16 @@ type Decision = { id: number; title: string; lane: string; first_seen: string; d
 type Lesson2 = { id: number; kind: string; scope: Record<string, string>; text: string; status: string; confidence: number; evidence: number; errors: number; shown: number;
   before?: { n: number; k: number; rate: number | null } | null; after?: { n: number; k: number; rate: number | null } | null; effect?: number | null;
   verdict?: string | null; retire_reason?: string | null };
+type Report = { day: string; final: boolean; stories: number; judged: number; released: number;
+  quality: { agreement_pct: number | null; precision_pct: number | null; recall_pct: number | null; f1: number | null };
+  coverage: { wg_in_scope: number; editor: number; editor_pct: number | null; rules_pct: number | null };
+  missed: { held_back: number; never_seen: number; examples: string[] }; false_positives: { n: number; of: number; examples: string[] };
+  originals: { first: number; exclusive: number; examples: string[]; median_lead_min: number | null };
+  competitors: { shared: number; we_first: number; they_first: number; median_min: number | null };
+  lessons: { activated: string[]; retired: string[]; helping: string[] }; breaking_refused?: number; stale_blocked?: number };
+type Trend = { verdict: string; why: string; slope_per_day?: number; days: { day: string; f1: number | null; agreement_pct: number | null; judged: number }[] };
 type Extra = {
+  reports?: { latest: Report | null; trend: Trend; days: Report[] };
   false_positives?: { n: number; of: number; pct: number | null };
   missed?: { held_back: number; seen_before_desks: number; never_seen: number; never_seen_examples: { headline: string; at: string }[] };
   factual?: { released: number; judged: number; contradicted: number; claim_held: number; accuracy_pct: number | null; cases: Decision[] };
@@ -102,6 +111,30 @@ export function EditorTab() {
         {Object.keys(data.accuracy.floor_held).length > 0 && (
           <div className="t2-row"><span>Held by the checks</span><strong>{Object.entries(data.accuracy.floor_held).map(([k, v]) => `${k} ${v}`).join(" · ")}</strong></div>)}
       </section>
+
+      {data.reports && (
+        <section className="t2-section" aria-label="Daily intelligence report">
+          <h4>Daily intelligence report{data.reports.latest ? ` · ${data.reports.latest.day}${data.reports.latest.final ? "" : " (settling)"}` : ""}</h4>
+          <div className="t2-row"><span>Are decisions improving?</span><strong>{data.reports.trend.verdict}</strong></div>
+          <p className="t2-fine">{data.reports.trend.why}</p>
+          {data.reports.latest ? (() => { const r = data.reports.latest; return (
+            <ul className="t2-plain">
+              <li><span className="t2-meta">Decision quality</span> {pct(r.quality.agreement_pct)} right of {r.judged} judged · precision {pct(r.quality.precision_pct)} · recall {pct(r.quality.recall_pct)} · F1 {r.quality.f1 ?? "—"}</li>
+              <li><span className="t2-meta">Coverage</span> {r.coverage.editor}/{r.coverage.wg_in_scope} Watcher.Guru stories ({pct(r.coverage.editor_pct)}; rules {pct(r.coverage.rules_pct)})</li>
+              <li><span className="t2-meta">Missed</span> {r.missed.held_back} held back, {r.missed.never_seen} never seen{r.missed.examples.length ? ` · ${r.missed.examples.slice(0, 2).join(" · ")}` : ""}</li>
+              <li><span className="t2-meta">False positives</span> {r.false_positives.n} of {r.false_positives.of}{r.false_positives.examples.length ? ` · ${r.false_positives.examples.slice(0, 2).join(" · ")}` : ""}</li>
+              <li><span className="t2-meta">Original discoveries</span> {r.originals.first} first{r.originals.median_lead_min != null ? ` (median ${r.originals.median_lead_min} min ahead)` : ""}, {r.originals.exclusive} no desk had{r.originals.examples.length ? ` · ${r.originals.examples.slice(0, 2).join(" · ")}` : ""}</li>
+              <li><span className="t2-meta">Competitor delays</span> {r.competitors.shared} shared · we first {r.competitors.we_first}× · they first {r.competitors.they_first}×{r.competitors.median_min != null ? ` · median ${r.competitors.median_min > 0 ? "+" : ""}${r.competitors.median_min} min` : ""}</li>
+              <li><span className="t2-meta">Lessons learned</span> {r.lessons.activated.length} new · {r.lessons.retired.length} retired · {r.lessons.helping.length} proven{r.lessons.activated.length ? ` · ${r.lessons.activated[0]}` : ""}</li>
+              {(r.breaking_refused || r.stale_blocked) ? <li><span className="t2-meta">Late stories</span> {r.breaking_refused ?? 0} kept from being breaking · {r.stale_blocked ?? 0} stale ones held</li> : null}
+            </ul>); })() : <p className="t2-meta">The first report is built at 08:00 UTC for the previous day.</p>}
+          {data.reports.days.length > 1 && (
+            <div className="t2-scroll"><table className="t2-table" aria-label="Day by day">
+              <thead><tr><th>Day</th><th>Judged</th><th>Right</th><th>Precision</th><th>Recall</th><th>F1</th><th>Coverage</th></tr></thead>
+              <tbody>{data.reports.days.map((r) => (<tr key={r.day}><td>{r.day.slice(5)}</td><td>{r.judged}</td><td>{pct(r.quality.agreement_pct)}</td><td>{pct(r.quality.precision_pct)}</td>
+                <td>{pct(r.quality.recall_pct)}</td><td>{r.quality.f1 ?? "—"}</td><td>{pct(r.coverage.editor_pct)}</td></tr>))}</tbody>
+            </table></div>)}
+        </section>)}
 
       {data.availability && (
         <section className="t2-section" aria-label="Model availability">

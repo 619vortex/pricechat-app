@@ -60,11 +60,22 @@ UPBIT = {"success": True, "data": {"notices": [
     {"listed_at": "2026-11-30T23:30:00+09:00", "id": 6901, "title": "이니시아(INIT) 신규 거래지원 안내 (KRW, BTC, USDT 마켓)"},
     {"listed_at": "2026-11-30T23:10:00+09:00", "id": 6900, "title": "이니시아(INIT) 거래 유의 종목 지정 기간 연장 안내"},
     {"listed_at": "2026-11-30T22:10:00+09:00", "id": 6899, "title": "웨이브(WAVES) 거래지원 종료 안내"}]}}
-OKX = {"code": "0", "data": [{"details": [
-    {"annType": "announcements-new-listings", "title": "OKX to list perpetual futures for MEGA", "url": "https://www.okx.com/help/okx-to-list-mega", "pTime": str(int((NOW - timedelta(minutes=20)).timestamp() * 1000))},
-    {"annType": "announcements-new-listings", "title": "OKX Black Friday trading competition", "url": "https://www.okx.com/help/bf", "pTime": str(int(NOW.timestamp() * 1000))}]}]}
-BYBIT = {"retCode": 0, "result": {"list": [{"title": "New Listing: MEGA/USDT", "type": {"key": "new_crypto"}, "url": "https://announcements.bybit.com/a/mega",
-                                             "publishTime": int((NOW - timedelta(minutes=10)).timestamp() * 1000)}]}}
+def tg_page(channel: str, posts: list[tuple[int, str, datetime, str]]) -> str:
+    """A t.me/s preview page in Telegram's markup (as read 2026-11-30)."""
+    out = []
+    for mid, text, at, link in posts:
+        out.append(f'<div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message" data-post="{channel}/{mid}">'
+                   f'<div class="tgme_widget_message_text js-message_text" dir="auto">{text}' + (f'<br/><a href="{link}">More</a>' if link else "") + '</div>'
+                   f'<a class="tgme_widget_message_date"><time datetime="{at.isoformat()}">x</time></a></div></div>')
+    return "<html>" + "".join(out) + "</html>"
+
+
+BYBIT_TG = tg_page("Bybit_Announcements", [
+    (10200, "Ready to climb the leaderboard and earn up to 350 USDT every week?", NOW - timedelta(hours=2), ""),
+    (10201, "New TradFi Perpetual Contract Listing: NVDUSDT, DISUSDT, SNDQUSDT", NOW - timedelta(minutes=10), "")])
+OKX_TG = tg_page("OKXAnnouncements", [
+    (900, "Get a share of 50K USDG in rewards when you trade ANTx on our DEX.", NOW - timedelta(hours=3), "https://web3.okx.com/ul/x"),
+    (901, "xANT/USDC spot trading is now live on OKX.", NOW - timedelta(minutes=20), "https://www.okx.com/help/okx-to-list-xant")])
 
 
 def settings(**kw):
@@ -84,9 +95,11 @@ def test_sec_8k_only_watched_companies_and_material_items() -> None:
 
 
 def test_exchange_announcements_listings_only_no_campaigns_and_upbit_in_plain_english() -> None:
-    okx = sg.okx_signals(OKX, "listing")
-    assert [s["title"] for s in okx] == ["OKX: OKX to list perpetual futures for MEGA"]  # the competition is noise
-    assert sg.bybit_signals(BYBIT, "listing")[0]["title"] == "Bybit: New Listing: MEGA/USDT"
+    by = sg.channel_signals(BYBIT_TG, "Bybit_Announcements", "Bybit")
+    assert [s["title"] for s in by] == ["Bybit: New TradFi Perpetual Contract Listing: NVDUSDT, DISUSDT, SNDQUSDT"]  # the leaderboard promo is noise
+    assert by[0]["url"] == "https://t.me/Bybit_Announcements/10201" and by[0]["facts"]["type"] == "listing"
+    okx = sg.channel_signals(OKX_TG, "OKXAnnouncements", "OKX")
+    assert [s["title"] for s in okx] == ["OKX: xANT/USDC spot trading is now live on OKX."] and okx[0]["url"] == "https://www.okx.com/help/okx-to-list-xant"
     up = sg.upbit_signals(UPBIT)
     assert [s["title"] for s in up] == ["Upbit adds INIT trading (KRW,BTC,USDT markets)", "Upbit to end WAVES trading"]
     assert up[0]["at"] == datetime(2026, 11, 30, 14, 30, tzinfo=UTC)
@@ -155,10 +168,10 @@ def mock_transport() -> httpx.MockTransport:
         u = str(req.url)
         if "sec.gov" in u:
             return httpx.Response(200, text=SEC_ATOM)
-        if "okx.com" in u:
-            return httpx.Response(200, json=OKX if "new-listings" in u else {"code": "0", "data": []})
-        if "bybit" in u:
-            return httpx.Response(200, json=BYBIT if "new_crypto" in u else {"retCode": 0, "result": {"list": []}})
+        if "t.me/s/Bybit_Announcements" in u:
+            return httpx.Response(200, text=BYBIT_TG)
+        if "t.me/s/OKXAnnouncements" in u:
+            return httpx.Response(200, text=OKX_TG)
         if "upbit" in u:
             return httpx.Response(200, json=UPBIT)
         if "binance" in u:
@@ -430,3 +443,95 @@ def test_signals_job_registered_and_skipped_while_off(client: TestClient) -> Non
 
     assert "newsdesk.editor_signals" in {j.name for j in build_jobs(client.app.state.runtime)}
     assert client.post("/api/jobs/newsdesk.editor_signals/run").json()["status"] == "skipped"
+
+
+
+# ------------------------------------------------------------------ stale stories (2026-11-30: never breaking after an outage)
+
+def test_a_story_recovered_after_an_outage_is_never_breaking_and_a_stale_one_is_held(db: Session) -> None:
+    s = settings()
+    st, state = ed._state(db, NOW)
+    old = EdDecision(key="story:600", lane="news", title="SEC approves spot Solana ETFs", first_seen=NOW - timedelta(hours=2), status="asked", version=1,
+                     sources=[{"name": "SEC", "tier": 0, "at": (NOW - timedelta(hours=2)).isoformat(), "title": "SEC approves spot Solana ETFs"}],
+                     facts={}, outcome={}, confirmed_at=NOW - timedelta(hours=2))
+    db.add(old)
+    db.flush()
+    ed.apply(db, old, {"decision": "publish", "urgency": "breaking", "priority": 95, "beat": "regulation", "why": "x", "angle": "", "confidence": 0.9}, NOW, s, state)
+    assert old.urgency == "normal" and old.facts["breaking_refused"] == "first seen 120 min before"
+    assert old.would_publish_at == NOW, old.floor_reason
+    assert not old.facts["pipeline"]["text"].startswith("🚨")  # released as normal news, never BREAKING
+    stale = EdDecision(key="story:601", lane="news", title="Fed's Waller backs a December cut", first_seen=NOW - timedelta(hours=5), status="asked", version=1,
+                       sources=[{"name": "Fed Speeches", "tier": 0, "at": (NOW - timedelta(hours=5)).isoformat(), "title": "Fed's Waller backs a December cut"}],
+                       facts={}, outcome={}, confirmed_at=NOW - timedelta(hours=5))
+    db.add(stale)
+    db.flush()
+    ed.apply(db, stale, {"decision": "publish", "urgency": "breaking", "priority": 90, "beat": "macro", "why": "x", "angle": "", "confidence": 0.9}, NOW, s, state)
+    assert stale.would_publish_at is None and stale.floor == "block" and stale.floor_reason.startswith("stale: first seen 5 h ago")
+    developing = EdDecision(key="story:602", lane="news", title="Bybit hack losses rise to $1.4 billion", first_seen=NOW - timedelta(hours=5), status="asked", version=1,
+                            sources=[{"name": "CFTC", "tier": 0, "at": (NOW - timedelta(minutes=20)).isoformat(), "title": "Bybit hack losses rise to $1.4 billion"}],
+                            facts={}, outcome={}, confirmed_at=NOW - timedelta(minutes=20))
+    db.add(developing)
+    db.flush()
+    later = NOW + timedelta(minutes=4)  # past the 3-minute gap after the first release
+    ed.apply(db, developing, {"decision": "publish", "urgency": "normal", "priority": 80, "beat": "crypto", "why": "x", "angle": "", "confidence": 0.8}, later, s, state)
+    assert developing.would_publish_at == later, developing.floor_reason  # still developing (a new source 24 min ago): not stale
+
+
+def test_the_prompt_tells_the_model_an_old_story_cannot_be_breaking(db: Session) -> None:
+    _, state = ed._state(db, NOW)
+    d = EdDecision(key="story:603", lane="news", title="Gold tops $4,000", first_seen=NOW - timedelta(minutes=95), sources=[], status="no_ai", version=1, facts={}, outcome={})
+    db.add(d)
+    db.flush()
+    assert "This story is 95 min old: it can't be breaking now" in ed.prompt(ed.pack(db, d, NOW, state))
+
+
+# ------------------------------------------------------------------ daily report and improvement
+
+def test_daily_report_and_trend(db: Session) -> None:
+    from app.terminal import edreport
+
+    day = (NOW - timedelta(days=1)).date()
+    t = datetime.combine(day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=10)
+    rows = [("publish", True, "first"), ("publish", False, None), ("skip", True, None), ("skip", False, None), ("publish", True, "exclusive")]
+    for i, (dec, lab, orig) in enumerate(rows):
+        db.add(EdDecision(key=f"story:{700 + i}", lane="news", title=f"Report story {i}", first_seen=t + timedelta(minutes=i), status="decided", version=1, decision=dec,
+                          beat="crypto", sources=[], facts={}, label=lab, correct=(dec == "publish") == lab, label_final=True,
+                          would_publish_at=t + timedelta(minutes=i + 2) if dec == "publish" else None,
+                          outcome={"summary": "x", **({"original": orig, "lead_min": 12} if orig else {}),
+                                   **({"desk_at": (t + timedelta(minutes=i + 14)).isoformat()} if orig == "first" else {})}))
+    db.commit()
+    r = edreport.day_report(db, day, NOW)
+    assert r["judged"] == 5 and r["quality"]["agreement_pct"] == 60.0 and r["quality"]["precision_pct"] == 66.7 and r["quality"]["recall_pct"] == 66.7
+    assert r["false_positives"]["n"] == 1 and r["missed"]["held_back"] == 1 and r["originals"] == {**r["originals"], "first": 1, "exclusive": 1}
+    assert r["competitors"]["we_first"] == 1 and r["competitors"]["median_min"] == -12.0
+    msg = edreport.message(r, edreport.trend([r]))
+    assert "60.0% right of 5 judged" in msg and "Original discoveries: 1 first (median 12.0 min ahead), 1 no desk had" in msg and "not enough data yet" in msg
+
+    def rep_(d: int, right: int, n: int = 40, f1: float = 50.0) -> dict:
+        return {"day": f"2026-11-{d:02d}", "judged": n, "quality": {"f1": f1, "right": right, "agreement_pct": 100 * right / n}}
+    up = edreport.trend([rep_(20, 20, f1=40), rep_(21, 22, f1=44), rep_(22, 25, f1=48), rep_(23, 34, f1=60)])
+    assert up["verdict"] == "improving" and up["slope_per_day"] > 1
+    flat = edreport.trend([rep_(20, 24), rep_(21, 25), rep_(22, 24), rep_(23, 25)])
+    assert flat["verdict"] == "no clear change"
+    few = edreport.trend([rep_(20, 24), rep_(21, 25, n=10)])
+    assert few["verdict"] == "not enough data yet"
+
+
+def test_the_report_goes_to_the_owner_once_a_day(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import alerts
+    from app.terminal import edreport
+
+    sent = []
+
+    async def fake(db_, key, text, **kw):
+        sent.append((key, text))
+        return True
+    monkeypatch.setattr(alerts, "notify_owner", fake)
+    db.add(EdDecision(key="story:800", lane="news", title="x", first_seen=NOW - timedelta(days=1), status="decided", version=1, decision="skip",
+                      sources=[], facts={}, outcome={}, label=False, correct=True))
+    db.commit()
+    state: dict = {}
+    at = NOW.replace(hour=8, minute=5)
+    assert asyncio.run(edreport.tick(db, at, settings(), state)) == "sent"
+    assert asyncio.run(edreport.tick(db, at + timedelta(hours=2), settings(), state)) == "refreshed"
+    assert len(sent) == 1 and sent[0][0] == f"editor:report:{(NOW - timedelta(days=1)).date()}" and "daily report" in sent[0][1]

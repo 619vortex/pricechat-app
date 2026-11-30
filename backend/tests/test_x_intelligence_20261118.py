@@ -326,9 +326,17 @@ async def test_the_pilot_starts_once_when_the_budget_supports_it(db: Session, mo
 
 
 async def test_the_pilot_does_not_start_without_room_in_the_month(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.social.budget import PlatformBudget
+    from app.terminal import xintel
+
     connect_x_user(db)
     _budget(monkeypatch)
     _spend(db, 0.1, 25.0)
+    # Calendar-independent (failed on 30 Nov 2026): on a month's last day $5 left covers 1 day at $1 plus the $4 reserve, and on the 1st
+    # the fixture's "yesterday" spend falls in the previous month. Pin 10 days left and $25 spent this month.
+    monkeypatch.setattr(xintel, "_days_left", lambda now: 10)
+    real_month = PlatformBudget.month
+    monkeypatch.setattr(PlatformBudget, "month", lambda self: {**real_month(self), "cost": 25.0})
     await tick(db, XWeb(NOW))
     from app.trending import sources
 

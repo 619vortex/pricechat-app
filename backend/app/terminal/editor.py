@@ -75,6 +75,12 @@ BEATS = ("crypto", "markets", "macro", "commodities", "regulation", "geopolitics
 BENCH_DESK = "benchmark"
 PRIMARY_LANES = ("filing", "exchange", "market", "anomaly", "record", "cross")
 MARKET_LANES = ("market", "anomaly", "record", "cross")
+# Stale stories (owner, 2026-11-30: "Ensure stale stories recovered after outages cannot become breaking news"): a story is breaking only
+# within BREAKING_MAX_AGE of the first report, whatever the model says or when it was decided or confirmed; a story older than STALE_AFTER
+# is never released unless it is still developing (a new source within STALE_FRESH_SOURCE).
+BREAKING_MAX_AGE = timedelta(minutes=30)
+STALE_AFTER = timedelta(hours=3)
+STALE_FRESH_SOURCE = timedelta(hours=1)
 RETRY_AFTER = timedelta(minutes=5)  # a story no model answered is asked again this long after, once a model is available
 RETRIES = 12  # with back-off (5, 10, 20, 40, then every 80 min) until the story expires at 24 h: nothing is dropped while it can still be decided
 DENIAL = re.compile(r"\b(denies|denied|deny|refutes?|false report|fake|not true|retracts?|retracted|correction|debunk(ed|s)?|walks? back|"
@@ -502,6 +508,8 @@ def prompt(p: dict[str, Any]) -> str:
         lines.append("News about this market in the last 2 hours: " + " | ".join(p["related"]))
     if p.get("board"):
         lines.append("Market board now (biggest moves against their usual range): " + "; ".join(b["text"] for b in p["board"]))
+    if s["age_min"] > BREAKING_MAX_AGE.total_seconds() / 60:
+        lines.append(f"This story is {s['age_min']} min old: it can't be breaking now (urgency must be normal); judge whether it is still news.")
     lines.append(f"Posts we would have made today so far: {p['today']['would_publish']}")
     if p["our_recent"]:
         lines.append("Our last posts (avoid repeating): " + " | ".join(p["our_recent"]))
@@ -557,6 +565,11 @@ def floor(db: Session, d: EdDecision, now: datetime, settings: Any, state: dict[
             return "block", f"already published ({o['where']} {o['at']:%H:%M} UTC)"
     if d.confirmed_at is None:
         return "wait", "waiting for independent confirmation (an official source or a second organisation)"
+    first = _utc(d.first_seen) or now
+    if now - first > STALE_AFTER:
+        latest = max((datetime.fromisoformat(str(m["at"])) for m in (d.sources or []) if m.get("at")), default=first)
+        if now - _utc(latest) > STALE_FRESH_SOURCE:  # type: ignore[operator]
+            return "block", f"stale: first seen {int((now - first).total_seconds() // 3600)} h ago and no new source in the last hour"
     day = now.date().isoformat()
     if int((state.get("today") or {}).get(day, 0)) >= DAILY_CEILING:
         return "wait", f"daily safety ceiling ({DAILY_CEILING}) reached"
@@ -577,7 +590,16 @@ def apply(db: Session, d: EdDecision, out: dict[str, Any], now: datetime, settin
     d.decision, d.urgency, d.priority, d.beat = out["decision"], out["urgency"], out["priority"], out["beat"]
     d.why, d.angle, d.confidence = out["why"], out["angle"], out["confidence"]
     d.decided_at, d.status = now, "decided"
+    _no_late_breaking(d, now)
     release(db, d, now, settings, state)
+
+
+def _no_late_breaking(d: EdDecision, now: datetime) -> None:
+    """Breaking only within BREAKING_MAX_AGE of the first report (a story recovered after an outage, or confirmed late, is normal)."""
+    first = _utc(d.first_seen) or now
+    if d.urgency == "breaking" and now - first > BREAKING_MAX_AGE:
+        d.urgency = "normal"
+        d.facts = {**(d.facts or {}), "breaking_refused": f"first seen {int((now - first).total_seconds() // 60)} min before"}
 
 
 def release(db: Session, d: EdDecision, now: datetime, settings: Any, state: dict[str, Any]) -> None:
@@ -589,6 +611,7 @@ def release(db: Session, d: EdDecision, now: datetime, settings: Any, state: dic
     verdict, reason = floor(db, d, now, settings, state)
     d.floor, d.floor_reason = verdict, reason[:300]
     if verdict == "release":
+        _no_late_breaking(d, now)
         d.would_publish_at = now
         day = now.date().isoformat()
         today = dict(state.get("today") or {})
@@ -902,6 +925,13 @@ async def tick(db: Session, now: datetime, settings: Any, client: Any = None) ->
             hist.append({"day": day, "n": len(state["lessons"]),
                          "active": int(db.scalar(select(func.count()).select_from(EdLesson).where(EdLesson.status == "active")) or 0)})
             state["lesson_history"] = hist[-60:]
+    report = ""
+    try:
+        from app.terminal import edreport
+
+        report = await edreport.tick(db, now, settings, state)  # daily report and improvement trend (needs no model)
+    except Exception:  # noqa: BLE001 - the report never stops the pass
+        logger.exception("ai editor: daily report failed")
     sent = 0
     ok, _ = edpublish.armed(settings, state, now)
     if ok and client is not None:  # never in shadow week; never X
@@ -912,7 +942,7 @@ async def tick(db: Session, now: datetime, settings: Any, client: Any = None) ->
                 db.commit()
     state["last_pass"] = {"at": now.isoformat(), "stories": made, "decisions": got, "asked": asked, "labelled": labelled, "embeddings": emb,
                           "model": "pc" if av["pc"] else "cloud" if av["cloud"] else "none (waiting for the PC)", "sent": sent, "to_cloud": moved,
-                          "waiting": waiting, "alert": alerted, "healthy": healthy}
+                          "waiting": waiting, "alert": alerted, "healthy": healthy, "report": report}
     _save(st, state, now)
     db.commit()
     logger.info("ai editor pass (shadow): stories=%s decisions=%s asked=%s labelled=%s model=%s embeddings=%s", made, got, asked, labelled,
@@ -1086,8 +1116,15 @@ def record(db: Session, now: datetime, days: int = 7, settings: Any = None) -> d
         "pipeline": edpublish.view(db, now, settings, state, days),
         "signals": sig.view(db, now),
         "recent": [_item(d) for d in decided[:40]],
+        "reports": _reports(state),
     })
     return base
+
+
+def _reports(state: dict[str, Any]) -> dict[str, Any]:
+    from app.terminal import edreport
+
+    return edreport.view(state)
 
 
 def live(db: Session, now: datetime, settings: Any = None) -> dict[str, Any]:
@@ -1133,6 +1170,7 @@ def live(db: Session, now: datetime, settings: Any = None) -> dict[str, Any]:
                            "outage_why": rel.get("outage_why"), "resets": (rel.get("resets") or [])[-5:], "outages": (rel.get("outages") or [])[-5:],
                            "reliable_for_min": int(edhealth.RELIABLE_FOR.total_seconds() // 60), "reset_after_min": int(edhealth.OUTAGE_RESET.total_seconds() // 60)},
             "learning": {"labelled_at": state.get("labelled_at"), "lessons_at": state.get("lessons_at"), "errors": state.get("errors") or {}},
+            "trend": {k: (state.get("trend") or {}).get(k) for k in ("verdict", "why", "slope_per_day")},
             "today": {"decided": sum(1 for d in rows if d.decided_at and _utc(d.decided_at).date().isoformat() == today),  # type: ignore[union-attr]
                       "would_publish": int((state.get("today") or {}).get(today, 0)),
                       "signals": int(db.scalar(select(func.count()).select_from(EdSignal).where(EdSignal.at >= now.replace(hour=0, minute=0, second=0, microsecond=0))) or 0)},

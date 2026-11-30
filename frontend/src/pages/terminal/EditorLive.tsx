@@ -26,7 +26,8 @@ export type EditorLiveData = { mode: string; publish_switch: string; shadow_days
     pending: { total: number; waiting_for_model: number; to_retry: number; oldest_min: number | null };
     cost: { spent_usd: number; cap_usd: number; decisions: number; per_decision_usd: number; left_usd: number; intel_today_usd: number | null; intel_cap_usd: number | null } };
   evaluation?: { started_at: string | null; up_since: string | null; outage_since: string | null; outage_why: string | null; resets: { at: string; why: string }[];
-    reliable_for_min: number; reset_after_min: number } };
+    reliable_for_min: number; reset_after_min: number };
+  trend?: { verdict: string | null; why: string | null } };
 
 const KIND: Record<string, { label: string; tone: string }> = {
   publish: { label: "Publish", tone: "ok" }, watch: { label: "Watch", tone: "cool" }, skip: { label: "Skip", tone: "mute" },
@@ -99,6 +100,7 @@ export function EditorLive({ onOpen }: { onOpen?: () => void }) {
           <div className="ed-mini">
             <span><strong>{p.originals}</strong> stories we had first</span>
             <span><strong>{p.lessons_active}</strong> lessons in use{p.lessons_active ? ` · ${p.lessons_helping} proven` : ""}</span>
+            {data.trend?.verdict && <span title={data.trend.why ?? ""}>Day by day: <strong className="ed-trend">{data.trend.verdict}</strong></span>}
           </div>
         </div>
         <ol className="ed-feed" aria-label="Live editor activity">
