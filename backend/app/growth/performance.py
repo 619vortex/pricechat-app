@@ -228,8 +228,9 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "followers_per_1k_impressions": round(sum(est) / total_imp * 1000, 2) if est and total_imp else None}
 
 
-def report(db: Session, days: int = 30, now: datetime | None = None) -> dict[str, Any]:
-    """Everything the Originals dashboard's Performance panel shows. No X reads: stored snapshots only."""
+def report(db: Session, days: int = 30, now: datetime | None = None, include_posts: bool = False) -> dict[str, Any]:
+    """Everything the Originals dashboard's Performance panel shows. No X reads: stored snapshots only. include_posts: every measured post too
+    (the X conversion audit, app/social/x_conversion; the dashboard's answer is unchanged without it)."""
     from app.social import x_history
 
     now = _aware(now) or utcnow()
@@ -274,7 +275,8 @@ def report(db: Session, days: int = 30, now: datetime | None = None) -> dict[str
     images = {label: _summary([p for p in posts if p["has_image"] is val]) for label, val in (("with picture", True), ("no picture", False))}
     originals = groups["original"]
     news = groups["news"]
-    return {"days": days, "as_of": now.isoformat(), "overall": overall, "groups": groups, "formats": formats,
+    extra = {"posts": posts} if include_posts else {}
+    return {**extra, "days": days, "as_of": now.isoformat(), "overall": overall, "groups": groups, "formats": formats,
             "winners": [f for f in ranked[:3]], "pictures": images,
             "originals_vs_news": _vs(originals, news),
             "originals": [p for p in posts if p["group"] == "original"],

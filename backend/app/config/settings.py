@@ -298,6 +298,8 @@ class Settings(BaseSettings):
     # owner, 2026-11-30: market posts built on data not cleared for publication (Yahoo prices, exchange liquidation feeds) are held
     # (paused) on both platforms; the market lane and findings use cleared Hyperliquid data
     terminal_uncleared_market_data: str = Field("live", pattern="^(live|paused)$")
+    # owner, 2026-11-30: X follower-conversion audit (app/social/x_conversion): on = the job logs the report (read only; one ~$0.01 profile read)
+    x_conversion_report: str = Field("off", pattern="^(off|on)$")
     # owner-approved retractions run once in production through app/newsdesk/corrections (preview -> token -> execute, audited):
     # "<event id>:<action>+<action>;..." e.g. "1500:tg_delete+x_delete"
     nd_approved_retractions: str = ""

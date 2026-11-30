@@ -535,6 +535,19 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         out["digest"] = await findings.daily_digest(ctx.db, s, ctx.now)
         return out
 
+    async def x_conversion_report(ctx: JobContext) -> dict[str, Any]:
+        """The X follower-conversion audit (app/social/x_conversion), logged as JSON lines. Read only."""
+        from app.social import x_conversion
+
+        if s.x_conversion_report != "on":
+            raise JobSkipped("X_CONVERSION_REPORT is off")
+        payload: dict[str, Any] = {"report": x_conversion.report(ctx.db, 30, ctx.now)}
+        try:
+            payload["profile"] = await x_conversion.profile(ctx.db, s, runtime.x)
+        except Exception as e:  # noqa: BLE001 - the report stands without the profile read
+            payload["profile"] = f"not read: {type(e).__name__}: {str(e)[:160]}"
+        return {"logged_parts": x_conversion.log_report(payload)}
+
     async def market_lane(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import marketlane
 
@@ -730,6 +743,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 120, approved_retractions, initial_delay_seconds=45, timeout_seconds=120),
         JobSpec("newsdesk.findings", "Terminal: original findings", "Unexplained moves, records, anomalies, divergences, flow, narratives and Growth originals into one approval queue; Community Radar (internal)",
                 300, findings_pass, initial_delay_seconds=120, timeout_seconds=240),
+        JobSpec("newsdesk.x_conversion_report", "X: follower-conversion audit", "Impressions, profile visits and follows by content type, logged (read only)",
+                21600, x_conversion_report, initial_delay_seconds=150, timeout_seconds=180),
         JobSpec("newsdesk.market_lane", "Terminal: market lane", "Verified market moves to Telegram as they happen (Hyperliquid prices; off until TERMINAL_MARKET_FIRST is preview or live)",
                 s.job_market_lane_seconds, market_lane, initial_delay_seconds=90, timeout_seconds=150),
         # the Terminal benchmark (app/terminal/benchmark): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
