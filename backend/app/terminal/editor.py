@@ -660,7 +660,10 @@ def enqueue(db: Session, now: datetime, settings: Any, state: dict[str, Any]) ->
                 d.facts = {**f, "retries": int(f.get("retries") or 0) + 1}
                 todo.append(d)
     todo.sort(key=lambda d: (d.confirmed_at is None, d.status == "no_ai", d.lane == "lead", -(_utc(d.first_seen).timestamp() if d.first_seen else 0)))  # type: ignore[union-attr]
-    priority = "slot" if av["any"] else "bulk"
+    # A claim deadline only helps when the cloud can take over after it; otherwise the job waits for the PC (still claimed ahead of
+    # background work: channel.claim ranks editor.decide with slot jobs). 2026-11-30: with no key, a busy PC missed 3-minute deadlines and
+    # half the decisions came back empty.
+    priority = "slot" if av["cloud"] else "bulk"
     n = 0
     for d in todo[:DECIDE_PER_TICK]:
         p = pack(db, d, now, state)

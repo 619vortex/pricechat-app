@@ -242,7 +242,7 @@ def test_with_no_model_stories_wait_for_the_pc_and_are_asked_again(db: Session, 
     monkeypatch.setattr(channel, "pc_online", lambda *a, **k: True)
     asyncio.run(ed.tick(db, NOW + timedelta(minutes=11), s))
     db.refresh(d)
-    assert d.status == "asked" and d.facts["retries"] == 1 and db.get(IntelJob, d.job_id).priority == "slot"
+    assert d.status == "asked" and d.facts["retries"] == 1 and db.get(IntelJob, d.job_id).priority == "bulk"  # no cloud: no deadline, the PC takes it ahead of background work
     v = ed.record(db, NOW + timedelta(minutes=12), 7, s)
     assert v["availability"]["no_model_pct"] is not None and v["availability"]["cloud_key"] is False
 

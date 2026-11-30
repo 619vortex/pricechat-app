@@ -206,7 +206,8 @@ def claim(db: Session, w: IntelWorker, n: int, now: datetime, settings: Any = No
     if not fresh(w, now):
         raise ChannelError(409, "Send a heartbeat first (claims need a heartbeat in the last 60 s).")
     n = max(1, min(MAX_CLAIM, int(n)))
-    rank = case((IntelJob.priority == "breaking", 0), (IntelJob.priority == "slot", 1), else_=2)
+    # the AI editor's decisions come before background work even when queued "bulk" (no claim deadline: there is no cloud to fall back to)
+    rank = case((IntelJob.priority == "breaking", 0), (IntelJob.priority == "slot", 1), (IntelJob.kind == "editor.decide", 1), else_=2)
     candidates = list(db.scalars(
         select(IntelJob).where(IntelJob.status == "queued", IntelJob.route == "pc")
         .where((IntelJob.offer_until.is_(None)) | (IntelJob.offer_until > now))

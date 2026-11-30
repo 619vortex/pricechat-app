@@ -131,3 +131,23 @@ def test_a_busy_pc_counts_as_available(db: Session) -> None:
     db.scalar(select(IntelWorker)).last_seen_at = NOW - timedelta(minutes=5)
     db.commit()
     assert ed.availability(db, NOW, s)["pc"] is False
+
+
+def test_the_pc_takes_editor_decisions_before_older_background_work(db: Session) -> None:
+    import hashlib
+
+    from app.models.intel import IntelWorker
+
+    token = hashlib.sha256(b"pci_t2").hexdigest()
+    s = settings(intel_worker_token_sha256=token)
+    w = IntelWorker(name="pc", token_hash=token, enabled=True, last_seen_at=NOW, info={"models": ["qwen3.8:27b"]})
+    db.add(w)
+    old = IntelJob(kind="intel.analyze", priority="bulk", route="pc", status="queued", payload={"title": "x"}, attempts=0, max_attempts=2,
+                   expires_at=NOW + timedelta(hours=6), shadow=False)
+    db.add(old)
+    db.flush()
+    mine = IntelJob(kind=ed.KIND, priority="bulk", route="pc", status="queued", payload={"system": "s", "user": "u", "schema": {}, "text": "t"},
+                    attempts=0, max_attempts=2, expires_at=NOW + timedelta(hours=6), shadow=False)
+    db.add(mine)
+    db.commit()
+    assert channel.claim(db, w, 1, NOW, s)[0]["id"] == mine.id

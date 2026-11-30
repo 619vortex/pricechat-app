@@ -447,7 +447,7 @@ async def _get(client: httpx.AsyncClient, url: str) -> tuple[Any, str | None]:
     except httpx.HTTPError as e:
         return None, type(e).__name__
     if r.status_code != 200:
-        return None, f"HTTP {r.status_code}" + (" (blocked here)" if r.status_code in (403, 451) else "")
+        return None, f"HTTP {r.status_code}" + (" (blocked here)" if r.status_code in (403, 451) else " (refused from this region)" if r.status_code == 400 else "")
     return r.text, None
 
 
