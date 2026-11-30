@@ -522,6 +522,19 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             raise JobSkipped("no approved retractions")
         return await corrections.run_approved(ctx.db, s.nd_approved_retractions, settings=s, x_runtime=runtime.x)
 
+    async def findings_pass(ctx: JobContext) -> dict[str, Any]:
+        """Terminal original findings (app/terminal/findings): collect, settle the originality score, the owner's daily digest."""
+        import asyncio
+
+        from app.terminal import findings
+
+        if s.terminal_findings != "on":
+            raise JobSkipped("TERMINAL_FINDINGS is off")
+        out = await asyncio.to_thread(findings.tick, ctx.db, ctx.now)
+        out["settled"] = findings.settle_exclusive(ctx.db, ctx.now)
+        out["digest"] = await findings.daily_digest(ctx.db, s, ctx.now)
+        return out
+
     async def market_lane(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import marketlane
 
@@ -715,6 +728,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         # the Terminal's market lane (app/newsdesk/marketlane): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
         JobSpec("newsdesk.retractions", "News Desk: approved retractions", "Owner-approved deletions of published posts, through Corrections (audited)",
                 120, approved_retractions, initial_delay_seconds=45, timeout_seconds=120),
+        JobSpec("newsdesk.findings", "Terminal: original findings", "Unexplained moves, records, anomalies, divergences, flow, narratives and Growth originals into one approval queue; Community Radar (internal)",
+                300, findings_pass, initial_delay_seconds=120, timeout_seconds=240),
         JobSpec("newsdesk.market_lane", "Terminal: market lane", "Verified market moves to Telegram as they happen (Hyperliquid prices; off until TERMINAL_MARKET_FIRST is preview or live)",
                 s.job_market_lane_seconds, market_lane, initial_delay_seconds=90, timeout_seconds=150),
         # the Terminal benchmark (app/terminal/benchmark): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change

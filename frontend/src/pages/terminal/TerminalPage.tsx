@@ -18,6 +18,7 @@ const Trending = lazy(() => import("../x/TrendingTopics").then((m) => ({ default
 const Validation = lazy(() => import("./ValidationTab").then((m) => ({ default: m.ValidationTab })));
 const Markets = lazy(() => import("./MarketsTab").then((m) => ({ default: m.MarketsTab })));
 const Bench = lazy(() => import("./BenchmarkTab").then((m) => ({ default: m.BenchmarkTab })));
+const Findings = lazy(() => import("./FindingsTab").then((m) => ({ default: m.FindingsTab })));
 import { EditorLive } from "./EditorLive";
 const Editor = lazy(() => import("./EditorTab").then((m) => ({ default: m.EditorTab })));
 const WorldMonitor = lazy(() => import("../WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
@@ -529,7 +530,7 @@ function StoryBody({ id, onChanged, onClose }: { id: number; onChanged: () => vo
 
 // --- settings --------------------------------------------------------------------------------------------------------------------------
 
-const TABS = [{ key: "general", label: "General" }, { key: "markets", label: "Markets" }, { key: "editor", label: "AI Editor" }, { key: "benchmark", label: "Benchmark" }, { key: "newsdesk", label: "News Desk" }, { key: "trending", label: "Trending" },
+const TABS = [{ key: "general", label: "General" }, { key: "markets", label: "Markets" }, { key: "editor", label: "AI Editor" }, { key: "findings", label: "Findings" }, { key: "benchmark", label: "Benchmark" }, { key: "newsdesk", label: "News Desk" }, { key: "trending", label: "Trending" },
   { key: "x", label: "X Intelligence" }, { key: "monitor", label: "World Monitor" }, { key: "validation", label: "Validation" }, { key: "diagnostics", label: "Diagnostics" }] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -575,6 +576,7 @@ function SettingsDrawer({ data, onClose, run, initial = "general" }: { data: T2O
           {tab === "markets" && <Markets />}
           {tab === "editor" && <Editor />}
           {tab === "benchmark" && <Bench />}
+          {tab === "findings" && <Findings />}
           {tab === "newsdesk" && <NewsDesk />}
           {tab === "trending" && <Trending />}
           {tab === "x" && <XIntel />}

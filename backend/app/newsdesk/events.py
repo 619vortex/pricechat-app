@@ -1825,6 +1825,12 @@ def held_market(db: Session, ev: NdEvent) -> str:
         return ""
     if market_paused(db):
         return "market-data posts are paused"
+    if not (ev.facts or {}).get("lane"):  # owner, 2026-11-30: no post built on data that isn't cleared for publication (Yahoo, exchange feeds)
+        from app.config.settings import get_settings
+
+        if str(getattr(get_settings(), "terminal_uncleared_market_data", "live")) == "paused":
+            return ("licence pause: built on data not cleared for publication (Yahoo prices or exchange liquidation feeds); "
+                    "cleared Hyperliquid data goes through the market lane and Terminal findings")
     if liquidation_post(ev):
         if liquidations_paused(db):
             return "liquidation posts are paused (liquidation data held as implausible)"

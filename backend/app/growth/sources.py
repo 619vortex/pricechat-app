@@ -27,9 +27,12 @@ class Source:
 
 
 SOURCES: dict[str, Source] = {s.name: s for s in (
-    Source("hyperliquid", "Hyperliquid", "https://hyperliquid.gitbook.io/hyperliquid-docs/legal", True, "Data: Hyperliquid",
+    Source("hyperliquid", "Hyperliquid", "https://app.hyperliquid.xyz/terms", True, "Data: Hyperliquid",
            "public info API (candleSnapshot, fundingHistory, metaAndAssetCtxs); no key. Daily history starts at each perp's listing "
-           "(BTC/ETH: 2023), so every record or rarity claim names that window"),
+           "(BTC/ETH: 2023), so every record or rarity claim names that window. Terms re-read 2026-11-30: Hyperliquid Corp.'s Terms of Use "
+           "(updated 15 June 2026) govern only the web Interface; they neither grant nor restrict republishing public market data from the "
+           "info API (not addressed). Conditions kept: factual attribution 'Data: Hyperliquid', no logo or implied endorsement (s.3.1.1), "
+           "reasonable request rates (s.3.1.8), data offered without warranty, so posts say it isn't advice (s.4.2, s.8.3)"),
     Source("alternative_me", "alternative.me", "https://alternative.me/crypto/fear-and-greed-index/", True, "Fear & Greed Index: alternative.me",
            "free with attribution, shown next to the number on graphics and in the sources line"),
     Source("derived_hl", "Price Chat (from Hyperliquid)", "https://hyperliquid.gitbook.io/hyperliquid-docs/legal", True, "Data: Hyperliquid",

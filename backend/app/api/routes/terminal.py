@@ -408,3 +408,64 @@ async def x_read_now(db: DbSession, runtime: Runtime) -> dict[str, Any]:
         raise HTTPException(409, "X Intelligence is off: reading X accounts is paid. Turn it on first.")
     await tt.tick(db, runtime.settings, runtime.x, get_agent_config(db).id, utcnow(), only={"x_accounts"})
     return feed.x_overview(db, runtime.settings)
+
+
+# --- original findings (owner, 2026-11-30: "an original financial intelligence source"; app/terminal/findings) ------------------------
+
+
+@router.get("/findings")
+def findings_view(db: DbSession, runtime: Runtime, status: str = Query("pending", max_length=12), kind: str = Query("", max_length=20),
+                  limit: int = Query(100, ge=1, le=300)) -> dict[str, Any]:
+    """Terminal › Findings: the approval queue, the internal Community Radar, the originality score and the switches."""
+    from app.growth import sources as gsrc
+    from app.terminal import findings
+
+    s = runtime.settings
+    counts = {k: n for k, n in db.execute(select(findings.TmFinding.status, findings.func.count()).group_by(findings.TmFinding.status)).all()}
+    return {"mode": {"collect": s.terminal_findings, "publish": s.terminal_findings_publish, "uncleared_market_data": s.terminal_uncleared_market_data},
+            "items": findings.queue(db, status, kind, limit), "radar": findings.queue(db, "internal", "radar", 40), "counts": counts,
+            "originality": findings.originality(db, utcnow(), 7), "licence": gsrc.get("hyperliquid").notes if gsrc.get("hyperliquid") else ""}
+
+
+class FindingApproveInput(StrictInput):
+    by: str = Field("owner", max_length=80)
+    text: str | None = Field(None, max_length=1500)
+
+
+@router.post("/findings/{finding_id}/approve")
+async def findings_approve(finding_id: int, payload: FindingApproveInput, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Re-check the finding, then post it on the Telegram channel (never X). Refused with the reason when it can't go out."""
+    from app.telegram.service import make_client
+    from app.terminal import findings
+
+    client = make_client(runtime.settings)
+    try:
+        out = await findings.approve(db, runtime.settings, client, finding_id, payload.by, payload.text, utcnow())
+    finally:
+        await client.aclose()
+    if not out.get("ok"):
+        raise HTTPException(409, out.get("why") or "Not posted.")
+    return out
+
+
+class FindingRejectInput(StrictInput):
+    by: str = Field("owner", max_length=80)
+    reason: str = Field("", max_length=500)
+
+
+@router.post("/findings/{finding_id}/reject")
+def findings_reject(finding_id: int, payload: FindingRejectInput, db: DbSession) -> dict[str, Any]:
+    from app.terminal import findings
+
+    out = findings.reject(db, finding_id, payload.by, payload.reason, utcnow())
+    if not out.get("ok"):
+        raise HTTPException(409, out.get("why") or "Not changed.")
+    return out
+
+
+@router.post("/findings/run")
+def findings_run(db: DbSession) -> dict[str, Any]:
+    """Collect now instead of at the next 5-minute pass."""
+    from app.terminal import findings
+
+    return findings.tick(db, utcnow())
