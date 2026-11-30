@@ -566,6 +566,9 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         if s.x_conversion_report != "on":
             raise JobSkipped("X_CONVERSION_REPORT is off")
         payload: dict[str, Any] = {"report": x_conversion.report(ctx.db, 30, ctx.now)}
+        from app.social import x_engagement
+
+        payload["engagement"] = x_engagement.engagement_summary(ctx.db, ctx.now, 30)  # 2026-11-30: likes without replies, commenters
         try:
             payload["profile"] = await x_conversion.profile(ctx.db, s, runtime.x)
         except Exception as e:  # noqa: BLE001 - the report stands without the profile read
