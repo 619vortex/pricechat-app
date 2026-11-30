@@ -209,7 +209,7 @@ def claim(db: Session, w: IntelWorker, n: int, now: datetime, settings: Any = No
     # the AI editor's decisions come before background work even when queued "bulk" (no claim deadline: there is no cloud to fall back to)
     # 2026-11-30: Community Radar's embeddings ("cm:" keys, app/community/pc_embedder) come after everything else
     rank = case((IntelJob.priority == "breaking", 0), (IntelJob.priority == "slot", 1), (IntelJob.kind == "editor.decide", 1),
-                (IntelJob.key.like("cm:%"), 3), else_=2)
+                (IntelJob.key.like("cm:%"), 3), (IntelJob.key.like("xr:%"), 3), else_=2)  # xr: X reply drafts, 2026-11-30
     candidates = list(db.scalars(
         select(IntelJob).where(IntelJob.status == "queued", IntelJob.route == "pc")
         .where((IntelJob.offer_until.is_(None)) | (IntelJob.offer_until > now))

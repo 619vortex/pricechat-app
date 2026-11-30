@@ -306,6 +306,10 @@ class Settings(BaseSettings):
     # owner, 2026-11-30: "do not publish market data without confirmed redistribution rights". Only findings whose every source is listed
     # here can be approved for publication. Hyperliquid's terms don't address it, so it stays out until the owner confirms the rights.
     confirmed_data_sources: str = "SEC EDGAR,exchange announcements,alternative_me,eia,fred"
+    # owner, 2026-11-30 (app/social/x_engagement): read = replies to our posts and the engagement numbers (read only, on now for a baseline);
+    # test = the next experiment's question variants and drafted replies to genuine comments (approval only), from after December 4
+    x_engagement_read: str = Field("off", pattern="^(off|on)$")
+    x_engagement_test: str = Field("off", pattern="^(off|on)$")
     # owner-approved retractions run once in production through app/newsdesk/corrections (preview -> token -> execute, audited):
     # "<event id>:<action>+<action>;..." e.g. "1500:tg_delete+x_delete"
     nd_approved_retractions: str = ""

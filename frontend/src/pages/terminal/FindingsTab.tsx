@@ -10,7 +10,7 @@ import { useApi } from "../../api/useApi";
 export type Finding = { id: number; kind: string; subject: string; headline: string; body: string; facts: Record<string, unknown>; sources: string[];
   origin: string; cleared: boolean; score: number; status: string; found_at: string; decided_at: string | null; decided_by: string; note: string;
   message_id: number | null; exclusive: boolean | null; preview: string; series?: string | null; x_text?: string; rights_missing?: string[];
-  publishable?: boolean };
+  publishable?: boolean; x_variants?: { variant: string; angle: string; text: string }[] };
 type Originality = { days: number; published: number; settled: number; exclusive: number; score: number | null; note: string;
   by_kind: Record<string, Record<string, number>>; daily: { day: string; found: number; published: number; exclusive: number; unexplained: number }[] };
 export type FindingsView = { mode: { collect: string; publish: string; uncleared_market_data: string }; items: Finding[]; radar: Finding[];
@@ -70,9 +70,10 @@ export function FindingsTab() {
               {f.facts && (f.facts as { catalyst?: { title: string; source: string } }).catalyst ? ` · catalyst: ${(f.facts as { catalyst: { title: string; source: string } }).catalyst.title} (${(f.facts as { catalyst: { title: string; source: string } }).catalyst.source})` : ""}</p>
             {f.note && <p className="t2-fine">{f.note}</p>}
             {f.rights_missing && f.rights_missing.length > 0 && <p className="t2-fine">Waiting for confirmed redistribution rights: {f.rights_missing.join(", ")}. Not publishable yet.</p>}
-            {f.x_text && f.status === "pending" && (
-              <p className="t2-fine">For X (post it yourself in an experiment slot): <span>{f.x_text}</span>{" "}
-                <button className="t2-btn" onClick={() => void navigator.clipboard?.writeText(f.x_text ?? "")}>Copy</button></p>)}
+            {f.status === "pending" && (f.x_variants ?? (f.x_text ? [{ variant: "A", angle: "finding", text: f.x_text }] : [])).map((v) => (
+              <p key={v.variant} className="t2-fine">For X, version {v.variant}{v.variant === "B" ? ` (with a question: ${v.angle})` : ""}, post it yourself in a slot:{" "}
+                <span>{v.text}</span>{" "}
+                <button className="t2-btn" onClick={() => void navigator.clipboard?.writeText(v.text)}>Copy</button></p>))}
             {f.status === "published" && <p className="t2-fine">Posted as channel message {f.message_id}{f.exclusive == null ? "" : f.exclusive ? " · exclusive: no desk carried it" : " · a desk carried it too"}</p>}
             {f.status === "pending" && (
               <div className="t2-actions">

@@ -181,6 +181,11 @@ def daily_message(d: dict[str, Any]) -> str:
              f"{w['follows_per_100_visits'] if w['follows_per_100_visits'] is not None else '—'} follows per 100 visits",
              "By type (7 days): " + "; ".join(f"{g} {b['posts']} posts / {b['impressions']:,} imp / {b['profile_visits']} visits / {b['reposts']} reposts"
                                               for g, b in d["by_group_7d"].items())]
+    e = d.get("engagement")
+    if e:
+        lines.append(f"Conversation (7 days): {e['replies']} replies, {e['replies_per_1k'] if e['replies_per_1k'] is not None else '—'} per 1,000 impressions; "
+                     f"{e['unique_commenters']} people commented, {e['returning_commenters']} came back; "
+                     f"{e['likes_without_replies']['likes_no_replies']} of {e['likes_without_replies']['measured']} posts got likes but no replies")
     return "\n".join(lines)
 
 
@@ -191,5 +196,10 @@ async def send_daily(db: Session, settings: Any, now: datetime | None = None) ->
     now = now or utcnow()
     if now.hour < 7:
         return False
-    return await alerts.notify_owner(db, f"xgrowth:{now.date().isoformat()}", daily_message(daily_summary(db, now)), settings=settings, now=now,
+    d = daily_summary(db, now)
+    if str(getattr(settings, "x_engagement_read", "off")) == "on":
+        from app.social import x_engagement
+
+        d["engagement"] = x_engagement.engagement_summary(db, now, 7)
+    return await alerts.notify_owner(db, f"xgrowth:{now.date().isoformat()}", daily_message(d), settings=settings, now=now,
                                      cooldown=timedelta(hours=20))

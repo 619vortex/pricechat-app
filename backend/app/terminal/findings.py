@@ -628,7 +628,11 @@ def out(r: TmFinding, settings: Any = None) -> dict[str, Any]:
 
     ser = series_of(r)
     missing = rights_missing(r, settings or get_settings())
-    return {"series": ser[0] if ser else None, "x_text": x_text(r, (r.facts or {}).get("series_no")), "rights_missing": missing,
+    from app.social import x_engagement
+
+    s_ = settings or get_settings()
+    xv = x_engagement.variants(r, (r.facts or {}).get("series_no"), str(getattr(s_, "x_engagement_test", "off")) == "on")
+    return {"series": ser[0] if ser else None, "x_text": xv[0]["text"], "x_variants": xv, "rights_missing": missing,
             "publishable": r.cleared and not missing,"id": r.id, "kind": r.kind, "subject": r.subject, "headline": r.headline, "body": r.body, "facts": r.facts, "sources": r.sources,
             "origin": r.origin, "cleared": r.cleared, "score": round(float(r.score or 0), 1), "status": r.status,
             "found_at": (_utc(r.found_at) or utcnow()).isoformat(), "decided_at": _utc(r.decided_at).isoformat() if r.decided_at else None,

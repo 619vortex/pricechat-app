@@ -572,6 +572,17 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             payload["profile"] = f"not read: {type(e).__name__}: {str(e)[:160]}"
         return {"logged_parts": x_conversion.log_report(payload)}
 
+    async def x_engagement(ctx: JobContext) -> dict[str, Any]:
+        """Replies to our X posts (read only) and, during the engagement test, drafted replies for approval (app/social/x_engagement)."""
+        from app.social import x_engagement as xe
+
+        if s.x_engagement_read != "on" and s.x_engagement_test != "on":
+            raise JobSkipped("X_ENGAGEMENT_READ and X_ENGAGEMENT_TEST are off")
+        out: dict[str, Any] = {"read": await xe.read_comments(ctx.db, s, runtime.x)}
+        if s.x_engagement_test == "on":
+            out["drafts"] = xe.draft_replies(ctx.db, s, ctx.now)
+        return out
+
     async def market_lane(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import marketlane
 
@@ -769,6 +780,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 300, findings_pass, initial_delay_seconds=120, timeout_seconds=240),
         JobSpec("newsdesk.x_conversion_report", "X: follower-conversion audit", "Impressions, profile visits and follows by content type, logged (read only)",
                 21600, x_conversion_report, initial_delay_seconds=150, timeout_seconds=180),
+        JobSpec("newsdesk.x_engagement", "X: replies and engagement", "Replies to Price Chat's X posts (read only); drafted answers for approval during the engagement test",
+                1800, x_engagement, initial_delay_seconds=200, timeout_seconds=180),
         JobSpec("newsdesk.market_lane", "Terminal: market lane", "Verified market moves to Telegram as they happen (Hyperliquid prices; off until TERMINAL_MARKET_FIRST is preview or live)",
                 s.job_market_lane_seconds, market_lane, initial_delay_seconds=90, timeout_seconds=150),
         # the Terminal benchmark (app/terminal/benchmark): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
