@@ -360,3 +360,79 @@ async def site_signal_chart(sid: int, db: DbSession) -> Response:
             _charts.clear()
         _charts[key] = png
     return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=60"})
+
+
+# --- Admin › System › Vortex (owner, 2026-11-30: "add VORTEX to the admin panel") -------------------------------------------------
+# One page for the owner's home AI: is it connected, what it did (trade checks from /help, the committee's LLM calls), its settings
+# and token (the same routes as Trading OS › Settings), and a box to ask it something. A question becomes an ordinary committee LLM
+# job (role "owner"), so Vortex answers it on the channel it already polls; nothing changes on the Vortex side. The answer is shown
+# to the owner only, never posted anywhere.
+
+ASK_WAIT = 85.0  # a job unclaimed or unanswered within the committee's TIMEOUT (90 s) expires
+ASK_SYSTEM = ("You are Vortex, the Price Chat owner's own AI assistant, answering the owner directly in the Price Chat admin panel. "
+              "Be clear and concise. Say plainly when you don't know something or would need live data you don't have.")
+
+
+def _secs(a: Any, b: Any) -> float | None:
+    if not a or not b:
+        return None
+    from app.committee.remote import _aware
+
+    return round((_aware(b) - _aware(a)).total_seconds(), 1)
+
+
+@router.get("/tradingos/admin/vortex/overview")
+def vortex_overview(db: DbSession) -> dict[str, Any]:
+    """Status, the last 24 hours and the latest work. Questions and answers are shown shortened."""
+    from datetime import timedelta
+
+    from app.committee import remote
+    from app.models.committee import CmLlmJob
+    from app.models.tradingos import TsAssistJob
+
+    since = utcnow() - timedelta(hours=24)
+    checks_24h = dict(db.execute(select(TsAssistJob.status, func.count()).where(TsAssistJob.created_at >= since)
+                                 .group_by(TsAssistJob.status)).all())
+    llm_24h = dict(db.execute(select(CmLlmJob.status, func.count()).where(CmLlmJob.created_at >= since).group_by(CmLlmJob.status)).all())
+    checks = db.scalars(select(TsAssistJob).order_by(TsAssistJob.id.desc()).limit(20)).all()
+    calls = db.scalars(select(CmLlmJob).order_by(CmLlmJob.id.desc()).limit(20)).all()
+    return {
+        "assist": {**assist.config(db), "pending": assist.pending_count(db), "online": assist.online(db)},
+        "llm_pending": remote.pending_count(db),
+        "last_24h": {"checks": checks_24h, "llm": llm_24h},
+        "checks": [{"id": j.public_id, "kind": j.kind, "status": j.status, "question": (j.question or "")[:200],
+                    "answer": (j.answer or "")[:400], "created_at": j.created_at.isoformat(),
+                    "seconds": _secs(j.created_at, j.finished_at)} for j in checks],
+        "calls": [{"id": j.public_id, "role": j.role, "tier": j.tier, "status": j.status, "model": j.model,
+                   "tokens_in": j.tokens_in, "tokens_out": j.tokens_out, "created_at": j.created_at.isoformat(),
+                   "seconds": _secs(j.created_at, j.answered_at),
+                   "question": (j.prompt or "")[:200] if j.role == "owner" else None,
+                   "answer": (j.answer or "")[:400] if j.role == "owner" else None} for j in calls],
+    }
+
+
+class VortexAskIn(StrictInput):
+    question: str = Field(..., min_length=1, max_length=4000)
+    tier: str = Field("fast", pattern=r"^(fast|deep)$")
+
+
+@router.post("/tradingos/admin/vortex/ask")
+async def vortex_ask(payload: VortexAskIn, request: Request, db: DbSession) -> dict[str, Any]:
+    """Ask Vortex directly. Refused at once when Vortex isn't connected (no job is left waiting); otherwise waits up to ASK_WAIT."""
+    from app.committee import remote
+
+    if not assist.token():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Vortex has no token yet: set one under Settings below, and the same value in Vortex's .env.")
+    if not assist.online(db):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Vortex is away: it hasn't asked for work in the last few minutes. Start it on the PC and try again.")
+    job = remote.create(db, role="owner", tier=payload.tier, system=ASK_SYSTEM, prompt=payload.question.strip(), schema=None,
+                        max_tokens=1500 if payload.tier == "deep" else 800, temperature=0.4)
+    signals.audit(db, _actor(db, request), "vortex_ask", None, job=job.public_id, tier=payload.tier)
+    db.commit()
+    started = time.monotonic()
+    try:
+        r = await remote.wait(job.public_id, ASK_WAIT)
+    except remote.RemoteError as e:
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, f"No answer from Vortex ({e}).") from e
+    return {"id": job.public_id, "text": r["text"], "model": r["model"], "tokens_in": r["tokens_in"], "tokens_out": r["tokens_out"],
+            "seconds": round(time.monotonic() - started, 1)}

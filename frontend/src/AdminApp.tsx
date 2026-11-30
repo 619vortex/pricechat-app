@@ -27,6 +27,7 @@ const TerminalNewsDesk = lazy(() => import("./pages/x/NewsDesk").then((m) => ({ 
 const TerminalTrending = lazy(() => import("./pages/x/TrendingTopics").then((m) => ({ default: m.TrendingTopics })));
 const WorldMonitorPage = lazy(() => import("./pages/WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
 const IntelShadowPage = lazy(() => import("./pages/IntelShadowPage").then((m) => ({ default: m.IntelShadowPage })));
+const VortexPage = lazy(() => import("./pages/VortexPage").then((m) => ({ default: m.VortexPage })));
 const OriginalsPage = lazy(() => import("./pages/x/OriginalsPage").then((m) => ({ default: m.OriginalsPage })));
 const TradingOSPage = lazy(() => import("./pages/TradingOS").then((m) => ({ default: m.TradingOSPage })));
 /** The internal dashboard, under /admin, behind the owner login (the server protects every admin API either way). */
@@ -63,6 +64,7 @@ export function AdminApp() {
             <Route path="realm" element={<RealmAdminPage />} />
             <Route path="vpn" element={<VpnAdminPage />} />
             <Route path="intelligence" element={<IntelShadowPage />} />
+            <Route path="vortex" element={<VortexPage />} />
             <Route path="kalshi" element={<SystemHub />} />
             <Route path="arena" element={<Navigate to="/realm" replace />} />
             <Route path="trading-os" element={<TradingOSPage />} />
