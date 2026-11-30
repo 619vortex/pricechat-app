@@ -227,8 +227,16 @@ def editor_view(db: DbSession, runtime: Runtime, days: int = Query(7, ge=1, le=3
 
 
 class EditorLabelInput(StrictInput):
-    verdict: Literal["right", "wrong"]
+    verdict: Literal["right", "wrong", "inaccurate"]
     note: str = Field("", max_length=300)
+
+
+@router.get("/editor/live")
+def editor_live(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """The Terminal's front page: what the AI editor is doing now (decisions, releases, primary signals) and its learning progress."""
+    from app.terminal import editor
+
+    return editor.live(db, utcnow(), runtime.settings)
 
 
 @router.post("/editor/decisions/{decision_id}/label")

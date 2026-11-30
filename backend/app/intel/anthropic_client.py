@@ -52,11 +52,11 @@ class CloudResult:
     latency_ms: int
 
 
-def _key(settings: Any) -> str | None:
+def _key(settings: Any, name: str = "anthropic_api_key") -> str | None:
     from app.security.credentials import resolve
 
     try:
-        return resolve("anthropic_api_key", settings)
+        return resolve(name, settings)
     except Exception:  # noqa: BLE001 - an unreadable store is "no key"
         return None
 
@@ -89,10 +89,11 @@ def parse(data: dict[str, Any]) -> ItemAnalysis:
 
 
 async def _call(db: Session, body: dict[str, Any], purpose: str, settings: Any, transport: httpx.AsyncBaseTransport | None,
-                parse: Any) -> tuple[Any, int, int, float, int]:
-    """The shared paid call: reserve in the ledger, POST, settle with the reported usage, parse. (parsed, tokens in, tokens out, cost, ms)."""
+                parse: Any, key_name: str | None = None) -> tuple[Any, int, int, float, int]:
+    """The shared paid call: reserve in the ledger, POST, settle with the reported usage, parse. (parsed, tokens in, tokens out, cost, ms).
+    key_name: a caller's own key (e.g. terminal_editor_api_key), else the shared anthropic_api_key."""
     model = body["model"]
-    key = _key(settings)
+    key = (_key(settings, key_name) if key_name else None) or _key(settings)
     if not key:
         raise CloudUnavailable("no key")
     est = ledger.estimate(model, ledger.tokens_for(json.dumps(body)), int(body.get("max_tokens") or MAX_TOKENS))
@@ -167,7 +168,8 @@ def parse_json(data: dict[str, Any]) -> dict[str, Any]:
 
 
 async def write_json(db: Session, system: str, user: str, schema: dict[str, Any], *, purpose: str, max_tokens: int = 1000,
-                     model: str | None = None, settings: Any = None, transport: httpx.AsyncBaseTransport | None = None) -> tuple[dict[str, Any], str, float]:
+                     model: str | None = None, settings: Any = None, transport: httpx.AsyncBaseTransport | None = None,
+                     key_name: str | None = None) -> tuple[dict[str, Any], str, float]:
     """A short structured writing call (Growth Engine "growth.write"), under the same key, allow-list and daily cap. (object, model, cost)."""
     if settings is None:
         from app.config.settings import get_settings
@@ -176,5 +178,5 @@ async def write_json(db: Session, system: str, user: str, schema: dict[str, Any]
     model = _model(model, settings)
     body = {"model": model, "max_tokens": max_tokens, "system": system, "messages": [{"role": "user", "content": user}],
             "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema}}}
-    out, _, _, cost, _ = await _call(db, body, purpose, settings, transport, parse_json)
+    out, _, _, cost, _ = await _call(db, body, purpose, settings, transport, parse_json, key_name)
     return out, model, cost

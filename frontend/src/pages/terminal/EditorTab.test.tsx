@@ -52,4 +52,39 @@ describe("Terminal › Settings › AI Editor", () => {
     await settle();
     expect(calls).toContain('POST /api/terminal/editor/decisions/7/label {"verdict":"wrong"}');
   });
+
+  it("shows the scorecard, availability, lessons with their effect, primary signals and the pipeline drafts", async () => {
+    serve(rec({
+      false_positives: { n: 4, of: 14, pct: 28.6 },
+      missed: { held_back: 6, seen_before_desks: 2, never_seen: 5, never_seen_examples: [{ headline: "Ukraine passes bill to legalize Bitcoin", at: "2026-11-30T12:00:00+00:00" }] },
+      factual: { released: 22, judged: 18, contradicted: 1, claim_held: 2, accuracy_pct: 94.4, cases: [] },
+      originals: { first: 3, exclusive: 2, of_relevant_publishes: 10, share_pct: 50, median_lead_min: 14, examples: [] },
+      speed_more: { seen_to_release_median_min: 6, vs_first_desk_median_min: -4 },
+      lanes: { filing: { decided: 4, publish: 1, judged: 3, right: 3, right_pct: 100 } },
+      availability: { decided_pct: 61, no_model_pct: 38, now: { pc: false, cloud: false }, waiting: 12, cloud_key: false },
+      lessons_v2: [{ id: 1, kind: "missed", scope: { beat: "regulation" }, text: "You held back 8 of 10 regulation stories that mattered.", status: "active",
+        confidence: 0.52, evidence: 10, errors: 8, shown: 14, before: { n: 10, k: 8, rate: 0.8 }, after: { n: 12, k: 3, rate: 0.25 }, effect: 0.55, verdict: "helping" }],
+      signals: { health: [{ source: "SEC EDGAR", ok: true, error: null, last_ok: "2026-11-30T14:00:00+00:00", found: 3 }, { source: "Binance", ok: false, error: "HTTP 451 (blocked here)", last_ok: null, found: 0 }],
+        counts: { filing: 3 }, signals: [{ id: 9, kind: "filing", source: "SEC EDGAR", title: "Coinbase files 8-K with the SEC: material agreement", url: "https://sec.gov/x", at: "2026-11-30T14:40:00+00:00" }] },
+      pipeline: { switch: "off", armed: false, why_not: "publishing switch is off (TERMINAL_EDITOR_PUBLISH)", shadow_days: 1.4, shadow_needed: 7, x: "never", counts: { dry_run: 1 },
+        drafts: [{ id: 7, title: "x", at: "2026-11-30T13:05:00+00:00", status: "dry_run", text: "🚨 BREAKING: Bitcoin crashes under $59,000\n\nvia SEC", source: "SEC", link: null, holds: [] }] },
+    }));
+    render(<EditorTab />);
+    await settle();
+    expect(screen.getByText("No model: stories wait for your PC")).toBeTruthy();
+    expect(screen.getByText(/Add a "Terminal AI editor" key/)).toBeTruthy();
+    expect(screen.getByText(/false positives \(4 of 14 publish calls\)/)).toBeTruthy();
+    expect(screen.getByText(/6 held back \(2 seen before the desks\), 5 never seen/)).toBeTruthy();
+    expect(screen.getByText("94.4%")).toBeTruthy();
+    expect(screen.getByText(/3 before any desk \(median 14 min ahead\), 2 no desk had/)).toBeTruthy();
+    expect(screen.getByText("+55 pts")).toBeTruthy();
+    expect(screen.getByText("80% (10) → 25% (12)")).toBeTruthy();
+    expect(screen.getByText("Binance · down")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Coinbase files 8-K with the SEC: material agreement" })).toBeTruthy();
+    expect(screen.getByText("Never: the AI editor has no X path")).toBeTruthy();
+    expect(screen.getByText(/via SEC/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Inaccurate" }));
+    await settle();
+    expect(calls).toContain('POST /api/terminal/editor/decisions/7/label {"verdict":"inaccurate"}');
+  });
 });

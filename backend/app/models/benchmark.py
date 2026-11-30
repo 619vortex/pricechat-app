@@ -68,3 +68,42 @@ class EdDecision(IdMixin, TimestampMixin, Base):
     label: Mapped[bool | None] = mapped_column(Boolean)  # relevant (worth publishing), from what happened
     correct: Mapped[bool | None] = mapped_column(Boolean)
     label_final: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    vec: Mapped[str | None] = mapped_column(Text)  # migration 0129: the title's embedding (nomic-embed-text on the PC), int8 base64
+
+
+class EdSignal(IdMixin, TimestampMixin, Base):
+    """A primary signal the AI editor reads directly (migration 0129, app/terminal/signals.py): an SEC filing, an exchange announcement or
+    listing, a market move, an anomaly, a historical record or a cross-asset pattern. `facts` holds the numbers it was built from."""
+
+    __tablename__ = "ed_signals"
+    __table_args__ = (Index("ix_ed_signals_at", "at"),)
+
+    key: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)  # filing | exchange | market | anomaly | record | cross
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    url: Mapped[str | None] = mapped_column(String(500))
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    tier: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    facts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    decision_id: Mapped[int | None] = mapped_column(Integer)  # the editor story it started or confirmed
+
+
+class EdLesson(IdMixin, TimestampMixin, Base):
+    """One of the AI editor's lessons (migration 0129, app/terminal/edmemory.py): its evidence, confidence and measured effect."""
+
+    __tablename__ = "ed_lessons"
+
+    key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)  # kind:scope
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)  # missed | noise | original
+    scope: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # {"beat": ...} or {"lane": ...}
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(10), default="candidate", nullable=False)  # candidate | active | retired
+    evidence_n: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    errors_n: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    shown: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # prompts it appeared in
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # before / after error rates, effect
+    activated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    retire_reason: Mapped[str | None] = mapped_column(String(200))

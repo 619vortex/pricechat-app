@@ -114,4 +114,4 @@ from app.models.intel import AiUsage, IntelJob, IntelWorker  # noqa: E402,F401  
 from app.models.intel_shadow import IntelShadow  # noqa: E402,F401  (the semantic gate's shadow record, migration 0122)
 from app.models.market_memory import GrDraft, MmSeries  # noqa: E402,F401  (Growth Engine: Market Memory 0123, Originals queue 0124)
 from app.models.predictions import PredQuestion, PredTgUser, PredVote  # noqa: E402,F401  (Price Chat Predictions, migration 0125)
-from app.models.benchmark import EdDecision, TbPost  # noqa: E402,F401  (Terminal benchmark 0127, AI editor 0128)
+from app.models.benchmark import EdDecision, EdLesson, EdSignal, TbPost  # noqa: E402,F401  (Terminal benchmark 0127, AI editor 0128, editor intelligence 0129)

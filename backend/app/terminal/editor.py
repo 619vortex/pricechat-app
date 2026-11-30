@@ -24,6 +24,20 @@ become lessons in the prompt and examples for similar stories. Nothing else chan
 
 SHADOW ONLY (settings.terminal_editor: off | shadow). In shadow it records what it WOULD publish and when; News Desk and Trending publish
 exactly as before. Publishing authority is a separate, later change, granted on the record shown in Terminal > Settings > AI Editor.
+
+2026-11-30 (owner: "Continue building the AI Editor"):
+- Primary intelligence (app/terminal/signals.py): SEC 8-K filings, exchange announcements and listings, market moves, anomalies, records
+  and cross-asset patterns become stories of their own (lanes filing / exchange / market / anomaly / record / cross), confirmed by the
+  primary source or our two price readings; a filing or exchange notice that matches an open news story confirms it as an official source.
+  Every story's prompt carries the cross-asset board (the biggest moves against their own lines); a market story carries the news about it.
+- Availability: while no model can answer (the PC asleep, no cloud key), stories wait for the PC (bulk) instead of being dropped, and a
+  story that got no answer is asked again once a model is back. Availability is measured and shown.
+- Memory (app/terminal/edmemory.py): semantic matching on the PC's embeddings, lessons with confidence and measured effect.
+- Original intelligence: a story we would have released before any benchmark desk posted it, and that mattered, is "first"; one no desk
+  carried at all and that mattered (market reaction or the owner) is "exclusive". Both are rewarded in lessons and examples.
+- Accuracy: every released story is drafted and claim-checked by the publishing pipeline (app/terminal/edpublish.py, switch off); a later
+  source that denies or corrects it, or the owner's "inaccurate", counts against factual accuracy.
+- Publishing pipeline behind TERMINAL_EDITOR_PUBLISH (off | telegram), refused for the first 7 days of shadow. Never X.
 """
 
 from __future__ import annotations
@@ -35,7 +49,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.benchmark import EdDecision, TbPost
@@ -43,7 +57,7 @@ from app.models.benchmark import EdDecision, TbPost
 logger = logging.getLogger(__name__)
 
 KIND = "editor.decide"
-PROMPT_VERSION = "ed1"
+PROMPT_VERSION = "ed2"
 SETTINGS_KEY = "terminal.editor"
 CLUSTER_WINDOW = timedelta(hours=12)  # a new feed item joins a story first seen within this window
 DECIDE_PER_TICK = 25
@@ -59,6 +73,12 @@ EXAMPLES = 4
 DECISIONS = ("publish", "watch", "skip")
 BEATS = ("crypto", "markets", "macro", "commodities", "regulation", "geopolitics", "company", "tech", "other")
 BENCH_DESK = "benchmark"
+PRIMARY_LANES = ("filing", "exchange", "market", "anomaly", "record", "cross")
+MARKET_LANES = ("market", "anomaly", "record", "cross")
+RETRY_AFTER = timedelta(minutes=5)  # a story no model answered is asked again this long after, once a model is available
+RETRIES = 3
+DENIAL = re.compile(r"\b(denies|denied|deny|refutes?|false report|fake|not true|retracts?|retracted|correction|debunk(ed|s)?|walks? back|"
+                    r"no plans? to|clarif(y|ies|ied) that)\b", re.I)
 
 SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False,
@@ -87,6 +107,10 @@ story and only releases it after independent confirmation; you never need to ver
 Use "watch" for a story that is not worth a post yet but could become one if it develops.
 urgency "breaking" = post the moment it is confirmed; "normal" = can wait a few minutes for spacing.
 Watcher.Guru and the other benchmark desks posting a story is evidence that readers care about it, not a reason to copy them.
+Some stories come straight from primary sources: an SEC filing, an exchange's own announcement or listing, or our own market data (a move
+past the asset's usual range, an anomaly, a price record, several markets moving together). These are already confirmed. Original
+stories that no other desk has yet are valuable when they matter to traders; routine filings, minor listings and small moves are not.
+Use the market board to judge whether a story is moving markets right now.
 Reply with JSON only."""
 
 
@@ -197,7 +221,48 @@ def cluster(db: Session, now: datetime, state: dict[str, Any]) -> dict[str, int]
         counts["new"] += 1
     state["story_cursor"] = cursor
     counts.update(leads(db, now))
+    counts.update(from_signals(db, now, state))
     return dict(counts)
+
+
+def from_signals(db: Session, now: datetime, state: dict[str, Any]) -> dict[str, int]:
+    """New primary signals (app/terminal/signals.py) become stories, or confirm an open news story they match (filings, exchange notices).
+    Market signals are always stories of their own: a price move is not "the same story" as a headline by wording."""
+    from app.models.benchmark import EdSignal
+    from app.terminal import benchmark as bench
+
+    if "signal_cursor" not in state:  # first run only: skip history older than 6 h, read everything newer
+        state["signal_cursor"] = int(db.scalar(select(EdSignal.id).where(EdSignal.at < now - timedelta(hours=6)).order_by(EdSignal.id.desc()).limit(1)) or 0)
+    cur = int(state.get("signal_cursor") or 0)
+    sigs = list(db.scalars(select(EdSignal).where(EdSignal.id > cur).order_by(EdSignal.id).limit(200)))
+    if not sigs:
+        state["signal_cursor"] = cur
+        return {}
+    open_ = list(db.scalars(select(EdDecision).where(EdDecision.first_seen >= now - CLUSTER_WINDOW, EdDecision.lane.in_(("news", "lead")))))
+    idx = bench.Index([{"at": _utc(d.first_seen), "titles": [d.title, *[m.get("title", "") for m in (d.sources or [])[:6]]], "ref": d} for d in open_])
+    c: Counter[str] = Counter()
+    for sg in sigs:
+        cur = max(cur, int(sg.id))
+        at = _utc(sg.at) or now
+        member = {"name": sg.source, "tier": 0, "kind": "primary", "at": at.isoformat(), "title": sg.title[:200], "link": sg.url, "signal": int(sg.id)}
+        if sg.kind in ("filing", "exchange"):
+            hits = idx.matches(sg.title, at - CLUSTER_WINDOW, at + timedelta(minutes=30))
+            if hits:
+                d = hits[-1]["ref"]
+                add_source(d, member, now)
+                sg.decision_id = d.id
+                c["confirmed_by_signal"] += 1
+                continue
+        d = EdDecision(key=f"signal:{sg.id}", lane=sg.kind[:10], title=sg.title[:300], summary=str((sg.facts or {}).get("statement") or "")[:600],
+                       first_seen=at, sources=[member], status="new", version=0, facts={"signal": int(sg.id), "signal_facts": sg.facts or {}}, outcome={})
+        _confirm(d, now)
+        db.add(d)
+        db.flush()
+        sg.decision_id = d.id
+        c[f"signal_{sg.kind}"] += 1
+    state["signal_cursor"] = cur
+    db.flush()
+    return dict(c)
 
 
 def add_source(d: EdDecision, member: dict[str, Any], now: datetime) -> None:
@@ -209,6 +274,9 @@ def add_source(d: EdDecision, member: dict[str, Any], now: datetime) -> None:
 
 
 def _confirm(d: EdDecision, now: datetime) -> None:
+    if d.lane in MARKET_LANES and d.confirmed_at is None:  # our own price data, two readings: confirmed when measured
+        d.confirmed_at = _utc(d.first_seen) or now
+        d.facts = {**(d.facts or {}), "confirmed_by": "market data: two Hyperliquid readings"}
     ok, when, how = confirmation(d.sources or [])
     if ok and d.confirmed_at is None:
         d.confirmed_at = _utc(datetime.fromisoformat(str(when))) if when else now
@@ -279,7 +347,7 @@ def market_move(db: Session, asset: str | None, since: datetime, until: datetime
         return None
     pct = round(100.0 * (b - a) / a, 2)
     inst = marketlane.INSTRUMENTS.get(asset)
-    line = ((state.get("lines") or {}).get(asset) or {}).get("1h") if isinstance(state.get("lines"), dict) else None
+    line = (((state.get("cal") or {}).get(asset) or {}).get("lines") or {}).get("1h")  # the lane's own calibrated 1-hour line
     floor = float(line or (inst.floors.get("h1") or inst.floors.get("day") or 1.0) if inst else 1.0)
     return {"asset": asset, "name": inst.name if inst else asset, "pct": pct, "line": round(floor, 2), "reacted": abs(pct) >= floor}
 
@@ -304,7 +372,14 @@ def _words(t: str) -> set[str]:
 
 
 def examples(db: Session, d: EdDecision, k: int = EXAMPLES) -> list[dict[str, Any]]:
-    """The most similar labelled past decisions (word overlap), mistakes first: the editor's memory."""
+    """The most similar judged past decisions (semantic when both have embeddings, else lexical): app/terminal/edmemory.similar."""
+    from app.terminal import edmemory
+
+    return edmemory.similar(db, d, k)
+
+
+def examples_v1(db: Session, d: EdDecision, k: int = EXAMPLES) -> list[dict[str, Any]]:
+    """ed1's word-overlap memory (kept for comparison)."""
     past = list(db.scalars(select(EdDecision).where(EdDecision.label.isnot(None), EdDecision.id != (d.id or 0))
                            .order_by(EdDecision.id.desc()).limit(600)))
     mine = _words(d.title)
@@ -327,8 +402,16 @@ def pack(db: Session, d: EdDecision, now: datetime, state: dict[str, Any]) -> di
     since = now - timedelta(hours=12)
     ours = sorted(bench.published(db, since, now), key=lambda o: o["at"], reverse=True)
     move = market_move(db, asset_of(f"{d.title} {d.summary}"), first, now)
+    from app.terminal import edmemory
+
+    lessons_now = edmemory.for_prompt(db, d)
     return {
         "story": {"title": d.title, "summary": (d.summary or "")[:400], "lane": d.lane, "age_min": round((now - first).total_seconds() / 60)},
+        "board": market_board(db, now),
+        "related": related_news(db, d, now) if d.lane in MARKET_LANES else [],
+        "primary": _primary(d),
+        "lesson_ids": [lz.id for lz in lessons_now],
+        "lessons_v2": [{"text": lz.text, "confidence": lz.confidence, "kind": lz.kind} for lz in lessons_now],
         "sources": [{"name": m.get("name"), "official": int(m.get("tier", 2)) == 0, "min_after_first": round(((_utc(datetime.fromisoformat(m["at"])) or first) - first).total_seconds() / 60)}
                     for m in (d.sources or [])[:8] if m.get("at")],
         "confirmed": d.confirmed_at is not None, "confirmed_by": (d.facts or {}).get("confirmed_by", ""),
@@ -336,9 +419,67 @@ def pack(db: Session, d: EdDecision, now: datetime, state: dict[str, Any]) -> di
         "market": move,
         "our_recent": [o["titles"][0][:120] for o in ours[:10]],
         "today": {"would_publish": int((state.get("today") or {}).get(now.date().isoformat(), 0))},
-        "lessons": [x["text"] for x in (state.get("lessons") or [])][:LESSONS_MAX],
+        "lessons": [] if lessons_now else [x["text"] for x in (state.get("lessons") or [])][:LESSONS_MAX],
         "examples": examples(db, d),
     }
+
+
+def market_board(db: Session, now: datetime, k: int = 8) -> list[dict[str, Any]]:
+    """The cross-asset board from the signals job (the market lane's readings): the biggest moves against their own lines."""
+    from app.models.exchange import ExSetting
+    from app.terminal import signals
+
+    st = db.get(ExSetting, signals.STATE_KEY)
+    v = (st.value or {}) if st else {}
+    if not v.get("board_at") or now - datetime.fromisoformat(v["board_at"]) > timedelta(minutes=20):
+        return []
+    out = []
+    for r in (v.get("board") or [])[:k]:
+        bits = [f"{w} {r[w]['pct']:+.2f}% ({r[w]['ratio']:.1f}x its line)" for w in ("1h", "24h") if r.get(w)]
+        if bits:
+            out.append({"asset": r["asset"], "name": r["name"], "text": f"{r['name']}: " + ", ".join(bits)})
+    return out
+
+
+def related_news(db: Session, d: EdDecision, now: datetime, k: int = 4) -> list[str]:
+    """For a market story: the news about that asset in the last 2 hours (feed items), so the editor sees the why behind the move."""
+    from app.models.newsdesk import NdStory
+
+    f = (d.facts or {}).get("signal_facts") or {}
+    names = [str(f.get("name") or ""), str(f.get("asset") or "")] + [str(a.get("asset")) for a in (f.get("assets") or [])[:4]]
+    rx = [r for key, r in ASSETS if key in names] or [re.compile(rf"\b{re.escape(n)}\b", re.I) for n in names if len(n) >= 3]
+    if not rx:
+        return []
+    out = []
+    for s in db.scalars(select(NdStory).where(NdStory.created_at >= now - timedelta(hours=2)).order_by(NdStory.id.desc()).limit(300)):
+        if any(r.search(s.title or "") for r in rx):
+            out.append(f"{s.title[:140]} ({s.source})")
+            if len(out) >= k:
+                break
+    return out
+
+
+def _primary(d: EdDecision) -> str:
+    f = (d.facts or {}).get("signal_facts") or {}
+    if not f:
+        return ""
+    if d.lane == "filing":
+        return (f"SEC filing {f.get('form')} by {f.get('company')}: " + "; ".join(f"Item {k}: {v}" for k, v in sorted((f.get("items") or {}).items())))[:300]
+    if d.lane == "exchange":
+        return f"{f.get('exchange')}'s own {f.get('type', 'announcement')} notice" + (f" ({f.get('detected')})" if f.get("detected") else "")
+    if d.lane in ("market", "anomaly"):
+        extra = []
+        if f.get("isolated"):
+            extra.append("its asset class is flat")
+        if f.get("extreme"):
+            extra.append("extreme for this market")
+        return (f"{f.get('name')} {float(f.get('pct') or 0):+.2f}% over {f.get('window')} = {f.get('ratio')}x its usual line ({f.get('line')}%)"
+                + (f"; {', '.join(extra)}" if extra else ""))
+    if d.lane == "record":
+        return str(f.get("statement") or "")[:300]
+    if d.lane == "cross":
+        return f"{f.get('pattern')}: " + ", ".join(f"{a.get('asset')} {float(a.get('pct') or 0):+.2f}%" for a in (f.get("assets") or [])[:6])
+    return ""
 
 
 def prompt(p: dict[str, Any]) -> str:
@@ -352,17 +493,28 @@ def prompt(p: dict[str, Any]) -> str:
         lines.append("Benchmark desks: " + "; ".join(f"{b['desk']} posted it {abs(b['min'])} min {'after' if b['min'] >= 0 else 'before'} we first saw it" for b in p["benchmark"]))
     else:
         lines.append("Benchmark desks: none has posted it")
+    if p.get("primary"):
+        lines.append(f"Primary source: {p['primary']}")
     m = p.get("market")
     if m:
         lines.append(f"Market: {m['name']} {m['pct']:+.2f}% since the story appeared (its 1-hour line is {m['line']}%)")
+    if p.get("related"):
+        lines.append("News about this market in the last 2 hours: " + " | ".join(p["related"]))
+    if p.get("board"):
+        lines.append("Market board now (biggest moves against their usual range): " + "; ".join(b["text"] for b in p["board"]))
     lines.append(f"Posts we would have made today so far: {p['today']['would_publish']}")
     if p["our_recent"]:
         lines.append("Our last posts (avoid repeating): " + " | ".join(p["our_recent"]))
-    if p["lessons"]:
+    if p.get("lessons_v2"):
+        lines.append("Lessons from your own record (confidence from the evidence, 0-1):\n- " + "\n- ".join(
+            f"{x['text']} (confidence {x['confidence']:.2f})" for x in p["lessons_v2"]))
+    elif p["lessons"]:
         lines.append("Lessons from your own record:\n- " + "\n- ".join(p["lessons"]))
     if p["examples"]:
         lines.append("Similar past decisions:\n- " + "\n- ".join(
-            f"\"{e['title']}\": you said {e['decided']}; outcome: {e['outcome'] or 'unknown'} ({'right' if e['right'] else 'MISTAKE'})" for e in p["examples"]))
+            f"\"{e['title']}\"" + (f" ({round(100 * e['similarity'])}% similar)" if e.get("similarity") is not None else "")
+            + f": you said {e['decided']}; outcome: {e['outcome'] or 'unknown'} ({'right' if e['right'] else 'MISTAKE'})"
+            + (" [we had it first]" if e.get("original") else "") for e in p["examples"]))
     lines.append("Decide. JSON only.")
     return "\n".join(lines)
 
@@ -443,6 +595,12 @@ def release(db: Session, d: EdDecision, now: datetime, settings: Any, state: dic
         today[day] = int(today.get(day, 0)) + 1
         state["today"] = {k: v for k, v in today.items() if k >= (now - timedelta(days=3)).date().isoformat()}
         state["last_release"] = now.isoformat()
+        from app.terminal import edpublish
+
+        try:
+            edpublish.prepare(db, d, now, settings, state)  # the exact post it would send, claim-checked (shadow: never sent)
+        except Exception as e:  # noqa: BLE001 - a drafting problem never undoes a release record
+            d.facts = {**(d.facts or {}), "pipeline": {"status": "held", "holds": [f"draft failed: {type(e).__name__}"], "at": now.isoformat()}}
 
 
 # ------------------------------------------------------------------ the queue
@@ -457,12 +615,37 @@ def _cloud_spent_today(db: Session, now: datetime) -> float:
     return total
 
 
+def cloud_ok(settings: Any) -> bool:
+    """Can Railway answer an editor job itself? (the editor's own key, else the shared intel key)."""
+    from app.intel import anthropic_client
+
+    return bool(anthropic_client._key(settings, "terminal_editor_api_key") or anthropic_client._key(settings))
+
+
+def availability(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
+    from app.intel import channel
+
+    pc = channel.pc_online(db, now, settings)
+    cloud = cloud_ok(settings) and _cloud_spent_today(db, now) < EDITOR_CLOUD_DAY_USD
+    return {"pc": bool(pc), "cloud": bool(cloud), "any": bool(pc or cloud)}
+
+
 def enqueue(db: Session, now: datetime, settings: Any, state: dict[str, Any]) -> int:
+    """Ask the model about new and developed stories. PC online: it has 3 minutes (then the cloud, if there is a key). PC offline with a
+    usable cloud key: the cloud answers at once. Neither: the job waits for the PC (bulk) instead of failing, and stories that got no
+    answer earlier are asked again once a model is back."""
     from app.intel import router
 
+    av = availability(db, now, settings)
     todo = list(db.scalars(select(EdDecision).where(EdDecision.status.in_(("new", "redecide")), EdDecision.first_seen >= now - EXPIRE)))
-    todo.sort(key=lambda d: (d.confirmed_at is None, d.lane == "lead", -(d.first_seen.timestamp() if d.first_seen else 0)))
-    priority = "slot" if _cloud_spent_today(db, now) < EDITOR_CLOUD_DAY_USD else "bulk"
+    if av["any"]:
+        for d in db.scalars(select(EdDecision).where(EdDecision.status == "no_ai", EdDecision.first_seen >= now - EXPIRE)):
+            f = d.facts or {}
+            if int(f.get("retries") or 0) < RETRIES and (not f.get("no_ai_at") or now - datetime.fromisoformat(f["no_ai_at"]) >= RETRY_AFTER):
+                d.facts = {**f, "retries": int(f.get("retries") or 0) + 1}
+                todo.append(d)
+    todo.sort(key=lambda d: (d.confirmed_at is None, d.status == "no_ai", d.lane == "lead", -(_utc(d.first_seen).timestamp() if d.first_seen else 0)))  # type: ignore[union-attr]
+    priority = "slot" if av["any"] else "bulk"
     n = 0
     for d in todo[:DECIDE_PER_TICK]:
         p = pack(db, d, now, state)
@@ -471,7 +654,14 @@ def enqueue(db: Session, now: datetime, settings: Any, state: dict[str, Any]) ->
                              priority, key=f"editor:{d.id}:{d.version}", now=now, settings=settings)
         if job is None:
             break  # intel off: nothing can decide
-        d.job_id, d.status, d.facts = job.id, "asked", {**(d.facts or {}), "pack": {k: p[k] for k in ("confirmed", "benchmark", "market")}}
+        d.job_id, d.status = job.id, "asked"
+        d.facts = {**(d.facts or {}), "pack": {k: p[k] for k in ("confirmed", "benchmark", "market")}, "lessons": p["lesson_ids"],
+                   "asked_with": "pc or cloud" if av["any"] else "waiting for the PC"}
+        if p["lesson_ids"]:
+            from app.models.benchmark import EdLesson
+
+            for lz in db.scalars(select(EdLesson).where(EdLesson.id.in_(p["lesson_ids"]))):
+                lz.shown = int(lz.shown or 0) + 1
         n += 1
     db.commit()
     return n
@@ -492,6 +682,7 @@ def collect(db: Session, now: datetime, settings: Any, state: dict[str, Any]) ->
         d.latency_ms = j.latency_ms
         if out is None:
             d.status = "no_ai"
+            d.facts = {**(d.facts or {}), "no_ai_at": now.isoformat(), "no_ai_why": (j.error or j.status or "")[:120]}
             c["no_ai"] += 1
             continue
         try:
@@ -514,9 +705,40 @@ def collect(db: Session, now: datetime, settings: Any, state: dict[str, Any]) ->
 
 # ------------------------------------------------------------------ outcomes, labels, lessons
 
+def relevant_by_data(d: EdDecision) -> tuple[bool, str]:
+    """For stories from our own market data, "it mattered" can't be "the market moved" (that IS the story): an extreme or isolated move,
+    a cross-asset move across 4+ markets, a record reaching back 90+ days."""
+    f = (d.facts or {}).get("signal_facts") or {}
+    if d.lane in ("market", "anomaly"):
+        r = float(f.get("ratio") or 0)
+        return r >= 2.0, f"{r:.1f}x its line"
+    if d.lane == "cross":
+        n = len(f.get("assets") or [])
+        return n >= 4, f"{n} markets together"
+    if d.lane == "record":
+        back = int(f.get("days_back") or (f.get("stat") or {}).get("sessions") or 0)
+        return back >= 90, f"{back} days back"
+    return False, ""
+
+
+def contradiction(db: Session, d: EdDecision, first: datetime) -> str:
+    """A later source in the story that denies or corrects it, or a benchmark desk deleting its post on it: the story may have been wrong."""
+    for m in (d.sources or [])[1:]:
+        if DENIAL.search(str(m.get("title") or "")) and not DENIAL.search(d.title):
+            return f"later source: {m.get('name')}: {str(m.get('title'))[:100]}"
+    for r in db.scalars(select(TbPost).where(TbPost.removed_at.isnot(None), TbPost.posted_at >= first - timedelta(hours=6),
+                                             TbPost.posted_at <= first + timedelta(hours=24))):
+        from app.terminal import benchmark as bench
+
+        if bench.same(d.title, r.headline):
+            return f"{r.source} deleted its post on it"
+    return ""
+
+
 def label(db: Session, now: datetime) -> int:
     """What happened to each story: benchmark desks, the market, our own posts, the owner's verdict. relevant = the owner said so, or
-    Watcher.Guru / two benchmark desks carried it, or the linked market moved past its 1-hour line within the hour."""
+    Watcher.Guru / two benchmark desks carried it, or the linked market moved past its 1-hour line within the hour (market-data stories:
+    relevant_by_data). Also: original intelligence (first / exclusive), and factual accuracy (contradicted later, the owner's "inaccurate")."""
     from app.terminal import benchmark as bench
 
     rows = list(db.scalars(select(EdDecision).where(EdDecision.decision.isnot(None), EdDecision.label_final.is_(False),
@@ -527,13 +749,14 @@ def label(db: Session, now: datetime) -> int:
         hits = benchmark_hits(db, d.title, first)
         wg = [h for h in hits if h["source"] == "WatcherGuru"]
         desks = sorted({h["desk"] for h in hits})
-        move = market_move(db, asset_of(f"{d.title} {d.summary}"), first, first + timedelta(hours=1))
+        move = None if d.lane in MARKET_LANES else market_move(db, asset_of(f"{d.title} {d.summary}"), first, first + timedelta(hours=1))
         ours = [o for o in bench.published(db, first - timedelta(hours=2), first + timedelta(hours=24)) if any(bench.same(d.title, t) for t in o["titles"][:2])]
         owner = (d.outcome or {}).get("owner")
-        if owner in ("right", "wrong"):
+        data_ok, data_why = relevant_by_data(d) if d.lane in MARKET_LANES else (False, "")
+        if owner in ("right", "wrong", "inaccurate"):
             relevant = (d.decision == "publish") == (owner == "right")
         else:
-            relevant = bool(wg) or len(desks) >= 2 or bool(move and move["reacted"])
+            relevant = bool(wg) or len(desks) >= 2 or bool(move and move["reacted"]) or data_ok or (d.lane in PRIMARY_LANES and len(desks) >= 1)
         bits = []
         if wg:
             bits.append(f"Watcher.Guru posted it ({wg[0]['min']:+d} min)")
@@ -541,15 +764,35 @@ def label(db: Session, now: datetime) -> int:
             bits.append(f"{', '.join(desks)} posted it")
         if move:
             bits.append(f"{move['name']} {move['pct']:+.2f}% in the hour (line {move['line']}%)")
+        if data_ok:
+            bits.append(f"market data: {data_why}")
         if ours:
             bits.append(f"we posted it ({ours[0]['where']})")
         if owner:
             bits.append(f"owner: {owner}")
-        d.outcome = {**(d.outcome or {}), "desks": desks, "wg_min": wg[0]["min"] if wg else None, "market": move,
-                     "ours_at": ours[0]["at"].isoformat() if ours else None, "summary": "; ".join(bits) or "no desk carried it, no market reaction"}
+        # original intelligence: when we would have released it against the first benchmark desk
+        desk_at = min((first + timedelta(minutes=h["min"]) for h in hits), default=None)
+        ours_at = _utc(d.would_publish_at)
+        original, lead_min = None, None
+        if relevant and ours_at is not None:
+            if desk_at is None:
+                original = "exclusive"
+            elif ours_at < desk_at - timedelta(minutes=1):
+                original, lead_min = "first", round((desk_at - ours_at).total_seconds() / 60)
+        seen_first = bool(relevant and desk_at is not None and first < desk_at - timedelta(minutes=1) and ours_at is None)
+        if original == "first":
+            bits.append(f"we had it {lead_min} min before any desk")
+        elif original == "exclusive":
+            bits.append("no other desk had it")
+        wrong = contradiction(db, d, first)
+        acc = "inaccurate (owner)" if owner == "inaccurate" else (f"contradicted: {wrong}" if wrong else "ok")
+        d.outcome = {**(d.outcome or {}), "desks": desks, "wg_min": wg[0]["min"] if wg else None, "market": move, "data": data_why or None,
+                     "ours_at": ours[0]["at"].isoformat() if ours else None, "original": original, "lead_min": lead_min, "seen_first": seen_first,
+                     "desk_at": desk_at.isoformat() if desk_at else None, "accuracy": acc,
+                     "summary": "; ".join(bits) or "no desk carried it, no market reaction"}
         d.label = bool(relevant)
         d.correct = (d.decision == "publish") == bool(relevant)
-        d.label_final = owner in ("right", "wrong") or now - first >= LABEL_FINAL
+        d.label_final = owner in ("right", "wrong", "inaccurate") or now - first >= LABEL_FINAL
         n += 1
     db.commit()
     return n
@@ -582,26 +825,56 @@ def lessons(db: Session, now: datetime, days: int = 14) -> list[dict[str, Any]]:
 
 # ------------------------------------------------------------------ the job
 
-async def tick(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
+LESSONS_EVERY = timedelta(hours=6)
+
+
+async def tick(db: Session, now: datetime, settings: Any, client: Any = None) -> dict[str, Any]:
+    from app.terminal import edmemory, edpublish
+
     st, state = _state(db, now)
     state.setdefault("started_at", now.isoformat())
     made = cluster(db, now, state)
     got = collect(db, now, settings, state)
     asked = enqueue(db, now, settings, state)
+    emb = edmemory.embed_queue(db, now, settings)
+    av = availability(db, now, settings)
+    day = now.date().isoformat()
+    avail = dict(state.get("avail") or {})
+    a = dict(avail.get(day) or {"ticks": 0, "pc": 0, "cloud": 0, "none": 0})
+    a["ticks"] += 1
+    a["pc" if av["pc"] else "cloud" if av["cloud"] else "none"] += 1
+    avail[day] = a
+    state["avail"] = {k: v for k, v in avail.items() if k >= (now - timedelta(days=14)).date().isoformat()}
     labelled = 0
     if not state.get("labelled_at") or now - datetime.fromisoformat(state["labelled_at"]) >= timedelta(minutes=15):
         labelled = label(db, now)
         state["labelled_at"] = now.isoformat()
-    if not state.get("lessons_day") or state["lessons_day"] != now.date().isoformat():
-        state["lessons"] = lessons(db, now)
-        state["lessons_day"] = now.date().isoformat()
-        hist = list(state.get("lesson_history") or [])
-        hist.append({"day": state["lessons_day"], "n": len(state["lessons"])})
-        state["lesson_history"] = hist[-60:]
-    state["last_pass"] = {"at": now.isoformat(), "stories": made, "decisions": got, "asked": asked, "labelled": labelled}
+    if not state.get("lessons_at") or now - datetime.fromisoformat(state["lessons_at"]) >= LESSONS_EVERY:
+        state["lessons"] = lessons(db, now)  # ed1's daily lessons, shown only when no ed_lessons lesson is active
+        state["lesson_changes"] = edmemory.refresh_lessons(db, now)
+        state["lessons_at"] = now.isoformat()
+        if state.get("lessons_day") != day:
+            state["lessons_day"] = day
+            hist = list(state.get("lesson_history") or [])
+            from app.models.benchmark import EdLesson
+
+            hist.append({"day": day, "n": len(state["lessons"]),
+                         "active": int(db.scalar(select(func.count()).select_from(EdLesson).where(EdLesson.status == "active")) or 0)})
+            state["lesson_history"] = hist[-60:]
+    sent = 0
+    ok, _ = edpublish.armed(settings, state, now)
+    if ok and client is not None:  # never in shadow week; never X
+        for d in db.scalars(select(EdDecision).where(EdDecision.would_publish_at >= now - timedelta(minutes=30))):
+            if ((d.facts or {}).get("pipeline") or {}).get("status") == "ready":
+                res = await edpublish.send(db, d, now, settings, state, client)
+                sent += int(bool(res.get("sent")))
+                db.commit()
+    state["last_pass"] = {"at": now.isoformat(), "stories": made, "decisions": got, "asked": asked, "labelled": labelled, "embeddings": emb,
+                          "model": "pc" if av["pc"] else "cloud" if av["cloud"] else "none (waiting for the PC)", "sent": sent}
     _save(st, state, now)
     db.commit()
-    logger.info("ai editor pass (shadow): stories=%s decisions=%s asked=%s labelled=%s", made, got, asked, labelled)
+    logger.info("ai editor pass (shadow): stories=%s decisions=%s asked=%s labelled=%s model=%s embeddings=%s", made, got, asked, labelled,
+                state["last_pass"]["model"], emb)
     return state["last_pass"]
 
 
@@ -631,10 +904,14 @@ def coverage(db: Session, since: datetime, now: datetime) -> dict[str, Any]:
             ai += 1
         if r.outcome in ("we_first", "we_later"):
             rules += 1
-    return {"wg_in_scope": len(wg), "ai": ai, "rules": rules, "ai_pct": _pct(ai, len(wg)), "rules_pct": _pct(rules, len(wg))}
+    seen_idx = bench.Index([{"at": _utc(d.first_seen), "titles": [d.title, *[m.get("title", "") for m in (d.sources or [])[:4]]], "ref": d}
+                            for d in db.scalars(select(EdDecision).where(EdDecision.first_seen >= since - timedelta(hours=12)))])
+    unseen = [r for r in wg if not seen_idx.matches(r.headline, _utc(r.posted_at) - timedelta(hours=24), _utc(r.posted_at) + timedelta(hours=24))]  # type: ignore[operator]
+    return {"wg_in_scope": len(wg), "ai": ai, "rules": rules, "ai_pct": _pct(ai, len(wg)), "rules_pct": _pct(rules, len(wg)),
+            "unseen": len(unseen), "unseen_examples": [{"headline": r.headline[:140], "at": _utc(r.posted_at).isoformat()} for r in unseen[:8]]}  # type: ignore[union-attr]
 
 
-def record(db: Session, now: datetime, days: int = 7, settings: Any = None) -> dict[str, Any]:
+def _record_ed1(db: Session, now: datetime, days: int = 7, settings: Any = None) -> dict[str, Any]:
     since = now - timedelta(days=days)
     rows = list(db.scalars(select(EdDecision).where(EdDecision.first_seen >= since).order_by(EdDecision.first_seen.desc())))
     decided = [d for d in rows if d.decision]
@@ -669,13 +946,7 @@ def record(db: Session, now: datetime, days: int = 7, settings: Any = None) -> d
             "speed_ok": (_median(speed) or 99) <= 5.0, "labelled_ok": len(labelled) >= 200}
     gate["ready"] = all(v for k, v in gate.items() if k.endswith("_ok")) and gate["days_in_shadow"] >= 7
 
-    def item(d: EdDecision) -> dict[str, Any]:
-        return {"id": d.id, "title": d.title, "lane": d.lane, "first_seen": _utc(d.first_seen).isoformat(), "decision": d.decision,  # type: ignore[union-attr]
-                "urgency": d.urgency, "priority": d.priority, "beat": d.beat, "why": d.why, "angle": d.angle, "confidence": d.confidence,
-                "confirmed_at": _utc(d.confirmed_at).isoformat() if d.confirmed_at else None, "confirmed_by": (d.facts or {}).get("confirmed_by"),
-                "floor": d.floor, "floor_reason": d.floor_reason, "would_publish_at": _utc(d.would_publish_at).isoformat() if d.would_publish_at else None,
-                "status": d.status, "model": d.model, "label": d.label, "correct": d.correct, "outcome": (d.outcome or {}).get("summary"),
-                "owner": (d.outcome or {}).get("owner"), "sources": len(d.sources or [])}
+    item = _item
 
     return {"mode": mode(settings), "days": days, "prompt_version": PROMPT_VERSION, "last_pass": state.get("last_pass"),
             "counts": {"stories": len(rows), "decided": len(decided), "publish": sum(1 for d in decided if d.decision == "publish"),
@@ -697,9 +968,132 @@ def record(db: Session, now: datetime, days: int = 7, settings: Any = None) -> d
             "noise": [item(d) for d in labelled if not d.label and d.decision == "publish"][:15]}
 
 
+def _item(d: EdDecision) -> dict[str, Any]:
+    o = d.outcome or {}
+    pipe = (d.facts or {}).get("pipeline") or {}
+    return {"id": d.id, "title": d.title, "lane": d.lane, "first_seen": _utc(d.first_seen).isoformat(), "decision": d.decision,  # type: ignore[union-attr]
+            "urgency": d.urgency, "priority": d.priority, "beat": d.beat, "why": d.why, "angle": d.angle, "confidence": d.confidence,
+            "confirmed_at": _utc(d.confirmed_at).isoformat() if d.confirmed_at else None, "confirmed_by": (d.facts or {}).get("confirmed_by"),
+            "floor": d.floor, "floor_reason": d.floor_reason, "would_publish_at": _utc(d.would_publish_at).isoformat() if d.would_publish_at else None,
+            "status": d.status, "model": d.model, "label": d.label, "correct": d.correct, "outcome": o.get("summary"),
+            "owner": o.get("owner"), "sources": len(d.sources or []), "original": o.get("original"), "accuracy": o.get("accuracy"),
+            "draft": pipe.get("text"), "draft_status": pipe.get("status"), "draft_holds": pipe.get("holds") or [],
+            "decided_at": _utc(d.decided_at).isoformat() if d.decided_at else None}
+
+
+def record(db: Session, now: datetime, days: int = 7, settings: Any = None) -> dict[str, Any]:
+    """The editor's full record: ed1's coverage / accuracy / speed / authority, plus false positives, missed stories (held back, seen
+    before the desks, never seen), factual accuracy, original intelligence, results per lane, model availability, lessons with their
+    confidence and measured effect, primary signals and the publishing pipeline (shadow drafts)."""
+    from app.terminal import edmemory, edpublish
+    from app.terminal import signals as sig
+
+    base = _record_ed1(db, now, days, settings)
+    since = now - timedelta(days=days)
+    rows = list(db.scalars(select(EdDecision).where(EdDecision.first_seen >= since).order_by(EdDecision.first_seen.desc())))
+    decided = [d for d in rows if d.decision]
+    labelled = [d for d in decided if d.label is not None]
+    pub = [d for d in labelled if d.decision == "publish"]
+    rel = [d for d in labelled if d.label]
+    released = [d for d in rows if d.would_publish_at]
+    rel_judged = [d for d in released if d.label is not None]
+    contradicted = [d for d in rel_judged if str((d.outcome or {}).get("accuracy") or "ok") != "ok"]
+    claim_held = [d for d in released if ((d.facts or {}).get("pipeline") or {}).get("claim_problems")]
+    firsts = [d for d in labelled if (d.outcome or {}).get("original") == "first"]
+    exclusives = [d for d in labelled if (d.outcome or {}).get("original") == "exclusive"]
+    seen_first = [d for d in labelled if (d.outcome or {}).get("seen_first")]
+    seen_to_release = [(_utc(d.would_publish_at) - _utc(d.first_seen)).total_seconds() / 60.0 for d in released]  # type: ignore[operator]
+    vs_desk = []
+    for d in rel_judged:
+        o = d.outcome or {}
+        if o.get("desk_at"):
+            vs_desk.append(((_utc(d.would_publish_at) - datetime.fromisoformat(o["desk_at"])).total_seconds()) / 60.0)  # type: ignore[operator]
+    lanes: dict[str, Counter[str]] = defaultdict(Counter)
+    for d in decided:
+        c = lanes[d.lane]
+        c["decided"] += 1
+        c["publish"] += int(d.decision == "publish")
+        if d.label is not None:
+            c["judged"] += 1
+            c["right"] += int(bool(d.correct))
+    _, state = _state(db, now)
+    av_days = {k: v for k, v in (state.get("avail") or {}).items() if k >= since.date().isoformat()}
+    ticks = sum(int(v.get("ticks", 0)) for v in av_days.values())
+    none = sum(int(v.get("none", 0)) for v in av_days.values())
+    cov = base["coverage"]
+    base.update({
+        "false_positives": {"n": len(pub) - sum(1 for d in pub if d.label), "of": len(pub), "pct": _pct(len(pub) - sum(1 for d in pub if d.label), len(pub)),
+                            "cases": base.get("noise", [])[:10]},
+        "missed": {"held_back": sum(1 for d in rel if d.decision != "publish"), "seen_before_desks": len(seen_first),
+                   "never_seen": cov.get("unseen", 0), "never_seen_examples": cov.get("unseen_examples", [])},
+        "factual": {"released": len(released), "judged": len(rel_judged), "contradicted": len(contradicted), "claim_held": len(claim_held),
+                    "accuracy_pct": _pct(len(rel_judged) - len(contradicted), len(rel_judged)), "cases": [_item(d) for d in contradicted[:8]]},
+        "originals": {"first": len(firsts), "exclusive": len(exclusives), "of_relevant_publishes": sum(1 for d in pub if d.label),
+                      "share_pct": _pct(len(firsts) + len(exclusives), sum(1 for d in pub if d.label)),
+                      "median_lead_min": _median([float((d.outcome or {}).get("lead_min") or 0) for d in firsts]),
+                      "examples": [_item(d) for d in (firsts + exclusives)[:10]]},
+        "speed_more": {"seen_to_release_median_min": _median(seen_to_release), "vs_first_desk_median_min": _median(vs_desk)},
+        "lanes": {k: {**dict(v), "right_pct": _pct(v["right"], v["judged"])} for k, v in sorted(lanes.items())},
+        "availability": {"decided_pct": _pct(len(decided), len(rows)), "no_model_pct": _pct(none, ticks),
+                         "now": availability(db, now, settings) if settings is not None else None,
+                         "waiting": sum(1 for d in rows if d.status in ("asked", "no_ai") and not d.decision), "by_day": av_days,
+                         "cloud_key": cloud_ok(settings) if settings is not None else None},
+        "lessons_v2": edmemory.view(db),
+        "pipeline": edpublish.view(db, now, settings, state, days),
+        "signals": sig.view(db, now),
+        "recent": [_item(d) for d in decided[:40]],
+    })
+    return base
+
+
+def live(db: Session, now: datetime, settings: Any = None) -> dict[str, Any]:
+    """The Terminal's front-page band: what the editor is doing right now and how far it has learned."""
+    from app.models.benchmark import EdLesson, EdSignal
+    from app.terminal import edpublish
+
+    _, state = _state(db, now)
+    since = now - timedelta(days=7)
+    rows = list(db.scalars(select(EdDecision).where(EdDecision.first_seen >= now - timedelta(hours=24))))
+    acts: list[dict[str, Any]] = []
+    for d in rows:
+        if d.decided_at:
+            acts.append({"at": _utc(d.decided_at).isoformat(), "kind": d.decision, "title": d.title, "lane": d.lane, "why": d.why,  # type: ignore[union-attr]
+                         "confidence": d.confidence, "id": d.id, "urgency": d.urgency})
+        if d.would_publish_at:
+            acts.append({"at": _utc(d.would_publish_at).isoformat(), "kind": "release", "title": d.title, "lane": d.lane, "id": d.id,  # type: ignore[union-attr]
+                         "why": ((d.facts or {}).get("pipeline") or {}).get("text") or d.angle, "draft_status": ((d.facts or {}).get("pipeline") or {}).get("status")})
+    for sg in db.scalars(select(EdSignal).where(EdSignal.at >= now - timedelta(hours=6)).order_by(EdSignal.at.desc()).limit(10)):
+        acts.append({"at": _utc(sg.at).isoformat(), "kind": "signal", "title": sg.title, "lane": sg.kind, "why": sg.source, "id": sg.decision_id})  # type: ignore[union-attr]
+    acts.sort(key=lambda a: a["at"], reverse=True)
+    week = list(db.scalars(select(EdDecision).where(EdDecision.first_seen >= since, EdDecision.label.isnot(None))))
+    pub = [d for d in week if d.decision == "publish"]
+    released = [d for d in db.scalars(select(EdDecision).where(EdDecision.first_seen >= since, EdDecision.would_publish_at.isnot(None),
+                                                                EdDecision.confirmed_at.isnot(None)))]
+    speed = [(_utc(d.would_publish_at) - _utc(d.confirmed_at)).total_seconds() / 60.0 for d in released if d.would_publish_at >= d.confirmed_at]  # type: ignore[operator]
+    lessons = list(db.scalars(select(EdLesson).where(EdLesson.status == "active")))
+    cov = coverage(db, since, now)
+    days = edpublish.shadow_days(state, now)
+    av = availability(db, now, settings) if settings is not None else {"pc": False, "cloud": False, "any": False}
+    waiting = int(db.scalar(select(func.count()).select_from(EdDecision).where(EdDecision.first_seen >= now - EXPIRE,
+                                                                                EdDecision.status.in_(("new", "asked", "redecide", "no_ai")))) or 0)
+    today = now.date().isoformat()
+    return {"mode": mode(settings), "publish_switch": edpublish.switch(settings), "shadow_days": round(days, 1), "shadow_needed": edpublish.SHADOW_DAYS,
+            "model": "pc" if av["pc"] else "cloud" if av["cloud"] else "none", "waiting": waiting, "last_pass": state.get("last_pass"),
+            "today": {"decided": sum(1 for d in rows if d.decided_at and _utc(d.decided_at).date().isoformat() == today),  # type: ignore[union-attr]
+                      "would_publish": int((state.get("today") or {}).get(today, 0)),
+                      "signals": int(db.scalar(select(func.count()).select_from(EdSignal).where(EdSignal.at >= now.replace(hour=0, minute=0, second=0, microsecond=0))) or 0)},
+            "progress": {"judged": len(week), "judged_target": 200, "coverage_pct": cov["ai_pct"], "coverage_target": 70,
+                         "precision_pct": _pct(sum(1 for d in pub if d.label), len(pub)), "precision_target": 60,
+                         "speed_min": _median(speed), "speed_target": 5,
+                         "originals": sum(1 for d in week if (d.outcome or {}).get("original")),
+                         "lessons_active": len(lessons), "lessons_helping": sum(1 for lz in lessons if (lz.stats or {}).get("verdict") == "helping")},
+            "activity": acts[:14]}
+
+
 def owner_label(db: Session, decision_id: int, verdict: str, note: str, now: datetime) -> dict[str, Any]:
-    if verdict not in ("right", "wrong"):
-        raise ValueError("verdict must be right or wrong")
+    """right | wrong (the editorial call) | inaccurate (the story was factually wrong: counts as wrong and against factual accuracy)."""
+    if verdict not in ("right", "wrong", "inaccurate"):
+        raise ValueError("verdict must be right, wrong or inaccurate")
     d = db.get(EdDecision, decision_id)
     if d is None or not d.decision:
         raise LookupError("no such decision")

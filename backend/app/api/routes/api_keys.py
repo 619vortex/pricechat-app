@@ -27,6 +27,8 @@ API_KEYS: dict[str, tuple[str, str, str]] = {
                                 "news photo shows the story's subject; captions never use it. Also needs NEWSDESK_VISION_ENABLED=true. Server-side only."),
     "newsdesk_chief_api_key": ("News Desk AI editor (Anthropic)", "API key", "console.anthropic.com › API keys. Used ONLY by the AI "
                                "Editor-in-Chief's shadow review of shortlisted stories. Also needs NEWSDESK_CHIEF_ENABLED=true and has its own daily cap. Server-side only."),
+    "terminal_editor_api_key": ("Terminal AI editor (Anthropic)", "API key", "console.anthropic.com › API keys. Used ONLY when the PC can't "
+                                "answer the AI editor (shadow decisions), capped at $1 a day; captions and other writers never use it. Server-side only."),
     "resend_api_key": ("Email sign-in (Resend)", "API key", "resend.com › API Keys › Create (Full access, so Price Chat can add and verify the "
                        "pricechat.live domain). Sends the 6-digit sign-in codes. Server-side only."),
     "tiktok_client_key": ("TikTok (Brand Manager)", "Client key", "developers.tiktok.com › your app › App details. Login Kit + Content Posting API. "

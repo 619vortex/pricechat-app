@@ -296,6 +296,14 @@ class Settings(BaseSettings):
     # shadow (records what it would publish and when; News Desk and Trending publish as before). Publishing authority is not wired yet.
     terminal_editor: str = Field("off", pattern="^(off|shadow)$")
     job_editor_seconds: int = Field(60, ge=30)
+    # The AI editor's publishing pipeline (owner, 2026-11-30: "behind a disabled switch ... No autonomous publishing until approved. Keep X
+    # untouched"; app/terminal/edpublish): off | telegram. Even "telegram" is refused for the first 7 days of shadow. There is no X option.
+    terminal_editor_publish: str = Field("off", pattern="^(off|telegram)$")
+    # The AI editor's own cloud key (env or Admin › Settings › API keys), used ONLY for editor.decide when the PC can't answer; under the
+    # intel ledger's daily cap and the editor's own $1/day. Without it the shared anthropic_api_key is used if present, else stories wait for the PC.
+    terminal_editor_api_key: SecretStr | None = None
+    # Primary intelligence for the editor (app/terminal/signals): SEC 8-Ks, exchange announcements and listings, market signals. Runs with the editor.
+    job_signals_seconds: int = Field(120, ge=60)
     # 2026-11-29: repetitive owner alerts (slow jobs, feeds, slots, brand, VPN traffic) wait for one daily health digest;
     # critical ones stay immediate (app/alerts.is_digest). false = every alert immediate, as before
     owner_alert_digest: bool = True

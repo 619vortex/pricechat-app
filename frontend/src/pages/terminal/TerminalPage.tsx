@@ -18,6 +18,7 @@ const Trending = lazy(() => import("../x/TrendingTopics").then((m) => ({ default
 const Validation = lazy(() => import("./ValidationTab").then((m) => ({ default: m.ValidationTab })));
 const Markets = lazy(() => import("./MarketsTab").then((m) => ({ default: m.MarketsTab })));
 const Bench = lazy(() => import("./BenchmarkTab").then((m) => ({ default: m.BenchmarkTab })));
+import { EditorLive } from "./EditorLive";
 const Editor = lazy(() => import("./EditorTab").then((m) => ({ default: m.EditorTab })));
 const WorldMonitor = lazy(() => import("../WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
 
@@ -110,7 +111,7 @@ export function TerminalPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Item | null>(null);
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<false | TabKey>(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [quick, setQuick] = useState<T2Story | null>(null);
   const [, tick] = useState(0);
@@ -136,7 +137,7 @@ export function TerminalPage() {
   const a = data?.automation;
   return (
     <div className="t2">
-      <TopBar data={data} onSettings={() => setSettings(true)} run={run} />
+      <TopBar data={data} onSettings={() => setSettings("general")} run={run} />
       {error && !data && <div className="t2-alert bad" role="alert">Can't reach the desk: {error}</div>}
       {data && a && (a.attention.length > 0) && (
         <div className={`t2-alert ${a.stopped ? "bad" : "warn"}`} role="status">
@@ -153,6 +154,7 @@ export function TerminalPage() {
             <Counter label="Published today" value={data.today.x + data.today.telegram} tone="ok" active={filter === "published"} onClick={() => setFilter(filter === "published" ? "all" : "published")}
               hint={`${data.today.x} X${data.controls.x_live ? "" : " (dry run)"} · ${data.today.telegram} Telegram`} />
           </div>
+          <EditorLive onOpen={() => setSettings("editor")} />
           {featured ? (
             <Featured s={featured} onOpen={() => setOpen({ ...feedOf({ ...data, stories: [featured], desk_only: [] })[0] })} onPublish={() => setQuick(featured)}
               onSkip={() => void run(() => post(`/terminal/stories/${featured.id}/reject`, { reason: "Skipped from the Terminal" }), "Skipped.")} />
@@ -172,7 +174,7 @@ export function TerminalPage() {
       )}
       {open && <StoryPanel item={open} onClose={() => setOpen(null)} onChanged={() => void reload()} />}
       {quick && <QuickPublish s={quick} xLive={!!data?.controls.x_live} onClose={() => setQuick(null)} onDone={(text) => { setQuick(null); setToast({ ok: true, text }); void reload(); }} />}
-      {settings && <SettingsDrawer data={data} onClose={() => { setSettings(false); void reload(); }} run={run} />}
+      {settings && <SettingsDrawer data={data} initial={settings} onClose={() => { setSettings(false); void reload(); }} run={run} />}
       {toast && <div className={`t2-toast ${toast.ok ? "ok" : "bad"}`} role="status">{toast.text}</div>}
     </div>
   );
@@ -531,8 +533,9 @@ const TABS = [{ key: "general", label: "General" }, { key: "markets", label: "Ma
   { key: "x", label: "X Intelligence" }, { key: "monitor", label: "World Monitor" }, { key: "validation", label: "Validation" }, { key: "diagnostics", label: "Diagnostics" }] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
-function SettingsDrawer({ data, onClose, run }: { data: T2Overview | null; onClose: () => void; run: (fn: () => Promise<unknown>, ok: string) => Promise<void> }) {
-  const [tab, setTab] = useState<TabKey>("general");
+function SettingsDrawer({ data, onClose, run, initial = "general" }: { data: T2Overview | null; onClose: () => void; run: (fn: () => Promise<unknown>, ok: string) => Promise<void>;
+  initial?: TabKey }) {
+  const [tab, setTab] = useState<TabKey>(initial);
   const c = data?.controls;
   async function stop(which: "newsdesk" | "trending", on: boolean) {
     const what = which === "newsdesk" ? "the News Desk emergency stop (stops all automatic Telegram and X posting)" : "the Trending stop";

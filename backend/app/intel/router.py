@@ -152,7 +152,8 @@ async def fallback(db: Session, job: IntelJob, now: datetime | None = None, *, s
         p = job.payload or {}
         try:
             out, model, cost = await anthropic_client.write_json(db, str(p.get("system") or ""), str(p.get("user") or ""), p.get("schema") or {},
-                                                                 purpose="editor.decide", max_tokens=400, settings=s, transport=transport)
+                                                                 purpose="editor.decide", max_tokens=400, settings=s, transport=transport,
+                                                                 key_name="terminal_editor_api_key")
             job.result = {"output": channel.validate_output("editor.decide", out, s), "model": model, "cost_usd": round(cost, 6)}
             job.result_by = "cloud"
         except (anthropic_client.CloudUnavailable, channel.ChannelError) as e:

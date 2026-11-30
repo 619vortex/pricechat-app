@@ -541,7 +541,23 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             raise JobSkipped("TERMINAL_EDITOR is off")
         if not s.intel_enabled:
             raise JobSkipped("INTEL_ENABLED is off: no model can decide")
-        return await ed.tick(ctx.db, ctx.now, s)
+        from app.terminal import edpublish
+
+        client = None
+        if edpublish.switch(s) == "telegram" and s.telegram_configured:  # only ever built when the owner armed the pipeline (still 7-day locked)
+            client = make_client(s)
+        try:
+            return await ed.tick(ctx.db, ctx.now, s, client)
+        finally:
+            if client is not None:
+                await client.aclose()
+
+    async def editor_signals(ctx: JobContext) -> dict[str, Any]:
+        from app.terminal import signals
+
+        if s.terminal_editor == "off":
+            raise JobSkipped("TERMINAL_EDITOR is off")
+        return await signals.tick(ctx.db, ctx.now)
 
     async def newsdesk_metrics(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import engine as desk
@@ -696,6 +712,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 s.job_benchmark_seconds, benchmark, initial_delay_seconds=150, timeout_seconds=120),
         JobSpec("newsdesk.editor", "Terminal: AI editor (shadow)", "The model decides which stories are worth publishing; deterministic checks verify; records what it would publish and when (never posts; off until TERMINAL_EDITOR=shadow)",
                 s.job_editor_seconds, editor, initial_delay_seconds=200, timeout_seconds=50),
+        JobSpec("newsdesk.editor_signals", "Terminal: AI editor primary signals", "SEC 8-K filings, exchange announcements and listings (OKX, Bybit, Upbit, Binance, Coinbase, Hyperliquid) and market moves, anomalies, records and cross-asset patterns from the market lane's readings, fed to the AI editor (never posts; off until TERMINAL_EDITOR=shadow)",
+                s.job_signals_seconds, editor_signals, initial_delay_seconds=230, timeout_seconds=90),
         JobSpec("newsdesk.metrics", "News Desk: post metrics", "Read impressions, likes and reposts of the last 3 days' posts (X charges per post read)",
                 86400, newsdesk_metrics, initial_delay_seconds=1800, timeout_seconds=120),
         # Trending Topics: under the newsdesk. prefix so production's SCHEDULER_ONLY_JOBS (which lists newsdesk.) runs it with no env change
