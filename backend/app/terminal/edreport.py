@@ -50,7 +50,30 @@ def _bounds(day: date) -> tuple[datetime, datetime]:
     return start, start + timedelta(days=1)
 
 
-def day_report(db: Session, day: date, now: datetime) -> dict[str, Any]:
+def _example(d: EdDecision) -> dict[str, Any]:
+    o = d.outcome or {}
+    return {"title": d.title[:140], "lane": d.lane, "decision": d.decision, "confidence": d.confidence, "why": (d.why or "")[:160],
+            "outcome": (o.get("summary") or "")[:140], "right": d.correct, "released": bool(d.would_publish_at)}
+
+
+def examples3(judged: list[EdDecision]) -> list[dict[str, Any]]:
+    """Three real decisions for the owner to judge: the most confident publish call, the most confident hold, and the most instructive
+    mistake (else another lane), never the same story twice."""
+    out: list[EdDecision] = []
+    pubs = sorted((d for d in judged if d.decision == "publish"), key=lambda d: -(d.confidence or 0))
+    holds = sorted((d for d in judged if d.decision != "publish"), key=lambda d: -(d.confidence or 0))
+    wrong = sorted((d for d in judged if d.correct is False), key=lambda d: -(d.confidence or 0))
+    for pool in (pubs, holds, wrong, [d for d in judged if d.lane != "news"], judged):
+        for d in pool:
+            if d not in out:
+                out.append(d)
+                break
+        if len(out) >= 3:
+            break
+    return [_example(d) for d in out[:3]]
+
+
+def day_report(db: Session, day: date, now: datetime, state: dict[str, Any] | None = None) -> dict[str, Any]:
     from app.terminal import editor as ed
 
     start, end = _bounds(day)
@@ -80,6 +103,16 @@ def day_report(db: Session, day: date, now: datetime) -> dict[str, Any]:
     def t(d: EdDecision) -> str:
         return d.title[:120]
 
+    from app.models.intel import IntelJob
+
+    speed = [(ed._utc(d.would_publish_at) - ed._utc(d.confirmed_at)).total_seconds() / 60 for d in rows  # type: ignore[operator]
+             if d.would_publish_at and d.confirmed_at and d.would_publish_at >= d.confirmed_at]
+    cost = sum(float((j.result or {}).get("cost_usd") or 0) for j in db.scalars(select(IntelJob).where(
+        IntelJob.kind == ed.KIND, IntelJob.result_by == "cloud", IntelJob.finished_at >= start, IntelJob.finished_at < end)))
+    av = ((state or {}).get("avail") or {}).get(day.isoformat()) or {}
+    ticks = int(av.get("ticks") or 0)
+    contradicted = sum(1 for d in judged if d.would_publish_at and str((d.outcome or {}).get("accuracy") or "ok") != "ok")
+
     return {
         "day": day.isoformat(), "built_at": now.isoformat(), "final": now >= end + ed.LABEL_FINAL,
         "stories": len(rows), "decided": len(decided), "judged": len(judged), "released": sum(1 for d in rows if d.would_publish_at),
@@ -96,6 +129,18 @@ def day_report(db: Session, day: date, now: datetime) -> dict[str, Any]:
                     "helping": [f"{lz.text[:120]} ({(lz.stats or {}).get('effect')})" for lz in helping][:5]},
         "breaking_refused": sum(1 for d in rows if (d.facts or {}).get("breaking_refused")),
         "stale_blocked": sum(1 for d in rows if (d.floor_reason or "").startswith("stale")),
+        "missed_why": [{"title": t(d), "why": (d.why or "")[:120], "outcome": ((d.outcome or {}).get("summary") or "")[:100]} for d in held[:3]]
+        + [{"title": x["headline"][:120], "why": "none of our sources carried it", "outcome": "Watcher.Guru posted it"} for x in cov.get("unseen_examples", [])[:2]],
+        "firsts": [{"title": t(d), "lead_min": (d.outcome or {}).get("lead_min"), "original": (d.outcome or {}).get("original")} for d in (firsts + excl)[:3]],
+        "wrong": [{"title": t(d), "decision": d.decision, "why": (d.why or "")[:120], "outcome": ((d.outcome or {}).get("summary") or "")[:100]}
+                  for d in sorted((d for d in judged if d.correct is False), key=lambda d: -(d.confidence or 0))[:3]],
+        "applied": sum(1 for d in decided if (d.facts or {}).get("lessons")),
+        "speed_median_min": round(statistics.median(speed), 1) if speed else None,
+        "factual": {"released_judged": sum(1 for d in judged if d.would_publish_at), "contradicted": contradicted},
+        "availability": {"pc_pct": _pct(int(av.get("pc") or 0), ticks), "cloud_pct": _pct(int(av.get("cloud") or 0), ticks),
+                         "none_pct": _pct(int(av.get("none") or 0), ticks)},
+        "cost_usd": round(cost, 3),
+        "examples": examples3(judged),
     }
 
 
@@ -142,30 +187,65 @@ def refresh(db: Session, now: datetime, state: dict[str, Any]) -> list[dict[str,
             continue
         if not db.scalar(select(EdDecision.id).where(EdDecision.first_seen >= _bounds(d)[0], EdDecision.first_seen < _bounds(d)[1]).limit(1)):
             continue
-        have[d.isoformat()] = day_report(db, d, now)
+        have[d.isoformat()] = day_report(db, d, now, state)
     reports = sorted(have.values(), key=lambda r: r["day"])[-KEEP:]
     state["reports"] = reports
     return reports
 
 
-def message(r: dict[str, Any], tr: dict[str, Any]) -> str:
-    q, c, m, f, o, k, ls = r["quality"], r["coverage"], r["missed"], r["false_positives"], r["originals"], r["competitors"], r["lessons"]
+def _delta(cur: Any, prev: Any, unit: str = " pts", lower_better: bool = False) -> str:
+    if cur is None or prev is None:
+        return ""
+    d = round(float(cur) - float(prev), 1)
+    if abs(d) < 0.05:
+        return " (=)"
+    good = (d < 0) if lower_better else (d > 0)
+    return f" ({'▲' if d > 0 else '▼'}{abs(d)}{unit}{' better' if good else ' worse'})"
+
+
+def message(r: dict[str, Any], tr: dict[str, Any], prev: dict[str, Any] | None = None) -> str:
+    """The owner's daily Telegram report (2026-11-30: concise; missed and why, found first, wrong calls, lessons, coverage / speed /
+    accuracy against the day before, availability and cost, and 3 real decisions to judge). Kept under Telegram's 4,096 characters."""
+    q, c, ls = r["quality"], r["coverage"], r["lessons"]
+    pq, pc = (prev or {}).get("quality") or {}, (prev or {}).get("coverage") or {}
 
     def p(v: Any) -> str:
         return "—" if v is None else f"{v}%"
-    lines = [f"🧠 AI editor daily report · {r['day']} (shadow, nothing posted)",
-             f"Decision quality: {p(q['agreement_pct'])} right of {r['judged']} judged · precision {p(q['precision_pct'])} · recall {p(q['recall_pct'])} · F1 {q['f1'] if q['f1'] is not None else '—'}",
-             f"Trend: {tr['verdict']} ({tr['why']})",
-             f"Coverage: {c['editor']}/{c['wg_in_scope']} Watcher.Guru stories ({p(c['editor_pct'])}; rules {p(c['rules_pct'])})",
-             f"Missed: {m['held_back']} held back, {m['never_seen']} never seen" + (f" · e.g. {m['examples'][0]}" if m["examples"] else ""),
-             f"False positives: {f['n']} of {f['of']} publish calls" + (f" · e.g. {f['examples'][0]}" if f["examples"] else ""),
-             f"Original discoveries: {o['first']} first" + (f" (median {o['median_lead_min']} min ahead)" if o["median_lead_min"] is not None else "") + f", {o['exclusive']} no desk had"
-             + (f" · e.g. {o['examples'][0]}" if o["examples"] else ""),
-             f"Competitors: {k['shared']} shared stories, we were first {k['we_first']}×, they were first {k['they_first']}×" + (f", median {k['median_min']:+} min" if k["median_min"] is not None else ""),
-             f"Lessons: {len(ls['activated'])} new, {len(ls['retired'])} retired, {len(ls['helping'])} proven to help"]
-    if r.get("breaking_refused") or r.get("stale_blocked"):
-        lines.append(f"Late stories: {r['breaking_refused']} kept from being breaking, {r['stale_blocked']} stale ones held")
-    return "\n".join(lines)
+    L = [f"🧠 AI editor · {r['day']} · shadow (nothing posted)", ""]
+    missed = r.get("missed_why") or []
+    L.append(f"❌ Missed ({r['missed']['held_back']} held back, {r['missed']['never_seen']} never seen)")
+    L += [f"• {m['title']} — {m['why'] or 'no reason given'}" for m in missed[:3]] or ["• none"]
+    firsts = r.get("firsts") or []
+    L.append(f"⚡ Found before competitors ({r['originals']['first']} first, {r['originals']['exclusive']} no desk had)")
+    L += [f"• {f['title']}" + (f" — {f['lead_min']} min ahead" if f.get("lead_min") else " — no other desk had it") for f in firsts[:3]] or ["• none"]
+    wrong = r.get("wrong") or []
+    L.append(f"⚠️ Wrong calls ({r['false_positives']['n']} published that didn't matter, {r['missed']['held_back']} held back that did)")
+    L += [f"• {w['decision']}: {w['title']} — {w['outcome'] or w['why']}" for w in wrong[:3]] or ["• none"]
+    L.append(f"📚 Lessons: {len(ls['activated'])} learned, {len(ls['retired'])} retired, {len(ls['helping'])} proven; used in {r.get('applied', 0)} decisions")
+    L += [f"• {x}" for x in ls["activated"][:2]]
+    L.append("📈 Progress vs the day before")
+    L.append(f"• Coverage {c['editor']}/{c['wg_in_scope']} Watcher.Guru stories = {p(c['editor_pct'])}{_delta(c.get('editor_pct'), pc.get('editor_pct'))} (rules {p(c['rules_pct'])})")
+    L.append(f"• Right calls {p(q['agreement_pct'])} of {r['judged']}{_delta(q.get('agreement_pct'), pq.get('agreement_pct'))} · precision {p(q['precision_pct'])} · recall {p(q['recall_pct'])}")
+    if r.get("speed_median_min") is not None:
+        L.append(f"• Speed: confirmation → release {r['speed_median_min']} min{_delta(r.get('speed_median_min'), (prev or {}).get('speed_median_min'), ' min', True)}")
+    fa = r.get("factual") or {}
+    if fa:
+        L.append(f"• Accuracy: {fa.get('contradicted', 0)} of {fa.get('released_judged', 0)} released stories later contradicted")
+    L.append(f"• Trend: {tr['verdict']}")
+    av = r.get("availability") or {}
+    L.append(f"🔌 AI: PC {p(av.get('pc_pct'))} · cloud {p(av.get('cloud_pct'))} · none {p(av.get('none_pct'))} · cost ${r.get('cost_usd', 0):.2f} (cap $1/day)")
+    ex = r.get("examples") or []
+    if ex:
+        L.append("")
+        L.append("🔍 3 decisions to judge")
+        for i, e in enumerate(ex[:3], 1):
+            conf = f" ({round(100 * e['confidence'])}% sure)" if e.get("confidence") is not None else ""
+            verdict = "✅ right" if e.get("right") else "❌ wrong" if e.get("right") is False else "not judged yet"
+            L.append(f"{i}. {e['title']}")
+            L.append(f"   → {str(e['decision']).upper()}{conf}: {e['why'] or '—'}")
+            L.append(f"   Outcome: {e['outcome'] or '—'} · {verdict}")
+    text = "\n".join(L)
+    return text if len(text) <= 4000 else text[:3990] + "…"
 
 
 async def tick(db: Session, now: datetime, settings: Any, state: dict[str, Any]) -> str:
@@ -184,7 +264,8 @@ async def tick(db: Session, now: datetime, settings: Any, state: dict[str, Any])
     if r is None:
         return "refreshed"
     state["report_sent"] = y
-    await alerts.notify_owner(db, f"editor:report:{y}", message(r, state["trend"]), settings=settings, now=now, cooldown=False)
+    prev = next((x for x in reports if x["day"] == (now.date() - timedelta(days=2)).isoformat()), None)
+    await alerts.notify_owner(db, f"editor:report:{y}", message(r, state["trend"], prev), settings=settings, now=now, cooldown=False)
     return "sent"
 
 

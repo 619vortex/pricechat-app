@@ -504,8 +504,13 @@ def test_daily_report_and_trend(db: Session) -> None:
     assert r["judged"] == 5 and r["quality"]["agreement_pct"] == 60.0 and r["quality"]["precision_pct"] == 66.7 and r["quality"]["recall_pct"] == 66.7
     assert r["false_positives"]["n"] == 1 and r["missed"]["held_back"] == 1 and r["originals"] == {**r["originals"], "first": 1, "exclusive": 1}
     assert r["competitors"]["we_first"] == 1 and r["competitors"]["median_min"] == -12.0
-    msg = edreport.message(r, edreport.trend([r]))
-    assert "60.0% right of 5 judged" in msg and "Original discoveries: 1 first (median 12.0 min ahead), 1 no desk had" in msg and "not enough data yet" in msg
+    prev = {**r, "quality": {**r["quality"], "agreement_pct": 50.0}, "coverage": {**r["coverage"], "editor_pct": None}}
+    msg = edreport.message(r, edreport.trend([r]), prev)
+    print(msg)
+    assert "Right calls 60.0% of 5 (▲10.0 pts better)" in msg and "Found before competitors (1 first, 1 no desk had)" in msg
+    assert "• Report story 0 — 12 min ahead" in msg and "Trend: not enough data yet" in msg and "cost $0.00 (cap $1/day)" in msg
+    assert "🔍 3 decisions to judge" in msg and msg.count("   Outcome:") == 3 and len(msg) < 4000
+    assert [e["decision"] for e in r["examples"]][:2] == ["publish", "skip"] and r["examples"][2]["right"] is False
 
     def rep_(d: int, right: int, n: int = 40, f1: float = 50.0) -> dict:
         return {"day": f"2026-11-{d:02d}", "judged": n, "quality": {"f1": f1, "right": right, "agreement_pct": 100 * right / n}}
@@ -534,4 +539,4 @@ def test_the_report_goes_to_the_owner_once_a_day(db: Session, monkeypatch: pytes
     at = NOW.replace(hour=8, minute=5)
     assert asyncio.run(edreport.tick(db, at, settings(), state)) == "sent"
     assert asyncio.run(edreport.tick(db, at + timedelta(hours=2), settings(), state)) == "refreshed"
-    assert len(sent) == 1 and sent[0][0] == f"editor:report:{(NOW - timedelta(days=1)).date()}" and "daily report" in sent[0][1]
+    assert len(sent) == 1 and sent[0][0] == f"editor:report:{(NOW - timedelta(days=1)).date()}" and "shadow (nothing posted)" in sent[0][1] and "3 decisions to judge" in sent[0][1]
