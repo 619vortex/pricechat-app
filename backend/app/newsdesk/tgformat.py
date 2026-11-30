@@ -64,6 +64,12 @@ def mode(settings: Any) -> str:
     return str(getattr(settings, "terminal_market_first", "off") or "off")
 
 
+def news_rules_live(settings: Any) -> bool:
+    """The news filter and the branded format are on for the channel: with the whole market-first switch live, or on their own
+    (TERMINAL_TG_NEWS_RULES=live, owner 2026-11-30: "enforce financial relevance on the live Telegram pipeline now")."""
+    return mode(settings) == "live" or str(getattr(settings, "terminal_tg_news_rules", "off") or "off") == "live"
+
+
 def market_link(ev: NdEvent) -> str:
     """The words that tie a story to a market ("" = none)."""
     text = f"{ev.headline or ''} {ev.title or ''} {ev.summary or ''}"

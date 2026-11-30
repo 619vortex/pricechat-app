@@ -285,6 +285,9 @@ class Settings(BaseSettings):
     # off: as before. preview: market alerts and the new-format copy of each channel post go to the owner's chat; the channel is unchanged.
     # live: the market lane posts to the channel, news needs a market link, one branded format, no link previews, no public source lists.
     terminal_market_first: str = Field("off", pattern="^(off|preview|live)$")
+    # owner, 2026-11-30 (hippo post, Telegram 245): the market-first NEWS rules and format live on the channel on their own, without the market
+    # lane posting (TERMINAL_MARKET_FIRST stays preview for the lane). Telegram only.
+    terminal_tg_news_rules: str = Field("off", pattern="^(off|live)$")
     # Community › Invite Manager (app/invite_manager/relay): SHA-256 of the desktop Invite Manager's panel-link token (the token is only on the PC)
     invite_manager_pc_token_sha256: str = ""
     job_market_lane_seconds: int = Field(60, ge=30)

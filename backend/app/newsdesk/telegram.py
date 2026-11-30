@@ -558,13 +558,15 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
     from app.newsdesk import render_queue, tgformat
 
     market_first = tgformat.mode(settings)
+    news_rules = tgformat.news_rules_live(settings)  # 2026-11-30: the news filter and format, also without the lane live
     queue = list(due[:3])
     for ev in queue:
-        if market_first == "live":  # owner, 2026-11-29: markets go on their own lane; news has to earn a place on a markets channel
+        if market_first == "live":  # owner, 2026-11-29: markets go on their own lane (only when the lane itself posts)
             if events.market_post(ev) and not (ev.facts or {}).get("lane"):
                 events.mark(ev, "telegram", "skipped", "market-first: the market lane covers market moves on Telegram")
                 db.commit()
                 continue
+        if news_rules:  # owner, 2026-11-29/30: news has to earn a place on a markets channel
             if ev.kind in ("news", "update") and (why_not := tgformat.news_problem(db, ev, now)):
                 events.mark(ev, "telegram", "skipped", f"market-first: {why_not}")
                 logger.info("tgnews: event %s not for the markets channel: %s", ev.id, why_not)
@@ -604,7 +606,7 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         if (ev.facts or {}).get("text_ok"):  # the owner released it as words alone (Terminal), in whichever format composed it
             message["text_ok"] = True
         v2 = tgformat.compose(message, ev, now)  # the market-first caption (sent live; shown to the owner in preview)
-        if market_first == "live":
+        if news_rules:  # no link preview, no source list, one headline (owner-approved format, 2026-11-29)
             message["html"], message["plain"], message["preview"] = v2[0], v2[1], ""
         if not has_picture(message):  # owner, 2026-11-24: the branded Price Chat card before holding (app/newsdesk/newscard)
             from app.newsdesk import newscard
@@ -627,7 +629,7 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         if post is not None:
             events.mark(ev, "telegram", "delivered", "", post_id=post.id, message_id=post.message_id)
             db.commit()
-            if market_first == "preview":
+            if market_first == "preview" and not news_rules:
                 await _preview_copy(db, client, ev, message, v2, now)
             from app.newsdesk import validation  # observes only: the post is already out
 
