@@ -300,6 +300,12 @@ class Settings(BaseSettings):
     terminal_uncleared_market_data: str = Field("live", pattern="^(live|paused)$")
     # owner, 2026-11-30: X follower-conversion audit (app/social/x_conversion): on = the job logs the report (read only; one ~$0.01 profile read)
     x_conversion_report: str = Field("off", pattern="^(off|on)$")
+    # owner, 2026-11-30: Community Radar's embeddings: local (the configured embedding provider) or pc (the owner's PC AI worker over the
+    # intel channel, after every other job: app/community/pc_embedder)
+    community_embedder: str = Field("local", pattern="^(local|pc)$")
+    # owner, 2026-11-30: "do not publish market data without confirmed redistribution rights". Only findings whose every source is listed
+    # here can be approved for publication. Hyperliquid's terms don't address it, so it stays out until the owner confirms the rights.
+    confirmed_data_sources: str = "SEC EDGAR,exchange announcements,alternative_me,eia,fred"
     # owner-approved retractions run once in production through app/newsdesk/corrections (preview -> token -> execute, audited):
     # "<event id>:<action>+<action>;..." e.g. "1500:tg_delete+x_delete"
     nd_approved_retractions: str = ""

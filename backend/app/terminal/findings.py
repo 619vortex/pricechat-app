@@ -36,13 +36,17 @@ from app.models.findings import TmFinding
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("unexplained", "anomaly", "record", "divergence", "cross", "flow", "narrative", "original", "radar")
+KINDS = ("unexplained", "anomaly", "record", "divergence", "cross", "flow", "narrative", "weekly", "original", "radar")
+# owner, 2026-11-30: recognisable recurring series (a label, an emoji, a running number per series, the same look every time)
+SERIES = {"unexplained": ("Unexplained", "🔍"), "record": ("Record Watch", "📈"), "divergence": ("The Split", "↔️"), "cross": ("The Split", "↔️"),
+          "flow": ("Crowded Trade", "🧲"), "weekly": ("Week in Numbers", "📊"), "listing": ("Listing Watch", "🏷️"), "filing": ("On File", "📄")}
+X_HANDLE = "@pricechat"
 GRACE = timedelta(minutes=30)        # a move waits this long for outlets to explain it before it can be called unexplained
 LOOKBACK = timedelta(minutes=60)     # stories from this long before the move count as its catalyst
 JUDGE_WITHIN = timedelta(hours=3)    # a move is judged once, within this long of the signal
 SIGNAL_WINDOW = timedelta(hours=6)
 NARRATIVE_WINDOW = timedelta(hours=48)
-MAX_AGE = {"unexplained": timedelta(hours=6), "anomaly": timedelta(hours=6), "divergence": timedelta(hours=8), "cross": timedelta(hours=8),
+MAX_AGE = {"weekly": timedelta(hours=36), "unexplained": timedelta(hours=6), "anomaly": timedelta(hours=6), "divergence": timedelta(hours=8), "cross": timedelta(hours=8),
            "record": timedelta(hours=24), "flow": timedelta(hours=48), "narrative": timedelta(hours=48), "original": timedelta(hours=72)}
 LIQ_MIN_USD = 5_000_000
 LIQ_SIDE_SHARE = 0.75
@@ -300,6 +304,34 @@ def flow(db: Session, now: datetime, *, growth: bool = True) -> dict[str, int]:
     return out
 
 
+def weekly(db: Session, now: datetime) -> int:
+    """Week in Numbers (Sundays from 18:00 UTC, once a week): the week's official announcements, counted. Official sources only, so it
+    can be published before any market-data rights are confirmed."""
+    from app.models.benchmark import EdSignal
+
+    if now.weekday() != 6 or now.hour < 18:
+        return 0
+    week = now.strftime("%G-W%V")
+    since = now - timedelta(days=7)
+    sig = list(db.scalars(select(EdSignal).where(EdSignal.at >= since, EdSignal.kind.in_(("exchange", "filing")))))
+    if not sig:
+        return 0
+    listings = [x for x in sig if x.kind == "exchange" and "delist" not in (str((x.facts or {}).get("type") or "") + x.title.lower())]
+    delist = [x for x in sig if x.kind == "exchange" and x not in listings]
+    filings = [x for x in sig if x.kind == "filing"]
+    venues = sorted({str((x.facts or {}).get("exchange") or x.source).title() for x in listings})
+    multi = list(db.scalars(select(TmFinding).where(TmFinding.kind == "narrative", TmFinding.found_at >= since, TmFinding.key.like("nar:list:%"))))
+    lines = [f"{len(listings)} new listings announced by {len(venues)} exchanges" + (f" ({', '.join(venues[:5])})" if venues else ""),
+             f"{len(delist)} delisting notices", f"{len(filings)} SEC 8-K filings from the companies we watch"]
+    if multi:
+        lines.append("Listed on more than one exchange: " + ", ".join(m.subject for m in multi[:5]))
+    head = f"The week in numbers: {len(listings)} listings, {len(delist)} delistings, {len(filings)} 8-K filings"
+    body = ". ".join(lines) + ". From the exchanges' and the SEC's own announcements."
+    return 1 if _add(db, f"weekly:{week}", "weekly", head, body, subject=week, facts={"listings": len(listings), "delistings": len(delist),
+                                                                                       "filings": len(filings), "venues": venues},
+                     sources=["exchange announcements", "SEC EDGAR"], origin="ed_signals", score=75, found_at=now) else 0
+
+
 def originals(db: Session, now: datetime) -> int:
     """The Growth Engine's pending drafts, mirrored read only (the X experiment and gr_drafts are never touched)."""
     from app.growth import sources as gsrc
@@ -369,7 +401,7 @@ def tick(db: Session, now: datetime | None = None, *, growth_flow: bool | None =
         st = db.get(NdSettings, 1)
         last = ((st.state or {}).get("findings_flow_day") if st is not None else None)
         growth_flow = last != now.date().isoformat() and now.hour >= 1
-    for name, fn in (("flow", lambda d, n: flow(d, n, growth=bool(growth_flow))), ("originals", originals), ("radar", radar)):
+    for name, fn in (("flow", lambda d, n: flow(d, n, growth=bool(growth_flow))), ("weekly", weekly), ("originals", originals), ("radar", radar)):
         try:
             out[name] = fn(db, now)
         except Exception as e:  # noqa: BLE001
@@ -389,6 +421,48 @@ def tick(db: Session, now: datetime | None = None, *, growth_flow: bool | None =
 # ------------------------------------------------------------------ approval and publication
 
 
+def series_of(r: TmFinding) -> tuple[str, str] | None:
+    """(name, emoji) of the recurring series this finding belongs to, or None (Growth originals keep their own families)."""
+    if r.kind == "narrative":
+        return SERIES["filing"] if r.key.startswith("nar:8k") else SERIES["listing"]
+    return SERIES.get(r.kind)
+
+
+def series_number(db: Session, name: str) -> int:
+    """The next number in a series: published ones so far + 1."""
+    n = 0
+    for f in db.scalars(select(TmFinding.facts).where(TmFinding.status == "published")):
+        if (f or {}).get("series") == name:
+            n += 1
+    return n + 1
+
+
+def confirmed_sources(settings: Any) -> set[str]:
+    raw = str(getattr(settings, "confirmed_data_sources", "") or "")
+    return {x.strip().lower() for x in raw.split(",") if x.strip()}
+
+
+def rights_missing(r: TmFinding, settings: Any) -> list[str]:
+    """The sources behind it without confirmed redistribution rights (owner, 2026-11-30: none may be published until they are)."""
+    ok = confirmed_sources(settings)
+    return [str(x) for x in (r.sources or []) if str(x).lower() not in ok]
+
+
+def x_text(r: TmFinding, number: int | None = None) -> str:
+    """The same finding for X, for the owner to post in the experiment's slots: the series tag first, a follow line last, under 280."""
+    ser = series_of(r)
+    tag = f"{ser[1]} {ser[0]}{f' #{number}' if number else ''}: " if ser else ""
+    follow = f"\n\nFollow {X_HANDLE} for every {ser[0]}." if ser else ""
+    body = r.headline.strip().rstrip(".") + "."
+    extra = r.body.strip()
+    if extra.lower().startswith(r.headline.strip().lower()):
+        extra = extra[len(r.headline.strip()):].lstrip(" .:").strip()
+    text = tag + body + (f" {extra}" if extra else "") + follow
+    if len(text) > 280:
+        text = tag + body + follow
+    return text[:280]
+
+
 def _caption(r: TmFinding) -> tuple[str, str]:
     """The channel post: a bold headline, the finding, where the data comes from, not-advice, @thepricechat."""
     import html
@@ -404,10 +478,12 @@ def _caption(r: TmFinding) -> tuple[str, str]:
     body = r.body.strip()
     if body.lower().startswith(head.lower()):
         body = body[len(head):].lstrip(" .:").strip()
-    parts_plain = [head + "."] + ([body] if body else []) + [f"{attrib_line} · {NOT_ADVICE}" if attrib_line else NOT_ADVICE, SIGN]
-    plain = "\n\n".join(parts_plain)
-    htm = "\n\n".join([f"<b>{html.escape(head)}.</b>"] + ([html.escape(body)] if body else []) +
-                      [html.escape(f"{attrib_line} · {NOT_ADVICE}" if attrib_line else NOT_ADVICE), SIGN])
+    ser, no = (r.facts or {}).get("series"), (r.facts or {}).get("series_no")
+    top = [f"{(series_of(r) or ('', ''))[1]} {str(ser).upper()}{f' #{no}' if no else ''}".strip()] if ser else []
+    foot = f"{attrib_line} · {NOT_ADVICE}" if attrib_line else NOT_ADVICE
+    plain = "\n\n".join(top + [head + "."] + ([body] if body else []) + [foot, SIGN])
+    htm = "\n\n".join([html.escape(t) for t in top] + [f"<b>{html.escape(head)}.</b>"] + ([html.escape(body)] if body else []) +
+                      [html.escape(foot), SIGN])
     return htm, plain
 
 
@@ -463,8 +539,12 @@ async def approve(db: Session, settings: Any, client: Any, finding_id: int, who:
         r.status, r.note, r.decided_at, r.decided_by = "expired", why[:500], now, _owner_who(who)
         db.commit()
         return {"ok": False, "why": why}
+    if (missing := rights_missing(r, settings)):
+        return {"ok": False, "why": f"waiting for confirmed redistribution rights: {', '.join(missing)} (owner, 2026-11-30)"}
     if text and text.strip():
         r.body = text.strip()
+    if (ser := series_of(r)) is not None:
+        r.facts = {**(r.facts or {}), "series": ser[0], "series_no": series_number(db, ser[0])}
     htm, plain = _caption(r)
     png = _card(r, now)
     if png is None:
@@ -543,8 +623,13 @@ def originality(db: Session, now: datetime | None = None, days: int = 7) -> dict
                     "Separate from the AI editor's labels, which it never changes."}
 
 
-def out(r: TmFinding) -> dict[str, Any]:
-    return {"id": r.id, "kind": r.kind, "subject": r.subject, "headline": r.headline, "body": r.body, "facts": r.facts, "sources": r.sources,
+def out(r: TmFinding, settings: Any = None) -> dict[str, Any]:
+    from app.config.settings import get_settings
+
+    ser = series_of(r)
+    missing = rights_missing(r, settings or get_settings())
+    return {"series": ser[0] if ser else None, "x_text": x_text(r, (r.facts or {}).get("series_no")), "rights_missing": missing,
+            "publishable": r.cleared and not missing,"id": r.id, "kind": r.kind, "subject": r.subject, "headline": r.headline, "body": r.body, "facts": r.facts, "sources": r.sources,
             "origin": r.origin, "cleared": r.cleared, "score": round(float(r.score or 0), 1), "status": r.status,
             "found_at": (_utc(r.found_at) or utcnow()).isoformat(), "decided_at": _utc(r.decided_at).isoformat() if r.decided_at else None,
             "decided_by": r.decided_by, "note": r.note, "message_id": r.message_id, "exclusive": r.exclusive, "preview": _caption(r)[1]}

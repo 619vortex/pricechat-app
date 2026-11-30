@@ -9,13 +9,14 @@ import { useApi } from "../../api/useApi";
 
 export type Finding = { id: number; kind: string; subject: string; headline: string; body: string; facts: Record<string, unknown>; sources: string[];
   origin: string; cleared: boolean; score: number; status: string; found_at: string; decided_at: string | null; decided_by: string; note: string;
-  message_id: number | null; exclusive: boolean | null; preview: string };
+  message_id: number | null; exclusive: boolean | null; preview: string; series?: string | null; x_text?: string; rights_missing?: string[];
+  publishable?: boolean };
 type Originality = { days: number; published: number; settled: number; exclusive: number; score: number | null; note: string;
   by_kind: Record<string, Record<string, number>>; daily: { day: string; found: number; published: number; exclusive: number; unexplained: number }[] };
 export type FindingsView = { mode: { collect: string; publish: string; uncleared_market_data: string }; items: Finding[]; radar: Finding[];
   counts: Record<string, number>; originality: Originality; licence: string };
 
-const KIND: Record<string, string> = { unexplained: "Unexplained move", anomaly: "Anomaly", record: "Record", divergence: "Divergence", cross: "Cross-asset",
+const KIND: Record<string, string> = { weekly: "Week in Numbers", unexplained: "Unexplained move", anomaly: "Anomaly", record: "Record", divergence: "Divergence", cross: "Cross-asset",
   flow: "Flow", narrative: "Narrative", original: "Growth original", radar: "Community Radar" };
 const STATUS = [["pending", "Waiting"], ["published", "Published"], ["rejected", "Rejected"], ["expired", "Expired"]] as const;
 const t = (iso: string | null | undefined) => (iso ? iso.slice(5, 16).replace("T", " ") : "—");
@@ -59,7 +60,7 @@ export function FindingsTab() {
       <section className="t2-section" aria-label="Queue">
         {data.items.length === 0 ? <p className="t2-meta">Nothing here.</p> : data.items.map((f) => (
           <article key={f.id} className="t2-section" data-testid={`finding-${f.id}`}>
-            <div className="t2-row"><span>{KIND[f.kind] ?? f.kind} · {f.subject || "—"} · score {f.score}</span><strong>{t(f.found_at)} UTC</strong></div>
+            <div className="t2-row"><span>{f.series ? `${f.series} · ` : ""}{KIND[f.kind] ?? f.kind} · {f.subject || "—"} · score {f.score}</span><strong>{t(f.found_at)} UTC</strong></div>
             <p><b>{f.headline}</b></p>
             {f.status === "pending" ? (
               <textarea className="t2-text" rows={3} aria-label={`Text of finding ${f.id}`} value={edit[f.id] ?? f.body}
@@ -68,11 +69,15 @@ export function FindingsTab() {
             <p className="t2-fine">Sources: {f.sources.join(", ") || "—"}{f.cleared ? "" : " · not cleared for publication"} · from {f.origin}
               {f.facts && (f.facts as { catalyst?: { title: string; source: string } }).catalyst ? ` · catalyst: ${(f.facts as { catalyst: { title: string; source: string } }).catalyst.title} (${(f.facts as { catalyst: { title: string; source: string } }).catalyst.source})` : ""}</p>
             {f.note && <p className="t2-fine">{f.note}</p>}
+            {f.rights_missing && f.rights_missing.length > 0 && <p className="t2-fine">Waiting for confirmed redistribution rights: {f.rights_missing.join(", ")}. Not publishable yet.</p>}
+            {f.x_text && f.status === "pending" && (
+              <p className="t2-fine">For X (post it yourself in an experiment slot): <span>{f.x_text}</span>{" "}
+                <button className="t2-btn" onClick={() => void navigator.clipboard?.writeText(f.x_text ?? "")}>Copy</button></p>)}
             {f.status === "published" && <p className="t2-fine">Posted as channel message {f.message_id}{f.exclusive == null ? "" : f.exclusive ? " · exclusive: no desk carried it" : " · a desk carried it too"}</p>}
             {f.status === "pending" && (
               <div className="t2-actions">
-                <button className="t2-btn" disabled={!publishOn || !f.cleared || busy === f.id}
-                  title={!publishOn ? "Publishing is off" : !f.cleared ? "A data source isn't cleared" : "Re-check, then post on the Telegram channel"}
+                <button className="t2-btn" disabled={!publishOn || !f.cleared || (f.rights_missing ?? []).length > 0 || busy === f.id}
+                  title={!publishOn ? "Publishing is off" : !f.cleared ? "A data source isn't cleared" : (f.rights_missing ?? []).length ? "Redistribution rights not confirmed" : "Re-check, then post on the Telegram channel"}
                   onClick={() => void act(f.id, `/terminal/findings/${f.id}/approve`, { by: "owner", text: edit[f.id] ?? null })}>
                   {busy === f.id ? "Posting…" : "Approve and post"}</button>
                 <button className="t2-btn" disabled={busy === f.id} onClick={() => void act(f.id, `/terminal/findings/${f.id}/reject`, { by: "owner", reason: "" })}>Reject</button>

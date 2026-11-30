@@ -130,3 +130,66 @@ def log_report(payload: dict[str, Any], chunk: int = 3500) -> int:
     for i, p in enumerate(parts, 1):
         logger.warning("x conversion report part %d/%d: %s", i, len(parts), p)
     return len(parts)
+
+
+def daily_summary(db: Session, now: datetime | None = None) -> dict[str, Any]:
+    """The daily follower-acquisition numbers (owner, 2026-11-30: "measure follower growth, profile visits, reposts and conversion daily, not
+    just likes"): followers and their change over 1 and 7 days; for posts published in the last 7 days, measured at 24 h: impressions,
+    profile visits, reposts, likes, and the conversion rates, overall and by group. Stored data only (no X read)."""
+    from app.growth import performance
+
+    now = now or utcnow()
+    rep = performance.report(db, days=8, now=now, include_posts=True)
+    posts = [p for p in (rep.get("posts") or []) if p.get("at_24h")]
+    snaps = performance._followers(db, now - timedelta(days=8))  # noqa: SLF001
+
+    def at(t: datetime) -> int | None:
+        before = [f for s, f in snaps if s <= t]
+        return before[-1] if before else None
+
+    f_now = snaps[-1][1] if snaps else None
+    f_1d, f_7d = at(now - timedelta(days=1)), at(now - timedelta(days=7))
+    week = [p for p in posts if datetime.fromisoformat(p["published_at"]) >= now - timedelta(days=7)]
+    day = [p for p in posts if datetime.fromisoformat(p["published_at"]) >= now - timedelta(days=2)]
+
+    def tot(rows: list[dict[str, Any]], k: str) -> int:
+        return sum(int(p["at_24h"].get(k) or 0) for p in rows)
+
+    def block(rows: list[dict[str, Any]], follows: int | None) -> dict[str, Any]:
+        imp, pv = tot(rows, "impressions"), tot(rows, "profile_visits")
+        return {"posts": len(rows), "impressions": imp, "profile_visits": pv, "reposts": tot(rows, "reposts"), "likes": tot(rows, "likes"),
+                "profile_visits_per_1k": _rate(pv, imp), "follows": follows, "follows_per_1k_impressions": _rate(follows or 0, imp) if follows is not None else None,
+                "follows_per_100_visits": _rate(follows or 0, pv, 100) if follows is not None and pv else None}
+
+    groups = {g: block([p for p in week if p["group"] == g], None) for g in sorted({p["group"] for p in week})}
+    return {"as_of": now.isoformat(), "followers": f_now, "change_1d": (f_now - f_1d) if f_now is not None and f_1d is not None else None,
+            "change_7d": (f_now - f_7d) if f_now is not None and f_7d is not None else None,
+            "last_48h_posts": block(day, (f_now - f_1d) if f_now is not None and f_1d is not None else None),
+            "last_7d": block(week, (f_now - f_7d) if f_now is not None and f_7d is not None else None), "by_group_7d": groups}
+
+
+def daily_message(d: dict[str, Any]) -> str:
+    w, y = d["last_7d"], d["last_48h_posts"]
+
+    def sign(v: Any) -> str:
+        return "—" if v is None else f"{v:+d}"
+
+    lines = [f"📊 X growth, {d['as_of'][:10]}: {d['followers']} followers ({sign(d['change_1d'])} today, {sign(d['change_7d'])} this week)",
+             f"Last 7 days: {w['posts']} posts measured, {w['impressions']:,} impressions, {w['profile_visits']} profile visits, {w['reposts']} reposts, "
+             f"{w['likes']} likes",
+             f"Conversion: {w['profile_visits_per_1k'] if w['profile_visits_per_1k'] is not None else '—'} profile visits per 1,000 impressions; "
+             f"{w['follows_per_100_visits'] if w['follows_per_100_visits'] is not None else '—'} follows per 100 visits",
+             "By type (7 days): " + "; ".join(f"{g} {b['posts']} posts / {b['impressions']:,} imp / {b['profile_visits']} visits / {b['reposts']} reposts"
+                                              for g, b in d["by_group_7d"].items())]
+    return "\n".join(lines)
+
+
+async def send_daily(db: Session, settings: Any, now: datetime | None = None) -> bool:
+    """Once a day after 07:00 UTC, to the owner's Telegram."""
+    from app import alerts
+
+    now = now or utcnow()
+    if now.hour < 7:
+        return False
+    return await alerts.notify_owner(db, f"xgrowth:{now.date().isoformat()}", daily_message(daily_summary(db, now)), settings=settings, now=now,
+                                     cooldown=timedelta(hours=20))

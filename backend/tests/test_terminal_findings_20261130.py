@@ -198,10 +198,14 @@ def test_approval_posts_to_telegram_only_after_a_recheck(db: Session, channel: l
     monkeypatch.setattr(get_settings(), "terminal_findings_publish", "off")
     assert "off" in asyncio.run(findings.approve(db, get_settings(), object(), f.id, "owner", now=NOW))["why"]
     monkeypatch.setattr(get_settings(), "terminal_findings_publish", "telegram")
+    held = asyncio.run(findings.approve(db, get_settings(), object(), f.id, "owner", now=NOW + timedelta(minutes=1)))
+    assert held["ok"] is False and "redistribution rights: hyperliquid" in held["why"]  # owner, 2026-11-30: not until the rights are confirmed
+    monkeypatch.setattr(get_settings(), "confirmed_data_sources", "hyperliquid,SEC EDGAR,exchange announcements")
     out = asyncio.run(findings.approve(db, get_settings(), object(), f.id, "owner", now=NOW + timedelta(minutes=2)))
     assert out == {"ok": True, "message": 321}
     msg = channel[0]
     assert msg["card"] and msg["writer"] == "finding-unexplained"
+    assert msg["plain"].startswith("🔍 UNEXPLAINED #1")  # the series, numbered
     assert "Data: Hyperliquid" in msg["plain"] and "not financial advice" in msg["plain"] and msg["plain"].endswith("@thepricechat")
     db.refresh(f)
     assert (f.status, f.message_id, f.decided_by) == ("published", 321, "owner")
@@ -262,3 +266,35 @@ def test_the_owner_gets_a_daily_digest(db: Session, monkeypatch: pytest.MonkeyPa
     assert asyncio.run(findings.daily_digest(db, get_settings(), NOW)) is True
     assert "ready for approval: 1" in got[0] and "no confirmed catalyst identified" in got[0] and "Terminal › Findings" in got[0]
     assert asyncio.run(findings.daily_digest(db, get_settings(), NOW.replace(hour=5))) is False  # before 07:00 UTC
+
+
+# --- series, rights, the X version, Week in Numbers (owner, 2026-11-30) -------------------------------------------------------------------
+
+
+def test_official_findings_publish_now_as_a_numbered_series_with_an_x_version(db: Session, channel: list[dict[str, Any]],
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "terminal_findings_publish", "telegram")
+    for day, t in ((0, "ZETA"), (1, "OMEGA")):
+        sig(db, "exchange", f"Binance will list {t} ({t})", NOW - timedelta(hours=20 + day), f"bn:{t}", exchange="Binance", type="listing")
+        sig(db, "exchange", f"Upbit KRW market: {t}", NOW - timedelta(hours=5 + day), f"up:{t}", exchange="Upbit", type="listing", tickers=[t])
+    findings.tick(db, NOW, growth_flow=False)
+    a, b = sorted(rows(db, kind="narrative"), key=lambda f: f.subject)
+    view = findings.out(a)
+    assert view["series"] == "Listing Watch" and view["publishable"] and view["rights_missing"] == []
+    assert view["x_text"].startswith("🏷️ Listing Watch: ") and view["x_text"].endswith("Follow @pricechat for every Listing Watch.")
+    assert len(view["x_text"]) <= 280
+    assert asyncio.run(findings.approve(db, get_settings(), object(), a.id, "owner", now=NOW))["ok"]
+    assert asyncio.run(findings.approve(db, get_settings(), object(), b.id, "owner", now=NOW))["ok"]
+    assert channel[0]["plain"].startswith("🏷️ LISTING WATCH #1") and channel[1]["plain"].startswith("🏷️ LISTING WATCH #2")
+    assert "Source: exchange announcements" in channel[0]["plain"]
+
+
+def test_week_in_numbers_on_sunday_from_official_announcements(db: Session) -> None:
+    sunday = datetime(2026, 12, 6, 18, 30, tzinfo=timezone.utc)
+    sig(db, "exchange", "Binance will list Zeta (ZETA)", sunday - timedelta(days=2), "bn:w", exchange="Binance", type="listing")
+    sig(db, "exchange", "OKX will delist AAA", sunday - timedelta(days=1), "dl:w", exchange="OKX", type="delisting")
+    sig(db, "filing", "Coinbase files 8-K", sunday - timedelta(days=3), "sec:w", name="Coinbase", company="Coinbase", items=["8.01"])
+    assert findings.weekly(db, sunday - timedelta(days=1)) == 0  # Saturday: nothing
+    assert findings.weekly(db, sunday) == 1 and findings.weekly(db, sunday + timedelta(hours=2)) == 0  # once a week
+    w = rows(db, kind="weekly")[0]
+    assert w.headline == "The week in numbers: 1 listings, 1 delistings, 1 8-K filings" and findings.out(w)["publishable"]

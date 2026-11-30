@@ -114,7 +114,18 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         pending = db.scalar(select(func.count()).select_from(TelegramMessage).where(TelegramMessage.processed_at.is_(None)))
         if not pending:
             return {"processed": 0}
-        report = await process_pending(db, runtime.router(db), runtime.embedder, tuning)
+        embedder = runtime.embedder
+        if s.community_embedder == "pc":  # 2026-11-30: Community Radar on the PC AI worker, after every other job
+            from app.community.pc_embedder import PcEmbeddingsPending, PcQueueEmbedder
+
+            embedder = PcQueueEmbedder(db, s)
+            try:
+                report = await process_pending(db, runtime.router(db), embedder, tuning)
+            except PcEmbeddingsPending as e:
+                db.rollback()  # the batch stays unprocessed and is tried again once the PC has answered
+                raise JobSkipped(str(e)) from None
+        else:
+            report = await process_pending(db, runtime.router(db), embedder, tuning)
         if report.notes and report.classifier == "rules":
             ActivityLogger(db).log("community_processing_degraded", report.notes[0])
         if report.processed:
@@ -129,8 +140,15 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         questions = refresh_question_stats(db)
         db.commit()  # statistics are saved even if naming below fails
         router = runtime.router(db)
-        named = await name_topics(db, router)
-        worded = await canonicalise_questions(db, router)
+        from app.providers.errors import ProviderError
+
+        try:
+            named = await name_topics(db, router)
+            worded = await canonicalise_questions(db, router)
+        except ProviderError as e:  # 2026-11-30: no chat model in production: topics keep their keyword names, the statistics stand
+            db.rollback()
+            named, worded = 0, 0
+            logger.info("community topics: naming skipped (%s)", type(e).__name__)
         db.commit()
         newly_active = len(_active_topic_ids(db) - active_before)
         if newly_active or named or worded:
@@ -533,6 +551,12 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         out = await asyncio.to_thread(findings.tick, ctx.db, ctx.now)
         out["settled"] = findings.settle_exclusive(ctx.db, ctx.now)
         out["digest"] = await findings.daily_digest(ctx.db, s, ctx.now)
+        try:  # 2026-11-30: the daily X follower-acquisition numbers to the owner (stored data only, no X read)
+            from app.social import x_conversion
+
+            out["x_growth"] = await x_conversion.send_daily(ctx.db, s, ctx.now)
+        except Exception as e:  # noqa: BLE001 - never stops the findings pass
+            out["x_growth"] = f"failed: {type(e).__name__}"
         return out
 
     async def x_conversion_report(ctx: JobContext) -> dict[str, Any]:
