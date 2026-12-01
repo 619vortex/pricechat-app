@@ -11,7 +11,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models.newsdesk import NdEvent
-from app.models.radar import RdContradiction, RdItem, RdNarrative, RdThread
+from app.models.radar import RdClaim, RdContradiction, RdItem, RdNarrative, RdThread
 from app.radar import entities as ent
 from app.radar import narratives as nar
 from app.radar.contradictions import on_record
@@ -151,7 +151,8 @@ def contact(db: Session, key: str, now: datetime) -> dict[str, Any]:
             "timeline": [{**_item(t), "this": t.id == i.id} for t in timeline[-40:]],
             "developments": [c for c in (th.changes if th else [])][-10:],
             "related": related[:6], "contradictions": [_contradiction(c, db) for c in cx],
-            "narrative": _narrative(narrative, full=False) if narrative else None}
+            "narrative": _narrative(narrative, full=False) if narrative else None,
+            "claims": [claim_out(c) for c in db.scalars(select(RdClaim).where(RdClaim.key.like(f"{i.key}:%")))]}
 
 
 def v0_contact(db: Session, key: str, now: datetime) -> dict[str, Any]:
@@ -190,7 +191,7 @@ def v0_contact(db: Session, key: str, now: datetime) -> dict[str, Any]:
             "timeline": [{"key": x["id"], "kind": x["kind"], "lane": x.get("lane", ""), "title": x["title"], "source": "", "tier": None, "url": x.get("url"),
                           "at": x["at"], "sector": x["sector"], "entities": [], "on_record": None, "hedged": False, "denial": False, "thread_id": None,
                           "this": x["id"] == key} for x in timeline[-40:]],
-            "developments": [], "related": [], "contradictions": [], "narrative": None}
+            "developments": [], "related": [], "contradictions": [], "narrative": None, "claims": []}
 
 
 # ------------------------------------------------------------------ narratives and contradictions
@@ -208,3 +209,40 @@ def contradictions_view(db: Session, now: datetime) -> dict[str, Any]:
         if len(out.setdefault(c.status, [])) < 40:
             out[c.status].append(_contradiction(c, db))
     return out
+
+
+# ------------------------------------------------------------------ R4: claims and track records
+
+def claim_out(c: RdClaim) -> dict[str, Any]:
+    from app.radar import claims
+
+    return {"id": c.id, "kind": c.kind, "speaker": c.speaker, "speaker_key": c.speaker_key, "claim": c.claim, "status": c.status,
+            "label": claims.LABEL.get(c.status, c.status), "asset": c.asset, "comparator": c.comparator, "value": c.value, "unit": c.unit,
+            "deadline": _iso(c.deadline), "deadline_text": c.deadline_text, "made_at": _iso(c.made_at), "source": c.source, "hedged": c.hedged,
+            "extracted_by": c.extracted_by, "resolved_at": _iso(c.resolved_at), "baseline": c.baseline,
+            "resolution": {k: v for k, v in (c.resolution or {}).items() if k != "asked_items"}, "evidence": c.evidence, "significant": c.significant,
+            "finding_id": c.finding_id, "subject": [ent.name_of(k) for k in c.subject or []]}
+
+
+def claims_view(db: Session, now: datetime) -> dict[str, Any]:
+    from app.radar import claims
+
+    rows = list(db.scalars(select(RdClaim).where(RdClaim.status != "dismissed").order_by(RdClaim.made_at.desc()).limit(500)))
+    open_ = sorted((c for c in rows if c.status == "open"), key=lambda c: (_utc(c.deadline) is None, _utc(c.deadline) or now))
+    overdue = [c for c in rows if c.status == "overdue"]
+    settled = sorted((c for c in rows if c.status in ("fulfilled", "partially_fulfilled", "contradicted", "unresolved")),
+                     key=lambda c: _utc(c.resolved_at) or now, reverse=True)
+    speakers = Counter(c.speaker_key for c in rows)
+    records = [claims.record(db, k) for k, _ in speakers.most_common(12)]
+    records.sort(key=lambda r: (-r["settled"], -r["claims"]))
+    return {"open": [claim_out(c) for c in open_[:40]], "overdue": [claim_out(c) for c in overdue[:40]], "settled": [claim_out(c) for c in settled[:40]],
+            "counts": dict(Counter(c.status for c in rows)), "records": records, "labels": claims.LABEL, "min_record": claims.MIN_RECORD}
+
+
+def speaker_view(db: Session, speaker_key: str) -> dict[str, Any]:
+    from app.radar import claims
+
+    rows = list(db.scalars(select(RdClaim).where(RdClaim.speaker_key == speaker_key).order_by(RdClaim.made_at.desc()).limit(200)))
+    if not rows:
+        raise LookupError("no claims by this speaker")
+    return {**claims.record(db, speaker_key), "history": [claim_out(c) for c in rows]}

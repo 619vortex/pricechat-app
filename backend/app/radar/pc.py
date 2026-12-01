@@ -91,6 +91,10 @@ def validate(output: Any) -> dict[str, Any]:
     """A radar.think answer (app.intel.channel.validate_output): a narrative's name, or a contradiction's verdict. Never a URL."""
     if not isinstance(output, dict):
         raise ValueError("radar.think output must be an object")
+    if "is_claim" in output or "outcome" in output:  # R4: a claim read from a headline, or a claim's outcome (app/radar/claims.py)
+        from app.radar import claims
+
+        return claims.validate(output)
     if "verdict" in output:
         v = output.get("verdict")
         if v not in ("contradiction", "compatible", "unclear"):

@@ -36,7 +36,7 @@ from app.models.findings import TmFinding
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("unexplained", "anomaly", "record", "divergence", "cross", "flow", "narrative", "weekly", "original", "radar")
+KINDS = ("unexplained", "anomaly", "record", "divergence", "cross", "flow", "narrative", "weekly", "original", "radar", "outcome")  # outcome: a settled claim (app/radar/claims, 2026-12-01)
 # owner, 2026-11-30: recognisable recurring series (a label, an emoji, a running number per series, the same look every time)
 SERIES = {"unexplained": ("Unexplained", "🔍"), "record": ("Record Watch", "📈"), "divergence": ("The Split", "↔️"), "cross": ("The Split", "↔️"),
           "flow": ("Crowded Trade", "🧲"), "weekly": ("Week in Numbers", "📊"), "listing": ("Listing Watch", "🏷️"), "filing": ("On File", "📄")}
@@ -47,7 +47,8 @@ JUDGE_WITHIN = timedelta(hours=3)    # a move is judged once, within this long o
 SIGNAL_WINDOW = timedelta(hours=6)
 NARRATIVE_WINDOW = timedelta(hours=48)
 MAX_AGE = {"weekly": timedelta(hours=36), "unexplained": timedelta(hours=6), "anomaly": timedelta(hours=6), "divergence": timedelta(hours=8), "cross": timedelta(hours=8),
-           "record": timedelta(hours=24), "flow": timedelta(hours=48), "narrative": timedelta(hours=48), "original": timedelta(hours=72)}
+           "record": timedelta(hours=24), "flow": timedelta(hours=48), "narrative": timedelta(hours=48), "original": timedelta(hours=72),
+           "outcome": timedelta(hours=72)}
 LIQ_MIN_USD = 5_000_000
 LIQ_SIDE_SHARE = 0.75
 NOT_ADVICE = "Market data, not financial advice."

@@ -663,19 +663,39 @@ def test_telegram_participation_counts_meaningful_messages_only(db: Session) -> 
 
 
 def test_repeated_telegram_messages_are_flagged_not_rewarded(db: Session) -> None:
+    # 2026-12-01: repeats are counted per UTC day, so a run just after midnight split these six messages 3 + 3 across two days and the
+    # test failed (00:31 UTC). The messages are now kept inside one UTC day whatever the clock says.
+    now = utcnow()
+    shift = timedelta(hours=1, minutes=now.minute) if now.hour == 0 else timedelta(0)
     m = new_member(db, "spammer")
     _link(db, m, "telegram", "777", ago=timedelta(hours=3))
     src = TelegramSource(chat_id=-100111, display_name="Price Chat Community", enabled=True)
     db.add(src)
     db.flush()
     for i in range(6):
-        _tg_msg(db, src, 777, "join my channel for free signals now", timedelta(minutes=30 + i), 100 + i)
-    _tg_msg(db, src, 777, "and also something else that is long enough", timedelta(minutes=20), 200)
+        _tg_msg(db, src, 777, "join my channel for free signals now", timedelta(minutes=30 + i) + shift, 100 + i)
+    _tg_msg(db, src, 777, "and also something else that is long enough", timedelta(minutes=20) + shift, 200)
     db.commit()
     out = verified.telegram_participation(db)
     assert out["awarded"] == 0 and out["flags"] == 1  # a spamming day earns nothing at all
     flag = db.scalar(select(ModerationFlag).where(ModerationFlag.member_id == m.id))
     assert flag is not None and flag.kind == "repeated_messages"
+
+
+@pytest.mark.parametrize("clock", ["2026-12-01T00:31:00", "2026-12-01T12:00:00"])
+def test_repeated_messages_flag_holds_at_any_time_of_day(db: Session, monkeypatch: pytest.MonkeyPatch, clock: str) -> None:
+    """The failure of 2026-12-01 00:31 UTC, replayed at a fixed clock (and at midday)."""
+    import sys
+    from datetime import datetime, timezone
+
+    import app.db.base as base
+
+    fixed = datetime.fromisoformat(clock).replace(tzinfo=timezone.utc)
+    real = base.utcnow
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "utcnow", None) is real:
+            monkeypatch.setattr(mod, "utcnow", lambda: fixed)
+    test_repeated_telegram_messages_are_flagged_not_rewarded(db)
 
 
 def test_x_activity_never_earns_xp_x_developer_policy(db: Session) -> None:

@@ -179,7 +179,7 @@ def ingest(db: Session, now: datetime) -> dict[str, int]:
             got["signal"] += 1
     for fd in db.scalars(select(TmFinding).where(TmFinding.id > int(s.get("finding", 0))).order_by(TmFinding.id).limit(INGEST_LIMIT)):
         s["finding"] = fd.id
-        if fd.status == "rejected" or fd.kind in ("weekly", "original"):
+        if fd.status == "rejected" or fd.kind in ("weekly", "original", "outcome"):  # outcome: the radar's own (claims)
             continue
         keys = ent.entities_of(f"{fd.subject} {fd.headline}", {"subject": fd.subject, **(fd.facts or {})})
         if _add(db, f"finding:{fd.id}", now, kind="finding", lane=fd.kind[:16], source="Terminal", tier=1 if fd.kind != "radar" else 3, title=fd.headline[:300],

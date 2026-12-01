@@ -1,4 +1,4 @@
-# Terminal Intelligence Radar: R0–R3 (built 2026-12-01, NOT deployed)
+# Terminal Intelligence Radar: R0–R4 (built 2026-12-01, NOT deployed)
 
 The owner approved all four decisions on 2026-12-01:
 - build R1, R2 and R3 on a separate branch;
@@ -124,9 +124,81 @@ The scoreboard is in the Narratives tab.
   - the migration chain (`tests/test_vpn_hardening.py`)
 - Frontend: `IntelRadar.test.tsx`, `RadarPanels.test.tsx`.
 
+## R4: Claim & Outcome Tracker (owner, 2026-12-01)
+
+The owner asked for:
+- measurable public claims, predictions and promises;
+- deadlines and later developments;
+- outcomes classified as fulfilled, partially fulfilled, contradicted, overdue or unresolved;
+- original sources, dates and evidence preserved;
+- track records for entities;
+- original findings when significant claims are resolved;
+- never inferring dishonesty from an incorrect prediction.
+
+It reuses the radar's memory and the PC worker.
+
+Code: `app/radar/claims.py`, table `rd_claims` (migration `0132_radar_claims`), UI `RadarClaims.tsx` (the Claims tab, plus claims in the contact panel).
+
+### Extraction
+- **Candidates:** items from the last 3 days that carry a claim cue: a claim verb, or "… will …, X says".
+- **Rules first.** The rules take a claim whole when it has a named speaker in front of the claim verb, plus either a price target on a measured instrument or a deadline.
+- **The PC reads the rest** (`radar.think` "claim", key `rd:k:`). Its answer is kept only where the headline says it:
+  - the speaker must be named in the headline;
+  - a figure must be one of the headline's own figures;
+  - a deadline must be the headline's own words;
+  - a claim with nothing to measure it by is dropped.
+- **Deadlines** are read against the date the claim was made: "by end of 2026", "Q2 2027", "within 3 months", "by March", "next year". A deadline before the claim, or more than 10 years out, is ignored.
+- **Who is speaking.** The speaker becomes an entity key when it is one (Lagarde → `inst:ECB`, Tesla → `company:Tesla`). Otherwise it becomes `person:<Name>`.
+- **Hedging** for claims means reportedly / sources say / may / could / considering / in talks. The words "plans to" and "expects" are the claim itself, not a hedge.
+
+### Outcomes
+| Kind of claim | How it is settled |
+|---|---|
+| Price claim on a measured instrument | By Hyperliquid daily closes (`terminal.signal.closes`). **fulfilled** if a close reached the target by the deadline; **partially_fulfilled** if, at the deadline, it had moved at least 50 % of the way; otherwise **contradicted**. Before the deadline it stays open, with its progress shown. |
+| Promise or guidance with a deadline, later delayed or cancelled | A later on-record report by the same speaker that it was delayed, postponed, cancelled or scrapped makes it **contradicted**, by rule. |
+| Any other claim, after its deadline | The PC judges the later items (`radar.think` "outcome", key `rd:o:`). It must cite item numbers from the list, and at least one cited item must be on the record (tier 0 or 1). An X post alone never settles a claim. |
+| No evidence | **overdue** for 30 days after the deadline, then **unresolved**. A claim without a deadline becomes unresolved after 180 days. |
+
+The owner's call (`POST /radar/claims/{id}`, which also accepts `dismissed` = not a claim) always wins. The rules and the PC never change it again.
+
+### Language
+- `claims.neutral()` refuses wording such as liar, lied, dishonest, misled, fraud, broken promise, bad faith, and similar.
+- It applies to the PC's outcome text (`validate`) and to the owner's notes.
+- It also applies to every resolution "why" (a non-neutral reason is replaced by the plain label) and to finding headlines.
+- Labels: Came true / Partly came true / Did not happen as stated / Overdue: no evidence yet / Unresolved.
+- Track records say "counts outcomes, not intent".
+
+### Track records
+- Per speaker: claims followed, counts per outcome, and by kind.
+- A "came true" rate (partly counts half) is shown only after 5 settled claims. Below that it reads "too few to judge".
+- Routes: `GET /radar/claims` and `GET /radar/speakers?key=`.
+
+### Findings
+A **significant** claim is one that is:
+- on the record (tier 0 or 1, not hedged);
+- and either a price call on a measured market, or from an institution, company or country, or part of a developing story with 3 or more items.
+
+When a significant claim settles (came true, partly, or not as stated), it becomes a `tm_findings` row:
+- kind `outcome`, origin `rd_claim:<id>`, created once;
+- a neutral headline, and a body with the original source and date, the deadline and the outcome, ending "An outcome records what happened, not intent.";
+- status `internal` unless every source behind it is in `CONFIRMED_DATA_SOURCES` (news outlets and Hyperliquid are not). Publishing still needs the owner's approval through the existing Findings queue. The X experiment is untouched: findings never post to X.
+
+### Retention
+Claims copy their source's headline, outlet, link and date, so they outlive the 180-day item archive. A claim is deleted 180 days after it settles, or after its deadline if it never settled; open claims are kept. This follows the owner's 180-day rule, so **track records cover about the last 6 months of settled claims**. Keeping them longer is the owner's call.
+
+### Tests
+`tests/test_radar_claims_20261201.py` (19 tests); frontend `RadarClaims.test.tsx`.
+
+## Test note: `test_repeated_telegram_messages_are_flagged_not_rewarded`
+- **What happened:** it failed once in the full run (00:31 UTC, 12-01) and passed when run alone.
+- **Cause:** `verified.telegram_participation` counts repeats per UTC day. The test's 6 identical messages were 30–35 minutes old, so just after midnight they split 3 + 3 across two days, and neither day reached the flag.
+- **Fix (test only):** the messages are now kept inside one UTC day, and `test_repeated_messages_flag_holds_at_any_time_of_day` replays the test at 00:31 and at 12:00 UTC.
+- **Product note for the owner (not changed):** a spammer whose repeats straddle UTC midnight can avoid the flag the same way. That is rewards logic outside the radar.
+- **Still open:** the older `test_telegram_participation_counts_meaningful_messages_only` (00:00–01:00 UTC) has the same cause and still fails in that hour.
+
 ## Deploy (when the owner approves; after the Terminal freeze)
 
-1. **Rollback first.** Migration 0131 runs at startup. Add `0131_intel_radar.py` and the inert `app/models/radar.py` to the rollback lineage, the same way earlier migrations were handled, so a rollback build starts on a 0131 database.
+1. **Rollback first.** Migrations 0131 and 0132 run at startup. The rollback build `owner/rollback/pre-intel-radar` has both migration files and the inert `app/models/radar.py`; keep it in step if more migrations are added, the same way earlier migrations were handled, so a rollback build starts on a 0132 database.
 2. **Merge onto `production`.** It must include everything already live there. Deploy with `scripts/deploy-production.sh` (`PROD_COMMIT` guard), then Vercel.
 3. **Turn it on.** Set Railway `RADAR_MODE=shadow`. The job is `newsdesk.radar`, which is already covered by the `newsdesk.` entry in `SCHEDULER_ONLY_JOBS`.
 4. **First pass.** The first pass ingests from the beginning of `nd_stories`, which holds the last 7 days. That takes a few passes at 500 items per source per pass.

@@ -119,3 +119,40 @@ class RdContradiction(IdMixin, TimestampMixin, Base):
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # what conflicts, both sides' words and figures, why the status
     judge_job: Mapped[int | None] = mapped_column(Integer)
     decided_by: Mapped[str] = mapped_column(String(12), default="", nullable=False)  # rules | pc | owner
+
+
+class RdClaim(IdMixin, TimestampMixin, Base):
+    """R4 (owner, 2026-12-01): a measurable public claim, prediction or promise, where it was first reported, its deadline, what happened
+    after, and its outcome. The source's headline, outlet, link and date are copied here, so the record survives the 180-day archive.
+
+    status: open (deadline ahead, or no evidence yet) | fulfilled | partially_fulfilled | contradicted | overdue (the deadline passed with no
+    evidence either way, under 30 days ago) | unresolved (still no evidence 30 days after the deadline, or none within 180 days without one) |
+    dismissed (not a claim: the owner's call). An outcome says what happened, never why: an incorrect prediction is not dishonesty."""
+
+    __tablename__ = "rd_claims"
+    __table_args__ = (Index("ix_rd_claims_status", "status", "deadline"), Index("ix_rd_claims_speaker", "speaker_key", "made_at"))
+
+    key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)  # <source item key>:<n>
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)  # prediction | promise | target | guidance
+    speaker: Mapped[str] = mapped_column(String(120), nullable=False)  # as named in the source
+    speaker_key: Mapped[str] = mapped_column(String(80), nullable=False)  # an entity key (inst:Fed, company:Tesla) or person:<Name>
+    claim: Mapped[str] = mapped_column(String(300), nullable=False)  # what was claimed, in the source's words where possible
+    subject: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # entity keys it is about
+    asset: Mapped[str | None] = mapped_column(String(16))  # a measured instrument (BTC, GOLD, NVDA ...) when it is a price claim
+    comparator: Mapped[str] = mapped_column(String(10), default="happens", nullable=False)  # at_least | at_most | happens
+    value: Mapped[float | None] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(12), default="", nullable=False)
+    deadline: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    deadline_text: Mapped[str] = mapped_column(String(60), default="", nullable=False)  # as said: "by the end of 2026"
+    made_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    source: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # {item, key, title, name, url, tier, at}
+    hedged: Mapped[bool] = mapped_column(default=False, nullable=False)
+    extracted_by: Mapped[str] = mapped_column(String(8), default="rules", nullable=False)  # rules | pc
+    status: Mapped[str] = mapped_column(String(20), default="open", nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    resolution: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # how, by whom (rules | pc | owner), measured figures, why
+    evidence: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # [{item, key, title, source, url, tier, at, role}]
+    baseline: Mapped[float | None] = mapped_column(Float)  # the measured price when it was made (price claims)
+    judge_job: Mapped[int | None] = mapped_column(Integer)
+    finding_id: Mapped[int | None] = mapped_column(Integer)
+    significant: Mapped[bool] = mapped_column(default=False, nullable=False)

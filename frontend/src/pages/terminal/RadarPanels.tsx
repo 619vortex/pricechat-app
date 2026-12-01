@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
+import { ClaimCard, type Claim } from "./RadarClaims";
 
 /** The Intelligence Radar's panels (owner, 2026-12-01): one contact opened (the original story, its sources, the timeline of its developing
  *  story, related developments, contradictions, its narrative), the narratives (confidence, first discovery, latest development, evidence,
@@ -23,7 +24,7 @@ export type Contact = { mode: string; item: RItem; sources: { name: string; url:
   thread: { id: number; title: string; state: string; first_at: string | null; last_at: string | null; items: number; sources: number;
     lead: Record<string, string>; changes: Change[]; entities: string[] } | null;
   timeline: RItem[]; developments: Change[]; related: { id: number; title: string; state: string; last_at: string | null; items: number; shared: string[];
-    same_narrative: boolean }[]; contradictions: Contradiction[]; narrative: Narrative | null };
+    same_narrative: boolean }[]; contradictions: Contradiction[]; narrative: Narrative | null; claims?: Claim[] };
 export type Scoreboard = { days: number; narratives: number; ahead: number; saw_first: number; behind: number; not_covered: number; pending: number;
   ahead_pct: number | null; median_lead_min: number | null };
 
@@ -127,6 +128,12 @@ export function ContactPanel({ contactKey, onClose, onOpen }: { contactKey: stri
               <ul className="t2-sources">{data.sources.map((s, i) => (
                 <li key={i}><Tier tier={s.tier} /> <Link url={s.url}>{s.name}</Link>{s.original && <span className="t2-meta"> · this report</span>}{s.at && <span className="t2-meta"> · {when(s.at)}</span>}</li>))}</ul>
             </Section>
+
+            {(data.claims?.length ?? 0) > 0 && (
+              <Section title="Claims in this report">
+                {data.claims!.map((c) => <ClaimCard key={c.id} c={c} onOpen={onOpen} />)}
+              </Section>
+            )}
 
             {data.contradictions.length > 0 && (
               <Section title="Contradictions">

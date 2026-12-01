@@ -470,3 +470,24 @@
   .rd-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
 .rd-grid[hidden] { display: none; }
+
+/* --- R4 claims (owner, 2026-12-01) ------------------------------------------------------------------------------------------------- */
+.rd-claims { display: grid; gap: 14px; }
+.rd-h { margin: 4px 0 8px; font-size: 15px; display: flex; gap: 8px; align-items: baseline; }
+.rd-claim { display: grid; gap: 6px; padding: 12px 14px; margin-top: 8px; border-radius: 12px; border: 1px solid var(--t2-line); background: var(--t2-card-2); }
+.rd-claim p { margin: 0; }
+.rd-claim-text { font-size: 14.5px; }
+.rd-speaker { font-weight: 700; padding: 0; }
+.rd-outcome { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; white-space: nowrap; color: var(--t2-muted); background: rgba(255, 255, 255, 0.06); }
+.rd-outcome.o-open { color: var(--t2-blue); background: var(--t2-blue-soft); }
+.rd-outcome.o-fulfilled { color: var(--t2-green); background: var(--t2-green-soft); }
+.rd-outcome.o-partially_fulfilled { color: #9be7b8; background: rgba(46, 224, 122, 0.08); }
+.rd-outcome.o-contradicted { color: var(--t2-amber); background: var(--t2-amber-soft); }
+.rd-outcome.o-overdue { color: var(--t2-amber); background: transparent; border: 1px dashed rgba(246, 180, 69, 0.5); }
+.rd-role { font-size: 11px; color: var(--t2-muted); }
+.rd-role.r-supports { color: var(--t2-green); }
+.rd-role.r-contradicts { color: var(--t2-amber); }
+.rd-records { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.rd-record { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--t2-line); background: var(--t2-card-2); color: var(--t2-text); cursor: pointer; }
+.rd-record:hover { border-color: rgba(46, 224, 122, 0.35); }
+.rd-record-n { font-size: 13px; color: var(--t2-green); }

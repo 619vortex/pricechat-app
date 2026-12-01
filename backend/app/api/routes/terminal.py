@@ -292,6 +292,44 @@ def radar_contradiction_decide(contradiction_id: int, payload: ContradictionInpu
     return view._contradiction(c, db)
 
 
+@router.get("/radar/claims")
+def radar_claims(db: DbSession) -> dict[str, Any]:
+    """R4: measurable claims, predictions and promises: open (by deadline), overdue, settled, and speakers' track records."""
+    from app.radar import view
+
+    return view.claims_view(db, utcnow())
+
+
+@router.get("/radar/speakers")
+def radar_speaker(db: DbSession, key: str = Query(..., max_length=80, min_length=3)) -> dict[str, Any]:
+    """One speaker's track record and every claim of theirs Terminal has followed."""
+    from app.radar import view
+
+    try:
+        return view.speaker_view(db, key)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+class ClaimInput(StrictInput):
+    status: Literal["fulfilled", "partially_fulfilled", "contradicted", "overdue", "unresolved", "dismissed"]
+    note: str = Field("", max_length=300)
+
+
+@router.post("/radar/claims/{claim_id}")
+def radar_claim_decide(claim_id: int, payload: ClaimInput, db: DbSession) -> dict[str, Any]:
+    """The owner's call on a claim's outcome, or "dismissed" (not a claim). It always wins over the rules and the PC."""
+    from app.radar import claims, view
+
+    try:
+        c = claims.decide(db, claim_id, payload.status, payload.note, utcnow())
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return view.claim_out(c)
+
+
 @router.post("/radar/run")
 def radar_run(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """One radar pass now (owner). Off unless RADAR_MODE is shadow."""
