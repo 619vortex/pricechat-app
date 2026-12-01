@@ -328,6 +328,9 @@ class Settings(BaseSettings):
     terminal_levels_perps: str = Field("off", pattern="^(off|on)$")
     # owner, 2026-11-30: X follower-conversion audit (app/social/x_conversion): on = the job logs the report (read only; one ~$0.01 profile read)
     x_conversion_report: str = Field("off", pattern="^(off|on)$")
+    # X engagement learning (app/social/x_learning.py): on = a daily read-only analysis of every own X post from stored snapshots, logged
+    # as JSON parts, and the AI editor's shadow pattern weights kept in ex_settings "x_learning". Spends nothing.
+    x_learning_report: str = Field("off", pattern="^(off|on)$")
     # owner, 2026-11-30: Community Radar's embeddings: local (the configured embedding provider) or pc (the owner's PC AI worker over the
     # intel channel, after every other job: app/community/pc_embedder)
     community_embedder: str = Field("local", pattern="^(local|pc)$")

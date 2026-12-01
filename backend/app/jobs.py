@@ -627,6 +627,14 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             out["x_growth"] = f"failed: {type(e).__name__}"
         return out
 
+    async def x_learning_report(ctx: JobContext) -> dict[str, Any]:
+        """X engagement learning: read-only, stored snapshots only (no X reads, no AI calls)."""
+        if s.x_learning_report != "on":
+            raise JobSkipped("X_LEARNING_REPORT is off")
+        from app.social import x_learning
+
+        return x_learning.run(ctx.db)
+
     async def x_conversion_report(ctx: JobContext) -> dict[str, Any]:
         """The X follower-conversion audit (app/social/x_conversion), logged as JSON lines. Read only."""
         from app.social import x_conversion
@@ -866,6 +874,9 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 21600, radar_catalysts, initial_delay_seconds=240, timeout_seconds=90),
         JobSpec("newsdesk.viral_discovery", "Terminal: Viral Radar discovery", "Targeted X searches only on the radar's most valuable live subjects (max 3 a day, top 3 authors, a same-day re-read of the leader): off until the owner turns on VIRAL_RADAR_READS; own caps ($0.50/day, $8/month), $10 of the month kept for the X experiment and posting, the posting reserve",
                 3600, viral_discovery, initial_delay_seconds=300, timeout_seconds=120),
+        JobSpec("newsdesk.x_learning", "X: engagement learning", "What gets engagement on Price Chat's X posts (topic, headline, names, "
+                "discussion, records, picture, time) at equal ages, distribution vs content, and the AI editor's shadow pattern weights. "
+                "Stored snapshots only, nothing spent, publishing unchanged", 86400, x_learning_report, initial_delay_seconds=240, timeout_seconds=300),
         JobSpec("newsdesk.x_conversion_report", "X: follower-conversion audit", "Impressions, profile visits and follows by content type, logged (read only)",
                 21600, x_conversion_report, initial_delay_seconds=150, timeout_seconds=180),
         JobSpec("newsdesk.x_engagement", "X: replies and engagement", "Replies to Price Chat's X posts (read only); drafted answers for approval during the engagement test",
