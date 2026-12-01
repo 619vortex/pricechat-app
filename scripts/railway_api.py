@@ -9,6 +9,16 @@ unless asked for one named variable.
   python scripts/railway_api.py set KEY=VALUE            set one variable (triggers a redeploy unless --skip-deploys)
   python scripts/railway_api.py deployments [n]          the latest deployments: id, status, created
   python scripts/railway_api.py logs [n] [filter]        the latest deployment's log lines (optionally containing `filter`)
+  python scripts/railway_api.py preflight                the service settings a deploy depends on, checked (exit 1 if wrong)
+  python scripts/railway_api.py last-good                the newest SUCCESS deployment (the rollback target)
+  python scripts/railway_api.py up <commit>              upload backend/ of <commit> (git archive) = `railway up backend --path-as-root`
+  python scripts/railway_api.py wait <deployment id>     follow it until SUCCESS / FAILED, then check startup, migrations and health
+  python scripts/railway_api.py rollback <deployment id> redeploy an earlier deployment (Railway's own rollback)
+
+2026-12-01 incident: the service's Custom Start Command and Pre-Deploy Command had been set to "github-actions-deploy" in the Railway
+dashboard, so every new deploy failed ("command not found") while the old one kept serving. `preflight` refuses a deploy when the start
+command isn't the one in backend/railpack.json (or empty = railpack's), a pre-deploy command is set, or the root directory / health check
+changed. It reads only; fixing a setting is a deliberate, separate step.
 """
 
 from __future__ import annotations
@@ -70,6 +80,81 @@ def logs(n: int = 500, contains: str = "") -> list[str]:
     return [f"{r['timestamp'][:19]} {r['message']}" for r in rows]
 
 
+# --- deploying without railway.exe (2026-12-01) ----------------------------------------------------------------------------------------
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HEALTH = "https://api.pricechat.live/api/health/live"
+EXPECTED = {"preDeployCommand": (None, []), "rootDirectory": (None, ""), "healthcheckPath": ("/api/health/live",)}
+
+
+def service_settings() -> dict:
+    q = "query($s:String!,$e:String!){serviceInstance(serviceId:$s,environmentId:$e){startCommand preDeployCommand rootDirectory buildCommand healthcheckPath}}"
+    return gql(q, {"s": SERVICE, "e": ENVIRONMENT})["serviceInstance"]
+
+
+def railpack_start() -> str:
+    return json.load(open(os.path.join(REPO, "backend", "railpack.json"), encoding="utf-8"))["deploy"]["startCommand"]
+
+
+def preflight() -> list[str]:
+    """Problems that would break a deploy, in plain words ([] = fine)."""
+    cur, out = service_settings(), []
+    start = cur.get("startCommand")
+    if start not in (None, "", railpack_start()):
+        out.append(f"Custom Start Command is {start!r}; it must be empty (or exactly backend/railpack.json's command)")
+    for k, ok in EXPECTED.items():
+        if cur.get(k) not in ok:
+            out.append(f"{k} is {cur.get(k)!r}; expected {ok[0]!r}")
+    if cur.get("buildCommand"):
+        out.append(f"Custom Build Command is {cur['buildCommand']!r}; railpack builds from requirements.txt, it must be empty")
+    return out
+
+
+def last_good() -> dict | None:
+    return next((d for d in deployments(20) if d["status"] == "SUCCESS"), None)
+
+
+def up(commit: str) -> str:
+    """Upload backend/ at `commit` as the build context (only tracked files: git archive), as `railway up backend --path-as-root`."""
+    import subprocess
+
+    tar = subprocess.run(["git", "-C", REPO, "archive", "--format=tar.gz", f"{commit}:backend"], capture_output=True, check=True).stdout
+    url = f"https://backboard.railway.com/project/{PROJECT}/environment/{ENVIRONMENT}/up?serviceId={SERVICE}"
+    req = urllib.request.Request(url, data=tar, method="POST", headers={"Authorization": "Bearer " + token(), "Content-Type": "multipart/form-data",
+                                                                       "User-Agent": "pricechat-ops"})
+    return json.load(urllib.request.urlopen(req, timeout=600))["deploymentId"]
+
+
+def wait(dep: str, timeout_s: int = 1500) -> tuple[bool, str]:
+    """(ok, why): the deployment reached SUCCESS, the app logged startup and the migration check, and the health URL answers 200."""
+    start = time.time()
+    status = "?"
+    while time.time() - start < timeout_s:
+        status = next((d["status"] for d in deployments(10) if d["id"] == dep), "?")
+        if status in ("SUCCESS", "FAILED", "CRASHED", "REMOVED", "SKIPPED"):
+            break
+        time.sleep(15)
+    if status != "SUCCESS":
+        q = "query($d:String!){deploymentLogs(deploymentId:$d,limit:40){message}}"
+        tail = [r["message"] for r in gql(q, {"d": dep})["deploymentLogs"]][-8:]
+        return False, f"deployment {dep} ended {status}; last log lines: {tail}"
+    q = "query($d:String!){deploymentLogs(deploymentId:$d,limit:400){message}}"
+    lines = [r["message"] for r in gql(q, {"d": dep})["deploymentLogs"]]
+    if not any("Application startup complete" in x for x in lines):
+        return False, "no 'Application startup complete' in the logs"
+    if not any("Database schema is up to date" in x for x in lines):
+        return False, "no 'Database schema is up to date' (migration check) in the logs"
+    try:
+        code = urllib.request.urlopen(urllib.request.Request(HEALTH, headers={"User-Agent": "pricechat-ops"}), timeout=20).status
+    except Exception as e:  # noqa: BLE001
+        return False, f"health check failed: {e}"
+    return (code == 200), f"health {code}"
+
+
+def rollback(dep: str) -> None:
+    gql("mutation($id:String!){deploymentRollback(id:$id)}", {"id": dep})
+
+
 def main(argv: list[str]) -> None:
     cmd = argv[0] if argv else "names"
     if cmd == "get":
@@ -85,6 +170,22 @@ def main(argv: list[str]) -> None:
     elif cmd == "deployments":
         for d in deployments(int(argv[1]) if len(argv) > 1 else 5):
             print(d["id"], d["status"], d["createdAt"])
+    elif cmd == "preflight":
+        problems = preflight()
+        print("\n".join(problems) if problems else "preflight ok: start command, pre-deploy, root directory, build command, health check")
+        raise SystemExit(1 if problems else 0)
+    elif cmd == "last-good":
+        d = last_good()
+        print(d["id"] if d else "")
+    elif cmd == "up":
+        print(up(argv[1]))
+    elif cmd == "wait":
+        ok, why = wait(argv[1])
+        print(("ok: " if ok else "FAILED: ") + why)
+        raise SystemExit(0 if ok else 1)
+    elif cmd == "rollback":
+        rollback(argv[1])
+        print(f"rollback to {argv[1]} requested")
     elif cmd == "logs":
         print("\n".join(logs(int(argv[1]) if len(argv) > 1 else 500, argv[2] if len(argv) > 2 else "")))
     else:

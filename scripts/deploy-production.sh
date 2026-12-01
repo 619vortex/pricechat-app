@@ -20,8 +20,11 @@ rw() { (cd "$linked" && npx @railway/cli "$@"); }
 # DEPLOY_BACKEND_VIA=actions (2026-12-01: Windows Smart App Control blocks railway.exe on the owner's PC): the backend deploys from
 # GitHub Actions (.github/workflows/deploy-backend.yml, triggered by a deploy-prod-* tag on this commit, with the same guards) and
 # Railway is read through scripts/railway_api.py (the CLI's saved login). The frontend still deploys from here (npx vercel).
-via="${DEPLOY_BACKEND_VIA:-cli}"
-getvar() { if [ "$via" = actions ]; then python "$root/scripts/railway_api.py" get "$1"; else rw variables --kv 2>/dev/null | sed -n "s/^$1=//p"; fi; }
+# DEPLOY_BACKEND_VIA=api (the default since 2026-12-01): no railway.exe, no token: scripts/railway_api.py checks the service settings
+# (preflight), notes the last good deployment (the rollback target), uploads backend/ of HEAD, follows the deployment to SUCCESS, checks
+# startup + migrations + health, and only then deploys the frontend and records PROD_COMMIT. docs/DEPLOY-PRODUCTION.md.
+via="${DEPLOY_BACKEND_VIA:-api}"
+getvar() { if [ "$via" = actions ] || [ "$via" = api ]; then python "$root/scripts/railway_api.py" get "$1"; else rw variables --kv 2>/dev/null | sed -n "s/^$1=//p"; fi; }
 
 branch="$(git rev-parse --abbrev-ref HEAD)"
 [ "$branch" = "production" ] || { echo "Refused: on '$branch'. Deploy only from the production branch." >&2; exit 1; }
@@ -37,8 +40,22 @@ fi
 head="$(git rev-parse HEAD)"
 echo "Deploying $(git log --oneline -1) (production had ${prev:-nothing recorded})"
 
+if [ "$via" = api ]; then
+  python "$root/scripts/railway_api.py" preflight || { echo "Refused: fix the Railway service settings above first (nothing was deployed)." >&2; exit 1; }
+fi
 if [ "$part" != "--frontend-only" ]; then
-  if [ "$via" = actions ]; then
+  if [ "$via" = api ]; then
+    good="$(python "$root/scripts/railway_api.py" last-good | tr -d '\r')"
+    echo "Rollback target (last good deployment): ${good:-none}"
+    dep="$(python "$root/scripts/railway_api.py" up "$head" | tr -d '\r')"
+    echo "Backend: Railway deployment $dep (uploaded backend/ of $head)"
+    python "$root/scripts/railway_api.py" wait "$dep" || {
+      echo "Backend deploy NOT healthy. The previous deployment keeps serving if this one never became active." >&2
+      echo "If production is broken: python scripts/railway_api.py rollback $good" >&2
+      exit 1; }
+    python "$root/scripts/railway_api.py" set "PROD_COMMIT=$head" --skip-deploys >/dev/null
+    echo "Backend healthy. PROD_COMMIT=$head (rollback target was $good)"
+  elif [ "$via" = actions ]; then
     tag="deploy-prod-$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M%S)"
     git tag "$tag" && git push -q origin "$tag"
     echo "Backend: GitHub Actions run for $tag"
@@ -59,7 +76,7 @@ if [ "$part" != "--backend-only" ]; then
   [ -f frontend/.vercel/project.json ] || { echo "frontend/.vercel/project.json missing: copy it from a linked worktree." >&2; exit 1; }
   (cd frontend && MSYS_NO_PATHCONV=1 npx vercel --prod --yes)
 fi
-if [ "$via" = actions ]; then  # after a backend deploy the workflow has set it already
+if [ "$via" = actions ] || [ "$via" = api ]; then  # after a backend deploy it is set already
   [ "$part" = "--frontend-only" ] && python "$root/scripts/railway_api.py" set "PROD_COMMIT=$head" --skip-deploys >/dev/null
 else
   rw variables --set "PROD_COMMIT=$head" --skip-deploys >/dev/null
