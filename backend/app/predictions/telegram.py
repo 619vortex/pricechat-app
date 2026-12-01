@@ -550,8 +550,8 @@ def plain_times(text: str) -> str:
 
 
 def mark(q: PredQuestion) -> str:
-    inst = markets.get(q.asset)
-    return inst.mark if inst is not None else q.asset
+    """The market's everyday name ("Silver", "Nvidia"): members don't all read tickers like XAG or NG."""
+    return service.name(q.asset)
 
 
 def _arrow(q: PredQuestion, key: str | None) -> str:

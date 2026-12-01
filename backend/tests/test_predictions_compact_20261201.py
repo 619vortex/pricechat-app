@@ -36,7 +36,7 @@ def test_the_daily_post_is_short_text_with_prices_buttons_and_local_times(db: Se
     assert len(visible) <= OLD_LENGTH * 0.4, visible
     assert len(text.splitlines()) <= 4
     assert re.search(r'<tg-time unix="\d+" format="t">\d\d:\d\d UTC</tg-time>', text)  # each reader's own time zone, UTC text as the fallback
-    assert "BTC $" in visible and "pricechat.live" not in visible and "Entering shows your name" not in visible
+    assert "Bitcoin $" in visible and "pricechat.live" not in visible and "Entering shows your name" not in visible
     votes = [r for r in post["buttons"] if r and ":v:" in str(r[0].get("callback_data"))]
     assert len(votes) == 3 and [b["text"].split()[0] for b in votes[0]] == ["▲", "▼"]
     assert [b["text"] for b in post["buttons"][-1]] == ["➕ More markets", "ℹ️ Rules", "📊 My stats"]
@@ -61,7 +61,7 @@ def test_yesterday_is_one_line(db: Session, s: Any, monkeypatch: pytest.MonkeyPa
         q.status, q.outcome, q.settle_price = "settled", out, (q.ref_price or 1) * (1.01 if out == "up" else 0.99)
     db.flush()
     line = tg._yesterday(db, items)
-    assert line.count("\n") == 0 and line.startswith("Yesterday: BTC ▲") and "▼" in line
+    assert line.count("\n") == 0 and line.startswith("Yesterday: Bitcoin ▲") and "▼" in line
     assert db.scalar(select(PredQuestion).where(PredQuestion.id == items[0].id)) is not None
 
 

@@ -189,10 +189,10 @@ def test_preview_schedules_every_market_but_the_public_sees_only_bitcoin(db: Ses
     assert len(digest) == 1  # the consolidated post goes only to the preview chat
     cap = digest[0]["caption"]
     # owner, 2026-12-01: compact, no website; More markets opens the bot (the member's own tap)
-    assert "Higher or lower at the close?" in cap and "BTC $" in cap and "pricechat.live" not in cap
+    assert "Higher or lower at the close?" in cap and "Bitcoin $" in cap and "pricechat.live" not in cap
     assert digest[0]["buttons"][-1][0]["text"] == "➕ More markets" and digest[0]["buttons"][-1][0]["url"].endswith("?start=pd")
     vote_rows = [r for r in digest[0]["buttons"] if r and "callback_data" in r[0] and ":v:" in r[0]["callback_data"]]
-    assert len(vote_rows) == 3 and vote_rows[0][0]["text"] == "▲ BTC higher"
+    assert len(vote_rows) == 3 and vote_rows[0][0]["text"] == "▲ Bitcoin higher"
     feat = [db.get(PredQuestion, int(r[0]["callback_data"].split(":")[2])) for r in vote_rows[1:]]
     assert len({markets.category_of(q.asset) for q in feat}) == 2 and all(markets.category_of(q.asset) != "crypto" for q in feat)
     # a group member can't call a preview market; the preview chat can
