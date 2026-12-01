@@ -183,3 +183,42 @@ class RdEarly(IdMixin, TimestampMixin, Base):
     settled_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     outcome: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # what came next, reasons, lead_min
     narrative_id: Mapped[int | None] = mapped_column(Integer)
+
+
+
+class RdViral(IdMixin, TimestampMixin, Base):
+    """R6 (owner, 2026-12-01): a post on X the Viral Radar is following: its engagement over time (snapshots), how it ranks (velocity,
+    relative account performance, financial relevance, originality, discussion), what kind of post it is (news, opinion, prediction,
+    rumour), whether an on-the-record source backs it (virality never does), the narrative it belongs to, and an internal news draft with
+    attribution. Kept 30 days. Never published."""
+
+    __tablename__ = "rd_viral"
+    __table_args__ = (Index("ix_rd_viral_seen", "last_seen"), Index("ix_rd_viral_score", "score"))
+
+    post_id: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    handle: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    author_id: Mapped[str | None] = mapped_column(String(32))
+    followers: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(String(300), nullable=False)
+    url: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    posted_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    source: Mapped[str] = mapped_column(String(12), default="watchlist", nullable=False)  # watchlist | social | discovery
+    tier: Mapped[str] = mapped_column(String(2), default="", nullable=False)  # the watchlist's A / B / C
+    sector: Mapped[str] = mapped_column(String(12), default="other", nullable=False)
+    entities: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    cashtags: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    quoted_id: Mapped[str | None] = mapped_column(String(32))
+    snapshots: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # [[iso, likes, reposts, replies, quotes, views]]
+    scores: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), default="unclassified", nullable=False)  # news | opinion | prediction | rumour
+    story: Mapped[str | None] = mapped_column(String(300))
+    claims: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    verification: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # verified | unverified | disputed | pending
+    narrative_id: Mapped[int | None] = mapped_column(Integer)
+    thread_id: Mapped[int | None] = mapped_column(Integer)
+    draft: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    pc_job: Mapped[int | None] = mapped_column(Integer)
+    read_by: Mapped[str | None] = mapped_column(String(8))  # pc, once the PC has read it
