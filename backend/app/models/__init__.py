@@ -120,3 +120,4 @@ from app.models.radar import RdCatalyst, RdClaim, RdContradiction, RdEarly, RdEd
 from app.models.reconnect import KrMemberStatus, KrOptOut, KrSettings, KrTag  # noqa: E402,F401  (Kiwi Reconnect 0138)
 from app.models.gummy_welcome import GwEvent, GwOptOut, SolWallet, SolWalletChallenge  # noqa: E402,F401  (GUMMY Welcome 0139)
 from app.models.gummy_life import GgPlayer  # noqa: E402,F401  (GUMMY Life Support 0141)
+from app.models.finance import FinCost, FinWallet  # noqa: E402,F401  (Admin › Finance 0140)
