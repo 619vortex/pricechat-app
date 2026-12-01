@@ -118,7 +118,7 @@ The scoreboard is in the Narratives tab.
 
 ## Tests
 - Backend:
-  - `tests/test_radar_memory_20261201.py` (24 tests)
+  - `tests/test_radar_memory_20261201.py` (25 tests, including the real PC worker end to end)
   - `tests/test_radar_load_20261201.py` (700-headline backlog: a few seconds per pass, no giant threads)
   - `tests/test_terminal_radar_20261201.py` (preview)
   - the migration chain (`tests/test_vpn_hardening.py`)
