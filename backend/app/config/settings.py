@@ -276,7 +276,11 @@ class Settings(BaseSettings):
     # GUMMY on the Kiwi Passport (app/members/gummy_passport.py): off = nothing (the game runs as before); preview = only the owner/admins
     # see GUMMY's official profile and the new Passport pieces (game XP, badges, missions only for the owner's linked Telegram); live = everyone.
     gummy_passport_mode: str = Field("off", pattern="^(off|preview|live)$")
-    gummy_life_chat: str = ""  # where the game message lives (e.g. @thegummyonsolana); empty = the Price Chat community group
+    gummy_life_chat: str = ""
+    # GUMMY's story (app/gummy_game/story.py): off | shadow (decided + written + logged, nothing posted or changed) | live
+    gummy_story_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    # GUMMY's own wallet + PAPER liquidity (app/gummy_game/wallet.py): off | paper (no transaction can be sent in this mode)
+    gummy_wallet_mode: str = Field("off", pattern="^(off|paper)$")  # where the game message lives (e.g. @thegummyonsolana); empty = the Price Chat community group
     # GUMMY buys and sells announced in a Telegram chat (app/earn/gummy_trades.py): empty = off
     gummy_trades_chat: str = ""
     gummy_trades_min_usd: float = 10.0

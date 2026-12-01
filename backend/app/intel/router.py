@@ -138,6 +138,9 @@ async def fallback(db: Session, job: IntelJob, now: datetime | None = None, *, s
         except anthropic_client.CloudUnavailable as e:
             rules_fallback(job)
             reason = f"cloud: {e.reason}" + (f"; {reason}" if reason else "")
+    elif job.kind == "growth.write" and (job.payload or {}).get("pc_only"):  # GUMMY's lines: the PC or the template, never a paid call
+        rules_fallback(job)
+        reason = "pc only" + (f"; {reason}" if reason else "")
     elif job.kind == "growth.write":  # the Originals writer: Claude under the same cap, else rules (the draft keeps its template text)
         p = job.payload or {}
         try:

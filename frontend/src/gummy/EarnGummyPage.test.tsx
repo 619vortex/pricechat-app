@@ -23,6 +23,7 @@ let calls: string[] = [];
 function serve(s: EarnGummyState = state()) {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    if (String(input) !== "/api/earn/gummy") return new Response("not found", { status: 404 });
     calls.push(String(input));
     return new Response(JSON.stringify(s), { status: 200, headers: { "Content-Type": "application/json" } });
   }));

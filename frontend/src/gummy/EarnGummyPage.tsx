@@ -5,9 +5,10 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useHead } from "../website/useHead";
+import { WalletWin, useGummyWallet } from "./GummyWallet";
 import { Ecg, Mascot } from "./Mascot";
 import { NO_SIGNAL_QUIP, fmtCount, fmtPct, fmtPrice, fmtUsd, hhmm, quipFor } from "./format";
-import { MOODS, type EarnGummyState, type GummyLife, type GummyMarket, type Mood } from "./types";
+import { MOODS, type EarnGummyState, type GummyLife, type GummyMarket, type GummyWalletState, type Mood } from "./types";
 import "./gummy.css";
 
 export const POLL_MS = 30_000;
@@ -277,7 +278,7 @@ export interface PreviewInfo {
   mood?: Mood | null; // preview-only: start on this mood
 }
 
-export function EarnGummyView({ live, preview }: { live: EarnGummyLive; preview?: PreviewInfo }) {
+export function EarnGummyView({ live, preview, wallet }: { live: EarnGummyLive; preview?: PreviewInfo; wallet?: GummyWalletState | null }) {
   const now = useNow(60_000);
   const [moodOverride, setMoodOverride] = useState<Mood | null>(preview?.mood ?? null);
   const d = live.data;
@@ -304,6 +305,7 @@ export function EarnGummyView({ live, preview }: { live: EarnGummyLive; preview?
         {d && m && <MarketWin m={m} source={d.source} live={live} snapshotAt={preview?.snapshotAt} />}
         {d && m && <ChartWin points={d.chart} />}
         {d?.life && <LifeWin life={d.life} />}
+        {wallet && <WalletWin w={wallet} />}
         {!m && <p className="gm-nosignal" role="status">{d || live.failed ? "No market reading right now. The nurses are on it." : "Connecting to the ward…"}</p>}
         <PassportWin />
         <EarnWin />
@@ -333,13 +335,14 @@ export function EarnGummyView({ live, preview }: { live: EarnGummyLive; preview?
 /** The /earn/gummy route. */
 export function EarnGummyPage() {
   const live = useEarnGummy();
+  const wallet = useGummyWallet(); // GET /api/earn/gummy/wallet, every 60 s; null (no window) on 404 or failure
   useHead({
     title: "GUMMY on life support · Price Chat",
     description: "GUMMY the gummy bear wakes up when real trading does. Live DEX figures for GUMMY on Solana, and how to earn GUMMY with a Kiwi Passport.",
     path: "/earn/gummy",
     siteUrl: null,
   });
-  return <EarnGummyView live={live} />;
+  return <EarnGummyView live={live} wallet={wallet} />;
 }
 
 export default EarnGummyPage;

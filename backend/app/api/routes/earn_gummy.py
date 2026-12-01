@@ -28,6 +28,19 @@ async def gummy(db: DbSession) -> dict[str, Any]:
     return out
 
 
+@router.get("/earn/gummy/wallet")
+def gummy_wallet(db: DbSession) -> dict[str, Any]:
+    """GUMMY's own wallet and his PAPER liquidity position (transparency only; 404 while GUMMY_WALLET_MODE is off)."""
+    from fastapi import HTTPException
+
+    from app.gummy_game import wallet
+
+    out = wallet.view(db)
+    if out is None:
+        raise HTTPException(404, "Not available.")
+    return out
+
+
 @router.get("/earn/gummy/life.gif")
 def life_gif(db: DbSession) -> Response:
     """GUMMY as he looks right now in the Telegram game (animated pixel art). Cached a minute."""

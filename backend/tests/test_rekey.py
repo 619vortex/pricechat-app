@@ -259,3 +259,20 @@ def test_the_gummy_welcome_campaign_wallet_survives_a_key_rotation(keys, db: Ses
     db.expire_all()
     assert solana_tx.address_of(gummy_welcome._seed(db)) == addr
     assert rekey.run(db)["sites"]["ex_settings[gummy_welcome].state.wallet_enc"] == {"rotated": 0, "current": 1, "failed": 0, "other": 0}
+
+
+def test_gummys_own_wallet_survives_a_key_rotation(keys, db: Session) -> None:  # type: ignore[no-untyped-def]
+    import base64
+
+    from app.gummy_game import wallet
+    from app.members import solana_tx
+    from app.security.secrets import unprotect
+
+    keys(OLD)
+    addr = wallet.ensure_wallet(db)
+    keys(NEW, OLD)
+    assert rekey.run(db)["sites"]["ex_settings[gummy_wallet].state.wallet_enc"]["rotated"] == 1
+    keys(NEW)
+    db.expire_all()
+    seed = unprotect(base64.b64decode(wallet.state(db)["wallet_enc"]))
+    assert solana_tx.address_of(seed) == addr

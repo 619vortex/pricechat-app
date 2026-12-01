@@ -88,13 +88,15 @@ def _store_players(db: Session, ps: dict[str, dict[str, Any]], rows: dict[str, G
 
 def look(game: dict[str, Any], now: float) -> str:
     """stage:condition, plus ":k" while a Passport member's kiwi sticker is on the picture."""
-    kiwi = ":k" if now < float(game.get("kiwi_until") or 0) and not game["dead"] else ""
-    return f"{game['stage']}:{engine.condition(game, now)}{kiwi}"
+    kiwi = "k" if now < float(game.get("kiwi_until") or 0) and not game["dead"] else ""
+    outfit = str(game.get("outfit") or "") if not engine.is_night(now) else ""
+    tail = f":{kiwi}" + (f":{outfit}" if outfit else "") if (kiwi or outfit) else ""
+    return f"{game['stage']}:{engine.condition(game, now)}{tail}"
 
 
 def _gif(lk: str) -> bytes:
     parts = lk.split(":")
-    return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k")
+    return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k", parts[3] if len(parts) > 3 else "")
 
 
 async def _market_mood() -> str | None:
@@ -274,6 +276,11 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await client.answer_callback(cq.get("id"), "GUMMY is resting. Back soon.")
         return
     now = time.time()
+    if action.startswith("friend:"):  # GUMMY's friendship (consent), from his DM card
+        from app.gummy_game import story
+
+        await story.friend_answer(db, client, cq, action == "friend:yes")
+        return
     if action == "help":
         await client.answer_callback(cq.get("id"), engine.HELP, alert=True)
         return
@@ -434,6 +441,23 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                 log.warning("GUMMY Life message not posted in %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
                 return {"post_failed": type(exc).__name__}
     said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
+    from app.gummy_game import story, wallet
+
+    story_out = {"feed": [], "big": []}
+    try:
+        await wallet.tick(db, settings)
+        story_out = await story.tick(db, client if mode(settings) == "live" else None, settings, v, rnd)
+    except Exception as exc:  # noqa: BLE001 - the game never stops for the story
+        log.warning("GUMMY story / wallet pass failed (%s)", type(exc).__name__)
+    said += story_out["big"]
+    if client is not None and story_out["feed"]:
+        from app.gummy_game import chat as gchat
+
+        for line in story_out["feed"]:
+            try:
+                await gchat.on_action(db, client, v, line)
+            except Exception:  # noqa: BLE001
+                pass
     hour = engine.hour_of(time.time())
     morning = engine.RULES["night"]["to_hour"]
     if (client is not None and mode(settings) == "live" and morning <= hour < morning + 3 and v.get("wake_day") != today
@@ -447,15 +471,25 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             log.warning("GUMMY morning message not posted (%s)", type(exc).__name__)
         row, v, rnd = load(db)
-    if client is not None and engine.hour_of(time.time()) >= 22 and v.get("board_day") != today and (v.get("msg") or {}).get("chat"):
+    board_hour = 21 if story.mode(settings) == "live" else 22  # with his story on: 21:00, with his favourites
+    if client is not None and engine.hour_of(time.time()) >= board_hour and v.get("board_day") != today and (v.get("msg") or {}).get("chat"):
         v["board_day"] = today  # the daily caretaker leaderboard, once, before he sleeps
-        top = board(players(db)[0], today)
+        ps_today = players(db)[0]
+        top = board(ps_today, today)
         if top:
             from app.gummy_game import chat as gchat
 
             text = "🏆 <b>Today's GUMMY caretakers</b>\n" + "\n".join(f"{i + 1}. {html_escape(nm)}: {pts}" for i, (pts, nm) in enumerate(top))
             text += "\n\n🥝 = Kiwi Passport member"
+            fav = story.favourites_line(db, ps_today, today) if story.mode(settings) == "live" else None
+            if fav:
+                text += "\n" + html_escape(fav)
             extra = claim_row(db, settings, v, time.time())
+            if story.mode(settings) == "live":  # befriending GUMMY needs a Passport: the natural invitation
+                from app.telegram.ingestion import get_bot_state
+
+                bot_name = get_bot_state(db).bot_username or "botpricechat"
+                extra = (extra or []) + [{"text": "🤝 Be GUMMY's friend", "url": f"https://t.me/{bot_name}?start={story.FRIEND_START}"}]
             try:
                 from app.tradingos import autodelete
 

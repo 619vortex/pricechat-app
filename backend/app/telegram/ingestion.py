@@ -100,7 +100,7 @@ class TelegramIngestor:
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
-        self._gw_starts: list[tuple[int, int]] = []  # GUMMY Welcome: (private chat, user) who opened t.me/<bot>?start=gw
+        self._gw_starts: list[tuple] = []  # (private chat, user[, ggfriend|ggforget])  # GUMMY Welcome: (private chat, user) who opened t.me/<bot>?start=gw
         self._gw_msgs: list[tuple[int, int, int, str]] = []  # GUMMY Welcome: (group chat, user, message id, text) stored this batch
         self.runtime = runtime
 
@@ -410,6 +410,9 @@ class TelegramIngestor:
 
         if len(parts) == 2 and parts[0] == "/start" and parts[1] == GW_START:
             self._gw_starts.append((parsed.chat.chat_id, parsed.author_id))
+            return True
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget"):
+            self._gw_starts.append((parsed.chat.chat_id, -parsed.author_id if parts[1] == "ggforget" else parsed.author_id, parts[1]))
             return True  # the GUMMY welcome card (answered after the commit); never stored as a message
         if len(parts) != 2 or parts[0] != "/start" or not parts[1].startswith(TELEGRAM_CODE_PREFIX):
             return False
@@ -649,8 +652,14 @@ class TelegramIngestor:
         starts, self._gw_starts = self._gw_starts, []
         msgs, self._gw_msgs = self._gw_msgs, []
         settings = get_settings()
-        for chat_id, user_id in starts:
+        for item in starts:
+            chat_id, user_id = item[0], item[1]
             try:
+                if len(item) > 2:  # GUMMY's friendship: t.me/<bot>?start=ggfriend / ggforget
+                    from app.gummy_game import story
+
+                    await story.friend_start(self.db, self.client, chat_id, abs(user_id), forget=item[2] == "ggforget")
+                    continue
                 await gummy_welcome.send_kiwi(self.db, self.client, settings, chat_id, user_id, "start")
             except Exception as exc:  # noqa: BLE001
                 self.db.rollback()
