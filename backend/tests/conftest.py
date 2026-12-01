@@ -200,7 +200,7 @@ def _one_fake_market_for_both_networks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_live_photo_search(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """TEST FIXTURE: News Desk tests never search Wikimedia Commons or Openverse. A test that wants photos stubs photos.discover itself;
+    """TEST FIXTURE: News Desk tests never search Wikimedia Commons, Wikidata or Openverse. A test that wants photos stubs photos.discover itself;
     tests/test_newsdesk_photos.py tests discover() with its own mocked transport."""
     if request.module.__name__.endswith("test_newsdesk_photos"):
         return
@@ -210,6 +210,7 @@ def _no_live_photo_search(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
         return []
 
     monkeypatch.setattr(photos, "discover", none)
+    monkeypatch.setattr(photos, "wikidata_portraits", none)  # nor Wikidata (a person's portrait): tests that want one stub it
     from app.newsdesk import datapost
 
     async def no_prices(*_: object, **__: object) -> dict[str, object]:
