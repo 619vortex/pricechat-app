@@ -53,7 +53,7 @@ only the built-in `GITHUB_TOKEN` with `issues: write`; no secret is needed for t
 Without the two Telegram secrets the Telegram step is skipped (the GitHub issue and e-mail still work). With them, the same events also
 go to Telegram.
 
-Cost: each run is one short job, billed as 1 minute. Every 15 minutes is about 2,900 Actions minutes a month on this private repository;
+Cost: each run is one short job, billed as 1 minute. Every 30 minutes (the schedule since 2026-12-01) is about 1,450 Actions minutes a month on this private repository;
 GitHub Pro includes 3,000 a month, shared with CI and the KIWIVPN builds (Windows minutes count double). If the minutes run short, either
 change the cron line to `7,37 * * * *` (every 30 min, about 1,440 minutes) or move the file to a small **public** repository, where
 Actions minutes are free (the checks only read public addresses, so nothing private is exposed).
