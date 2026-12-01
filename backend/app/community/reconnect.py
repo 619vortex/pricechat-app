@@ -46,6 +46,7 @@ COMMANDS = {"/reconnect_off", "/reconnect_on"}
 TRACK = timedelta(days=7)
 LATE = timedelta(hours=2)  # a slot missed by more than this (the service was down) is skipped, never posted late in a burst
 MAX_PER_DAY = 2
+RECENT = 6  # wordings kept out of rotation: about three days at two a day
 TRIES = 8  # candidates checked per slot (left the group, became an admin...) before giving up
 GONE = {"left", "kicked"}
 STAFF = {"administrator", "creator"}
@@ -65,22 +66,36 @@ TOPICS: dict[str, tuple[str, ...]] = {
 TEMPLATES: dict[str, list[tuple[str, str]]] = {
     "coin": [
         ("coin_read", "{name}, you've talked about {topic} here before. What's your read on it right now?"),
-        ("coin_watch", "Hey {name} 👋 Curious what you think: is {topic} still on your watchlist, or have you moved on to something else?"),
+        ("coin_watch", "Hey {name}, is {topic} still on your watchlist, or has something else caught your eye?"),
         ("coin_months", "{name}, quick one for you: where do you see {topic} heading over the next few months?"),
         ("coin_lately", "{name}, you've brought up {topic} here a few times. Anything you're paying attention to with it lately?"),
+        ("coin_level", "{name}, is there a {topic} level you're watching at the moment?"),
+        ("coin_add", "{name}, are you adding to {topic} at these prices, holding, or waiting it out?"),
+        ("coin_case", "{name}, what would change your mind on {topic}, either way?"),
+        ("coin_compare", "{name}, if you had to pick one: {topic} or BTC for the next quarter? Curious how you'd call it."),
     ],
     "topic": [
         ("topic_approach", "{name}, you've shared thoughts on {topic} here before. How are you approaching it these days?"),
-        ("topic_take", "Hey {name}, what's your take on {topic} at the moment? Would like to hear how you see it."),
-        ("topic_change", "{name}, has your view on {topic} changed this year? Curious what the group thinks, and you've had good input on it."),
+        ("topic_take", "Hey {name}, what's your take on {topic} at the moment?"),
+        ("topic_change", "{name}, has your view on {topic} changed this year?"),
+        ("topic_mistake", "{name}, what's the most common mistake you see people make with {topic}?"),
+        ("topic_tip", "{name}, one tip on {topic} you'd give someone just starting out?"),
+        ("topic_next", "{name}, where do you think {topic} goes from here?"),
     ],
     "general": [
-        ("gen_watch", "Hey {name} 👋 What's one coin or market you're watching this week, and why?"),
+        ("gen_watch", "Hey {name}, what's one coin or market you're watching this week, and why?"),
         ("gen_bias", "{name}, quick question: are you more bullish or bearish on crypto for the rest of the month?"),
         ("gen_lesson", "{name}, what's the best trade or lesson you've had in markets this year?"),
-        ("gen_tool", "{name}, what's one tool or indicator you couldn't trade without? Always good to learn from the group."),
+        ("gen_tool", "{name}, what's one tool or indicator you couldn't trade without?"),
+        ("gen_news", "{name}, what's the one headline this week you think actually matters for markets?"),
+        ("gen_under", "{name}, what's a coin or stock you think most people are ignoring right now?"),
+        ("gen_hold", "{name}, what's the one position you'd still hold if markets dropped 20% tomorrow?"),
+        ("gen_follow", "{name}, who or what do you follow to stay on top of markets? Always looking for good sources."),
+        ("gen_macro", "{name}, rates, ETFs or regulation: which one do you think moves crypto most this month?"),
+        ("gen_plan", "{name}, are you mostly trading or mostly holding these days?"),
     ],
 }
+
 FOOTER = "<i>Prefer not to be tagged? Tap below or send /reconnect_off.</i>"
 BUTTON = "🔕 Don't tag me"
 
@@ -237,8 +252,10 @@ def compose(db: Session, user_id: int, name: str, chat_ids: set[int], rng: rando
     texts = list(db.scalars(select(TelegramMessage.text).where(TelegramMessage.chat_id.in_(chat_ids), TelegramMessage.author_id == user_id)
                             .order_by(TelegramMessage.sent_at.desc()).limit(200)))
     kind, topic = interests(texts)
-    last = set(db.scalars(select(KrTag.template).order_by(KrTag.id.desc()).limit(3)))
-    options = [t for t in TEMPLATES[kind] if t[0] not in last] or TEMPLATES[kind]
+    # no wording used in the last RECENT drafts or tags (shadow drafts count: the owner reads them); "BTC or BTC" never asked
+    recent = list(db.scalars(select(KrTag.template).order_by(KrTag.id.desc()).limit(RECENT)))
+    fits = [t for t in TEMPLATES[kind] if not (t[0] == "coin_compare" and topic == "BTC")]
+    options = [t for t in fits if t[0] not in recent] or [t for t in fits if t[0] not in recent[:3]] or fits
     key, words = rng.choice(options)
     line = words.format(name=mention(user_id, name), topic=html.escape(topic))
     return {"text": f"{line}\n\n{FOOTER}", "template": key, "topic": topic or "markets", "kind": kind}
