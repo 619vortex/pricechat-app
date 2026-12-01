@@ -576,15 +576,30 @@ def _story(v: dict[str, Any]) -> dict[str, Any]:
     amb = st.get("ambition") if isinstance(st.get("ambition"), dict) else None
     job = st.get("job") if isinstance(st.get("job"), dict) else None
     card = st.get("card")
+    if card is None and st.get("day") is not None:  # his story is running: today's shareable adventure card
+        card = "/api/earn/gummy/card.png"
     return {"personality": PERSONALITY, "diary": list(reversed(diary))[:7],
             "job": {"title": job.get("title"), "quip": job.get("quip")} if job and job.get("title") else None,
             "job_today": (job or {}).get("title"), "adventure_today": (adv or {}).get("title"), "ambition": (amb or {}).get("text"),
             "ambitions_achieved": len([x for x in (st.get("ambitions_done") or []) if isinstance(x, str)]),
             "adventures": list(reversed([m[5:] for m in memory if m.startswith("went ")]))[:10],
             "memories": list(reversed([m for m in memory if not m.startswith("went ")]))[:10],
-            "goals": [str(x)[:200] for x in (st.get("goals") or []) if isinstance(x, str)][:5],  # filled by story.py later
+            "goals": _goal_texts(st.get("goals")),
             "card_url": card if isinstance(card, str) and (card.startswith("https://") or card.startswith("/")) else None,
             "_raw": st}
+
+
+def _goal_texts(goals: Any) -> list[str]:
+    """story.py keeps {"keys": [...], "result": n|None, ...} (abilities.GOALS); a plain list of strings is accepted too."""
+    if isinstance(goals, dict):
+        from app.gummy_game.abilities import GOALS
+
+        texts = [next((g["text"] for g in GOALS if g["key"] == k), None) for k in goals.get("keys") or []]
+        out = [t for t in texts if t]
+        if goals.get("result") is not None and out:
+            out.append(f"Result: {goals['result']} of {len(out)}")
+        return out[:5]
+    return [str(x)[:200] for x in (goals or []) if isinstance(x, str)][:5]
 
 
 def _wallet(db: Session, settings: Any) -> dict[str, Any] | None:

@@ -307,6 +307,10 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     _store_players(db, ps, rows, touched)
     save(db, row, v, rnd)
     db.commit()
+    if out["ok"]:  # Kiwi Passport: eligible game XP, GUMMY badges and missions (GUMMY_PASSPORT_MODE; never raises, a no-op while off)
+        from app.members import gummy_passport
+
+        gummy_passport.on_play(db, uid, action, out["points"], out["new_achievements"], now)
     text = out["toast"]
     for key in out["new_achievements"]:
         a = engine.RULES["achievements"][key]

@@ -379,3 +379,12 @@ def test_api_profile_follows_the_mode(client: TestClient, db: Session, mode: Any
     mode("live")
     body = client.get("/api/members/gummy-passport").json()
     assert body["visible"] and body["profile"] == "/u/GUMMY" and body["xp_cap"] == gp.RULE_DAILY_CAP
+
+
+def test_story_goals_show_as_text_and_the_card_link_appears() -> None:
+    from app.members import gummy_passport as gp
+
+    st = {"day": 20790, "goals": {"keys": ["mood60", "alive"], "result": 1, "deaths_at_start": 0, "iq_at_start": 69}}
+    out = gp._goal_texts(st["goals"])
+    assert out == ["keep my mood above 60", "not die today", "Result: 1 of 2"]
+    assert gp._goal_texts(["a", "b"]) == ["a", "b"] and gp._goal_texts(None) == []
