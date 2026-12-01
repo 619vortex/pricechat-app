@@ -55,6 +55,7 @@ export const AREAS: NavArea[] = [
     pages: [
       { to: "/community", label: "Community", about: "Members and what they ask for, Telegram, Growth (the Invite Manager) and Telegram trading.", kind: "hub" },
       { to: "/members", label: "Members", about: "Everyone with a Kiwi Passport: their rank, XP and linked accounts.", kind: "tool" },
+      { to: "/reconnect", label: "Kiwi Reconnect", about: "Twice a day, one quiet member is tagged once in the group with a friendly question: settings, history, returns.", kind: "tool" },
       { to: "/predictions", label: "Predictions", about: "Free daily and weekly Bitcoin calls for Predictor XP: calls, votes, settlement, cancel and resolve.", kind: "tool" },
       { to: "/telegram", label: "Telegram", about: "What people are talking about in your Telegram chats.", match: ["/telegram/"], kind: "tool" },
       { to: "/telegram-trading", label: "Telegram trading", about: "Members trading on Hyperliquid from the Telegram bot: mainnet switch, emergency stop, referral codes.", kind: "tool" },
