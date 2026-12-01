@@ -72,8 +72,15 @@ def rows(events: list[dict[str, Any]]) -> list[tuple[datetime, str, dict[str, An
 
 
 def run(db: Session, settings: Any, events: list[dict[str, Any]] | None = None, step: timedelta = timedelta(minutes=30),
-        start: datetime | None = None, end: datetime | None = None) -> dict[str, Any]:
+        start: datetime | None = None, end: datetime | None = None, posts: list[dict[str, Any]] | None = None,
+        observe: Any = None) -> dict[str, Any]:
+    """posts: benchmark desks' posts ({source, headline, posted_at}), each inserted at its own time (no look-ahead for competitor checks).
+    observe(db, t): called after every step (the out-of-sample harness records what the briefing listed at that moment)."""
+    from app.models.benchmark import TbPost
+
     events = events if events is not None else load()
+    bench = sorted(((_t(p.get("posted_at")), p) for p in posts or [] if _t(p.get("posted_at"))), key=lambda x: x[0])  # type: ignore[arg-type,return-value]
+    j = 0
     feed = rows(events)
     if not feed:
         return {"error": "no data"}
@@ -96,8 +103,14 @@ def run(db: Session, settings: Any, events: list[dict[str, Any]] | None = None, 
             if at > t:
                 inserted_late += 1
             i += 1
+        while j < len(bench) and bench[j][0] <= t:  # type: ignore[operator]
+            at, p = bench[j]
+            db.add(TbPost(source=str(p.get("source") or "")[:40], message_id=j + 1, text=str(p.get("headline") or ""), headline=str(p.get("headline") or "")[:300], posted_at=at))
+            j += 1
         db.commit()
         engine.tick(db, t, settings)
+        if observe is not None:
+            observe(db, t)
         ticks += 1
         t += step
     return {"ticks": ticks, "reports": len(feed), "inserted_after_their_time": inserted_late, "start": feed[0][0].isoformat(), "end": end.isoformat()}

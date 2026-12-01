@@ -36,3 +36,29 @@ outside git because it holds third-party headlines and links.
 - Early signals: useful / noise / still watching at the end.
 - Contradictions: count, plus each one read and judged.
 - Look-ahead violations, which must be 0.
+
+## First run: results, as they came out (code ee85358, harness only extended to insert benchmark posts at their own time)
+
+**Labels:** 212 news items. Tiers: M 6, S 56, N 111, X 39. 156 of 212 are financially relevant.
+
+| Measure | Out of sample (11-23..11-30) | In sample (11-16..23, tuned on) |
+|---|---|---|
+| Recall of important (M/S) stories, flagged | **47 / 62 = 75.8 %** | 43 / 46 = 93.5 % |
+| Recall, surfaced (narrative, early signal or "missing" list) | 37 / 62 = 59.7 % | n/a |
+| Precision: surfaced events that are important | **29.4 %** (base rate 29.2 %) | n/a |
+| Precision: surfaced events that are financially relevant | **74.6 %** (base rate 73.6 %) | n/a |
+| … by route: narrative evidence / early-signal evidence / "missing" list | 80.5 % / 89.7 % / 65.8 % relevant | n/a |
+| Desk releases flagged before release | 24 / 28, median lead 6.4 h | 22 / 26, 6.9 h |
+| Early signals | 16 useful, 0 noise, 5 watching | 9 useful, 0 noise |
+| Contradictions | 6, **all false** (two denials of the same report, flagged as a conflict) | 4 |
+| Look-ahead violations | 0 | 0 |
+| Desk baseline: released stories that are relevant / important | 67.9 % / 32.1 % | n/a |
+
+**What this means:**
+1. **Recall holds up, but less well than in sample.** 75.8 % against 93.5 %: the in-sample figure was flattered by tuning. Misses are mostly single-source company news (Capita, Vistry, Norse Atlantic), market moves reported once (Nasdaq −3 %, gold, copper) and disasters.
+2. **Precision equals the base rate.** What the radar surfaces is no more likely to be important than a random desk story. The radar groups stories by subject and never ranks them by value. That is the main finding, and it is what priority 6 (rank by value) has to fix.
+3. **Early signals are the strongest part:** 89.7 % of their evidence is financially relevant, and 0 signals were noise.
+4. **"Competitors are missing" mixes two things.** Of 73 events listed, 21 are genuine exclusives (important and relevant) and 51 are stories the desks ignored because they are not market news (e.g. "Italy expresses concern to Ukraine over Libya ship attacks"). One was covered later.
+5. **Contradictions:** all 6 were two denials of the same Washington Post report ("SpaceX denies…" and "SpaceX says … patently false"), which agree with each other.
+
+Fixes are measured on the original week only. Any "after fixes" run on this period is reported below, next to this one.
