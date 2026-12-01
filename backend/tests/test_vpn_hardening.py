@@ -381,8 +381,9 @@ def test_kiwi_migrations_follow_productions_trending_revision(tmp_path: Path) ->
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(alembic_config())
-    assert script.get_heads() == ["0130_terminal_findings"]  # 0130: Terminal original findings (additive, 2026-11-30)
+    assert script.get_heads() == ["0131_intel_radar"]  # 0131: Intelligence Radar (additive, 2026-12-01); 0130: Terminal original findings (additive, 2026-11-30)
     assert script.get_revision("0130_terminal_findings").down_revision == "0129_editor_intelligence"
+    assert script.get_revision("0131_intel_radar").down_revision == "0130_terminal_findings"
     assert script.get_revision("0129_editor_intelligence").down_revision == "0128_ai_editor"
     assert script.get_revision("0128_ai_editor").down_revision == "0127_terminal_benchmark"
     assert script.get_revision("0127_terminal_benchmark").down_revision == "0126_predictions_community"
@@ -422,7 +423,7 @@ def test_kiwi_migrations_follow_productions_trending_revision(tmp_path: Path) ->
         values = {c["name"]: (now if "DATE" in str(c["type"]).upper() else 0) for c in cols}
         conn.execute(text(f"INSERT INTO tt_settings (id{''.join(', ' + k for k in values)}) VALUES (1{''.join(', :' + k for k in values)})"), values)
     to("head")
-    assert tables() - before == kiwi | {"nd_validation", "nd_feedback", "nd_storylines"} | {"ai_usage", "intel_workers", "intel_jobs", "intel_shadow"} | {"mm_series", "gr_drafts"} | {"pred_questions", "pred_votes", "pred_tg_users"} | {"tb_posts", "ed_decisions", "ed_signals", "ed_lessons"} | {"tm_findings"}  # 0130 Terminal findings; 0129 editor intelligence; 0125 Predictions; 0127 Terminal benchmark; 0128 AI editor; 0117-0118 (News Desk validation, feedback, story memory) follows the Kiwi migrations; 0121-0122 the intel engine
+    assert tables() - before == kiwi | {"nd_validation", "nd_feedback", "nd_storylines"} | {"ai_usage", "intel_workers", "intel_jobs", "intel_shadow"} | {"mm_series", "gr_drafts"} | {"pred_questions", "pred_votes", "pred_tg_users"} | {"tb_posts", "ed_decisions", "ed_signals", "ed_lessons"} | {"tm_findings"} | {"rd_items", "rd_entities", "rd_mentions", "rd_threads", "rd_narratives", "rd_contradictions"}  # 0131 Intelligence Radar; 0130 Terminal findings; 0129 editor intelligence; 0125 Predictions; 0127 Terminal benchmark; 0128 AI editor; 0117-0118 (News Desk validation, feedback, story memory) follows the Kiwi migrations; 0121-0122 the intel engine
     to("0114_trending_topics", down=True)
     assert tables() == before
     with engine.connect() as conn:
