@@ -138,6 +138,10 @@ class Settings(BaseSettings):
     # real payment can be verified end to end before anyone else can pay (docs/hardening/FIRST-PAYMENT.md). The owner sets
     # VPN_PAYMENTS_PUBLIC=true on Railway only after that.
     vpn_payments_public: bool = False
+    # Who gets Kiwi VPN free while Admin has both payments and the trial off (app/vpn/community.py). community (the default):
+    # only Passports linked to a Telegram account that is in the community group; everyone: every signed-in Passport.
+    vpn_free_scope: str = Field("community", pattern="^(community|everyone)$")
+    vpn_community_group: str = ""  # the group checked; empty = predictions_group (@thepricechat)
     # The website's chat bubble: a read-only preview of the PUBLIC Telegram group (first names only). Off = no bubble.
     website_chat_enabled: bool = True
     # Private S3-compatible bucket (Railway bucket: endpoint, region, key id, secret, name), named after the retired card
