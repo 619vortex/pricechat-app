@@ -526,3 +526,11 @@
 .rd-table th { color: var(--t2-muted); font-weight: 600; font-size: 12px; }
 .rd-table tr:last-child td { border-bottom: 0; }
 .rd-topic { cursor: default; }
+
+.rd-ent-btn { cursor: pointer; background: transparent; color: var(--t2-text); font: inherit; font-size: 12px; }
+.rd-ent-btn:hover { border-color: var(--t2-green); color: var(--t2-green); }
+.rd-ent-name { font-size: 17px; }
+.rd-activity { display: flex; align-items: flex-end; gap: 2px; height: 36px; margin: 6px 0 4px; }
+.rd-activity span { flex: 1; min-width: 3px; background: var(--t2-green); opacity: 0.6; border-radius: 2px 2px 0 0; }
+.rd-related-ents { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.rd-search { margin-bottom: 4px; }

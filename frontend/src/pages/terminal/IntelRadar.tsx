@@ -4,6 +4,7 @@ import { useApi } from "../../api/useApi";
 import { ClaimsTab } from "./RadarClaims";
 import { EarlyTab } from "./RadarEarly";
 import { ViralTab } from "./RadarViral";
+import { EntitiesTab, EntityPanel } from "./RadarGraph";
 import { ContactPanel, ContradictionsTab, NarrativesTab } from "./RadarPanels";
 
 /** TERMINAL INTELLIGENCE RADAR (owner, 2026-12-01): the scanning radar at the bottom of the Terminal. Every contact is something Terminal
@@ -55,7 +56,8 @@ export function IntelRadar() {
   const tkey = (t: RadarThread) => String(t.id ?? t.subject);
   const [hover, setHover] = useState<RadarBlip | null>(null);
   const [open, setOpen] = useState<string | null>(null); // a contact's key
-  const [tab, setTab] = useState<"radar" | "narratives" | "contradictions" | "claims" | "early" | "viral">("radar");
+  const [entity, setEntity] = useState<string | null>(null); // an entity's key (R7)
+  const [tab, setTab] = useState<"radar" | "narratives" | "contradictions" | "claims" | "early" | "viral" | "entities">("radar");
 
   const sectors = data?.sectors ?? [];
   const width = sectors.length ? 360 / sectors.length : 60;
@@ -77,18 +79,20 @@ export function IntelRadar() {
         <span className="rd-badge">{data.mode === "memory" ? "MEMORY · shadow · read only" : "PREVIEW · read only"}</span>
         <div className="t2-chips rd-tabs" role="tablist">
           {([["radar", "Radar"], ["narratives", `Narratives${data.narratives?.length ? ` ${data.narratives.length}` : ""}`],
-            ["contradictions", `Contradictions${data.contradictions?.confirmed ? ` ${data.contradictions.confirmed}` : ""}`], ["claims", "Claims"], ["early", "Early signals"], ["viral", "Viral Radar"]] as const).map(([k, label]) => (
+            ["contradictions", `Contradictions${data.contradictions?.confirmed ? ` ${data.contradictions.confirmed}` : ""}`], ["claims", "Claims"], ["early", "Early signals"], ["viral", "Viral Radar"], ["entities", "Entities"]] as const).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={`t2-chip ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>))}
         </div>
         <span className="t2-grow" />
         <Readout t0={t0.current} sectors={sectors} inSector={inSector} />
       </header>
-      {open && <ContactPanel key={open} contactKey={open} onClose={() => setOpen(null)} onOpen={setOpen} />}
+      {open && <ContactPanel key={open} contactKey={open} onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(k) => { setOpen(null); setEntity(k); }} />}
+      {entity && <EntityPanel key={entity} entityKey={entity} onClose={() => setEntity(null)} onOpen={(k) => { setEntity(null); setOpen(k); }} onEntity={setEntity} />}
       {tab === "narratives" && <NarrativesTab onOpen={setOpen} />}
       {tab === "contradictions" && <ContradictionsTab />}
       {tab === "claims" && <ClaimsTab onOpen={setOpen} />}
       {tab === "early" && <EarlyTab onOpen={setOpen} />}
       {tab === "viral" && <ViralTab />}
+      {tab === "entities" && <EntitiesTab onEntity={setEntity} onOpen={setOpen} />}
       <div className="rd-grid" hidden={tab !== "radar"}>
         <div className="rd-scope-wrap">
           <div className="rd-scope" style={{ width: SIZE, height: SIZE }}>

@@ -364,6 +364,27 @@ def radar_viral(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     return viral.view(db, runtime.settings, utcnow())
 
 
+@router.get("/radar/entities")
+def radar_entities(db: DbSession, q: str = Query("", max_length=60)) -> dict[str, Any]:
+    """R7: the knowledge graph's entities by recent attention, or matching a search, and the hidden connections between active stories."""
+    from app.radar import graph
+
+    now = utcnow()
+    return {"entities": graph.directory(db, now, q), "connections": graph.connections(db, now) if not q else []}
+
+
+@router.get("/radar/entity")
+def radar_entity(db: DbSession, key: str = Query(..., min_length=3, max_length=80)) -> dict[str, Any]:
+    """Everything Terminal knows about one entity: history, developments, narratives, claims and track record, early signals, viral posts,
+    contradictions and related entities, each with its evidence."""
+    from app.radar import graph
+
+    try:
+        return graph.profile(db, key, utcnow())
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
 @router.post("/radar/run")
 def radar_run(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """One radar pass now (owner). Off unless RADAR_MODE is shadow."""

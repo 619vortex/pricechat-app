@@ -76,7 +76,8 @@ export function useEscape(fn: () => void) {
   }, [fn]);
 }
 
-export function ContactPanel({ contactKey, onClose, onOpen }: { contactKey: string; onClose: () => void; onOpen: (key: string) => void }) {
+export function ContactPanel({ contactKey, onClose, onOpen, onEntity }: { contactKey: string; onClose: () => void; onOpen: (key: string) => void;
+  onEntity?: (key: string) => void }) {
   const { data, error } = useApi(() => request<Contact>(`/terminal/radar/contact?key=${encodeURIComponent(contactKey)}`));
   useEscape(onClose);
   const it = data?.item;
@@ -97,7 +98,9 @@ export function ContactPanel({ contactKey, onClose, onOpen }: { contactKey: stri
           <div className="t2-body">
             <h2 className="t2-panel-title"><Link url={it!.url}>{it!.title}</Link></h2>
             {it!.url && <p className="t2-fine"><a href={it!.url} target="_blank" rel="noreferrer">Open the original story ›</a></p>}
-            {it!.entities.length > 0 && <p className="rd-ents">{it!.entities.map((e) => <span key={e.key} className="rd-ent">{e.name}</span>)}</p>}
+            {it!.entities.length > 0 && <p className="rd-ents">{it!.entities.map((e) => onEntity && e.type
+              ? <button key={e.key} className="rd-ent rd-ent-btn" onClick={() => onEntity(e.key)}>{e.name}</button>
+              : <span key={e.key} className="rd-ent">{e.name}</span>)}</p>}
             {data.mode === "preview" && <p className="t2-fine">Preview: the radar's memory hasn't threaded this one yet, so related items are matched by subject.</p>}
 
             {data.narrative && (
