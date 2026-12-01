@@ -11,6 +11,8 @@ Deliberately NOT pruned (they hold all-time numbers the product shows, or are al
   perp_trades / perp_funding, market_* orders and payments, wk_* (worker pay), tb_affiliate_snapshots (referral rewards),
   pokemon_price_snapshots / portfolio and equity snapshots / holding events (all-time charts), growth_snapshots (4 a day).
   Members' own content: telegram_messages (community history, counted all-time), conversation_messages.
+  intel_jobs: only the embedding jobs whose vectors are copied elsewhere (community "cm:", radar "rd:v:"); the AI editor's jobs are its
+  evaluation record and are never touched here.
   Already bounded elsewhere: ts_oi/book snapshots, ts_liquidations, kb_events, ts_autodelete, admin sessions, auth requests,
   email codes, invite_members.
   Retired Pokemon features (cards, scans, sync logs, portfolios, card marketplace, paper exchange, vault): every table is
@@ -26,6 +28,7 @@ from sqlalchemy.orm import Session
 from app.models.activity import ActivityLog
 from app.models.brand_manager import BmAutomation, BmEvent, BmMetric
 from app.models.enums import ActivityLevel
+from app.models.intel import IntelJob
 from app.models.members import MemberNotification, MemberSession
 from app.models.social_intel import UsageCounter
 from app.models.tradingbot import TbReferralClick
@@ -44,6 +47,8 @@ WINDOWS = {  # days kept
     "member_sessions": 7,  # days since the session EXPIRED: a dead cookie hash, nothing reads it
     "member_notifications": 180,  # read ones only (the member's list shows the newest 30); unread ones always stay
     "usage_counters": 400,  # the usage page reads at most 31 days
+    "intel_jobs_cm": 3,  # community embedding jobs (pc_embedder.KEEP_DAYS): normally deleted as soon as their batch is processed
+    "intel_jobs_rd": 2,  # radar embedding jobs: the vector is copied to rd_items.vec within minutes (radar.memory.embed)
 }
 
 
@@ -81,4 +86,8 @@ def run(db: Session, now: datetime) -> dict[str, int]:
         "member_notifications": _purge(db, MemberNotification, and_(MemberNotification.read_at.is_not(None),
                                                                     MemberNotification.created_at < cut["member_notifications"])),
         "usage_counters": _purge(db, UsageCounter, UsageCounter.day < cut["usage_counters"].strftime("%Y-%m-%d")),
+        "intel_jobs_cm": _purge(db, IntelJob, and_(IntelJob.kind == "intel.embed", IntelJob.key.like("cm:%"),
+                                                   IntelJob.created_at < cut["intel_jobs_cm"])),
+        "intel_jobs_rd": _purge(db, IntelJob, and_(IntelJob.kind == "intel.embed", IntelJob.key.like("rd:v:%"),
+                                                   IntelJob.status.not_in(("queued", "leased")), IntelJob.created_at < cut["intel_jobs_rd"])),
     }

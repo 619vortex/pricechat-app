@@ -8,6 +8,9 @@ How it works without blocking anything:
 - The channel's claim order puts "cm:" jobs after every other job (app/intel/channel.claim), so the AI editor's decisions and its own
   embeddings always go first; its evaluation is untouched.
 - Nothing is queued while the PC is offline; at most MAX_QUEUE texts per call.
+- Once a batch is processed its vectors live in telegram_message_vectors, so community.process deletes the batch's jobs (forget): each one
+  holds the text and a 768-number vector as JSON (about 17 KB), and keeping them made intel_jobs grow by hundreds of MB a day while the
+  59,000-message backlog drained (production, 2026-12-01). app/retention.py removes any left behind (KEEP_DAYS).
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from app.providers.errors import ProviderError
 
 MAX_QUEUE = 200
 KEY_PREFIX = "cm:"
+KEEP_DAYS = 3  # app/retention.py: community embedding jobs older than this go, whatever their status (a batch is processed in minutes)
 
 
 class PcEmbeddingsPending(ProviderError):
@@ -43,6 +47,7 @@ class PcQueueEmbedder(EmbeddingProvider):
         dim = int(getattr(settings, "intel_embed_dim", 768) or 768)
         super().__init__(model or f"pc-nomic-{dim}")
         self.db, self.settings = db, settings
+        self.answered: set[str] = set()  # keys whose vectors this embedder handed back (forget() deletes them after the batch is saved)
 
     async def embed(self, texts: list[str], purpose: EmbeddingPurpose = "document") -> list[list[float]]:
         from app.intel import channel, router
@@ -66,6 +71,7 @@ class PcQueueEmbedder(EmbeddingProvider):
             if j is None or j.status in ("failed", "expired"):
                 missing.append((t[:2000], k))
         if all(v is not None for v in vectors):
+            self.answered.update(keys)
             return [v for v in vectors if v is not None]
         queued = 0
         online = channel.pc_online(self.db, utcnow(), self.settings)
@@ -77,3 +83,17 @@ class PcQueueEmbedder(EmbeddingProvider):
         waiting = sum(1 for v in vectors if v is None)
         raise PcEmbeddingsPending(f"{waiting} community embeddings waiting for the PC worker ({queued} queued now)"
                                   + ("" if online else "; the PC is offline"))
+
+
+def forget(db: Session, keys: set[str] | list[str]) -> int:
+    """Delete the community embedding jobs of a processed batch (their vectors are stored with the messages now). Only "cm:" keys."""
+    from sqlalchemy import delete
+
+    from app.models.intel import IntelJob
+
+    ks = sorted(k for k in keys if k.startswith(KEY_PREFIX))
+    n = 0
+    for i in range(0, len(ks), 500):
+        n += db.execute(delete(IntelJob).where(IntelJob.kind == "intel.embed", IntelJob.key.in_(ks[i:i + 500])),
+                        execution_options={"synchronize_session": False}).rowcount or 0
+    return int(n)
