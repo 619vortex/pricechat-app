@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
-import { SiteFooter, SiteHeader, useReveal, useStored } from "./Website";
+import { SiteFooter, SiteHeader, useReveal, useStored } from "./siteChrome";
 import { pageHead } from "./seo";
 import { useHead } from "./useHead";
 import { site } from "./websiteData";
@@ -68,25 +68,39 @@ export function JoinPage() {
     if (member) location.replace(next ?? "/passport");  // already signed in: straight back to Kiwi VPN when that's where they came from
   }, [member, next]);
   const emailOn = providers ? !!providers.email?.available : null;
+  // /tg (the link pinned in the Price Chat Telegram) lands here: for people already chatting there, one point only
+  const fromTelegram = param("via") === "telegram";
   return (
     <SitePage {...pageHead("join")}>
       <section className="site-join-page site-reveal">
         <div className="site-join-intro">
           <RankKiwi art={{ treatment: "egg", overlay: null, placeholder: null, slot: null }} rankKey="egg" size={120} />
+          {fromTelegram ? (
+            <>
+              <h1 className="site-display site-h1">
+                <span>Your chat</span>
+                <span className="site-green">earns XP.</span>
+              </h1>
+              <p className="site-join-lines">
+                <span>Tap Continue with Telegram, then Start in the bot. No password, no form.</span>
+                <span>From then on your messages in the Price Chat Telegram earn Kiwi XP by themselves. Messages from before you connect don't count.</span>
+              </p>
+            </>
+          ) : <>
           <h1 className="site-display site-h1">
             <span>Join</span>
             <span className="site-green">Price Chat.</span>
           </h1>
           <p className="site-join-lines">
             <span>{signInWays(providers)}. No password.</span>
-            <span>Earn XP. Level up.</span>
-            <span>Connect your socials later for missions.</span>
+            <span>Free, and it takes a minute.</span>
           </p>
           <ul className="site-join-perks" aria-label="What you get">
-            <li><span aria-hidden>▶</span> Watch Price Chat videos and read our posts for Kiwi XP</li>
+            <li><span aria-hidden>💬</span> Chat in the Price Chat Telegram, watch our videos and read our posts for Kiwi XP</li>
             <li><span aria-hidden>🥝</span> Grow your Kiwi from The Egg to Mythic and unlock rewards along the way</li>
             <li><span aria-hidden>🔥</span> A daily streak and the leaderboard</li>
           </ul>
+          </>}
         </div>
         <div className="site-join-box">
           {invited && (

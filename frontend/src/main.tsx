@@ -56,6 +56,8 @@ function PublicSite() {
         <Route path="content" element={page(<ContentArchive />)} />
         <Route path="passport" element={page(<ProfilePage />)} />
         <Route path="join" element={page(<JoinPage />)} />
+        {/* the short link to pin in the Price Chat Telegram: sign in with Telegram so your chat starts earning XP */}
+        <Route path="tg" element={<Navigate to="/join?via=telegram" replace />} />
         <Route path="join/:code" element={page(<JoinPage />)} />
         <Route path="leaderboard" element={page(<LeaderboardPage />)} />
         <Route path="predictions" element={page(<PredictionsPage />)} />

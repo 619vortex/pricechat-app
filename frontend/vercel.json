@@ -33,6 +33,11 @@
       "source": "/website/:page(privacy|terms|disclaimer|contact|leaderboard)",
       "destination": "/:page",
       "permanent": true
+    },
+    {
+      "source": "/tg",
+      "destination": "/join?via=telegram",
+      "permanent": false
     }
   ],
   "rewrites": [

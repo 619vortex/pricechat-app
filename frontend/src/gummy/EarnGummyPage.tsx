@@ -216,7 +216,7 @@ function PassportWin() {
     <Win id="gm-passport" title="PASSPORT.EXE" icon="🪪">
       <div className="gm-passport">
         <p>Every GUMMY needs a wristband. Yours is a Kiwi Passport: free, takes a minute, works with Telegram.</p>
-        <a className="gm-btn gm-btn--big" href="/passport">🥝 Claim your Kiwi Passport</a>
+        <a className="gm-btn gm-btn--big" href="/join">🥝 Claim your Kiwi Passport</a>
       </div>
     </Win>
   );
@@ -265,6 +265,14 @@ export function EarnGummyView({ live, preview }: { live: EarnGummyLive; preview?
   return (
     <div className={`gm-root gm-mood-${mood ?? "nosignal"}`} data-testid="gm-root">
       {preview && <div className="gm-ribbon" role="note" data-testid="gm-preview-ribbon">{preview.label}</div>}
+      {/* the way back into Price Chat, drawn as a Win98 taskbar so the ward keeps its own look */}
+      <nav className="gm-taskbar" aria-label="Price Chat">
+        <a className="gm-taskbar__start" href="/">🥝 Price Chat</a>
+        <a href="/passport">Passport</a>
+        <a href="/earn">Earn</a>
+        <a href="/predictions">Predictions</a>
+        <a href="/leaderboard">Leaderboard</a>
+      </nav>
       <header className="gm-mast">
         <h1 className="gm-wordart">GUMMY</h1>
         <p className="gm-mast__sub">A gummy bear on life support. His heartbeat is real trading on Solana: quiet market, sleepy bear.</p>

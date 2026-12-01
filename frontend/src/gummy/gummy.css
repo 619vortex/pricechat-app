@@ -211,3 +211,11 @@
   .gm-zzz span:nth-child(3) { transform: translate(22px, -32px); }
   .gm-confetti i { top: var(--gm-y); }
 }
+
+/* The Price Chat taskbar: the way back into the ecosystem, in the ward's own Win98 style */
+.gm-taskbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px; background: var(--gm-face);
+  border-bottom: 2px solid var(--gm-dark); box-shadow: inset 0 1px 0 var(--gm-hi); }
+.gm-taskbar a, .gm-taskbar a:visited { display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px; color: var(--gm-ink);
+  font-weight: 700; font-size: 14px; text-decoration: none; border: 2px solid; border-color: var(--gm-hi) var(--gm-dark) var(--gm-dark) var(--gm-hi); }
+.gm-taskbar a:active { border-color: var(--gm-dark) var(--gm-hi) var(--gm-hi) var(--gm-dark); }
+.gm-taskbar__start { font-weight: 800; }

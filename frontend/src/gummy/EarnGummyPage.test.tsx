@@ -117,7 +117,7 @@ describe("GUMMY on /earn/gummy", () => {
 
   it("links the Kiwi Passport and shows the real rank ladder without promising amounts", () => {
     render(<EarnGummyView live={live(state())} />);
-    expect(screen.getByRole("link", { name: /Claim your Kiwi Passport/ }).getAttribute("href")).toBe("/passport");
+    expect(screen.getByRole("link", { name: /Claim your Kiwi Passport/ }).getAttribute("href")).toBe("/join");
     expect(screen.getByRole("link", { name: /See how to earn XP/ }).getAttribute("href")).toBe("/passport");
     expect(KIWI_RANKS[0]).toEqual(["The Egg", 0]);
     expect(KIWI_RANKS[9]).toEqual(["Mythic Kiwi", 16000]);
