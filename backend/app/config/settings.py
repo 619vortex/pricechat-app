@@ -304,6 +304,13 @@ class Settings(BaseSettings):
     # owner, 2026-11-30: market posts built on data not cleared for publication (Yahoo prices, exchange liquidation feeds) are held
     # (paused) on both platforms; the market lane and findings use cleared Hyperliquid data
     terminal_uncleared_market_data: str = Field("live", pattern="^(live|paused)$")
+    # owner, 2026-12-01 ("if u watch watcherguru u see exactly how they announce price movements"): the market lane's Watcher Guru-style
+    # price-level posts (app/newsdesk/pricelevels): "JUST IN: Bitcoin falls under $60,000". Runs inside the lane, so TERMINAL_MARKET_FIRST must
+    # be preview or live. preview: to the owner's chat. live: to the channel only when TERMINAL_MARKET_FIRST is live too (else still a preview),
+    # and the lane's non-major percent posts on the same markets stop. perps: off = crypto only; on = also metals, oil, S&P 500 and stocks,
+    # always named as Hyperliquid perps ("Gold perp"), never as the official price.
+    terminal_levels_format: str = Field("off", pattern="^(off|preview|live)$")
+    terminal_levels_perps: str = Field("off", pattern="^(off|on)$")
     # owner, 2026-11-30: X follower-conversion audit (app/social/x_conversion): on = the job logs the report (read only; one ~$0.01 profile read)
     x_conversion_report: str = Field("off", pattern="^(off|on)$")
     # owner, 2026-11-30: Community Radar's embeddings: local (the configured embedding provider) or pc (the owner's PC AI worker over the
