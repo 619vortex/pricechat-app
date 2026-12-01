@@ -55,7 +55,7 @@ def test_old_rows_go_recent_and_in_use_rows_stay(db: Session) -> None:
     out = retention.run(db, now)
     new_tables = ("member_sessions", "member_notifications", "usage_counters")
     assert out == {"bm_events": 1, "bm_metrics": 1, "tb_referral_clicks": 1, "ts_signal_ideas": 1, "ts_price_alerts": 2, "activity_logs": 1,
-                   **{t: 0 for t in new_tables}}
+                   **{t: 0 for t in new_tables}, "intel_jobs_cm": 0, "intel_jobs_rd": 0}
     assert {e.message for e in db.scalars(select(BmEvent))} == {"new", BOOTSTRAP_LOG}
     assert set(db.scalars(select(BmMetric.id).where(BmMetric.id.in_(ids)))) == {ids[0], ids[2]}
     assert _count(db, TbReferralClick) == 1

@@ -124,6 +124,11 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             except PcEmbeddingsPending as e:
                 db.rollback()  # the batch stays unprocessed and is tried again once the PC has answered
                 raise JobSkipped(str(e)) from None
+            from app.community.pc_embedder import forget
+
+            if embedder.answered:  # the vectors are saved with the messages: the ~17 KB jobs that carried them aren't needed any more
+                forget(db, embedder.answered)
+                db.commit()
         else:
             report = await process_pending(db, runtime.router(db), embedder, tuning)
         if report.notes and report.classifier == "rules":

@@ -190,6 +190,16 @@ def reset_database() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_ollama_backoff() -> Iterator[None]:
+    """app.providers.ollama remembers an unreachable server for 10 minutes (module state): every test starts and ends clean."""
+    from app.providers import ollama
+
+    ollama.reset_backoff()
+    yield
+    ollama.reset_backoff()
+
+
+@pytest.fixture(autouse=True)
 def _one_fake_market_for_both_networks(monkeypatch: pytest.MonkeyPatch) -> None:
     """TEST FIXTURE: tests never read Hyperliquid's testnet. TESTNET accounts see the same (usually fake) market as mainnet,
     unless a test installs its own testnet market (monkeypatch market.testnet)."""
