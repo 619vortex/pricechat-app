@@ -42,7 +42,7 @@ NEW_PER_DAY = 4
 OPEN_MAX = 8
 ANSWER_WINDOW = timedelta(days=7)
 WATCH_WINDOW = timedelta(days=30)
-DENY = re.compile(r"\b(denies|denied|deny|dismiss(es|ed)?|rejects?|refutes?|false|untrue|not true|baseless|no plans?|won't|will not)\b", re.I)
+DENY = re.compile(r"\b(denies|denied|deny|refutes?|untrue|not true|false report|patently false|no plans? to|has no plans|never happened)\b", re.I)
 NUM = re.compile(r"\d+(?:[.,]\d+)?")
 REPORT_SYSTEM = ("You write a short research note for traders from the evidence given, and nothing else. Two or three sentences: the answer, "
                  "how sure it is and why, and what is still unknown. Name sources as given. Never add a fact, figure or name that is not in "
@@ -178,13 +178,17 @@ def history(db: Session, r: RdResearch, now: datetime) -> list[dict[str, Any]]:
 
 
 def gap(db: Session, r: RdResearch) -> dict[str, Any]:
+    """Only for questions of fact (confirm, resolve, verify, evidence): a signal or a deadline is not a story a desk could have explored."""
     from app.radar.briefing import _covered
+
+    if r.kind in ("signal", "deadline"):
+        return {}
 
     hit = _covered(db, r.claim, list(r.subject or []), _utc(r.opened_at) - timedelta(hours=24))  # type: ignore[operator]
     return {"covered": bool(hit), "by": hit.get("source") if hit else None, "at": hit.get("at") if hit else None}
 
 
-def _verdict(ev: list[dict[str, Any]], origin_source: str | None = None) -> tuple[str, str]:
+def _verdict(ev: list[dict[str, Any]], origin_source: str | None = None, primary_needed: bool = False) -> tuple[str, str]:
     """origin_source: the on-record outlet whose report raised a confirm question counts as one source, never as confirmation by itself."""
     sup = [e for e in ev if e["role"] == "supports"]
     con = [e for e in ev if e["role"] == "contradicts"]
@@ -192,6 +196,8 @@ def _verdict(ev: list[dict[str, Any]], origin_source: str | None = None) -> tupl
     if sup_src and origin_source:
         sup_src = sup_src | {origin_source}
     primary = any(e["tier"] == 0 for e in sup)
+    if primary_needed and not primary:
+        sup_src = set()  # major outlets repeating a narrative are not the primary evidence the question asks for
     if sup_src and con_src:
         return "mixed", "medium" if len(sup_src) + len(con_src) >= 3 else "low"
     if con_src:
@@ -214,6 +220,9 @@ def investigate(db: Session, now: datetime, settings: Any) -> dict[str, int]:
             continue
         since = _utc(r.checked_at) or (opened - timedelta(hours=24))  # type: ignore[operator]
         known = {e.get("item") for e in r.evidence or []}
+        if r.origin.startswith("rd_narrative:"):
+            n_ = db.get(RdNarrative, int(r.origin.split(":", 1)[1]))
+            known |= {e.get("item") for e in ((n_.evidence or []) if n_ else [])}  # a narrative's own reports cannot prove it
         own = None  # the report that raised a confirm question, and its outlet: neither can confirm itself
         if r.origin.startswith("rd_item:"):
             o = db.get(RdItem, int(r.origin.split(":", 1)[1]))
@@ -221,7 +230,7 @@ def investigate(db: Session, now: datetime, settings: Any) -> dict[str, int]:
         new = []
         for it in db.scalars(select(RdItem).where(RdItem.at >= since - timedelta(minutes=5), RdItem.at <= now, RdItem.kind.in_(("news", "update", "signal")))
                              .order_by(RdItem.at).limit(500)):
-            if it.id in known or (own and (it.id == own[0] or it.source == own[1])):
+            if it.id in known or (own and (it.id == own[0] or it.source == own[1])) or it.title.strip().lower() == r.claim.strip().lower():
                 continue
             got = role(r, it)
             if got is None:
@@ -235,7 +244,9 @@ def investigate(db: Session, now: datetime, settings: Any) -> dict[str, int]:
             for e in new:
                 if e["role"] != "context":
                     _log(r, now, f"evidence ({e['role']}): {e['title'][:150]} ({e['source']})")
-        verdict, conf = _settled_elsewhere(db, r) or _verdict(r.evidence or [], own[1] if own and r.kind == "confirm" else None)
+        settled = _settled_elsewhere(db, r)
+        verdict, conf = settled[:2] if settled else _verdict(r.evidence or [], own[1] if own and r.kind == "confirm" else None,
+                                                             primary_needed=r.kind == "evidence")
         if verdict and (verdict, conf) != (r.verdict, r.confidence):
             was = r.status
             r.verdict, r.confidence = verdict, conf
@@ -248,48 +259,62 @@ def investigate(db: Session, now: datetime, settings: Any) -> dict[str, int]:
                 _log(r, now, f"revised: now {verdict} ({conf} confidence)")
             r.history = history(db, r, now)
             r.gap = gap(db, r)
-            r.report = report_rules(r)
+            r.report = report_rules(r, settled[2] if settled else None)
             ask_pc(db, r, now, settings)
         elif r.status == "investigating" and now - opened > ANSWER_WINDOW:  # type: ignore[operator]
             r.status = "unanswered"
             r.history = history(db, r, now)
             r.gap = gap(db, r)
             n["unanswered"] += 1
-            _log(r, now, "no decisive evidence in 7 days: still watched for 30 days")
+            sup = sorted({e["source"] for e in r.evidence or [] if e["role"] == "supports"})
+            found = (f"on the record at {', '.join(sup[:4])}, but no primary source" if sup and r.kind == "evidence"
+                     else f"one more on-record source so far ({', '.join(sup[:3])})" if sup else "nothing on the record either way")
+            r.report = {**report_rules(r), "answer": f"Not answered yet: {found}.", "unknowns": "Still watched for 30 days; new evidence reopens it."}
+            _log(r, now, f"no decisive evidence in 7 days ({found}): still watched for 30 days")
     db.commit()
     apply_pc(db, now)
     return n
 
 
-def _settled_elsewhere(db: Session, r: RdResearch) -> tuple[str, str] | None:
-    """A deadline or signal question takes the claim tracker's or the early-signal tracker's own outcome."""
+def _settled_elsewhere(db: Session, r: RdResearch) -> tuple[str, str, str] | None:
+    """A deadline, signal or contradiction question takes its own tracker's outcome: (verdict, confidence, the tracker's reason)."""
     kind, _, ref = r.origin.partition(":")
     if kind == "rd_claim":
         c = db.get(RdClaim, int(ref))
         if c is not None and c.status in ("fulfilled", "partially_fulfilled", "contradicted", "cancelled"):
-            return {"fulfilled": ("supported", "high"), "partially_fulfilled": ("mixed", "medium"), "contradicted": ("contradicted", "high"),
-                    "cancelled": ("contradicted", "medium")}[c.status]
+            v, conf = {"fulfilled": ("supported", "high"), "partially_fulfilled": ("mixed", "medium"), "contradicted": ("contradicted", "high"),
+                       "cancelled": ("contradicted", "medium")}[c.status]
+            return v, conf, f"the claim tracker says {c.status.replace('_', ' ')}. {str((c.resolution or {}).get('why') or '')[:160]}".strip()
     if kind == "rd_early":
         w = db.get(RdEarly, int(ref))
         if w is not None and w.status in ("useful", "noise"):
-            return ("supported", "medium") if w.status == "useful" else ("contradicted", "medium")
+            why = "; ".join(str(x) for x in ((getattr(w, "outcome", None) or {}).get("reasons") or [])[:2])
+            if w.status == "useful":
+                return "supported", "medium", f"it became a real development ({why or 'major outlets followed'})."
+            return "contradicted", "medium", "it faded: nothing followed within seven days."
     if kind == "rd_contradiction":
         c = db.get(RdContradiction, int(ref))
         if c is not None and c.status in ("confirmed", "dismissed"):
-            return ("mixed", "high") if c.status == "confirmed" else ("supported", "medium")
+            if c.status == "confirmed":
+                return "mixed", "high", "checked: the two reports cannot both be true."
+            return "supported", "medium", "checked: the two reports are compatible."
     return None
 
 
 # ------------------------------------------------------------------ 5-6. answers and reports
 
 ANSWER = {"supported": "Yes, on the record", "contradicted": "No: contradicted on the record", "mixed": "Disputed: on-record sources disagree"}
+ANSWER_SHORT = {"supported": "Yes", "contradicted": "No", "mixed": "Disputed"}
 
 
-def report_rules(r: RdResearch) -> dict[str, Any]:
+def report_rules(r: RdResearch, reason: str | None = None) -> dict[str, Any]:
     ev = [e for e in r.evidence or [] if e["role"] != "context"]
     best = sorted(ev, key=lambda e: (e["tier"], e["at"] or ""))[:4]
-    srcs = ", ".join(dict.fromkeys(e["source"] for e in best)) or "no on-record source yet"
-    answer = f"{ANSWER.get(r.verdict, 'Not answered yet')}. Evidence: {srcs}."
+    srcs = ", ".join(dict.fromkeys(e["source"] for e in best))
+    if reason:
+        answer = f"{ANSWER_SHORT.get(r.verdict, 'Not answered yet')}: {reason}" + (f" Evidence: {srcs}." if srcs else "")
+    else:
+        answer = f"{ANSWER.get(r.verdict, 'Not answered yet')}. Evidence: {srcs or 'none on the record yet'}."
     unknowns = "No primary source yet." if not any(e["tier"] == 0 for e in ev) else "Details beyond the reports above."
     if r.gap.get("covered") is False:
         unknowns += " No benchmark desk has covered this."
@@ -360,10 +385,9 @@ def discoveries(db: Session, now: datetime) -> list[dict[str, Any]]:
             if l["at"] < since:
                 continue
             if l["what"].startswith(("answered", "revised")):
-                srcs = ", ".join(dict.fromkeys(s["source"] for s in (r.report or {}).get("sources") or [])) or "Terminal's sources"
                 gap_note = " No benchmark desk has covered it." if (r.gap or {}).get("covered") is False else ""
                 out.append({"at": l["at"], "kind": "answer", "research": r.id, "value": r.value,
-                            "text": f"{r.question} {ANSWER.get(r.verdict, r.verdict)} ({r.confidence} confidence; {srcs}).{gap_note}"})
+                            "text": f"{r.question} {str((r.report or {}).get('answer') or ANSWER.get(r.verdict, r.verdict)).rstrip('.')} ({r.confidence} confidence).{gap_note}"})
             elif l["what"].startswith("evidence (contradicts)") or (l["what"].startswith("evidence (supports)") and "primary" in l["what"]):
                 out.append({"at": l["at"], "kind": "evidence", "research": r.id, "value": r.value,
                             "text": f"New evidence on “{r.claim[:120]}”: {l['what'].split(': ', 1)[-1]}"})
