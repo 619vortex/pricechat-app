@@ -70,6 +70,8 @@ async def test_clean_output_is_byte_for_byte_what_production_writes(case: dict[s
     # written by 1374981's code, regenerated 2026-11-15 for the owner's caption rules (sources and @thepricechat on one last line, each
     # cashtag once and one at most): every difference against the 1374981 golden was read; the words and the checks' verdicts are unchanged
     # 2026-11-16: custody and saudi re-cased by the shared name-safe casing ("riyadh" -> "Riyadh", "pre-War" -> "pre-war", "Bank says" -> "bank says")
+    # 2026-12-01 (clean-posts-v2, owner: "shorter, punchier"): tariffs and saudi lose their 180+ character second sentence (SECOND_MAX 150);
+    # btc70k's X post keeps the hook alone, which already carries the number. The hooks, links and the checks' verdicts are unchanged.
     golden = json.loads((HERE / "newsdesk_clean_golden_20261115.json").read_text(encoding="utf-8"))[case["name"]]
     ev, rows = cases.build(case, NdEvent)
     pkg = await network.package(ev, settings=None, rows=rows, x_links=True, style="clean")

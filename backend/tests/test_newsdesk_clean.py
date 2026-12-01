@@ -218,7 +218,8 @@ async def test_a_controversy_shows_its_public_figure_only_in_a_neutral_photo(mon
     monkeypatch.setattr(photos, "fetch", fetch)
     _, meta = await clean.picture(ev("Nvidia hires Wachtell Lipton to investigate CEO Jensen Huang's affair"), now=AT)
     assert calls[0]["terms"] == ["Jensen Huang"] and calls[0]["sensitive"] is False  # the subject's own search
-    assert meta["title"] == "File:Jensen Huang at Computex 2025.jpg" and meta["layout"] == "photo"  # neutral, not the courtroom one
+    # neutral, not the courtroom one; a tall photo of the person is shown whole (clean-posts-v2), never cropped to a wide frame
+    assert meta["title"] == "File:Jensen Huang at Computex 2025.jpg" and meta["layout"] == "portrait"
     calls.clear()
     await clean.picture(ev("John Smith charged with fraud at Ohio exchange"), now=AT)
     assert all(c["sensitive"] for c in calls) and not any(c["terms"] == ["John Smith"] for c in calls)  # a private person: never
