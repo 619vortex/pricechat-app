@@ -278,7 +278,7 @@ def test_the_record_shows_every_card_losses_and_unfilled_included(db: Session, m
     s = signalcard.setup_stats(db)
     assert (s["shown"], s["graded"], s["tp1"], s["sl"], s["unfilled"], s["open"]) == (4, 3, 1, 1, 1, 1) and s["avg_r"] == pytest.approx(0.5)
     text = signalcard.record_text(db)
-    assert "every card, nothing removed" in text and "SL        1" in text and "unfill    1" in text and "+0.50R" in text
+    assert "every card, nothing removed" in text and "SL 1" in text and "unfill 1" in text and "+0.50R" in text
     assert "<b>WAIT</b> · 1 shown · 1 graded" in text and "+3.0% up" in text
     assert "📊 Setup record: 3 graded · 1 TP1 · 1 SL · 1 never filled · avg +0.50R" in signalcard.record_line(db)
 
@@ -298,7 +298,7 @@ def test_signal_without_a_coin_names_the_closest_markets_when_nothing_is_valid(d
     tg = CardTG()
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/signal", group=True))
     text = tg.sent[-1][2]
-    assert "⏸ <b>WAIT</b> · none of the" in text and "Entry" not in text and db.scalar(select(TsSignalCard)) is None
+    assert "⏸ <b>WAIT</b> · no trade · none of the" in text and "Entry" not in text and db.scalar(select(TsSignalCard)) is None
 
 
 def test_card_text_and_timing_helpers() -> None:

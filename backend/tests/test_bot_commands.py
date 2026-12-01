@@ -126,8 +126,10 @@ def test_help_is_organised_and_unknown_commands_are_handled(db: Session, md: Stu
     tg = FakeTG()
     asyncio.run(bot.handle_command(db, tg, 1, 9, "/help"))
     text = tg.sent[-1][2]
-    for head in ("Market data", "Charts", "Technical analysis", "Community ideas", "Trading bot"):
+    for head in ("Market data", "Charts", "Technical analysis", "Alerts and ideas", "Trading bot"):
         assert head in text
+    asyncio.run(bot.handle_command(db, tg, 1, 9, "/help trading"))  # bot declutter (2026-12-01): the trading commands one tap away
+    assert "/closeall" in tg.sent[-1][2] and "/positions" in tg.sent[-1][2] and "Confirm" in tg.sent[-1][2]
     asyncio.run(bot.handle_command(db, tg, 1, 9, "/moon"))
     assert "I don't know /moon" in tg.sent[-1][2] and "/help" in tg.sent[-1][2]
     n = len(tg.sent)

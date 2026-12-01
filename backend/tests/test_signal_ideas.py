@@ -209,7 +209,7 @@ def test_signal_reply_carries_the_record_line(db: Session, md: StudyMD) -> None:
 def test_record_command(db: Session, md: StudyMD) -> None:
     tg = FakeTG()
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/record", group=True))
-    assert "every card, nothing removed" in tg.sent[-1][2] and "None graded yet" in tg.sent[-1][2] and "/record ideas" in tg.sent[-1][2]
+    assert "every card, nothing removed" in tg.sent[-1][2] and "none graded yet" in tg.sent[-1][2] and "/record ideas" in tg.sent[-1][2]
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/record ideas", group=True))
     assert "Nothing graded yet" in tg.sent[-1][2]
     graded(db, "pullback", 3, 1)

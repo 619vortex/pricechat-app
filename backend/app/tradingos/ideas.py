@@ -111,13 +111,15 @@ def esc(t: str) -> str:
 
 
 def card(idea: TsIdea, now_px: float | None = None) -> str:
+    from app.tradingos.signalcard import px  # prices without needless decimals (bot declutter, 2026-12-01)
+
     long = idea.side == "LONG"
-    head = f"💡 <b>{idea.coin} {idea.side}</b> idea by {esc(idea.author or 'a member')} · at {fmt_price(idea.price)}"
+    head = f"💡 <b>{idea.coin} {idea.side}</b> idea by {esc(idea.author or 'a member')} · at {px(idea.price)}"
     plan = []
     if idea.target:
-        plan.append(f"target {fmt_price(idea.target)}")
+        plan.append(f"target {px(idea.target)}")
     if idea.invalidation:
-        plan.append(f"invalid below {fmt_price(idea.invalidation)}" if long else f"invalid above {fmt_price(idea.invalidation)}")
+        plan.append(f"invalid below {px(idea.invalidation)}" if long else f"invalid above {px(idea.invalidation)}")
     lines = [head]
     if plan:
         lines.append(" · ".join(plan))
@@ -125,12 +127,12 @@ def card(idea: TsIdea, now_px: float | None = None) -> str:
         lines.append(f"“{esc(idea.note)}”")
     if now_px:
         move = (now_px - idea.price) / idea.price * 100 * (1 if long else -1)
-        lines.append(f"Since shared: {move:+.2f}% for the idea (now {fmt_price(now_px)})")
+        lines.append(f"Since shared: {move:+.1f}% for the idea (now {px(now_px)})")
     return "\n".join(lines)
 
 
 def confirmation(idea: TsIdea) -> str:
-    return card(idea) + "\n\n<i>Community idea: a member's opinion, not a Price Chat signal. Never traded by the bot.</i>"
+    return card(idea) + "\n<i>A member's opinion, not a Price Chat signal. Never traded by the bot.</i>"
 
 
 def latest(db: Session, md: MarketData, coin: str | None = None, n: int = 5) -> str:

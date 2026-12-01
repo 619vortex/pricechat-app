@@ -321,7 +321,13 @@ def px(v: float | None, way: str = "") -> str:
 
 
 def _zone(lo: float, hi: float) -> str:
-    return f"{px(lo, 'up')}–{px(hi, 'down')}"
+    a, b = px(lo, "up"), px(hi, "down")
+    try:
+        if float(a.replace(",", "")) > float(b.replace(",", "")):  # a zone narrower than the rounding step: rounding inward would flip it
+            a, b = px(lo), px(hi)
+    except ValueError:
+        pass
+    return f"{a}–{b}"
 
 
 def _plain(text_: str) -> str:
@@ -511,22 +517,20 @@ def wait_stats(db: Session) -> dict[str, Any]:
 
 
 def record_text(db: Session) -> str:
+    """/record (bot declutter, 2026-12-01: 13 lines down to about 6): setups and WAIT cards, every one counted; the legend in one
+    short line; the older plan ideas one command away."""
     s, w = setup_stats(db), wait_stats(db)
-    out = ["📈 <b>/signal record</b> · every card, nothing removed", "",
-           f"<b>LONG/SHORT setups</b> · {s['shown']} shown · {s['open']} still open"]
+    out = ["📈 <b>/signal record</b> · every card, nothing removed",
+           f"<b>LONG/SHORT setups</b> · {s['shown']} shown · {s['open']} still open"
+           + ("" if s["graded"] else " · none graded yet")]
     if s["graded"]:
-        out.append(f"<code>graded {s['graded']:>4}\nTP1    {s['tp1']:>4}\nSL     {s['sl']:>4}\ntimed  {s['timed_out']:>4}  (filled, no level in "
-                   f"{record.RESOLVE_WITHIN} candles)\nunfill {s['unfilled']:>4}  (zone never reached)</code>")
-        if s["avg_r"] is not None:
-            out.append(f"Average result of the {s['filled']} filled: {s['avg_r']:+.2f}R (before fees)")
-    else:
-        out.append("None graded yet.")
-    out += ["", f"<b>WAIT</b> · {w['shown']} shown · {w['graded']} graded"]
-    if w["graded"]:
-        out.append(f"Over the next {WAIT_GRADE} candles price went on average {w['up']:+.1f}% up and {w['down']:+.1f}% down at its extremes; "
-                   f"in {w['big']} of {w['graded']} it ran more than 2 ATR one way.")
-    out += ["", "TP1 = target before stop · SL = stop first (both in one candle counts as SL) · R = result in risk units.",
-            WAIT_LINE]
+        out.append(f"<code>graded {s['graded']:>4} · TP1 {s['tp1']} · SL {s['sl']} · timed {s['timed_out']} · unfill {s['unfilled']}</code>"
+                   + (f"\nAverage of the {s['filled']} filled: {s['avg_r']:+.2f}R (before fees)" if s["avg_r"] is not None else ""))
+    out.append(f"<b>WAIT</b> · {w['shown']} shown · {w['graded']} graded"
+               + (f" · next {WAIT_GRADE} candles: {w['up']:+.1f}% up / {w['down']:+.1f}% down on average, {w['big']} ran 2+ ATR"
+                  if w["graded"] else ""))
+    out.append(f"<i>TP1 = target first · SL = stop first · timed = no level in {record.RESOLVE_WITHIN} candles · R = risk units. "
+               "Older plan ideas: /record ideas. Not financial advice.</i>")
     return "\n".join(out)
 
 

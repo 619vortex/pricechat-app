@@ -172,6 +172,18 @@ def main_three_lines(d: dict[str, float] | None) -> list[str]:
     return [f"RSI(14) {r:.1f} · {zone}", f"MACD {macd_word} · {momentum}", f"EMA 20/50 {where} · {stack}"]
 
 
+def main_three_short(d: dict[str, float] | None) -> str:
+    """The same three readings on one line for chat replies (bot declutter, 2026-12-01): 'RSI 58 neutral · MACD bullish, rising ·
+    above EMA 20/50'. Wording only: the words come from main_three_lines. Empty when there's no data."""
+    lines = main_three_lines(d)
+    if not d or not lines:
+        return ""
+    macd_word, momentum = lines[1][len("MACD "):].split(" · ")
+    where = lines[2][len("EMA 20/50 "):].split(" · ")[0].replace("price ", "")
+    ema = {"above both": "above EMA 20/50", "below both": "below EMA 20/50"}.get(where, "between EMA 20/50")
+    return f"RSI {d['rsi']:.0f} {lines[0].split(' · ')[1]} · MACD {macd_word}, {momentum.replace('momentum ', '')} · {ema}"
+
+
 # --- swing levels, structure and volatility (shared by assist.py and the committee evidence pack) ------------------------
 
 def pivots(highs: Sequence[float], lows: Sequence[float], k: int = 2) -> tuple[list[float], list[float]]:

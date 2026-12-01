@@ -38,6 +38,7 @@ class Readout:
     indicators: tuple[str, ...] = ()  # the three main indicators in words (indicators.main_three_lines)
     plan: Any = None  # signals.Watch: the rules' setup (full) or the most promising idea; drawn on the chart and in the caption
     market: list[str] = field(default_factory=list)  # funding / OI / volume, when known
+    short: str = ""  # the three indicators on one line (indicators.main_three_short), for the compact caption
 
 
 def _trend(closes: list[float]) -> tuple[str, list[float], list[float]]:
@@ -85,11 +86,16 @@ def chart_rules(c: list[Candle]) -> tuple[str, str]:
 def kiwi_take(price: float, trend: str, rsi: float | None, support: float | None, resistance: float | None, atr: float | None,
               e20: float | None, change_24h: float | None) -> str:
     """One short observation from the numbers, most notable first."""
+    from app.tradingos.signalcard import px
+
+    def _px(v: float) -> str:  # 60,812 (signalcard.px) · 40 · 0.8123 (no trailing zeros)
+        return px(v) if abs(v) >= 1000 else fmt_price(v)
+
     near = 0.5 * atr if atr else price * 0.004
     if resistance and 0 <= resistance - price <= near:
-        return f"Pressing resistance at {fmt_price(resistance)}" + (f" with RSI {rsi:.0f}: momentum is stretched." if rsi and rsi >= 65 else ".")
+        return f"Pressing resistance at {_px(resistance)}" + (f" with RSI {rsi:.0f}: momentum is stretched." if rsi and rsi >= 65 else ".")
     if support and 0 <= price - support <= near:
-        return f"Sitting on support at {fmt_price(support)}" + (f" with RSI {rsi:.0f}: selling looks stretched." if rsi and rsi <= 35 else ".")
+        return f"Sitting on support at {_px(support)}" + (f" with RSI {rsi:.0f}: selling looks stretched." if rsi and rsi <= 35 else ".")
     if rsi is not None and rsi >= 70:
         return f"RSI {rsi:.0f}: overbought on this timeframe after the run-up."
     if rsi is not None and rsi <= 30:
@@ -101,7 +107,7 @@ def kiwi_take(price: float, trend: str, rsi: float | None, support: float | None
     if change_24h is not None and abs(change_24h) >= 8:
         return f"{change_24h:+.1f}% in 24 hours: a big move for one day."
     if support and resistance:
-        return f"Ranging between {fmt_price(support)} and {fmt_price(resistance)}."
+        return f"Ranging between {_px(support)} and {_px(resistance)}."
     return "No clear direction on this timeframe."
 
 
@@ -131,7 +137,8 @@ def read(listing: Any, candles: list[Candle], tf: str, md: MarketData | None = N
     if not signal:
         return Readout(price=price, change_24h=listing.change_24h, trend=trend, rsi=round(rsi, 1) if rsi is not None else None, support=support,
                        resistance=resistance, signal="", signal_note="", rules="", take=take, updated=datetime.now(timezone.utc),
-                       indicators=tuple(ind.main_three_lines(ind.main_three(closes))), plan=None, market=market)
+                       indicators=tuple(ind.main_three_lines(ind.main_three(closes))), plan=None, market=market,
+                       short=ind.main_three_short(ind.main_three(closes)))
     a = signals.Analysis(coin=listing.tag, decision="NO TRADE")
     if listing.venue == "hyperliquid" and md is not None:
         try:
@@ -151,43 +158,47 @@ def read(listing: Any, candles: list[Candle], tf: str, md: MarketData | None = N
     take = kiwi_take(price, trend, rsi, support, resistance, atr, e20[-1] if e20 else None, listing.change_24h)  # the rules' levels
     return Readout(price=price, change_24h=listing.change_24h, trend=trend, rsi=round(rsi, 1) if rsi is not None else None, support=support,
                    resistance=resistance, signal=sig, signal_note=note, rules=rules, take=take, updated=datetime.now(timezone.utc),
-                   indicators=tuple(ind.main_three_lines(ind.main_three(closes))), plan=plan, market=market)
+                   indicators=tuple(ind.main_three_lines(ind.main_three(closes))), plan=plan, market=market,
+                   short=ind.main_three_short(ind.main_three(closes)))
 
 
 def tf_label(tf: str) -> str:
     return tf.upper() if tf[-1] in "hdw" else tf  # 4H, 1D, 15m (TradingView style: minutes stay lowercase)
 
 
+TREND_WORD = {"Bullish": "trend up", "Bearish": "trend down"}  # else "sideways"
+
+
 def caption(listing: Any, tf: str, r: Readout, brief: bool = False) -> str:
-    """The chart caption, Telegram HTML: price and market, the trend and the three main indicators, the levels, the signal
-    and the plan (the rules' setup, or the most promising idea), one Kiwi Take. Fits a photo caption with the footer.
+    """The chart caption, Telegram HTML (bot declutter, 2026-12-01: same rules as the compact /signal card): the answer first,
+    about 7 short lines, prices without needless decimals (signalcard.px), two emoji markers at most. Title; price, 24h move and
+    trend; the three main indicators on one line; support and resistance; the signal (WAIT says "no trade") and the plan or the
+    idea being watched; one Kiwi Take; funding / OI / volume and the time last.
     `brief` ("fc sui"): the chart and the read only; the signal and plan are left to /signal, which the caption points to."""
     from app.tradingos.bot import esc
+    from app.tradingos.signalcard import _zone, px
 
-    def away(p: float) -> str:
-        return f" ({(p - r.price) / r.price * 100:+.1f}%)" if r.price else ""
-    chg = f" · {'🟢' if r.change_24h >= 0 else '🔻'} {r.change_24h:+.2f}% 24h" if r.change_24h is not None else ""
-    trend = {"Bullish": "🟢 Bullish", "Bearish": "🔴 Bearish"}.get(r.trend, "⚪ Neutral")
+    chg = f" · {r.change_24h:+.1f}% 24h" if r.change_24h is not None else ""
     lines = [f"📊 <b>{esc(listing.tag)}</b> | {tf_label(tf)} | {esc(listing.label)}",
-             f"💵 Price: <b>{fmt_price(r.price)}</b> {listing.quote}{chg}"]
-    if r.market:
-        lines.append("⛽ " + " · ".join(r.market))
-    icons = ("📈 ", "〽️ ", "➰ ")
-    lines += ["", f"🧭 Trend: {trend}",
-              *(f"{icons[k] if k < 3 else ''}{x}" for k, x in enumerate(r.indicators or ([f"RSI: {r.rsi:.1f}"] if r.rsi is not None else ["RSI: n/a"]))),
-              f"🧱 Support: {fmt_price(r.support)}{away(r.support)}" if r.support else "🧱 Support: n/a",
-              f"🧱 Resistance: {fmt_price(r.resistance)}{away(r.resistance)}" if r.resistance else "🧱 Resistance: n/a", ""]
+             f"<b>{px(r.price)}</b> {listing.quote}{chg} · {TREND_WORD.get(r.trend, 'sideways')}"]
+    if not brief:  # the answer right under the price: WAIT says "no trade"; a setup only when every rule passes
+        if r.signal == "WAIT":
+            lines.append(f"<b>WAIT</b> · no trade · {esc(r.signal_note)} ({r.rules})")
+        else:
+            lines.append(f"<b>{r.signal}</b> · passes every rule ({r.rules})")
+        p = r.plan
+        if p is not None:
+            lo, hi = p.entry
+            head = f"Plan: {p.side}" if p.full else f"Watching: {p.side} {esc(p.idea)}"
+            lines.append(f"{head} · Entry {_zone(lo, hi)} · Stop {px(p.stop)} · Target {px(p.target)} · R/R {p.rr:.1f}")
+    if r.short:
+        lines.append(esc(r.short))
+    elif r.rsi is not None:
+        lines.append(f"RSI {r.rsi:.0f}")
+    lines += [f"Support {px(r.support) if r.support else 'n/a'} · Resistance {px(r.resistance) if r.resistance else 'n/a'}",
+              f"🥝 {esc(r.take)}", " · ".join([*r.market, f"{r.updated:%H:%M} UTC"])]
     if brief:  # "fc": the chart read only. No signal, side, entry, stop, target or R/R ever (that's /signal)
-        lines += [f"🥝 Kiwi Take: {esc(r.take)}", f"🕒 Updated: {r.updated:%H:%M} UTC",
-                  f"ℹ️ Trade analysis: /signal {esc(listing.symbol if listing.venue == 'hyperliquid' else listing.tag.lstrip('$'))}"]
-        return "\n".join(lines)
-    lines.append(f"🎯 Signal: {r.signal} ({r.rules})" + (f" · {esc(r.signal_note)}" if r.signal == "WAIT" else " · passes every rule"))
-    p = r.plan
-    if p is not None:
-        lo, hi = p.entry
-        head = f"{'🟢' if p.side == 'LONG' else '🔴'} Plan: {p.side} setup" if p.full else f"🟡 Best idea: {p.side} · {esc(p.idea)}"
-        lines += [head, f"   Entry {fmt_price(lo)}–{fmt_price(hi)} · Stop {fmt_price(p.stop)} · Target {fmt_price(p.target)} · R/R 1:{p.rr:.1f}"]
-    lines += [f"🥝 Kiwi Take: {esc(r.take)}", f"🕒 Updated: {r.updated:%H:%M} UTC"]
+        lines.append(f"Trade analysis: /signal {esc(listing.symbol if listing.venue == 'hyperliquid' else listing.tag.lstrip('$'))}")
     return "\n".join(lines)
 
 
