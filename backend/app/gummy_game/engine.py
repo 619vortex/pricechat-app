@@ -304,9 +304,11 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
         toast = line
     else:
         st = s["stats"]
+        health_before = st["health"]
         if action == "feed" and st["food"] >= a["overfed_at"]:
             _apply(s, a["effects"])
             _apply(s, a["overfed_effects"])
+            s["stats"]["health"] = max(s["stats"]["health"], min(a["overfed_floor"], health_before))  # bloated, never killed by snacks
             line = rnd.pick(a["overfed_lines"]).format(name=who)
         elif action == "heal" and st["health"] >= a["useless_above"]:
             _apply(s, a["useless_effects"])
@@ -331,6 +333,8 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
                 for h in hitters:
                     if h in players:
                         players[h]["boss_wins"] += 1
+                        if h != uid:
+                            players[h]["achievements"] += achievements_due(players[h])  # Boss Slayer for everyone who hit it
                 line = RULES["boss"]["win_line"].format(boss=bd["name"], count=len(hitters), xp=RULES["boss"]["win_xp"])
                 s["boss"] = None
                 _say(s, line)

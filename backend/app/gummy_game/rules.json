@@ -12,7 +12,7 @@
   "revive": {"needed": 3, "window_minutes": 60, "health": 40, "food": 40, "happy": 30, "iq_penalty": 10},
   "actions": {
     "feed": {"label": "Feed", "emoji": "🍬", "points": 1, "boss_damage": 4, "effects": {"food": 18},
-             "overfed_at": 90, "overfed_effects": {"health": -8, "happy": 5},
+             "overfed_at": 90, "overfed_effects": {"health": -3, "happy": 5}, "overfed_floor": 10,
              "lines": ["{name} fed GUMMY a gummy bear. He knows. He doesn't care.", "{name} fed GUMMY a whole pizza. He ate the box too.",
                        "{name} gave GUMMY a protein bar. He tried to stake it.", "{name} fed GUMMY one (1) sugar cube. He is vibrating."],
              "overfed_lines": ["{name} overfed GUMMY. He is now 40% gummy worm.", "{name} kept feeding. GUMMY unbuttoned a button he doesn't have."]},

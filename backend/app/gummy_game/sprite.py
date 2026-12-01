@@ -166,8 +166,6 @@ def _face(g: list[list[int]], cx: int, cy: int, cond: str, f: int, stage: int) -
 
 
 def _outfit(g: list[list[int]], cx: int, dy: int, stage: int, cond: str, f: int) -> None:
-    if cond == "dead":
-        return
     top = 7 + dy
     c = {"y": YELLOW, "x": INK, "p": PURPLE, "r": RED, "t": TEAL, "w": WHITE, "m": METAL, "g": GREEN}
     if stage == 0:  # Baby: a pacifier

@@ -48,8 +48,10 @@ def _row(db: Session) -> Any:
 
 
 def load(db: Session) -> tuple[Any, dict[str, Any], engine.Rnd]:
+    import copy
+
     row = _row(db)
-    v = dict(row.value or {})
+    v = copy.deepcopy(dict(row.value or {}))  # a deep copy: editing the stored dict in place would make the save look like no change
     return row, v, engine.Rnd(int(v.get("rng") or 1))
 
 
@@ -61,7 +63,9 @@ def save(db: Session, row: Any, v: dict[str, Any], rnd: engine.Rnd) -> None:
 
 def players(db: Session) -> tuple[dict[str, dict[str, Any]], dict[str, GgPlayer]]:
     rows = {str(p.tg_user_id): p for p in db.scalars(select(GgPlayer))}
-    return {k: {**engine.new_player(r.name), **(r.data or {})} for k, r in rows.items()}, rows
+    import copy
+
+    return {k: {**engine.new_player(r.name), **copy.deepcopy(r.data or {})} for k, r in rows.items()}, rows
 
 
 def _store_players(db: Session, ps: dict[str, dict[str, Any]], rows: dict[str, GgPlayer], touched: set[str]) -> None:
@@ -222,8 +226,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         return
     row, v, rnd = load(db)
     out = engine.act(v["game"], ps, str(uid), name, action, now, rnd)
-    touched = {str(uid)} | ({h for h in ps if ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins")} if rows else set())
-    touched &= set(ps)
+    touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)}
     nudge = _nudge(db, settings, uid, ps[str(uid)], now) if out["ok"] else None
     _store_players(db, ps, rows, touched)
     save(db, row, v, rnd)
