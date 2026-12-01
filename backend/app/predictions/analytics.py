@@ -8,7 +8,9 @@ Read-only, from the votes table. Definitions (shown in Admin next to the numbers
 - new on a day = their first vote ever was that day; returning = they had voted on an earlier day;
 - a Telegram player converted when their Telegram account is linked to a Passport (pred_tg_users.note "linked:<member>"), dated by
   the link (linked_identities.verified_at);
-- retention: of the players whose first day is D, the share who voted again on D+1, within D+1..D+7, and in the last 7 days.
+- retention: of the players whose first day is D, the share who voted again on D+1 (1-day), within D+1..D+7 (7-day), within D+1..D+30
+  (30-day), and in the last 7 days; a cohort counts towards a figure only once that many days have passed. The summary is weighted by
+  cohort size over the cohorts that are due.
 """
 
 from __future__ import annotations
@@ -122,13 +124,27 @@ def compute(db: Session, now: datetime, days: int = 30) -> dict[str, Any]:
         w_due = d + timedelta(days=7) <= now.date()
         d1 = sum(1 for p in members if d + timedelta(days=1) in days_of[p])
         w = sum(1 for p in members if any(d + timedelta(days=k) in days_of[p] for k in range(1, 8)))
+        m30 = sum(1 for p in members if any(d + timedelta(days=k) in days_of[p] for k in range(1, 31)))
+        m_due = d + timedelta(days=30) <= now.date()
         act = sum(1 for p in members if days_of[p] & last7 and max(days_of[p]) > d)
         retention.append({"cohort": d.isoformat(), "size": n,
                           "d1": round(d1 / n, 4) if n and d1_due else None,
                           "week": round(w / n, 4) if n and w_due else None,
                           "week_partial": round(w / n, 4) if n and not w_due else None,  # still inside its first week
+                          "d7": round(w / n, 4) if n and w_due else None,
+                          "d30": round(m30 / n, 4) if n and m_due else None,
+                          "d30_partial": round(m30 / n, 4) if n and not m_due else None,
+                          "_counts": (n, d1 if d1_due else None, w if w_due else None, m30 if m_due else None),
                           "active_last_7": round(act / n, 4) if n else None})
 
+    summary: dict[str, Any] = {}
+    for k, idx in (("d1", 1), ("d7", 2), ("d30", 3)):
+        due = [r["_counts"] for r in retention if r["_counts"][idx] is not None and r["_counts"][0]]
+        size = sum(c[0] for c in due)
+        summary[k] = round(sum(c[idx] for c in due) / size, 4) if size else None
+        summary[f"{k}_players"] = size
+    for r in retention:
+        r.pop("_counts", None)
     total_players = {p for p, ds in days_of.items() if any(start <= d <= now.date() for d in ds)}
     return {
         "window": {"start": start.isoformat(), "end": now.date().isoformat(), "days": days},
@@ -143,5 +159,6 @@ def compute(db: Session, now: datetime, days: int = 30) -> dict[str, Any]:
                               key=lambda r: -r["votes"]),
         "conversions": conversions,
         "retention": retention,
+        "retention_summary": summary,
         "definitions": __doc__.split("Definitions (shown in Admin next to the numbers):", 1)[1].strip(),
     }

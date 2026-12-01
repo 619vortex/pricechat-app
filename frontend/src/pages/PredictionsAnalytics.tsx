@@ -14,7 +14,9 @@ type Analytics = {
   by_asset: { asset: string; votes: number; players: number; telegram: number; web: number }[];
   by_platform: { platform: string; votes: number; players: number }[];
   conversions: { telegram_players: number; linked: number; rate: number | null; daily: { day: string; linked: number }[] };
-  retention: { cohort: string; size: number; d1: number | null; week: number | null; week_partial: number | null; active_last_7: number | null }[];
+  retention: { cohort: string; size: number; d1: number | null; week: number | null; week_partial: number | null; active_last_7: number | null;
+    d30?: number | null; d30_partial?: number | null }[];
+  retention_summary?: { d1: number | null; d7: number | null; d30: number | null };
   definitions: string;
 };
 
@@ -136,12 +138,18 @@ export function PredictionsAnalytics() {
 
           <div>
             <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>Retention by first day played</div>
+            {data.retention_summary && (
+              <div className="small" style={{ marginBottom: 6 }}>
+                All new players: back next day {pct(data.retention_summary.d1)} · within 7 days {pct(data.retention_summary.d7)} · within 30 days {pct(data.retention_summary.d30)}
+              </div>
+            )}
             <table className="small" style={{ width: "100%" }}>
-              <thead><tr><th style={{ textAlign: "left" }}>First day</th><th>Players</th><th>Back next day</th><th>Back within 7 days</th><th>Active in the last 7 days</th></tr></thead>
-              <tbody>{data.retention.filter((r) => r.size > 0).length === 0 ? <tr><td colSpan={5} className="muted">No new players in this window.</td></tr> :
+              <thead><tr><th style={{ textAlign: "left" }}>First day</th><th>Players</th><th>Back next day</th><th>Back within 7 days</th><th>Back within 30 days</th><th>Active in the last 7 days</th></tr></thead>
+              <tbody>{data.retention.filter((r) => r.size > 0).length === 0 ? <tr><td colSpan={6} className="muted">No new players in this window.</td></tr> :
                 data.retention.filter((r) => r.size > 0).reverse().map((r) => (
                   <tr key={r.cohort}><td>{r.cohort}</td><td align="right">{r.size}</td><td align="right">{pct(r.d1)}</td>
                     <td align="right">{r.week != null ? pct(r.week) : r.week_partial != null ? `${pct(r.week_partial)} so far` : "—"}</td>
+                    <td align="right">{r.d30 != null ? pct(r.d30) : r.d30_partial != null ? `${pct(r.d30_partial)} so far` : "—"}</td>
                     <td align="right">{pct(r.active_last_7)}</td></tr>))}</tbody>
             </table>
           </div>

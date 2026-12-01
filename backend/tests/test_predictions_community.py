@@ -145,32 +145,35 @@ def test_results_name_public_winners_with_xp_and_streaks_once_and_kept(db: Sessi
     assert len(res) == 1
     # owner, 2026-12-01: one consolidated results message: outcomes, calls right, everyone who got it all right, winning streaks
     assert "🏆 All right: @winner +1 more" in res[0] and "Hidden" not in res[0] and "@loser" not in res[0]
+    assert "🏅 New: @winner Hat-trick" in res[0]  # an achievement first earned on this call (First Call stays out of the group)
     assert "🔥 Streaks: @winner 3 in a row" in res[0] and "2 of 3 calls right" in res[0] and res[0].startswith("🏁 <b>Results")
 
 
-def test_weekly_board_monday_noon_once_with_anonymous_masked(db: Session, live: Any) -> None:
+def test_weekly_board_sunday_noon_once_with_anonymous_masked(db: Session, live: Any) -> None:
+    """Owner, 2026-12-01: the weekly board moved to Sunday 12:00 UTC (the week so far: Monday to Saturday settled)."""
     bot = Bot()
-    last_mon = DAY - timedelta(days=7)
-    for k in range(4):
-        q = service.make_daily("BTC", last_mon + timedelta(days=k), 60000.0)
+    for k in range(5):  # Mon 30 Nov .. Fri 4 Dec
+        q = service.make_daily("BTC", DAY + timedelta(days=k), 60000.0)
         q.status, q.outcome, q.settle_price = "settled", "up", 61000.0
         q.settles_at = service._aware(q.settles_at)
         db.add(q)
         db.commit()
         for uid, opt in ((901, "up"), (902, "up")):
-            db.add(PredVote(question_id=q.id, voter_key=f"tg:{uid}", tg_user_id=uid, via="telegram", option=opt, voted_at=NOW - timedelta(days=8 - k),
+            db.add(PredVote(question_id=q.id, voter_key=f"tg:{uid}", tg_user_id=uid, via="telegram", option=opt, voted_at=NOW + timedelta(days=k),
                             status="counted"))
         db.commit()
     db.add_all([PredTgUser(tg_user_id=901, username="top", first_name="Top"), PredTgUser(tg_user_id=902, username="secret", first_name="S", anonymous=True)])
-    anchor = service.make_daily("BTC", DAY, 61000.0)
+    anchor = service.make_daily("BTC", DAY + timedelta(days=6), 61000.0)
     db.add(anchor)
     db.commit()
-    asyncio.run(community.weekly_board(db, bot, live, datetime(2026, 11, 30, 11, 59, tzinfo=NOW.tzinfo)))
+    asyncio.run(community.weekly_board(db, bot, live, datetime(2026, 11, 30, 12, 0, tzinfo=NOW.tzinfo)))  # Monday: no longer
+    asyncio.run(community.weekly_board(db, bot, live, datetime(2026, 12, 6, 11, 59, tzinfo=NOW.tzinfo)))
     assert bot.group_texts() == []
-    asyncio.run(community.weekly_board(db, bot, live, datetime(2026, 11, 30, 12, 0, tzinfo=NOW.tzinfo)))
-    asyncio.run(community.weekly_board(db, bot, live, datetime(2026, 11, 30, 15, 0, tzinfo=NOW.tzinfo)))
+    asyncio.run(community.weekly_board(db, bot, live, datetime(2026, 12, 6, 12, 0, tzinfo=NOW.tzinfo)))
+    asyncio.run(community.weekly_board(db, bot, live, datetime(2026, 12, 6, 15, 0, tzinfo=NOW.tzinfo)))
     texts = bot.group_texts()
-    assert len(texts) == 1 and "leaderboard" in texts[0] and "@top" in texts[0] and "Anonymous" in texts[0] and "secret" not in texts[0]
+    assert len(texts) == 1 and "Week 49 leaderboard" in texts[0] and "@top" in texts[0] and "Anonymous" in texts[0] and "secret" not in texts[0]
+    assert "🔥 Longest streaks: @top 5 in a row" in texts[0] and "🎯 Most accurate: " in texts[0]
 
 
 def test_new_commands(db: Session, live: Any) -> None:

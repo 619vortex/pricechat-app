@@ -126,9 +126,11 @@ def _predictions(db: Session, now: datetime) -> list[str]:
     growth = f"{(a - b) / b:+.0%}" if b else ("new" if a else "—")
     L = [f"🎯 Predictions (yesterday {y['players']} players: {y['new']} new, {y['returning']} returning; {y['votes']} calls)",
          f"• last 7 days {a} players vs {b} the week before ({growth})"]
-    d1 = [r["d1"] for r in week.get("retention") or [] if r.get("d1") is not None and r.get("size")]
-    if d1:
-        L.append(f"• came back the next day: {sum(d1) / len(d1):.0%} of new players (7-day average)")
+    ret = analytics.compute(db, now, days=60).get("retention_summary") or {}
+
+    def pct(k: str) -> str:
+        return f"{ret[k]:.0%}" if ret.get(k) is not None else "not yet"
+    L.append(f"• retention of new players: 1 day {pct('d1')} · 7 days {pct('d7')} · 30 days {pct('d30')}")
     return L
 
 

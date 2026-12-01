@@ -26,7 +26,7 @@ import html
 import logging
 import time
 from collections import deque
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -836,6 +836,58 @@ async def _digest_pin(client: Any, chat: Any, state: dict[str, Any], anchor: Pre
 # --- buttons -------------------------------------------------------------------------------------------------------------------------
 
 
+def _week_words(wk: dict[str, Any]) -> str:
+    if not wk["decided"]:
+        return "this week: no settled calls yet"
+    rank = (f"#{wk['position']} of {wk['players']}" if wk["position"] else f"unranked ({wk['min_calls']} calls needed)")
+    return f"this week {wk['right']}/{wk['decided']} right ({wk['accuracy']:.0%}) · {rank}"
+
+
+def my_stats_popup(db: Session, settings: Any, voter: service.Voter, now: datetime) -> str:
+    """The My stats pop-up (owner, 2026-12-01: weekly accuracy and community ranking; at most 200 characters):
+    "Sharp Caller · this week 5/7 right (71%) · #3 of 18 · streak 4, best 6 · 🏅 3 of 7 · /stats in my chat for more" """
+    from app.predictions import progress
+
+    assets = markets.public_keys(settings)
+    st = service.stats(db, voter, now, assets=assets)
+    wk = progress.week_of(db, voter.key, now, assets=assets)
+    n = len(progress.achievements(db, voter.key))
+    text = (f"{st['level']['name']} · {_week_words(wk)} · streak {st['streak']}, best {st['best_streak']} · "
+            f"🏅 {n} of {len(rules.BADGES)} · /stats in my chat for more")
+    return text[:200]
+
+
+def full_stats(db: Session, settings: Any, voter: service.Voter, now: datetime, who: str) -> str:
+    """/stats in a private chat: the week, all time, personal bests and achievements (earned, and what is left)."""
+    from app.predictions import progress
+
+    assets = markets.public_keys(settings)
+    st = service.stats(db, voter, now, assets=assets)
+    wk = progress.week_of(db, voter.key, now, assets=assets)
+    pb = progress.personal_bests(db, voter.key, now, assets=assets)
+    got = progress.achievements(db, voter.key)
+    lvl = st["level"]
+    nxt = f" · {lvl['next_at'] - lvl['xp']} XP to {lvl['next_name']}" if lvl["next_at"] else ""
+    acc = f"{st['accuracy']:.0%}" if st["accuracy"] is not None else f"shown after {st['accuracy_after']} calls"
+    lines = [f"📊 <b>{e(who)} stats</b>", "This week: " + _week_words(wk).removeprefix("this week "),
+             f"All time: {st['calls']} calls · {st['right']} right ({acc}) · streak {st['streak']}",
+             f"Predictor: {lvl['name']}{nxt} · {st['xp']} XP" + (f" · {st['pending_xp']} pending (link a Passport to keep it)" if st["pending_xp"] else "")]
+    bests = [f"streak {pb['best_streak']}"]
+    if pb["best_week"] and pb["best_week"]["points"]:
+        w = pb["best_week"]
+        bests.append(f"best week {w['points']} pts ({w['right']} of {w['decided']}, w/c {date.fromisoformat(w['week']):%d %b})")
+    if pb["best_rank"]:
+        r = pb["best_rank"]
+        bests.append(f"best finish #{r['position']} of {r['players']} (w/c {date.fromisoformat(r['week']):%d %b})")
+    lines.append("🏆 Personal bests: " + " · ".join(bests))
+    have = {a["key"] for a in got}
+    lines.append(f"🏅 Achievements ({len(got)} of {len(rules.BADGES)}): " + (" · ".join(f"{e(a['name'])} ✓" for a in got) if got else "none yet"))
+    left = [b for b in rules.BADGES if b["key"] not in have]
+    if left:
+        lines.append("Next: " + " · ".join(f"{e(b['name'])} ({e(b['description'].rstrip('.').lower())})" for b in left[:3]))
+    return "\n".join(lines)
+
+
 def stats_text(st: dict[str, Any]) -> str:
     acc = f"{st['accuracy']:.0%}" if st["accuracy"] is not None else f"after {st['accuracy_after']} calls"
     pos = f"#{st['week_position']} this week" if st["week_position"] else "not on this week's board yet"
@@ -904,11 +956,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
                                      "👋 Your name shows again in the group's player list (never your call).", alert=True)
         return True
     if parts[0] == "s":
-        st = service.stats(db, voter, now, assets=markets.public_keys(settings))
-        text = stats_text(st)
-        if member is None:
-            text += " · Link a Passport at pricechat.live to keep your XP."
-        await client.answer_callback(cq["id"], text[:200], alert=True)
+        await client.answer_callback(cq["id"], my_stats_popup(db, settings, voter, now), alert=True)
         return True
     if parts[0] == "r":
         await client.answer_callback(cq["id"], rules_text(settings)[:200], alert=True)
@@ -1022,11 +1070,10 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
             body = f"🏅 {e(author or 'You')}: <b>{lvl['name']}</b> (Predictor level {lvl['level']}){nxt}\n" + (
                 f"#{st['week_position']} of {st['week_players']} this week" if st["week_position"] else
                 f"Not on this week's board yet ({rules.MIN_CALLS['week']} calls needed)")
-        else:
-            acc = f"{st['accuracy']:.0%}" if st["accuracy"] is not None else f"shown after {st['accuracy_after']} calls"
-            body = (f"📊 <b>{e(author or 'Your')} stats</b>\nCalls: {st['calls']} · right {st['right']} ({acc})\n"
-                    f"Streak: {st['streak']} · best {st['best_streak']}\nPredictor: {lvl['name']}{nxt}\nXP: {st['xp']}"
-                    + (f" · pending {st['pending_xp']} (link a Passport to keep it)" if st["pending_xp"] else ""))
+        elif not group:  # owner, 2026-12-01: the week, personal bests and achievements, in the bot
+            body = full_stats(db, settings, voter, now, f"{author}'s" if author else "Your")
+        else:  # in the group (the reply deletes itself): short
+            body = f"📊 <b>{e(author or 'Your')} stats</b>: " + e(my_stats_popup(db, settings, voter, now).replace(" · /stats in my chat for more", ""))
         if not group:
             buttons = [[{"text": "🔗 Link my Passport" if member is None else "🪪 My Passport", "url": f"{site}/passport"}],
                        [{"text": f"🔔 Reminders: {'on' if tu.reminders else 'off'}", "callback_data": f"{PREFIX}rem:{'off' if tu.reminders else 'on'}"},

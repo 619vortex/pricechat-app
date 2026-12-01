@@ -35,7 +35,7 @@ MAX_ENTRY_MESSAGES = 6
 MILESTONES = (10, 25, 50)  # unique players on the day's post (owner, 2026-12-01)
 REMIND_BEFORE = timedelta(minutes=30)
 NAMES_IN_POST = 20
-WEEKLY_BOARD_AT = (0, 12)  # Monday 12:00 UTC
+WEEKLY_BOARD_AT = (6, 12)  # Sunday 12:00 UTC (owner, 2026-12-01; was Monday): the week so far, Monday to Saturday settled
 
 
 def e(s: Any) -> str:
@@ -368,6 +368,21 @@ async def announce_results(db: Session, client: Any, settings: Any, now: datetim
         if streaks:
             streaks.sort(reverse=True)
             lines.append("🔥 Streaks: " + " · ".join(f"{e(nm)} {c}" + (" in a row" if i == 0 else "") for i, (c, nm) in enumerate(streaks[:3])))
+        try:
+            from app.predictions import progress
+
+            # one per person, the rarest; First Call (every newcomer) stays in their own /stats, not in the group
+            order = [b["name"] for b in rules.BADGES]
+            best: dict[str, str] = {}
+            for tg_id, _key, name in progress.earned_on(db, settled):
+                who = public_name(db, tg_id) if tg_id else None
+                if who and name != "First Call" and (who not in best or order.index(name) > order.index(best[who])):
+                    best[who] = name
+            new = list(best.items())
+            if new:
+                lines.append("🏅 New: " + " · ".join(f"{e(who)} {e(name)}" for who, name in new[:3]) + (f" +{len(new) - 3} more" if len(new) > 3 else ""))
+        except Exception:  # noqa: BLE001 - the results go out without the line
+            db.rollback()
         if await _send(client, post["chat"], "\n".join(lines), keep=True):
             n += 1
     return n
@@ -376,8 +391,18 @@ async def announce_results(db: Session, client: Any, settings: Any, now: datetim
 # --- the weekly leaderboard ------------------------------------------------------------------------------------------------------
 
 
+def board_name(db: Session, r: dict[str, Any]) -> str:
+    """A board row's public name: a Telegram player's own choice decides (anonymous stays anonymous even with a Passport)."""
+    if r.get("tg_user_id"):
+        return public_name(db, r["tg_user_id"]) or "Anonymous"
+    return r["name"] if r.get("member_id") else "Anonymous"
+
+
 async def weekly_board(db: Session, client: Any, settings: Any, now: datetime) -> bool:
-    """Monday 12:00 UTC, once: last week's top five, anonymous players masked. State on the Monday Bitcoin call of this week."""
+    """Sunday 12:00 UTC, once a week (owner, 2026-12-01: "a weekly community leaderboard every Sunday", replacing Monday's): this week's
+    top five on points so far, the best accuracy, the longest winning streaks and the biggest climbers since last week's final board.
+    Anonymous players are counted, never named. One message a week, kept in the chat."""
+    from app.predictions import progress
     from app.predictions import telegram as tg
 
     if now.weekday() != WEEKLY_BOARD_AT[0] or now.hour < WEEKLY_BOARD_AT[1] or tg.mode(settings) != "live":
@@ -387,26 +412,34 @@ async def weekly_board(db: Session, client: Any, settings: Any, now: datetime) -
                                                   PredQuestion.settle_day <= now.date()).order_by(PredQuestion.settle_day.desc()).limit(1))
     if not group or anchor is None:
         return False
+    iso = now.date().isocalendar()
+    key = f"weekly_board:{iso[0]}-W{iso[1]:02d}"
     st = state(anchor)
-    if st.get("weekly_board"):
+    if st.get(key) or st.get("weekly_board_sunday") == now.date().isoformat():
         return False
-    st["weekly_board"] = now.isoformat()
-    save(db, anchor, st)
-    start = now.date() - timedelta(days=7)
-    board = service.leaderboard(db, "week", now, limit=5, start=start, end=start + timedelta(days=6))
-    if not board["rows"]:
+    st[key] = now.isoformat()
+    st["weekly_board_sunday"] = now.date().isoformat()
+    save(db, anchor, st)  # recorded before sending: never twice
+    h = progress.weekly_highlights(db, now, assets=tg.markets.public_keys(settings))
+    if not h["rows"]:
         return False
     medals = ["🥇", "🥈", "🥉", "4.", "5."]
-    rows = []
-    for i, r in enumerate(board["rows"][:5]):
-        if r.get("tg_user_id"):  # a Telegram player: their choice decides (anonymous stays anonymous even with a Passport)
-            name = public_name(db, r["tg_user_id"]) or "Anonymous"
-        else:
-            name = r["name"] if r.get("member_id") else "Anonymous"
-        rows.append(f"{medals[i]} {e(name)} · {r['points']} pts")
-    iso = start.isocalendar()
-    text = f"🏆 <b>Week {iso[1]} leaderboard</b>\n" + "\n".join(rows) + "\n/leaderboard for this week · /score for yours"
-    return bool(await _send(client, group, text, keep=True))
+    lines = [f"🏆 <b>Week {iso[1]} leaderboard</b> · Mon–Sat settled, Sunday's calls still to come"]
+    for i, r in enumerate(h["rows"][:5]):
+        lines.append(f"{medals[i]} {e(board_name(db, r))} · {r['points']} pts · {r['right']}/{r['decided']}")
+    if h["best_accuracy"]:
+        r = h["best_accuracy"][0]
+        lines.append(f"🎯 Most accurate: {e(board_name(db, r))} {r['accuracy']:.0%} ({r['right']} of {r['decided']})")
+    named = [(c, board_name(db, r)) for c, r in h["streaks"]]
+    named = [(c, n) for c, n in named if n != "Anonymous"]
+    if named:
+        lines.append("🔥 Longest streaks: " + " · ".join(f"{e(n)} {c}" + (" in a row" if k == 0 else "") for k, (c, n) in enumerate(named)))
+    climbs = [(n, board_name(db, r), r["position"], was) for n, r, was in h["climbers"]]
+    climbs = [x for x in climbs if x[1] != "Anonymous"]
+    if climbs:
+        lines.append("📈 Climbers: " + " · ".join(f"{e(nm)} #{was} → #{pos}" for _n, nm, pos, was in climbs))
+    lines.append(f"{h['players']} on the board · /stats for your week, bests and achievements")
+    return bool(await _send(client, group, "\n".join(lines), keep=True))
 
 
 async def tick(db: Session, client: Any, settings: Any, now: datetime) -> dict[str, Any]:
