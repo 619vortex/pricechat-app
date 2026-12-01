@@ -165,13 +165,20 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
     Returns the announcements made (also in the feed)."""
     out: list[str] = []
     t = s["last_tick"]
+    was_night = is_night(t)
     while t < now:
         step = min(600.0, now - t)
         mid = t + step / 2
         t += step
         _new_day(s, t, rnd)
         if is_night(mid) or s["dead"]:
+            was_night = is_night(mid)
             continue
+        if was_night:  # the first daytime step after the night: he wakes up
+            line = rnd.pick(RULES["wake_lines"])
+            _say(s, line)
+            out.append(line)
+        was_night = False
         h = step / HOUR
         st = s["stats"]
         for k, per in RULES["decay_per_hour"].items():
@@ -344,6 +351,15 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
             _die(s, now, "health", announce)
     p["counts"][action] = p["counts"].get(action, 0) + 1
     p["last"][action] = now
+    g = RULES["group_hug"]
+    recent = [r for r in s.get("recent", []) if now - r[1] <= g["minutes"] * 60 and r[0] != uid] + [[uid, now]]
+    s["recent"] = recent
+    if len(recent) >= g["people"] and now - (s.get("hug_at") or 0) >= g["cooldown_minutes"] * 60 and not s["dead"]:
+        s["hug_at"] = now
+        _apply(s, g["effects"])
+        line = g["line"].format(count=len(recent))
+        _say(s, line)
+        announce.append(line)
     got = _award(p, points, now)
     _xp(s, got * RULES["xp_per_point"], announce)
     m = s["mission"]
@@ -366,6 +382,19 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
 
 
 # --- what people see ------------------------------------------------------------------------------------------------------------
+
+
+def crown(s: dict[str, Any], players: dict[str, dict[str, Any]], day: int) -> str | None:
+    """Yesterday's head caretaker (most points that day), announced once in the message. None when nobody played."""
+    if s.get("crowned") == day:
+        return None
+    s["crowned"] = day
+    best = sorted(((p["day_points"], p["name"], k) for k, p in players.items() if p.get("day") == day and p["day_points"] > 0), reverse=True)
+    if not best:
+        return None
+    line = RULES["crown_line"].format(name=best[0][1], points=best[0][0])
+    _say(s, line)
+    return line
 
 
 def condition(s: dict[str, Any], now: float) -> str:

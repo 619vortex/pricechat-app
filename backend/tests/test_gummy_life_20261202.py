@@ -297,3 +297,49 @@ def test_launch_posts_once_in_the_gummy_group_and_price_chat_gets_a_link(db: Ses
     asyncio.run(svc.handle_command(db, bot, settings, CHAT, 5, True, 9))  # /gummy in the Price Chat group
     assert bot.calls[-1] == ("send_message", CHAT, "🍬 GUMMY lives here: https://t.me/thegummyonsolana/77", 9)
     assert svc.life_view(db)["play_url"] == "https://t.me/thegummyonsolana/77"
+
+
+# --- 2026-12-02 round 2: group hug, wake-up, head caretaker ---------------------------------------------------------------------
+
+
+def test_five_people_in_ten_minutes_give_a_group_hug_once_an_hour() -> None:
+    s, ps, rnd = fresh()
+    s["stats"]["happy"] = 40
+    for i in range(4):
+        e.act(s, ps, str(i), f"P{i}", "feed", NOON + i * 60, rnd)
+    assert not any("GROUP HUG" in x for x in s["feed"])
+    out = e.act(s, ps, "4", "P4", "educate", NOON + 300, rnd)
+    assert any("GROUP HUG! 5 caretakers" in x for x in out["announce"])
+    for i in range(5, 10):  # five more people straight away: no second hug within the hour
+        e.act(s, ps, str(i), f"P{i}", "exercise", NOON + 300 + i, rnd)
+    assert sum("GROUP HUG" in x for x in s["feed"]) <= 1 and s.get("hug_at") == NOON + 300
+
+
+def test_one_person_tapping_alone_never_hugs() -> None:
+    s, ps, rnd = fresh()
+    for i, a in enumerate(["feed", "slap", "heal", "educate", "exercise"]):
+        e.act(s, ps, "1", "Ann", a, NOON + i * 60, rnd)
+    assert s.get("hug_at") is None
+
+
+def test_he_announces_waking_up_in_the_morning() -> None:
+    s, ps, rnd = fresh()
+    t = NOON
+    while not e.is_night(t):
+        t += 1800
+    e.tick(s, t, rnd)
+    morning = t
+    while e.is_night(morning):
+        morning += 1800
+    said = e.tick(s, morning + 1800, rnd)
+    assert sum(1 for x in said if x.startswith("☀️")) == 1
+
+
+def test_yesterdays_head_caretaker_is_crowned_once() -> None:
+    s, ps, rnd = fresh()
+    e.act(s, ps, "1", "Ann", "feed", NOON, rnd)
+    e.act(s, ps, "2", "Bob", "educate", NOON + 10, rnd)
+    day = e.day_key(NOON)
+    assert e.crown(s, ps, day) == R["crown_line"].format(name="Bob", points=2)
+    assert e.crown(s, ps, day) is None
+    assert e.crown(s, {}, day + 1) is None  # nobody played: nothing said

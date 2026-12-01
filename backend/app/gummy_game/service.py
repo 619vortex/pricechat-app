@@ -265,6 +265,12 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         return {"mode": "off"}
     mood = await _market_mood()
     row, v, rnd = load(db)
+    today = engine.day_key(time.time())
+    if v["game"].get("crowned") is None:
+        v["game"]["crowned"] = today - 1  # nobody is crowned for the days before the game existed
+    elif v["game"]["crowned"] < today - 1:
+        ps, _ = players(db)
+        engine.crown(v["game"], ps, today - 1)
     if mode(settings) == "live" and client is not None and not (v.get("msg") or {}).get("id"):
         chat = target_chat(db, settings)
         if chat:  # launch: the first run posts the game message by itself

@@ -69,12 +69,15 @@ export function makeEngine(RULES) {
   function tick(s, now, rnd, market = null) {
     const out = [];
     let t = s.last_tick;
+    let wasNight = isNight(t);
     while (t < now) {
       const step = Math.min(600, now - t);
       const mid = t + step / 2;
       t += step;
       newDay(s, t, rnd);
-      if (isNight(mid) || s.dead) continue;
+      if (isNight(mid) || s.dead) { wasNight = isNight(mid); continue; }
+      if (wasNight) { const line = rnd.pick(RULES.wake_lines); say(s, line); out.push(line); }
+      wasNight = false;
       const h = step / HOUR, st = s.stats;
       for (const [k, per] of Object.entries(RULES.decay_per_hour)) { st[k] -= per * h; clamp(s, k); }
       if (st.food <= 0) st.health -= RULES.starving_health_per_hour * h;
@@ -197,6 +200,13 @@ export function makeEngine(RULES) {
     }
     p.counts[action] = (p.counts[action] || 0) + 1;
     p.last[action] = now;
+    const g = RULES.group_hug;
+    const recent = [...(s.recent || []).filter((r) => now - r[1] <= g.minutes * 60 && r[0] !== uid), [uid, now]];
+    s.recent = recent;
+    if (recent.length >= g.people && now - (s.hug_at || 0) >= g.cooldown_minutes * 60 && !s.dead) {
+      s.hug_at = now; apply(s, g.effects);
+      const l4 = fmt(g.line, { count: recent.length }); say(s, l4); announce.push(l4);
+    }
     const got = award(p, points, now);
     xp(s, got * RULES.xp_per_point, announce);
     const m = s.mission;
@@ -212,6 +222,17 @@ export function makeEngine(RULES) {
     const fresh = achievementsDue(p);
     p.achievements.push(...fresh);
     return { ok: true, toast, points: got, announce, new_achievements: fresh };
+  }
+
+  function crown(s, players, day) {
+    if (s.crowned === day) return null;
+    s.crowned = day;
+    const cmp = (x, y) => (y[0] - x[0]) || (y[1] < x[1] ? -1 : y[1] > x[1] ? 1 : 0) || (y[2] < x[2] ? -1 : y[2] > x[2] ? 1 : 0);
+    const best = Object.entries(players).filter(([, p]) => p.day === day && p.day_points > 0).map(([k, p]) => [p.day_points, p.name, k]).sort(cmp);
+    if (!best.length) return null;
+    const line = fmt(RULES.crown_line, { name: best[0][1], points: best[0][0] });
+    say(s, line);
+    return line;
   }
 
   function condition(s, now) {
@@ -271,5 +292,5 @@ export function makeEngine(RULES) {
   const HELP = ("Keep GUMMY alive together. Tap a button: 🍬 food, 💉 health, 🏋️ health (costs food), 📚 IQ (he hates it), 👋 mood (risky). " +
     "Dead? 3 people tap Revive. He sleeps 00-07 Dubai.").slice(0, 200);
 
-  return { Rnd, STATS, newState, newPlayer, tick, act, condition, caption, buttons, leaderboard, levelOf, titleOf, isNight, dayKey, HELP };
+  return { Rnd, STATS, crown, newState, newPlayer, tick, act, condition, caption, buttons, leaderboard, levelOf, titleOf, isNight, dayKey, HELP };
 }
