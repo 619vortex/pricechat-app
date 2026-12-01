@@ -401,6 +401,31 @@ def radar_catalysts(db: DbSession, days: int = Query(30, ge=1, le=400)) -> dict[
     return catalysts.view(db, utcnow(), days)
 
 
+@router.get("/radar/research")
+def radar_research(db: DbSession) -> dict[str, Any]:
+    """Research Desk (2026-12-01): what Terminal discovered today, questions under investigation, new discoveries, unanswered questions,
+    completed research and findings ready for the owner's approval. Read only."""
+    from app.radar import research
+
+    return research.view(db, utcnow())
+
+
+class ResearchDismiss(StrictInput):
+    note: str = Field("", max_length=300)
+
+
+@router.post("/radar/research/{rid}/dismiss")
+def radar_research_dismiss(rid: int, payload: ResearchDismiss, db: DbSession) -> dict[str, Any]:
+    """The owner drops a research question (kept, marked dismissed)."""
+    from app.radar import research
+
+    try:
+        r = research.dismiss(db, rid, payload.note, utcnow())
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    return research.card(r)
+
+
 @router.get("/radar/briefing")
 def radar_briefing(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """R9: the daily intelligence briefing: what changed, what is accelerating, what competitors are missing, what is going viral, what

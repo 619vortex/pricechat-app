@@ -35,6 +35,9 @@ RISK_PLACES = ("country:Iran", "country:SaudiArabia", "country:UAE", "country:Ba
 CONFLICT = re.compile(r"\b(attack\w*|strikes?|struck|missiles?|drones?|war|troops|invasion|blockade|mines?|seiz\w*|alert|escalat\w*|ceasefire|"
                       r"retaliat\w*|bomb\w*|navy|naval|warship)\b", re.I)
 PCT = re.compile(r"(\d+(?:\.\d+)?)\s?%")
+CORPORATE = re.compile(r"\b(shares|stock|files? for bankruptcy|bankruptcy|chapter 11|administration|delist\w*|profit warning|guidance|ceo|chief executive|"
+                       r"boss steps down|takeover|acquisition|cash call|cash injection|rights issue|ipo|earnings|quarterly results)\b", re.I)
+NAME = re.compile(r"^((?:[A-Z][\w&'.-]*\s){0,3}[A-Z][\w&'.-]*)")
 MARKET_TYPES = ("asset", "company", "inst")
 
 
@@ -66,6 +69,9 @@ def score(title: str, summary: str = "", *, sources: int = 1, on_record: int = 0
         reasons.append("a market channel: " + CHANNEL.search(title).group(0).lower())  # type: ignore[union-attr]
     elif big:
         pass  # a sum in the billions is its own route to prices (a deal, a fine, a hack)
+    elif CORPORATE.search(title):
+        s += 12  # a company the radar has no entity for is still a company (out-of-sample misses: Capita, Vistry, Norse Atlantic)
+        reasons.append("a company event: " + CORPORATE.search(title).group(0).lower())  # type: ignore[union-attr]
     elif [k for k in keys if k in RISK_PLACES] and CONFLICT.search(title):
         s += 8
         reasons.append("geopolitical risk: " + ", ".join(ent.name_of(k) for k in keys if k in RISK_PLACES)[:40])
@@ -77,7 +83,7 @@ def score(title: str, summary: str = "", *, sources: int = 1, on_record: int = 0
         reasons.append(f"measured move {measured_pct:+.1f}%")
     else:
         m = [float(x) for x in PCT.findall(title)]
-        if m and max(m) >= 3 and (market or channel):
+        if m and max(m) >= 3 and (market or channel or CORPORATE.search(title)):
             s += min(12, 2 * max(m))
     if primary:
         s += 12

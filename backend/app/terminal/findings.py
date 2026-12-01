@@ -36,7 +36,7 @@ from app.models.findings import TmFinding
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("unexplained", "anomaly", "record", "divergence", "cross", "flow", "narrative", "weekly", "original", "radar", "outcome")  # outcome: a settled claim (app/radar/claims, 2026-12-01)
+KINDS = ("unexplained", "anomaly", "record", "divergence", "cross", "flow", "narrative", "weekly", "original", "radar", "outcome", "research")  # outcome: a settled claim (app/radar/claims, 2026-12-01); research: an answered question (app/radar/research)
 # owner, 2026-11-30: recognisable recurring series (a label, an emoji, a running number per series, the same look every time)
 SERIES = {"unexplained": ("Unexplained", "🔍"), "record": ("Record Watch", "📈"), "divergence": ("The Split", "↔️"), "cross": ("The Split", "↔️"),
           "flow": ("Crowded Trade", "🧲"), "weekly": ("Week in Numbers", "📊"), "listing": ("Listing Watch", "🏷️"), "filing": ("On File", "📄")}
