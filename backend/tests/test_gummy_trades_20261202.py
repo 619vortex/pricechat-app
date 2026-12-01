@@ -28,7 +28,9 @@ def test_real_swaps_are_trades_and_other_transactions_are_not() -> None:
 def test_the_message_reads_well() -> None:
     t = {"side": "buy", "gummy": 2_566_370.0, "sol": 6.549, "usdc": None, "wallet": "H46Uxka3KFiWC5niCkKhEWbNg3TQR7YWARN9Ege2hvmV", "sig": "abc"}
     m = g.message(t, 0.000375, 1_200_000)
-    assert "🟢 <b>GUMMY BUY</b>" in m and "$962.39" in m and "6.549 SOL" in m and "2.57M GUMMY" in m and "MC $1.20M" in m
+    assert "🐳🐳🐳 <b>GUMMY WHALE BUY</b>" in m and "$962.39" in m and "6.549 SOL" in m  # $500 and up is a whale
+    assert "🟢 <b>GUMMY BUY</b>" in g.message({**t, "gummy": 100_000.0}, 0.000375, None)
+    assert "2.57M GUMMY" in m and "2.57M GUMMY" in m and "MC $1.20M" in m
     assert "🔴 <b>GUMMY SELL</b>" in g.message({**t, "side": "sell"}, 0.000375, None)
 
 
