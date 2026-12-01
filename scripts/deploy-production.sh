@@ -17,6 +17,11 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root"
 linked="${RAILWAY_LINKED_DIR:-$root/backend}"
 rw() { (cd "$linked" && npx @railway/cli "$@"); }
+# DEPLOY_BACKEND_VIA=actions (2026-12-01: Windows Smart App Control blocks railway.exe on the owner's PC): the backend deploys from
+# GitHub Actions (.github/workflows/deploy-backend.yml, triggered by a deploy-prod-* tag on this commit, with the same guards) and
+# Railway is read through scripts/railway_api.py (the CLI's saved login). The frontend still deploys from here (npx vercel).
+via="${DEPLOY_BACKEND_VIA:-cli}"
+getvar() { if [ "$via" = actions ]; then python "$root/scripts/railway_api.py" get "$1"; else rw variables --kv 2>/dev/null | sed -n "s/^$1=//p"; fi; }
 
 branch="$(git rev-parse --abbrev-ref HEAD)"
 [ "$branch" = "production" ] || { echo "Refused: on '$branch'. Deploy only from the production branch." >&2; exit 1; }
@@ -24,7 +29,7 @@ branch="$(git rev-parse --abbrev-ref HEAD)"
 git fetch -q origin production
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/production)" ] || { echo "Refused: HEAD isn't origin/production. Push (or pull) first." >&2; exit 1; }
 
-prev="$(rw variables --kv 2>/dev/null | sed -n 's/^PROD_COMMIT=//p' | tr -d '\r')"
+prev="$(getvar PROD_COMMIT | tr -d '\r')"
 if [ -n "$prev" ]; then
   git cat-file -e "$prev^{commit}" 2>/dev/null || { echo "Refused: PROD_COMMIT $prev isn't in this repository. Fetch it first." >&2; exit 1; }
   git merge-base --is-ancestor "$prev" HEAD || { echo "Refused: HEAD doesn't contain $prev, the commit in production. This deploy would undo it." >&2; exit 1; }
@@ -33,11 +38,30 @@ head="$(git rev-parse HEAD)"
 echo "Deploying $(git log --oneline -1) (production had ${prev:-nothing recorded})"
 
 if [ "$part" != "--frontend-only" ]; then
-  rw up "$root/backend" --path-as-root --service api --ci
+  if [ "$via" = actions ]; then
+    tag="deploy-prod-$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M%S)"
+    git tag "$tag" && git push -q origin "$tag"
+    echo "Backend: GitHub Actions run for $tag"
+    run=""
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      sleep 6
+      run="$(gh run list --workflow deploy-backend.yml --limit 10 --json databaseId,headBranch --jq ".[] | select(.headBranch==\"$tag\") | .databaseId" | head -1)"
+      [ -n "$run" ] && break
+    done
+    [ -n "$run" ] || { echo "No Actions run found for $tag" >&2; exit 1; }
+    gh run watch "$run" --exit-status >/dev/null || { echo "Backend deploy failed: gh run view $run --log-failed" >&2; exit 1; }
+    echo "Backend deployed (Actions run $run)"
+  else
+    rw up "$root/backend" --path-as-root --service api --ci
+  fi
 fi
 if [ "$part" != "--backend-only" ]; then
   [ -f frontend/.vercel/project.json ] || { echo "frontend/.vercel/project.json missing: copy it from a linked worktree." >&2; exit 1; }
   (cd frontend && MSYS_NO_PATHCONV=1 npx vercel --prod --yes)
 fi
-rw variables --set "PROD_COMMIT=$head" --skip-deploys >/dev/null
+if [ "$via" = actions ]; then  # after a backend deploy the workflow has set it already
+  [ "$part" = "--frontend-only" ] && python "$root/scripts/railway_api.py" set "PROD_COMMIT=$head" --skip-deploys >/dev/null
+else
+  rw variables --set "PROD_COMMIT=$head" --skip-deploys >/dev/null
+fi
 echo "Done. PROD_COMMIT=$head"
