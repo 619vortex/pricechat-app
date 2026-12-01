@@ -172,7 +172,8 @@ def profile(db: Session, key: str, now: datetime) -> dict[str, Any]:
         "mentions": e.mentions if e else len(speaker_claims), "mentions_30d": sum(per_day.values()),
         "activity": [{"day": d, "items": per_day[d]} for d in sorted(per_day)],
         "sectors": dict(Counter(i.sector for i in items).most_common(3)),
-        "latest": [view._item(i) for i in items[:15]],
+        # news first: the desk's hourly market data would otherwise fill the list (replay: 15 liquidation readings for Binance)
+        "latest": [view._item(i) for i in ([i for i in items if i.kind != "market"] + [i for i in items if i.kind == "market"][:3])[:15]],
         "developments": developments[:15],
         "threads": [{"id": t.id, "title": t.title, "state": t.state, "items": t.items_n, "last_at": _utc(t.last_at).isoformat()} for t in threads[:10]],  # type: ignore[union-attr]
         "narratives": [view._narrative(n, full=False) for n in narratives[:8]],
