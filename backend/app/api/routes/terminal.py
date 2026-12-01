@@ -183,6 +183,14 @@ def benchmark_view(db: DbSession, runtime: Runtime, days: int = Query(7, ge=1, l
     return {"mode": runtime.settings.terminal_benchmark, **bench.dashboard(db, utcnow(), days)}
 
 
+@router.get("/benchmark/head-to-head")
+def benchmark_head_to_head(db: DbSession, days: int = Query(7, ge=1, le=30)) -> dict[str, Any]:
+    """Benchmark > Head to head (2026-12-01): relevance to traders, radar speed, genuine exclusives and corrections, per desk and for us."""
+    from app.radar import compete
+
+    return compete.head_to_head(db, utcnow(), days)
+
+
 class ProposalInput(StrictInput):
     decision: Literal["accepted", "rejected", "done", "open"]
 

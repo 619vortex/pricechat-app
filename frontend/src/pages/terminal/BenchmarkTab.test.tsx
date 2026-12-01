@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BenchmarkTab, type Benchmark } from "./BenchmarkTab";
+import { BenchmarkTab, HeadToHead, type Benchmark } from "./BenchmarkTab";
 
 /** TEST FIXTURES: made-up benchmark state (headlines are real Watcher.Guru / Price Chat ones from Nov 2026). */
 const score = { posts: 119, settled: 119, in_scope: 101, out_of_scope: 18, pending: 0, outcomes: { we_later: 3, seen_not_posted: 48, not_seen: 50 },
@@ -74,5 +74,25 @@ describe("Terminal › Settings › Benchmark", () => {
     await settle();
     expect(screen.getByText("Off: nothing is read")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Read now" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Terminal › Benchmark › Head to head", () => {
+  it("compares relevance, radar speed and corrections, and splits our exclusives from stories desks ignored", async () => {
+    /** TEST FIXTURE: made-up head-to-head numbers. */
+    const h2h = { days: 7, ours: { posts: 40, relevant_pct: 72.5, value_median: 48 },
+      desks: [{ channel: "WatcherGuru", name: "Watcher.Guru", posts: 120, relevant_pct: 51.7, value_median: 41, radar_had_it_pct: 38.3, radar_lead_median_min: 95,
+        radar_ahead_pct: 71.7, deleted: 3, edited: 5, corrections_pct: 6.7 }],
+      originality: { exclusives: [{ title: "US adds Megaspeed to trade blacklist", at: "2026-11-25T10:00:00+00:00", url: null, value: 66, why: ["a sanction", "moves Nvidia"] }],
+        ignored_by_desks: [], exclusive_n: 1, ignored_n: 4 }, notes: ["One value score for every desk."] };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(h2h), { status: 200, headers: { "Content-Type": "application/json" } })));
+    render(<HeadToHead days={7} />);
+    await settle();
+    expect(screen.getByText("72.5%")).toBeTruthy();
+    expect(screen.getByText("71.7%")).toBeTruthy();
+    expect(screen.getByText("95 min")).toBeTruthy();
+    expect(screen.getByText(/3 deleted, 5 edited/)).toBeTruthy();
+    expect(screen.getByText("Only us: 1 genuine exclusive, 4 the desks ignored")).toBeTruthy();
+    expect(screen.getByText("US adds Megaspeed to trade blacklist")).toBeTruthy();
   });
 });

@@ -31,6 +31,41 @@ const KIND: Record<string, string> = { source_gap: "Source gap", held: "Gate", j
 const SEGMENTS: [string, string, string][] = [["covered", "We covered", "var(--t2-green)"], ["seen_not_posted", "Seen, held", "var(--t2-amber)"],
   ["not_seen", "Never seen", "var(--t2-red)"]];
 
+type H2HDesk = { channel: string; name: string; posts: number; relevant_pct: number | null; value_median: number | null; radar_had_it_pct: number | null;
+  radar_lead_median_min: number | null; radar_ahead_pct: number | null; deleted: number; edited: number; corrections_pct: number | null };
+type H2HItem = { title: string; at: string; url?: string | null; value: number; why: string[] };
+type H2H = { days: number; desks: H2HDesk[]; ours: { posts: number; relevant_pct: number | null; value_median: number | null };
+  originality: { exclusives: H2HItem[]; ignored_by_desks: H2HItem[]; exclusive_n: number; ignored_n: number }; notes: string[] };
+
+/** Head to head (2026-12-01): relevance to traders, radar speed, genuine exclusives, corrections; one value score for every desk and for us. */
+export function HeadToHead({ days }: { days: number }) {
+  const { data, failure, reload } = useApi(() => request<H2H>(`/terminal/benchmark/head-to-head?days=${days}`), 120_000);
+  useEffect(() => { void reload(); }, [days, reload]);
+  if (!data || !Array.isArray(data.desks)) return <p className="t2-meta">{failure ? "Couldn't load the head-to-head." : "Loading…"}</p>;
+  return (
+    <section className="t2-section" aria-label="Head to head">
+      <h4>Head to head</h4>
+      <div className="t2-scroll"><table className="t2-table">
+        <thead><tr><th>Desk</th><th>Relevant to traders</th><th>Median value</th><th>Radar had it</th><th>Radar ahead</th><th>Radar lead</th><th>Corrections</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Price Chat</strong></td><td>{pct(data.ours.relevant_pct)}</td><td>{data.ours.value_median ?? "—"}</td><td colSpan={3} className="t2-meta">our own posts</td><td>—</td></tr>
+          {data.desks.map((d) => (
+            <tr key={d.channel}>
+              <td><strong>{d.name}</strong><div className="t2-meta">{d.posts} posts</div></td>
+              <td>{pct(d.relevant_pct)}</td><td>{d.value_median ?? "—"}</td><td>{pct(d.radar_had_it_pct)}</td><td>{pct(d.radar_ahead_pct)}</td>
+              <td>{mins(d.radar_lead_median_min)}</td><td>{pct(d.corrections_pct)} <span className="t2-meta">({d.deleted} deleted, {d.edited} edited)</span></td>
+            </tr>))}
+        </tbody>
+      </table></div>
+      <h4>Only us: {data.originality.exclusive_n} genuine exclusive{data.originality.exclusive_n === 1 ? "" : "s"}, {data.originality.ignored_n} the desks ignored</h4>
+      {data.originality.exclusives.length === 0 ? <p className="t2-meta">No exclusive with value to traders in this period.</p> : (
+        <ul className="t2-plain">{data.originality.exclusives.map((x) => (
+          <li key={x.at + x.title}>{x.url ? <a href={x.url} target="_blank" rel="noreferrer">{x.title}</a> : x.title} <span className="t2-meta">· value {x.value} · {x.why.join("; ")}</span></li>))}
+        </ul>)}
+      <p className="t2-fine">{data.notes.join(" ")}</p>
+    </section>);
+}
+
 export function BenchmarkTab() {
   const [days, setDays] = useState(7);
   const { data, failure, reload } = useApi(() => request<Benchmark>(`/terminal/benchmark?days=${days}`), 60_000);
@@ -88,6 +123,8 @@ export function BenchmarkTab() {
               })}
             </figure>)}
         </section>)}
+
+      <HeadToHead days={days} />
 
       <section className="t2-section">
         <h4>Competitors</h4>
