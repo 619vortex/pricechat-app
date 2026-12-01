@@ -393,6 +393,15 @@ def radar_catalysts(db: DbSession, days: int = Query(30, ge=1, le=400)) -> dict[
     return catalysts.view(db, utcnow(), days)
 
 
+@router.get("/radar/briefing")
+def radar_briefing(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """R9: the daily intelligence briefing: what changed, what is accelerating, what competitors are missing, what is going viral, what
+    to watch, what is ready to publish (on the owner's approval). Every line links to its evidence."""
+    from app.radar import briefing
+
+    return briefing.build(db, utcnow(), runtime.settings)
+
+
 @router.post("/radar/run")
 def radar_run(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """One radar pass now (owner). Off unless RADAR_MODE is shadow."""
