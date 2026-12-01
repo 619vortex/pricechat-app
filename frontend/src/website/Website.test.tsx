@@ -73,7 +73,7 @@ describe("homepage", () => {
     expect(container.textContent).not.toMatch(/placeholder|lorem/i);
     // the nav only links to places that exist
     const nav = within(container.querySelector(".site-nav")!);
-    expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual(["Latest", "About"]);
+    expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual(["Videos", "Passport"]);  // About lives in the footer
     // Telegram has no link yet, so it is not offered
     expect(container.querySelector(".site-join-telegram")).toBeNull();
     expect(container.querySelector<HTMLAnchorElement>(".site-join-x")!.href).toBe("https://x.com/pricechat");

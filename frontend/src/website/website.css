@@ -428,7 +428,7 @@ a:hover .site-worth-subject { background-size: 100% 1.5px; }
   min-height: 40px;
   padding: 0 16px;
   background: none;
-  border: 1px solid var(--site-line-strong);
+  border: 1px solid var(--site-line-strong) !important;
   border-radius: 999px;
   cursor: pointer;
   font-size: 12px;
@@ -779,7 +779,7 @@ a:hover .site-worth-subject { background-size: 100% 1.5px; }
 .site-login {
   padding: 0 16px;
   min-height: 36px;
-  border: 1px solid var(--site-line-strong);
+  border: 1px solid var(--site-line-strong) !important;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 700;
@@ -1525,3 +1525,19 @@ html.site-menu-open, html.site-menu-open body { overflow: hidden; }
   background: rgba(77,255,154,.12); border: 1px solid rgba(77,255,154,.5); }
 .pp-trade-ready strong { font-size: 20px; }
 .pp-trade-go { align-self: flex-start; }
+
+/* --- one ecosystem (site polish 2026-12-01) ---------------------------------------------------------
+   The header, phone menu and footer share one list of places (siteChrome.tsx ecosystemLinks): the page you are on is marked. */
+.site-nav a.is-current, .site-nav a[aria-current="page"] { color: var(--site-green); }
+.site-menu nav a[aria-current="page"] { color: var(--site-green); }
+.site-footer-places { width: 100%; order: -1; font-weight: 700; color: var(--site-text); }
+@media (max-width: 760px) { .site-footer-places { order: 0; } }
+
+/* Sign-in: Telegram (where the community already is) is the one filled button; the others stay outlined, the wallet too. */
+.lg-social .site-provider.is-primary { background: var(--site-green); border-color: var(--site-green); color: #04110b; }
+.lg-social .site-provider.is-primary:hover:not(:disabled) { border-color: var(--site-green); filter: brightness(1.05); }
+.lg-social .site-provider.is-primary .site-icon { fill: currentColor; }
+.lg-panel .lg-wallet-btn { background: var(--site-raise) !important; color: var(--site-text) !important; border: 1px solid var(--site-line-strong) !important;
+  font-size: 15px; letter-spacing: 0; text-transform: none; min-height: 52px; box-shadow: none !important; }
+.lg-panel .lg-wallet-btn:hover:not(:disabled) { border-color: var(--site-green) !important; }
+.lg-tg-hint { margin: -2px 0 2px; color: var(--site-soft); font-size: 13.5px; text-align: center; }

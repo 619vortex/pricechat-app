@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ConnectButton, PIcon, SitePage, TelegramButton, XPRow, when } from "./community";
 import { EmailLogin } from "./emailLogin";
@@ -7,6 +7,7 @@ import {
   type Passport, type Rank, type Reputation, type XPEvent, type XPRuleInfo,
 } from "./members";
 import { RankKiwi } from "./RankKiwi";
+import { FirstSteps } from "./firstSteps";
 import { ManagerBadge, ManagerTab, WorkerBadge, WorkerTab } from "./workers";
 import { RealmTab } from "./realm";
 import { signWith, walletError } from "./wallet";
@@ -14,7 +15,7 @@ import { BurnerRow } from "./burner";
 import { burst } from "./fx";
 import { reducedMotion } from "./motion";
 import { playSound, warmSounds } from "./sound";
-import { useStored } from "./Website";
+import { useStored } from "./siteChrome";
 import { profileHead } from "./seo";
 import type { HomeData } from "./websiteLogic";
 import { PassportPlay } from "./play";
@@ -22,7 +23,8 @@ import { WatchEarn } from "./watch";
 import { XFeedSection } from "./xfeed";
 import { VipStatus } from "./crew";
 import { PredictionsTab, usePredictions } from "./predictions";
-import { VpnStatus } from "./vpn";
+// Kiwi VPN is one compact line here: its page code (the whole VPN app) loads only for that line, after the Passport shows
+const VpnStatus = lazy(() => import("./vpn").then((m) => ({ default: m.VpnStatus })));
 import { desktopSignInToResume } from "./vpnDesktop";
 import { vpnReturnToResume } from "./vpnConfig";
 import { RankRewards, useRewards } from "./rewards";
@@ -199,6 +201,9 @@ function Passport() {
                       onSaved={async (name) => { await load(); setEditName(false); setNotice(`Saved ✓ You're now ${name}.`); }} />
         )}
 
+        {/* 0b. Start here: name, Telegram, first message in the chat (gone once all three are done) */}
+        <FirstSteps p={p} rules={rules} />
+
         {/* 1. The game: who you are, your rank and XP, the bar (labelled), your next mission, "2 / 5 today" */}
         {(() => {
           const play = <PassportPlay p={p} ranks={ranks} reload={load} rewardFrom={rewardFrom} onEditName={() => setEditName(true)} rules={rules}
@@ -250,7 +255,7 @@ function Passport() {
         {botOpen && <VipStatus level={rank.current.level} />}
 
         {/* 4a'. Kiwi VPN: the same compact line (hidden until the owner opens it) */}
-        <VpnStatus />
+        <Suspense fallback={null}><VpnStatus /></Suspense>
 
         {/* 4b. Trade on Hyperliquid: sign up with our link, connect the API, link Telegram, then trade in the group */}
         <TradeSetup telegramLinked={!!p.telegram} />
@@ -420,6 +425,9 @@ function TradeSetup({ telegramLinked }: { telegramLinked: boolean }) {
   return (
     <section className="pp-section site-reveal pp-trade" aria-labelledby="trade-title">
       <SectionTitle id="trade-title" title="Trade on Hyperliquid" note="Three steps, then you trade straight from the Price Chat Telegram group." />
+      {/* not started yet: the three steps stay folded, so a new Passport isn't a trading checklist (Earn has the full story) */}
+      <details className="site-details pp-trade-fold" open={signedUp || connected || undefined}>
+      <summary>{signedUp || connected ? "Your setup" : "Show the 3 steps"}</summary>
       {ready ? (
         <div className="pp-trade-ready" role="status">
           <strong>✅ You can trade in the group</strong>
@@ -459,6 +467,7 @@ function TradeSetup({ telegramLinked }: { telegramLinked: boolean }) {
           </div>
         </li>
       </ol>
+      </details>
       {Dialog && <Dialog onClose={() => { setDialog(null); load(); }} onChanged={load} />}
     </section>
   );

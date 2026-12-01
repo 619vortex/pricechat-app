@@ -13,7 +13,7 @@ import "@fontsource-variable/archivo/wdth.css";
 import "./brain/brain.css";
 import { pageHead } from "./seo";
 import { useHead } from "./useHead";
-import { useStored } from "./Website";
+import { useStored } from "./siteChrome";
 import { site } from "./websiteData";
 import type { HomeData } from "./websiteLogic";
 

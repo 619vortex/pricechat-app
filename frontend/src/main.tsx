@@ -35,6 +35,8 @@ const KiwiBrainPage = lazy(() => import("./website/kiwibrain").then((m) => ({ de
 const LunchPage = lazy(() => import("./website/arbitrage").then((m) => ({ default: m.LunchPage })));
 const FundingPage = lazy(() => import("./website/arbitrage").then((m) => ({ default: m.FundingPage })));
 const KalshiPage = lazy(() => import("./website/kalshi").then((m) => ({ default: m.KalshiPage })));
+// GUMMY on life support (/earn/gummy): its own retro look, live DEX figures, the Kiwi Passport
+const EarnGummyPage = lazy(() => import("./gummy/EarnGummyPage").then((m) => ({ default: m.EarnGummyPage })));
 const PredictionsPage = lazy(() => import("./website/predictions").then((m) => ({ default: m.PredictionsPage })));
 const LearnPage = lazy(() => import("./website/rewards").then((m) => ({ default: m.LearnPage })));
 const VpnPage = lazy(() => import("./website/vpn").then((m) => ({ default: m.VpnPage })));
@@ -54,6 +56,8 @@ function PublicSite() {
         <Route path="content" element={page(<ContentArchive />)} />
         <Route path="passport" element={page(<ProfilePage />)} />
         <Route path="join" element={page(<JoinPage />)} />
+        {/* the short link to pin in the Price Chat Telegram: sign in with Telegram so your chat starts earning XP */}
+        <Route path="tg" element={<Navigate to="/join?via=telegram" replace />} />
         <Route path="join/:code" element={page(<JoinPage />)} />
         <Route path="leaderboard" element={page(<LeaderboardPage />)} />
         <Route path="predictions" element={page(<PredictionsPage />)} />
@@ -62,6 +66,7 @@ function PublicSite() {
         <Route path="earn/lunch" element={page(<LunchPage />)} />
         <Route path="earn/funding" element={page(<FundingPage />)} />
         <Route path="earn/kalshi" element={page(<KalshiPage />)} />
+        <Route path="earn/gummy" element={page(<EarnGummyPage />)} />
         <Route path="earn/arbitrage" element={<Navigate to="/earn/lunch" replace />} />
         <Route path="earn/committee" element={<Navigate to="/earn" replace />} />
         <Route path="trading-bot" element={page(<TradingBotPage />)} />
