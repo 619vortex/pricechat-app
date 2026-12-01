@@ -9,6 +9,48 @@ has been touched.** The production backend and website that the apps need went l
 > `android-client/docs/PHONE-TEST-2026-11.md` and `ios-client/docs/IPHONE-TEST-PLAN.md`. Internal testing (Play) and
 > TestFlight internal testing are where those runs belong.
 
+## Update 2026-12-01: what changed, and answers found in the code
+Rebased onto `main` (`71b337f`) as `adam/feat/kiwi-store-readiness`. Nothing was uploaded, deployed or changed on a server.
+
+**Legal entity.** The owner plans an Estonian private limited company (OÜ, through e-Residency) as the organization for both
+stores. When it exists, fill `OWNER` in `frontend/src/website/community.tsx` (one object; every Kiwi VPN legal page uses it):
+| Field | What goes in, for an OÜ |
+|---|---|
+| `entity` | The exact registered name, e.g. `Example OÜ`, as in the Estonian register **and** the D-U-N-S record (same spelling of "OÜ") |
+| `address` | The registered legal address in Estonia (the contact-person/address service), exactly as in the register and D-U-N-S |
+| `company` | The 8-digit registry code (registrikood) |
+| `vat` | The EE VAT number (KMKR) once registered; until then remove it (the code drops it when left open) |
+| `email` | A mailbox on pricechat.live, e.g. support@ or privacy@ (both stores show a contact email publicly) |
+| `law`, `courts` | Owner's lawyer to confirm (likely Estonia and Harju County Court, without removing consumers' own-country rights) |
+| `taxRecords` | Owner's accountant to confirm (the Estonian Accounting Act keeps source documents for 7 years) |
+| `transfers` | E.g. the EU Commission's Standard Contractual Clauses: confirm with the lawyer |
+| `tax` | Only matters once payments are on |
+Never fill a field with a guess (owner's rule, 2026-11-17). The same name and address must appear in Play Console, App Store
+Connect, the D-U-N-S record and these pages, or verification can fail on a mismatch.
+
+**DNS logging (Data safety "Web browsing history").** From `vpn-node/`:
+- Shared customer nodes made by `install-shared.sh` default to `LOCAL_DNS=1`: unbound on the wg1 address with `verbosity: 0`,
+  `log-queries: no`, `log-replies: no`.
+- **Helsinki 1 predates that.** `apply-dns-privacy.sh` moves it to the no-log unbound, but `docs/hardening/NODES.md` says it had
+  not been run there, and the repo has no record that it has since. Until it is, Helsinki's devices use **1.1.1.1 (Cloudflare)**
+  and the browser proxy uses the host's systemd-resolved (Hetzner's resolvers). Kiwi itself stores no DNS queries in either case;
+  Cloudflare's and Hetzner's own retention then applies, which the privacy policy already names ("DNS by the server's resolver
+  or Cloudflare").
+- Owner check on Helsinki (read-only): `grep ^DNS= /etc/kiwi-vpn/agent.env`: `10.66.0.1` means the no-log unbound is live;
+  `1.1.1.1` means it isn't. Either way the Play answer "Web browsing history: not collected" holds for Kiwi; running
+  `apply-dns-privacy.sh` (owner approval B in NODES.md) makes the policy wording simpler.
+
+**Ad blocking (Play VPN policy: no ad manipulation).** `ADBLOCK` is `0` by default in `agent.py`; `install-shared.sh` hard-codes
+`ADBLOCK=0` and has no option to turn it on. Only `install.sh --adblock` (the single-owner node installer) can switch it on, and
+the backend shows what each agent reports (`vpn_servers.adblock`, Admin > Kiwi VPN > Servers). The review account uses Helsinki 1
+only, a shared node. **Owner check:** confirm the adblock flag is off for every server in Admin; if one is on, set it
+testers-only or reinstall without `--adblock` before the Play submission.
+
+**Review account expires 2026-12-04.** Rerun `python vpn-extension/store/reviewer_account.py <dedicated mailbox>` in your own
+terminal and redeploy `api` (owner only: Railway variables) before any store review starts, and again every 30 days.
+
+**Store listing drafts:** `docs/KIWI-STORE-LISTING.md` (Play and App Store text, within each store's character limits).
+
 ## Android: status
 | Item | Status | Where |
 |---|---|---|
