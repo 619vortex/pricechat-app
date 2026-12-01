@@ -38,7 +38,7 @@ from app.predictions import cards, markets, rules, service
 
 log = logging.getLogger(__name__)
 PREFIX = "pd:"
-COMMANDS = {"/predict", "/rank", "/stats", "/score", "/leaderboard", "/players", "/results", "/streak", "/remind", "/anonymous"}
+COMMANDS = {"/timecheck", "/predict", "/rank", "/stats", "/score", "/leaderboard", "/players", "/results", "/streak", "/remind", "/anonymous"}
 RULES_TEXT = ("Free game, XP only. Tap Higher or Lower before the lock (20:00 UTC daily). Settles on the Hyperliquid BTC daily close. "
               "Exact tie: no winner. Change your call until the lock.")
 _taps: dict[int, deque[float]] = {}
@@ -534,11 +534,21 @@ def _digest_line(db: Session, q: PredQuestion) -> str:
     return f"{nm} ✅ {e(service.label_of(q, q.outcome).lower())}: {px(q, q.settle_price)} vs {px(q, q.ref_price)}{share}"
 
 
-def when(t: datetime | None, fmt: str = "t") -> str:
-    """A time Telegram shows in each reader's own time zone (a date-time entity); older apps show the UTC text inside it."""
+_LOCAL = [False]  # PREDICTIONS_LOCAL_TIMES, set at the start of each tick and command (use_local)
+
+
+def use_local(settings: Any) -> None:
+    _LOCAL[0] = str(getattr(settings, "predictions_local_times", "off") or "off") == "on"
+
+
+def when(t: datetime | None, fmt: str = "t", local: bool | None = None) -> str:
+    """A time Telegram shows in each reader's own time zone (a date-time entity; older apps show the UTC text inside it), or the
+    UTC text alone while PREDICTIONS_LOCAL_TIMES is off or Telegram has refused the entity."""
     t = service._aware(t)  # type: ignore[assignment]
     if t is None:
         return ""
+    if not ((_LOCAL[0] if local is None else local) and _TIME_ENTITIES[0]):
+        return f"{t:%H:%M} UTC" if fmt == "t" else f"{t:%a %H:%M} UTC"
     return f'<tg-time unix="{int(t.timestamp())}" format="{fmt}">{t:%H:%M} UTC</tg-time>'
 
 
@@ -654,7 +664,7 @@ def digest_card(db: Session, anchor: PredQuestion, items: list[PredQuestion]) ->
     from app.predictions import settle
 
     rows = [{"name": service.name(q.asset), "mark": (markets.get(q.asset).mark if markets.get(q.asset) else q.asset),  # type: ignore[union-attr]
-             "asset": q.asset, "ref_label": f"vs {px(q, q.ref_price)}", "sub": ref_words(q), "lock_label": f"Locks {lock_label(q)}",
+             "asset": q.asset, "price": px(q, q.ref_price), "ref_label": f"vs {px(q, q.ref_price)}", "sub": ref_words(q), "lock_label": f"Locks {lock_label(q)}",
              "closes": settle.history(markets.get(q.asset).coin if markets.get(q.asset) else q.asset),  # type: ignore[union-attr]
              "category": markets.CATEGORIES.get(markets.category_of(q.asset), "")} for q in items]
     return cards.digest_card({"day_label": cards.day_label(anchor.settle_day), "rows": rows,
@@ -672,6 +682,7 @@ async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
     chat = digest_chat(settings)
     if not chat:
         return "off"
+    use_local(settings)
     if polls.mode(settings) == "live" and str(chat) == str(group_chat(settings) or ""):
         return "polls"  # one native poll per market instead (polls.featured_due)
     out = "idle"
@@ -698,9 +709,10 @@ async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
             items = _digest_items(db, anchor, state)
             from app.tradingos import autodelete  # the main-chat tidy-up must never delete this post
 
-            with autodelete.keep():
-                sent = await _send_text(client, chat, digest_caption(db, settings, anchor, state, now), digest_buttons(db, settings, items))
-            state.update(message_id=int(sent.get("message_id") or 0) or None, edited_at=now.isoformat(), sig=_sig(items), text=True,
+            with autodelete.keep():  # owner, 2026-12-01: option B, the clean card with the short caption
+                sent = await _send_card(client, chat, digest_card(db, anchor, items), digest_caption(db, settings, anchor, state, now),
+                                        digest_buttons(db, settings, items))
+            state.update(message_id=int(sent.get("message_id") or 0) or None, edited_at=now.isoformat(), sig=_sig(items), text=False,
                          shown=sum(sum(service.tallies(db, q).values()) for q in items))
             log.info("predictions: consolidated post for %s sent to %s as message %s", day, chat, state["message_id"])
             out = "posted"
@@ -757,6 +769,18 @@ async def _send_text(client: Any, chat: Any, text: str, buttons: list[list[dict[
             _TIME_ENTITIES[0] = False
             log.warning("predictions: Telegram refused the local-time entity; times go as UTC text (%s)", str(exc)[:160])
     return await client.send_message(chat, plain_times(text), buttons=buttons, html=True, silent=True)
+
+
+async def _send_card(client: Any, chat: Any, png: bytes, caption: str, buttons: list[list[dict[str, str]]]) -> dict[str, Any]:
+    if _TIME_ENTITIES[0]:
+        try:
+            return await client.send_photo(chat, png, caption, buttons=buttons, html=True)
+        except Exception as exc:  # noqa: BLE001
+            if not _refused_entities(exc):
+                raise
+            _TIME_ENTITIES[0] = False
+            log.warning("predictions: Telegram refused the local-time entity; times go as UTC text (%s)", str(exc)[:160])
+    return await client.send_photo(chat, png, plain_times(caption), buttons=buttons, html=True)
 
 
 async def _edit(client: Any, chat: Any, message_id: int, body: str, buttons: list[list[dict[str, str]]], *, text: bool) -> None:
@@ -936,6 +960,9 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
     word = text.strip().split()[0].split("@")[0].lower()
     tu = touch_user(db, {"id": user_id, "first_name": author or ""}, private=not group)
     db.commit()
+    use_local(settings)
+    if word == "/timecheck":
+        return await _timecheck(db, client, settings, chat_id, user_id, group, now)
     member = service.member_for_tg(db, user_id)
     voter = service.Voter(member=member, tg_user_id=None if member else user_id)
     site = settings.predictions_site_url.rstrip("/")
@@ -1026,6 +1053,45 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         sent = await client.send_message(chat_id, plain_times(body), buttons=buttons, html=True, reply_to=reply_to if group else None, silent=group)
     if group and sent.get("message_id"):
         asyncio.get_running_loop().call_later(rules.GROUP_REPLY_TTL, lambda: asyncio.ensure_future(_delete(client, chat_id, int(sent["message_id"]))))
+    return True
+
+
+def _is_owner(db: Session, settings: Any, chat_id: Any, user_id: int) -> bool:
+    """The owner's own private chat with the bot (PREDICTIONS_PREVIEW_CHAT) or a Passport on PREDICTIONS_PREVIEW_MEMBERS."""
+    if str(chat_id) == str(getattr(settings, "predictions_preview_chat", "") or "").strip():
+        return True
+    member = service.member_for_tg(db, user_id) if user_id else None
+    return member is not None and (member.username or "").lower() in preview_members(settings)
+
+
+async def _timecheck(db: Session, client: Any, settings: Any, chat_id: int, user_id: int, group: bool, now: datetime) -> bool:
+    """Owner only, on request, in their private chat: today's daily post as the group would get it WITH local times, to check on real
+    Telegram apps before PREDICTIONS_LOCAL_TIMES goes on (owner, 2026-12-01). Logs which entities Telegram parsed."""
+    if group or not _is_owner(db, settings, chat_id, user_id):
+        await client.send_message(chat_id, "This check is for the owner's preview only.", html=True, silent=group)
+        return True
+    anchor = _anchor(db, now.date())
+    st = dict(((anchor.evidence or {}).get("digest") or {}).get(str(digest_chat(settings))) or {}) if anchor is not None else {}
+    if anchor is None:
+        await client.send_message(chat_id, "No daily post today yet: try after 13:40 UTC.", html=True)
+        return True
+    items = _digest_items(db, anchor, st)
+    saved = _LOCAL[0]
+    _LOCAL[0] = True
+    try:
+        cap = digest_caption(db, settings, anchor, st, now)
+    finally:
+        _LOCAL[0] = saved
+    utc = " · ".join(f"{mark(q)} {service._aware(q.locks_at):%H:%M} UTC" for q in items)  # type: ignore[union-attr]
+    head = f"🔎 <b>Time check (only you see this)</b>: the 🔒 times below should be your local time.\nIn UTC they are: {e(utc)}\n\n"
+    try:
+        sent = await client.send_photo(chat_id, digest_card(db, anchor, items), head + cap, buttons=digest_buttons(db, settings, items), html=True)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("predictions: /timecheck refused by Telegram: %s", str(exc)[:200])
+        await client.send_message(chat_id, f"Telegram refused the local times: {e(str(exc)[:200])}", html=True)
+        return True
+    kinds = [str(x.get("type")) for x in (sent or {}).get("caption_entities") or [] if isinstance(x, dict)]
+    log.info("predictions: /timecheck sent to the owner; Telegram parsed caption entities: %s", ", ".join(kinds) or "(none reported)")
     return True
 
 

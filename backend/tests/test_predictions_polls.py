@@ -151,7 +151,7 @@ def test_entries_and_results_come_from_poll_votes_and_a_withdrawn_entry_is_never
     asyncio.run(engine.tick(db, polls_live, bot, service._aware(q.settles_at) + timedelta(minutes=3), READER))
     asyncio.run(engine.tick(db, polls_live, bot, service._aware(q.settles_at) + timedelta(minutes=14), READER))
     res = [x for x in bot.group_texts() if "🏆" in x]
-    assert len(res) == 1 and "@ann" in res[0] and "@ben" not in res[0] and "1 of 2 players called it" in res[0]
+    assert len(res) == 1 and "@ann" in res[0] and "@ben" not in res[0] and "1 of 2 calls right" in res[0]  # one results message (2026-12-01)
 
 
 def test_multi_asset_gets_one_poll_per_featured_market_and_no_consolidated_post(db: Session, polls_live: Any, monkeypatch: pytest.MonkeyPatch) -> None:

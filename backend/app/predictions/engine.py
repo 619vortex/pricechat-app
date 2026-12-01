@@ -136,11 +136,7 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
                 await polls.close(db, client, q, now)  # a native poll: closed at the lock (close_date normally already did)
                 await tg.unpin(db, client, q, now)
                 await tg.refresh(db, client, q, now, force=True)
-                try:
-                    await community.announce_lock(db, client, settings, q, now)  # the split, once
-                except Exception as exc:  # noqa: BLE001
-                    db.rollback()
-                    log.warning("predictions: lock announcement failed (%s)", type(exc).__name__)
+                # owner, 2026-12-01: no separate lock notice; the pinned post itself shows the split at the lock
         elif client is not None:
             await tg.refresh(db, client, q, now)
             await tg.pin(db, client, q, now)  # the open daily call with its own post (2026-11-29)
@@ -160,11 +156,12 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
                 await tg.refresh(db, client, q, now, force=True)
                 if state == "settled":
                     await tg.personal_results(db, client, q)
-                    try:
-                        await community.announce_result(db, client, settings, q, now)  # winners, XP, streaks: once, kept
-                    except Exception as exc:  # noqa: BLE001
-                        db.rollback()
-                        log.warning("predictions: result announcement failed (%s)", type(exc).__name__)
+    if client is not None:  # owner, 2026-12-01: ONE results message a day, once every call on the post has settled
+        try:
+            out["results"] = await community.announce_results(db, client, settings, now)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            log.warning("predictions: results announcement failed (%s)", type(exc).__name__)
     out["settled"] = settled
     if client is not None:
         out["community"] = await community.tick(db, client, settings, now)  # entries, milestones, the 30-minute reminder, the weekly board

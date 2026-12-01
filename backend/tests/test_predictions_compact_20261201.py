@@ -29,9 +29,12 @@ def _live(db: Session, s: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[Bot, di
     return bot, post
 
 
-def test_the_daily_post_is_short_text_with_prices_buttons_and_local_times(db: Session, s: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_daily_post_is_the_clean_card_with_a_short_caption_prices_buttons_and_local_times(db: Session, s: Any,
+                                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(s, "predictions_local_times", "on")
     bot, post = _live(db, s, monkeypatch)
-    text = post["text"]  # a text message: no image card
+    assert "text" not in post  # owner, 2026-12-01: option B, the card (a photo) with the short caption
+    text = post["caption"]
     visible = re.sub(r"<[^>]+>", "", text)
     assert len(visible) <= OLD_LENGTH * 0.4, visible
     assert len(text.splitlines()) <= 4
@@ -76,7 +79,7 @@ def test_a_refused_time_entity_falls_back_to_utc_text(monkeypatch: pytest.Monkey
             sent.append(text)
             return {"message_id": 9}
 
-    body = f"🔒 Locks {tg.when(NOW)} · 👥 3 playing"
+    body = f"🔒 Locks {tg.when(NOW, local=True)} · 👥 3 playing"
     asyncio.run(tg._send_text(Strict(), "@g", body, []))
     assert sent == ["🔒 Locks 13:45 UTC · 👥 3 playing"] and tg._TIME_ENTITIES == [False]
 
@@ -123,3 +126,64 @@ def test_no_private_message_unless_the_member_asked(db: Session, s: Any, monkeyp
     for k in range(1, 8):  # through the day: posts, edits, locks
         asyncio.run(engine.tick(db, s, bot, NOW + timedelta(hours=k), _daily_reader, _at_reader(), _no_oracle))
     assert {m["chat"] for m in bot.sent} == {"@testgroup"}
+
+
+def test_one_results_message_with_outcomes_winners_and_streaks_after_the_last_market_settles(db: Session, s: Any,
+                                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.models.predictions import PredTgUser, PredVote
+    from app.predictions import community
+
+    bot, _ = _live(db, s, monkeypatch)
+    anchor = tg._anchor(db, NOW.date())
+    state = dict((anchor.evidence or {}).get("digest", {}).get("@testgroup") or {})
+    items = tg._digest_items(db, anchor, state)
+    db.add_all([PredTgUser(tg_user_id=11, username="ann", first_name="Ann"), PredTgUser(tg_user_id=12, username="bob", first_name="Bob")])
+    for q in items:
+        db.add(PredVote(question_id=q.id, voter_key="tg:11", tg_user_id=11, via="telegram", option="up", voted_at=NOW, status="counted"))
+        db.add(PredVote(question_id=q.id, voter_key="tg:12", tg_user_id=12, via="telegram", option="down", voted_at=NOW, status="counted"))
+    db.commit()
+    for q in items[:-1]:
+        q.status, q.outcome = "settled", "up"
+    db.commit()
+    later = NOW + timedelta(hours=12)
+    assert asyncio.run(community.announce_results(db, bot, s, later)) == 0  # one market still to settle: nothing yet
+    items[-1].status, items[-1].outcome = "settled", "up"
+    db.commit()
+    assert asyncio.run(community.announce_results(db, bot, s, later)) == 1
+    assert asyncio.run(community.announce_results(db, bot, s, later + timedelta(minutes=5))) == 0  # once
+    msg = [m["text"] for m in bot.sent if m.get("text", "").startswith("🏁")]
+    assert len(msg) == 1 and "Bitcoin ▲" in msg[0] and "3 of 6 calls right" in msg[0] and "🏆 All right: @ann" in msg[0] and "@bob" not in msg[0]
+
+
+def test_milestones_at_10_25_and_50_players() -> None:
+    from app.predictions import community
+
+    assert community.MILESTONES == (10, 25, 50)
+
+
+def test_the_daily_report_tracks_unique_returning_and_growth(db: Session, s: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.models.predictions import PredVote
+    from app.terminal import dailyops
+
+    _live(db, s, monkeypatch)
+    anchor = tg._anchor(db, NOW.date())
+    for k, uid in enumerate((21, 22, 23)):
+        db.add(PredVote(question_id=anchor.id, voter_key=f"tg:{uid}", tg_user_id=uid, via="telegram", option="up", voted_at=NOW, status="counted"))
+    db.add(PredVote(question_id=anchor.id, voter_key="tg:21b", tg_user_id=21, via="telegram", option="up", voted_at=NOW - timedelta(days=3),
+                    status="duplicate"))
+    db.commit()
+    lines = dailyops._predictions(db, NOW + timedelta(days=1))
+    assert lines[0].startswith("🎯 Predictions (yesterday 3 players: 3 new, 0 returning") and "last 7 days 3 players vs 0" in lines[1]
+
+
+def test_local_times_stay_off_until_switched_on_and_the_owner_can_check_them_first(db: Session, s: Any,
+                                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(s, "predictions_preview_chat", "6001")
+    bot, post = _live(db, s, monkeypatch)
+    assert "<tg-time" not in post["caption"] and re.search(r"🔒\d\d:\d\d UTC", post["caption"])  # default: UTC text
+    n = len(bot.sent)
+    asyncio.run(tg.handle_command(db, bot, s, 6001, 6001, "/timecheck", group=False, author="Owner", now=NOW + timedelta(minutes=2)))
+    check = bot.sent[n]
+    assert check["chat"] == 6001 and "Time check" in check["caption"] and "<tg-time" in check["caption"]
+    asyncio.run(tg.handle_command(db, bot, s, 555, 555, "/timecheck", group=False, author="Ann", now=NOW + timedelta(minutes=3)))
+    assert "owner" in bot.sent[-1]["text"] and "<tg-time" not in bot.sent[-1]["text"]

@@ -118,8 +118,8 @@ def test_reminder_30_minutes_before_lock_once_and_the_split_at_the_lock_once(db:
     assert len(rem) == 1 and "3 players in" in rem[0]
     asyncio.run(engine.tick(db, live, bot, lock, READER))
     asyncio.run(engine.tick(db, live, bot, lock + timedelta(minutes=1), READER))
-    locks = [x for x in bot.group_texts() if "locked" in x]
-    assert len(locks) == 1 and "▲ Higher 67%" in locks[0] and "▼ Lower 33%" in locks[0] and "3 players" in locks[0]
+    # owner, 2026-12-01: no separate lock notice (the pinned post shows the split at the lock)
+    assert [x for x in bot.group_texts() if "locked" in x] == []
 
 
 def test_results_name_public_winners_with_xp_and_streaks_once_and_kept(db: Session, live: Any) -> None:
@@ -143,8 +143,9 @@ def test_results_name_public_winners_with_xp_and_streaks_once_and_kept(db: Sessi
     asyncio.run(engine.tick(db, live, bot, service._aware(q.settles_at) + timedelta(minutes=20), READER))
     res = [x for x in bot.group_texts() if "🏆" in x]
     assert len(res) == 1
-    assert "+10 XP to @winner +1 more" in res[0] and "Hidden" not in res[0] and "@loser" not in res[0]
-    assert "🔥 @winner 3 in a row" in res[0] and "2 of 3 players called it" in res[0]
+    # owner, 2026-12-01: one consolidated results message: outcomes, calls right, everyone who got it all right, winning streaks
+    assert "🏆 All right: @winner +1 more" in res[0] and "Hidden" not in res[0] and "@loser" not in res[0]
+    assert "🔥 Streaks: @winner 3 in a row" in res[0] and "2 of 3 calls right" in res[0] and res[0].startswith("🏁 <b>Results")
 
 
 def test_weekly_board_monday_noon_once_with_anonymous_masked(db: Session, live: Any) -> None:

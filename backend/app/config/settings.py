@@ -282,6 +282,9 @@ class Settings(BaseSettings):
     # Native Telegram polls instead of the custom buttons (app/predictions/polls.py). off: buttons. preview: polls go to the preview chat
     # only. live: the group gets one non-anonymous poll per call (choices visible to the group after the lock; owner, 2026-11-29).
     predictions_tg_polls: str = Field("off", pattern="^(off|preview|live)$")
+    # lock times in each reader's own time zone (Telegram date-time entities): off until the owner has checked /timecheck on real
+    # Telegram apps (owner, 2026-12-01: "Verify local-time rendering on actual Telegram clients"); off = "20:00 UTC" text
+    predictions_local_times: str = Field("off", pattern="^(off|on)$")
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.

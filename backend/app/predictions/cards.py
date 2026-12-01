@@ -150,9 +150,50 @@ def call_card(q: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
     return c.png()
 
 
+LOGOS = Path(__file__).resolve().parent / "logos"  # white marks, tinted when drawn (logos/SOURCES.md: where each comes from)
+ELEMENT = {"GOLD": "Au", "SILVER": "Ag", "COPPER": "Cu"}
+INDEX_MARK = {"SPX": "500", "XYZ100": "100", "QQQ": "100"}
+
+
+def _logo(c: _C, asset: str, cx: float, cy: float, r: float) -> None:
+    """The asset, recognisable at a glance: its own logo where the mark may be used (Bitcoin, Ether, Solana), the element symbol for a
+    metal, the index's number, the ticker in its colour for a company (company logos are trademarks: not used without the owner's
+    approval), and the drawn drop / flame for energy."""
+    from app.predictions import art
+
+    a = asset.upper()
+    main, light, tint = art.palette(a)
+    S = SS
+    path = LOGOS / f"{a}.png"
+    if path.exists():
+        if a != "BTC":  # the Bitcoin mark is itself a coin (its B cut out of an orange disc): no disc behind it
+            c.d.ellipse(((cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S), fill=tuple(int(v * 1.6) for v in tint))
+        mark = Image.open(path).convert("RGBA")
+        size = int(r * (2.0 if a == "BTC" else 1.18) * S)
+        mark.thumbnail((size, size), Image.LANCZOS)
+        col = Image.new("RGBA", mark.size, (*(main if a == "BTC" else light), 255))
+        col.putalpha(mark.getchannel("A"))
+        c.img.paste(col, (int(cx * S - mark.width / 2), int(cy * S - mark.height / 2)), col)
+        c.d = ImageDraw.Draw(c.img)
+        return
+    if a in ELEMENT or a in INDEX_MARK:
+        c.d.ellipse(((cx - r) * S, (cy - r) * S, (cx + r) * S, (cy + r) * S), fill=tuple(int(v * 1.6) for v in tint),
+                    outline=main, width=int(r * 0.07 * S))
+        word = ELEMENT.get(a) or INDEX_MARK[a]
+        c.text((cx, cy + r * 0.04), word, c.fit(word, r * 1.4, int(r * (1.0 if a in ELEMENT else 0.8)), 20), light, anchor="mm")
+        return
+    if art.kind_of(a) == "candles":  # a company: its ticker on a tile in its colour
+        c.rect((cx - r, cy - r * 0.78, cx + r, cy + r * 0.78), main, r=r * 0.32)
+        c.text((cx, cy + r * 0.03), a, c.fit(a, r * 1.6, int(r * 0.78), 20), (255, 255, 255), anchor="mm")
+        return
+    art.emblem(c.img, a, cx * S, cy * S, r * 0.95 * S, font_for=lambda px: _inter(px // S, "Bold"))
+    c.d = ImageDraw.Draw(c.img)
+
+
 def digest_card(d: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
-    """The consolidated daily post's image: one panel per market (emblem, name, real 30-day line, reference, lock). d: {day_label,
-    settle_label, rows: [{name, asset, mark, category, ref_label, sub, lock_label, closes?}]}. Never draws a split (hidden until each lock)."""
+    """The consolidated daily post's image, clean (owner, 2026-12-01: "recognizable asset logos and minimal text"): per market its
+    logo, its name and the price to beat, over a faint 30-day line; one small heading; no lock times, sources or fine print (those are
+    in the caption and behind Rules). d: {day_label, rows: [{name, asset, price | ref_label, closes?}]}. Never draws a split."""
     from app.predictions import art
 
     rows = (d.get("rows") or [])[:3]
@@ -160,27 +201,27 @@ def digest_card(d: dict[str, Any], w: int = 1280, h: int = 720) -> bytes:
     c = _art_canvas(w, h, first)
     S = SS
     pad = 56
-    c.text((pad, 52), f"TODAY'S PREDICTIONS · {str(d['day_label']).upper()}", _inter(18, "Bold"), GREEN)
-    c.text((pad, 82), "HIGHER OR LOWER?", _anton(64), TEXT)
+    c.text((w / 2, 58), "HIGHER OR LOWER?", _anton(56), TEXT, anchor="ma")
     n = max(1, len(rows))
-    gap = 22
+    gap = 24
     pw = (w - 2 * pad - gap * (n - 1)) / n
-    top, ph = 186, h - 186 - 96
+    top, ph = 150, h - 150 - 70
     for k, r in enumerate(rows):
         asset = str(r.get("asset") or r.get("mark") or "BTC")
         main, light, tint = art.palette(asset)
         x0 = pad + k * (pw + gap)
-        c.rect((x0, top, x0 + pw, top + ph), tuple(int(v * 0.9) for v in tint), r=26, outline=LINE, width=2)
-        art.glow(c.img, (x0 + pw / 2) * S, (top + 120) * S, 120 * S, main, 60)
-        art.sparkline(c.img, ((x0 + 22) * S, (top + ph - 150) * S, (x0 + pw - 22) * S, (top + ph - 90) * S), r.get("closes") or [], main)
-        art.emblem(c.img, asset, (x0 + pw / 2) * S, (top + 118) * S, 72 * S, font_for=lambda px: _inter(px // S, "Bold"))
+        c.rect((x0, top, x0 + pw, top + ph), tuple(int(v * 0.9) for v in tint), r=28)
+        art.glow(c.img, (x0 + pw / 2) * S, (top + 150) * S, 130 * S, main, 55)
+        art.sparkline(c.img, ((x0 + 24) * S, (top + ph - 120) * S, (x0 + pw - 24) * S, (top + ph - 30) * S), r.get("closes") or [], main)
+        c.d = ImageDraw.Draw(c.img)
+        _logo(c, asset, x0 + pw / 2, top + 140, 84)
         label = str(r["name"]).upper()
-        c.text((x0 + pw / 2, top + 222), label, c.fit(label, pw - 40, 46, 28), TEXT, anchor="ma")
-        c.text((x0 + pw / 2, top + ph - 62), str(r["ref_label"]), _inter(24, "Bold"), light, anchor="ma")
-        c.text((x0 + pw / 2, top + ph - 30), str(r["lock_label"]), _inter(17, "SemiBold"), SOFT, anchor="ma")
-    c.medal(pad + 16, h - 46, 16)
-    c.text((pad + 42, h - 58), "Price Chat Predictions", _inter(18, "Bold"), TEXT)
-    c.text((w - pad, h - 50), d["settle_label"], _inter(14, "Medium"), MUTED, anchor="rm")
+        c.text((x0 + pw / 2, top + 258), label, c.fit(label, pw - 40, 50, 28), TEXT, anchor="ma")
+        price = str(r.get("price") or r.get("ref_label") or "").removeprefix("vs ")
+        c.text((x0 + pw / 2, top + 326), price, _inter(34, "Bold"), light, anchor="ma")
+    c.medal(pad + 14, h - 36, 14)
+    c.text((pad + 36, h - 46), "Price Chat Predictions", _inter(17, "Bold"), SOFT)
+    c.text((w - pad, h - 38), str(d.get("day_label") or ""), _inter(17, "Bold"), MUTED, anchor="rm")
     return c.png()
 
 

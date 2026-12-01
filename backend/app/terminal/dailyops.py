@@ -114,6 +114,24 @@ def _reconnect(db: Session, now: datetime) -> list[str]:
     return L
 
 
+def _predictions(db: Session, now: datetime) -> list[str]:
+    """Owner, 2026-12-01: daily unique players, returning players and participation growth (app/predictions/analytics definitions:
+    a player is a person, a Passport or a Telegram account; returning = voted on an earlier day)."""
+    from app.predictions import analytics
+
+    week = analytics.compute(db, now, days=7)
+    before = analytics.compute(db, now - timedelta(days=7), days=7)
+    y = week["daily"][-2] if len(week["daily"]) >= 2 else {"players": 0, "new": 0, "returning": 0, "votes": 0}
+    a, b = week["totals"]["players"], before["totals"]["players"]
+    growth = f"{(a - b) / b:+.0%}" if b else ("new" if a else "—")
+    L = [f"🎯 Predictions (yesterday {y['players']} players: {y['new']} new, {y['returning']} returning; {y['votes']} calls)",
+         f"• last 7 days {a} players vs {b} the week before ({growth})"]
+    d1 = [r["d1"] for r in week.get("retention") or [] if r.get("d1") is not None and r.get("size")]
+    if d1:
+        L.append(f"• came back the next day: {sum(d1) / len(d1):.0%} of new players (7-day average)")
+    return L
+
+
 def _production(db: Session, now: datetime, settings: Any) -> list[str]:
     from app.models.routing import ScheduledJob
 
@@ -136,14 +154,15 @@ def _production(db: Session, now: datetime, settings: Any) -> list[str]:
     return L
 
 
-SECTIONS = ("intel", "research", "viral", "pictures", "reconnect", "production")
+SECTIONS = ("intel", "research", "viral", "pictures", "reconnect", "predictions", "production")
 
 
 def message(db: Session, now: datetime, settings: Any) -> str:
     day = (now - timedelta(days=1)).date().isoformat()
     L = [f"📡 Terminal · {day} → today · intelligence and performance", ""]
     build = {"intel": lambda: _intel(db, now, settings), "research": lambda: _research(db, now), "viral": lambda: _viral(db, now, settings),
-             "pictures": lambda: _pictures(db, now), "reconnect": lambda: _reconnect(db, now), "production": lambda: _production(db, now, settings)}
+             "pictures": lambda: _pictures(db, now), "reconnect": lambda: _reconnect(db, now),
+             "predictions": lambda: _predictions(db, now), "production": lambda: _production(db, now, settings)}
     for name in SECTIONS:
         try:
             part = build[name]()

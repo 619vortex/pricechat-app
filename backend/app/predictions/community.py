@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 
 ENTRY_GAP = timedelta(minutes=3)
 MAX_ENTRY_MESSAGES = 6
-MILESTONES = (10, 25, 50, 100)
+MILESTONES = (10, 25, 50)  # unique players on the day's post (owner, 2026-12-01)
 REMIND_BEFORE = timedelta(minutes=30)
 NAMES_IN_POST = 20
 WEEKLY_BOARD_AT = (0, 12)  # Monday 12:00 UTC
@@ -314,6 +314,63 @@ async def announce_result(db: Session, client: Any, settings: Any, q: PredQuesti
             streaks.sort(reverse=True)
             lines.append("🔥 " + " · ".join(f"{e(n)} {c} in a row" for c, n in streaks[:3]))
     return bool(await _send(client, post["chat"], "\n".join(lines), keep=True))
+
+
+async def announce_results(db: Session, client: Any, settings: Any, now: datetime) -> int:
+    """Owner, 2026-12-01: ONE results message per group post, once all its calls have settled (or were cancelled): each market's outcome
+    in one line, how many calls were right, the players who got every call right, and the longest winning streaks. Anonymous players are
+    counted, never named. Kept in the chat.
+
+        🏁 Results · Mon 30 Nov
+        Bitcoin ▲ · Silver ▼ · Nvidia ▲ · 14 of 22 calls right
+        🏆 All right: @ann, @bob, Jo +2 more
+        🔥 Streaks: @kim 7 in a row · @lee 5 · @max 3
+    """
+    from app.predictions import telegram as tg
+
+    n = 0
+    for post in posts(db, settings, now):
+        items = post["items"]
+        if not items or any(q.status not in ("settled", "void") for q in items) or all(q.status == "void" for q in items):
+            continue
+        if post["anchor"].settle_day < now.date() - timedelta(days=1):
+            continue  # only yesterday's and today's posts: never a burst of old results (e.g. right after this was deployed)
+        a = post["anchor"]
+        st = state(a)
+        key = f"results:{post['message_id']}"
+        if st.get(key) or any(state(q).get("result_sent") for q in items):  # already announced (or under the old per-call messages)
+            continue
+        st[key] = now.isoformat()
+        save(db, a, st)  # recorded before sending: never twice
+        settled = [q for q in items if q.status == "settled"]
+        votes = list(db.scalars(select(PredVote).where(PredVote.question_id.in_([q.id for q in settled]), PredVote.status == "counted")))
+        by_q = {q.id: q for q in settled}
+        right = [v for v in votes if by_q[v.question_id].outcome not in (None, "tie") and v.option == by_q[v.question_id].outcome]
+        decided = [v for v in votes if by_q[v.question_id].outcome not in (None, "tie")]
+        outcome = " · ".join(f"{e(tg.mark(q))} {tg._arrow(q, q.outcome) if q.status == 'settled' else 'cancelled'}" for q in items)
+        lines = [f"🏁 <b>Results · {tg.cards.day_label(post['anchor'].settle_day)}</b>",
+                 outcome + (f" · {len(right)} of {len(decided)} calls right" if decided else "")]
+        players_votes: dict[str, list[PredVote]] = {}
+        for v in decided:
+            players_votes.setdefault(v.voter_key, []).append(v)
+        perfect = [vs[0] for vs in players_votes.values() if vs and all(x in right for x in vs)]
+        names = [nm for nm in (public_name(db, v.tg_user_id) for v in perfect if v.tg_user_id) if nm]
+        if perfect:
+            shown = ", ".join(e(x) for x in names[:6])
+            more = len(perfect) - len(names[:6])
+            lines.append("🏆 All right: " + (shown + (f" +{more} more" if more > 0 else "") if shown else f"{len(perfect)} players"))
+        streaks = []
+        for vk, vs in players_votes.items():
+            cur, _best, _start = service.right_streak(service._settled_votes(db, vk))
+            nm = public_name(db, vs[0].tg_user_id) if vs[0].tg_user_id else None
+            if cur >= 3 and nm:
+                streaks.append((cur, nm))
+        if streaks:
+            streaks.sort(reverse=True)
+            lines.append("🔥 Streaks: " + " · ".join(f"{e(nm)} {c}" + (" in a row" if i == 0 else "") for i, (c, nm) in enumerate(streaks[:3])))
+        if await _send(client, post["chat"], "\n".join(lines), keep=True):
+            n += 1
+    return n
 
 
 # --- the weekly leaderboard ------------------------------------------------------------------------------------------------------
