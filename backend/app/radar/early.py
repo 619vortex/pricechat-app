@@ -117,8 +117,8 @@ def themes(db: Session, items: list[RdItem], now: datetime) -> int:
     recent: dict[tuple[str, str], list[RdItem]] = defaultdict(list)
     base: Counter[tuple[str, str]] = Counter()
     for i in items:
-        if i.kind == "community":
-            continue
+        if i.kind in ("community", "market"):
+            continue  # market data is not a theme: "Bitcoin + Liquidations" every hour (replay 11-16..23)
         for p in _pairs(i):
             if _utc(i.at) >= day:  # type: ignore[operator]
                 recent[p].append(i)

@@ -65,6 +65,8 @@ def build(db: Session, now: datetime) -> dict[str, int]:
     n = Counter()
     for it in db.scalars(select(RdItem).where(RdItem.id > int(g.get("item", 0))).order_by(RdItem.id).limit(2000)):
         g["item"] = it.id
+        if it.kind == "market":
+            continue  # the desk's hourly market data names the same exchanges every hour: a reading, not a relationship (replay 11-16..23)
         keys = list(dict.fromkeys(it.entities or []))[:6]
         strong = set(ent.strong(keys))
         ex = {"key": it.key, "title": it.title, "source": it.source, "at": _utc(it.at).isoformat(), "url": it.url}  # type: ignore[union-attr]

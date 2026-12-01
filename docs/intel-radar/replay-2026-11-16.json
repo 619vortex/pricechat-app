@@ -37,9 +37,9 @@
  "totals": {
   "threads": 205,
   "narratives": 20,
-  "early_signals": 21,
+  "early_signals": 18,
   "early_by_kind": {
-   "theme": 20,
+   "theme": 17,
    "momentum": 1
   },
   "contradictions": {
@@ -131,8 +131,8 @@
   {
    "kind": "theme",
    "title": "Bitcoin + Liquidations",
-   "why": "3 items in 24 hours from 2 sources about Bitcoin + Liquidations, against 0.0 a day over the previous 14 days; major outlets: 0",
-   "detected_at": "2026-11-16T09:30:00+00:00",
+   "why": "3 items in 24 hours from 3 sources about Bitcoin + Liquidations, against 0.0 a day over the previous 14 days; major outlets: 0",
+   "detected_at": "2026-11-16T11:30:00+00:00",
    "status": "useful"
   },
   {
@@ -338,8 +338,8 @@
    "narrative": "Bitcoin: Bitcoin selloff: Crypto is failing the 'digital gold' test again as it sinks with stocks",
    "narrative_at": "2026-11-17T06:30:00+00:00",
    "early_signal": "Bitcoin + Liquidations",
-   "early_at": "2026-11-16T09:30:00+00:00",
-   "flagged_at": "2026-11-16T09:30:00+00:00",
+   "early_at": "2026-11-16T11:30:00+00:00",
+   "flagged_at": "2026-11-16T11:00:18+00:00",
    "story_known_before": false
   },
   {
@@ -355,7 +355,7 @@
    "narrative": "Bitcoin: Bitcoin selloff: Crypto is failing the 'digital gold' test again as it sinks with stocks",
    "narrative_at": "2026-11-17T06:30:00+00:00",
    "early_signal": "Bitcoin + Liquidations",
-   "early_at": "2026-11-16T09:30:00+00:00",
+   "early_at": "2026-11-16T11:30:00+00:00",
    "flagged_at": "2026-11-16T11:03:14+00:00",
    "story_known_before": true
   },
@@ -2547,9 +2547,9 @@
    "corroborated_at": "2026-11-19T10:45:30+00:00",
    "narrative": "Binance: Binance wins $6.5 billion feezing order against hackers behind crypto's largest theft",
    "narrative_at": "2026-11-19T05:30:00+00:00",
-   "early_signal": "Ether + Binance",
-   "early_at": "2026-11-18T11:00:00+00:00",
-   "flagged_at": "2026-11-18T11:00:00+00:00",
+   "early_signal": "Binance + Hacks & exploits",
+   "early_at": "2026-11-18T19:30:00+00:00",
+   "flagged_at": "2026-11-18T19:30:00+00:00",
    "story_known_before": false
   },
   {
@@ -3482,8 +3482,8 @@
    "corroborated_at": "2026-11-18T18:12:28+00:00",
    "narrative": "Binance: Binance wins $6.5 billion feezing order against hackers behind crypto's largest theft",
    "narrative_at": "2026-11-19T05:30:00+00:00",
-   "early_signal": "Ether + Binance",
-   "early_at": "2026-11-18T11:00:00+00:00",
+   "early_signal": "Binance + Hacks & exploits",
+   "early_at": "2026-11-18T19:30:00+00:00",
    "flagged_at": "2026-11-18T20:20:37+00:00",
    "story_known_before": true
   },
@@ -5608,7 +5608,7 @@
    "narrative": "S&P 500: S&P 500 sinks 3.7% and the Nasdaq composite goes negative for the year",
    "narrative_at": "2026-11-20T21:30:00+00:00",
    "early_signal": "Nasdaq + S&P 500",
-   "early_at": "2026-11-20T21:30:00+00:00",
+   "early_at": "2026-11-20T22:30:00+00:00",
    "flagged_at": "2026-11-20T22:11:29+00:00",
    "story_known_before": true
   },
@@ -6762,7 +6762,7 @@
   "inserted_after_their_time": 0,
   "start": "2026-11-15T18:15:07+00:00",
   "end": "2026-11-23T20:45:00+00:00",
-  "seconds": 48.6,
+  "seconds": 59.0,
   "step_min": 30
  }
 }
