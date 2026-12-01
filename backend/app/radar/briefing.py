@@ -150,7 +150,8 @@ def summary(b: dict[str, Any]) -> list[str]:
     if b["watch"]:
         s.append("Watch: " + "; ".join(w["text"][:70] for w in b["watch"][:3]))
     pub = [r for r in b["ready"] if r["publishable"]]
-    s.append(f"{len(pub)} findings ready to publish on your approval" + (f", {len(b['ready']) - len(pub)} waiting (rights or review)" if len(b["ready"]) > len(pub) else ""))
+    s.append(f"{len(pub)} finding{'' if len(pub) == 1 else 's'} ready to publish on your approval"
+             + (f", {len(b['ready']) - len(pub)} waiting (rights or review)" if len(b["ready"]) > len(pub) else ""))
     return s
 
 

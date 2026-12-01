@@ -56,7 +56,7 @@ def test_the_briefing_answers_all_six_questions_with_evidence(db: Session, s: An
     assert b["viral"][0]["verification"] in ("unverified", "pending") and b["viral"][0]["handle"] == "smalltrader"
     assert b["ready"][0]["text"] == "Gold at a record" and b["ready"][0]["publishable"]
     assert any(line.startswith("Accelerating: Crypto regulation tightening") for line in b["summary"])
-    assert b["summary"][-1].startswith("1 findings ready to publish on your approval")
+    assert b["summary"][-1].startswith("1 finding ready to publish on your approval")
 
 
 def test_a_daily_copy_is_kept_once_after_six_utc(db: Session, s: Any) -> None:

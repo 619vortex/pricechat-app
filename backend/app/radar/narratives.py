@@ -66,10 +66,10 @@ def confidence(items: list[RdItem], threads: int, contradictions: list[RdContrad
 
 
 def evidence(items: list[RdItem], k: int = 8) -> list[dict[str, Any]]:
-    """Primary sources and major outlets first, one per source, newest first among equals."""
+    """Primary sources and major outlets first, one per source, newest first among equals; round-ups are not evidence."""
     seen: set[str] = set()
     out = []
-    for i in sorted(items, key=lambda i: (i.tier, -_utc(i.at).timestamp())):  # type: ignore[union-attr]
+    for i in sorted((i for i in items if not ROUNDUP.search(i.title)), key=lambda i: (i.tier, -_utc(i.at).timestamp())):  # type: ignore[union-attr]
         src = (i.source or i.kind).lower()
         if src in seen:
             continue
@@ -92,7 +92,9 @@ def enough(key: str, ths: list[RdThread]) -> bool:
     one thread, >= 4 items from >= 4 sources: the days and sources are checked on its items)."""
     if "|" in key:
         return len(ths) >= 2 or (len(ths) == 1 and ths[0].items_n >= 4 and ths[0].sources_n >= 4)
-    return len(ths) >= 3
+    # one entity alone: only stories that are ABOUT it (their main subject), else every story that mentions Russia becomes one narrative
+    # (replay 2026-11-16..23: a "Russia" narrative of 23 sources over 8 days)
+    return sum(1 for t in ths if (t.entities or [None])[0] == key) >= 3
 
 
 def groups(threads: list[RdThread]) -> list[tuple[str, list[str], list[RdThread]]]:
@@ -113,9 +115,15 @@ def groups(threads: list[RdThread]) -> list[tuple[str, list[str], list[RdThread]
     return out
 
 
-def rule_title(entities: list[str], threads: list[RdThread]) -> str:
+ROUNDUP = re.compile(r"\b(winners and losers|week in|what to watch|morning brief|evening brief|live updates?|recap|wrap|roundup|round-up|"
+                     r"things to know|markets? (today|wrap))\b", re.I)
+
+
+def rule_title(entities: list[str], threads: list[RdThread], items: list[RdItem] | None = None) -> str:
+    """The subjects, then the latest on-record headline that names all of them (never a round-up); else the biggest story's title."""
     names = [ent.name_of(e) for e in entities]
-    lead = max(threads, key=lambda t: (t.items_n, t.last_at)).title
+    pool = [i for i in items or [] if all(e in (i.entities or []) for e in entities) and not ROUNDUP.search(i.title)]
+    lead = max(pool, key=lambda i: (i.tier <= 1, _utc(i.at))).title if pool else max(threads, key=lambda t: (t.items_n, t.last_at)).title  # type: ignore[arg-type,return-value]
     return f"{' and '.join(names)}: {lead}"[:200]
 
 
@@ -161,7 +169,7 @@ def build(db: Session, now: datetime, settings: Any = None) -> dict[str, int]:
             continue
         # the subjects must hold the narrative together: items naming all of them, not one passing mention (BlackRock in one headline)
         support = sum(1 for i in items if all(e in (i.entities or []) for e in es))
-        if support < (3 if len(ths) == 1 or len(es) == 1 else 2):
+        if support < (6 if len(es) == 1 else 3 if len(ths) == 1 else 2):
             continue
         score = len(ths) + 2 * math.log1p(support) + 0.5 * len(es)
         cands.append((score, key, es, ths, items))
@@ -191,7 +199,7 @@ def build(db: Session, now: datetime, settings: Any = None) -> dict[str, int]:
         n = existing.get(key)
         first_at = min(_utc(i.at) for i in items)  # type: ignore[type-var]
         if n is None:
-            n = RdNarrative(key=key[:120], title=rule_title(es, ths), thesis=rule_thesis(items, ths), named_by="rules", entities=es,
+            n = RdNarrative(key=key[:120], title=rule_title(es, ths, items), thesis=rule_thesis(items, ths), named_by="rules", entities=es,
                             first_at=first_at, discovered_at=now, latest_at=_utc(latest_item.at), latest={}, evidence=[], stats={}, competitor={},
                             thread_ids=[])
             db.add(n)
@@ -201,7 +209,7 @@ def build(db: Session, now: datetime, settings: Any = None) -> dict[str, int]:
         else:
             updated += 1
             if n.named_by == "rules":
-                n.title, n.thesis = rule_title(es, ths), rule_thesis(items, ths)
+                n.title, n.thesis = rule_title(es, ths, items), rule_thesis(items, ths)
         live_keys.add(n.key)
         n.first_at = min(_utc(n.first_at), first_at)  # type: ignore[type-var]
         n.latest_at, n.latest = _utc(latest_item.at), latest

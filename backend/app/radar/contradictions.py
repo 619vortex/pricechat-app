@@ -63,12 +63,19 @@ def candidates(a: RdItem, b: RdItem) -> tuple[str, dict[str, Any]] | None:
         pct, said = float((m.facts or {}).get("pct") or 0), (n.facts or {}).get("dir")
         if said and abs(pct) >= MIN_MOVE and (said == "up") != (pct > 0):
             return "price", {"asset": shared[0], "said": said, "measured_pct": pct}
+    # beyond the measured-price check, only two news reports can contradict each other: a market data series (hourly liquidations, moves)
+    # gives a new reading every time, which is a new measurement, not a conflicting claim (replay 2026-11-16: 8,029 false "figure" pairs)
+    if a.kind not in ("news", "update") or b.kind not in ("news", "update"):
+        return None
     if bool(fa.get("denial")) != bool(fb.get("denial")) and set(ent.strong(a.entities or [])) & set(ent.strong(b.entities or [])):
         return "denial", {"denies": "b" if fb.get("denial") else "a"}
-    if shared and not measured and gap <= CLOSE.total_seconds() and fa.get("dir") and fb.get("dir") and fa["dir"] != fb["dir"]:
+    from app.terminal.edmemory import lexical
+
+    alike = lexical(ent.without_names(a.title), ent.without_names(b.title))  # the same story told twice, not two stories on one asset
+    if shared and gap <= CLOSE.total_seconds() and fa.get("dir") and fb.get("dir") and fa["dir"] != fb["dir"] and alike >= 0.25:
         return "direction", {"asset": shared[0], "a": fa["dir"], "b": fb["dir"]}
     ua, ub = fa.get("usd"), fb.get("usd")
-    if ua and ub and set(ent.strong(a.entities or [])) & set(ent.strong(b.entities or [])) and abs(ua - ub) / max(ua, ub) > FIGURE_GAP:
+    if ua and ub and set(ent.strong(a.entities or [])) & set(ent.strong(b.entities or [])) and abs(ua - ub) / max(ua, ub) > FIGURE_GAP and alike >= 0.4:
         from app.newsdesk import newsworthy
 
         if newsworthy.same_event(newsworthy.event_of(a.title), newsworthy.event_of(b.title)):
@@ -90,7 +97,8 @@ def first_status(kind: str, a: RdItem, b: RdItem) -> tuple[str, str, str]:
 def scan(db: Session, thread_ids: list[int], now: datetime) -> dict[str, int]:
     made = 0
     for tid in thread_ids:
-        items = list(db.scalars(select(RdItem).where(RdItem.thread_id == tid, RdItem.at >= now - timedelta(days=10)).order_by(RdItem.at)))
+        # the latest 60 items of the story at most: pairs grow with the square of a story's size (audit 2026-12-01)
+        items = list(db.scalars(select(RdItem).where(RdItem.thread_id == tid, RdItem.at >= now - timedelta(days=10)).order_by(RdItem.at.desc()).limit(60)))[::-1]
         for i, a in enumerate(items):
             for b in items[i + 1:]:
                 if (_utc(b.at) - _utc(a.at)) > WINDOW:  # type: ignore[operator]

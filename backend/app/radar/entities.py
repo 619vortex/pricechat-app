@@ -34,6 +34,10 @@ _E: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "company:Amazon": ("company", "Amazon", "stocks", ("amazon", "AMZN")),
     "company:Meta": ("company", "Meta", "stocks", ("meta platforms", "META")),
     "company:OpenAI": ("company", "OpenAI", "stocks", ("openai",)),
+    "company:Anthropic": ("company", "Anthropic", "stocks", ("anthropic",)),
+    "company:FTX": ("company", "FTX", "crypto", ("ftx",)),
+    "company:Kraken": ("company", "Kraken", "crypto", ("kraken",)),
+    "company:United": ("company", "United Airlines", "stocks", ("united airlines",)),
     "company:MicroStrategy": ("company", "Strategy", "crypto", ("microstrategy", "MSTR", "saylor")),
     "company:Binance": ("company", "Binance", "crypto", ("binance",)),
     "company:Coinbase": ("company", "Coinbase", "crypto", ("coinbase", "COIN")),
@@ -79,6 +83,9 @@ _E: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "theme:GDP": ("theme", "GDP", "macro", ("gdp", "economic growth", "recession")),
     "theme:Trade": ("theme", "Trade balance", "macro", ("trade deficit", "trade balance", "trade surplus", "exports", "imports")),
     "theme:Listings": ("theme", "Exchange listings", "crypto", ("listing", "lists", "delisting", "delist")),
+    # replay 2026-11-16..23 missed bank and airline outages and an IPO: no entity named them
+    "theme:Outage": ("theme", "Outages", "stocks", ("outage", "outages", "ground stop", "systems down", "service disruption")),
+    "theme:IPO": ("theme", "IPOs", "stocks", ("ipo", "initial public offering", "public listing", "market debut")),
 }
 NAME: dict[str, str] = {k: v[1] for k, v in _E.items()}
 TYPE: dict[str, str] = {k: v[0] for k, v in _E.items()}
