@@ -44,11 +44,13 @@ describe("story panel › picture", () => {
 
   it("shows a held post with its reasons and sends the owner's decision", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const fetch = stub({ ...BASE, kind: "held", held: true, image: "", source: "No picture: held for your review", page: "", title: "", author: "", licence: "", credit: "",
+    const fetch = stub({ ...BASE, kind: "held", held: true, image: "", source: "No picture passed the checks: the post goes as text only", page: "", title: "", author: "", licence: "", credit: "",
       size: [0, 0], why: "no photograph shows this news story's subject", previews: [{ site: "Financial Times", ok: false, why: "the article offers no preview picture" }] },
       (url, body) => ({ ok: true, url, body }));
     render(<PicturePanel target={{ kind: "event", id: 9, held: true }} />);
-    expect(await screen.findByText("No picture: held for your review", { selector: "strong" })).toBeTruthy();
+    expect(await screen.findByText("No picture passed the checks", { selector: "strong" })).toBeTruthy();
+    expect(screen.getByText(/This post goes as text only/)).toBeTruthy();
+    expect(screen.queryByText(/never posts text-only/)).toBeNull();
     expect(screen.getByText(/Financial Times: the article offers no preview picture/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Send without picture" }));
     await waitFor(() => expect(screen.getByText(/goes out as words alone/)).toBeTruthy());
@@ -63,5 +65,39 @@ describe("story panel › picture", () => {
     render(<PicturePanel target={{ kind: "event", id: 9, held: true }} />);
     fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
     expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("regenerates a post's picture: a different photo, pinned by the server, shown at once", async () => {
+    const next = { ...BASE, image: "data:image/png;base64,AAAA", title: "File:Gold bar.jpg", pinned: true, rejected: 1, why: "the editor's Gold photograph" };
+    const fetch = stub(BASE, () => next);
+    render(<PicturePanel target={{ kind: "event", id: 12 }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
+    expect(await screen.findByAltText("File:Gold bar.jpg")).toBeTruthy();
+    expect(screen.getByText(/This is the one that will publish/)).toBeTruthy();
+    expect(screen.getByText(/Your regenerated choice \(1 turned down\)/)).toBeTruthy();
+    const call = fetch.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(String(call?.[0])).toContain("/terminal/events/12/picture/regenerate");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({});
+  });
+
+  it("says text only when no other picture passes, and can undo the owner's choices", async () => {
+    const none = { ...BASE, kind: "text", held: true, image: "", title: "", source: "No picture passed the checks: the post goes as text only", pinned: true, rejected: 2 };
+    const fetch = stub(BASE, (_url, body) => ((body as { reset?: boolean }).reset ? { ...BASE, rejected: 0 } : none));
+    render(<PicturePanel target={{ kind: "topic", id: 3 }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
+    expect(await screen.findByText(/No other eligible picture passed the checks: this post goes as text only/)).toBeTruthy();
+    expect(screen.getByText("No picture passed the checks", { selector: "strong" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo my choices" }));
+    await waitFor(() => expect(screen.getByText(/Your earlier choices are forgotten/)).toBeTruthy());
+    const posts = fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(String(posts[0][0])).toContain("/terminal/stories/3/picture/regenerate");
+    expect(JSON.parse(String(posts[1][1]?.body))).toEqual({ reset: true });
+  });
+
+  it("never offers Regenerate on a sent post", async () => {
+    stub({ ...BASE, sent: true });
+    render(<PicturePanel target={{ kind: "event", id: 41 }} />);
+    expect(await screen.findByText(/Already sent: Regenerate is off/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).toBeNull();
   });
 });

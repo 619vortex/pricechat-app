@@ -798,6 +798,9 @@ async def picture_for(db: Session, post: TtPost, topic: TtTopic | None, now: dat
     ev = NdEvent(key=f"trending:{post.id}", kind="news", title=head, headline=head, summary="", topic="", label="", evidence="",
                  category=post.category or "news", sources=[{"name": x.get("name", ""), "url": x.get("url", "")} for x in post.sources or []],
                  facts={}, released_at=now)
+    choice = ((topic.parts or {}).get(visual.PIN_KEY) if topic is not None else None)
+    if isinstance(choice, dict):  # the owner's Regenerate in the Terminal (app/terminal/pictures.regenerate): the same picture goes out
+        ev.facts = {visual.PIN_KEY: choice}
     try:
         image, meta = await visual.for_event(ev, db=db, platform="x", style="clean", now=now)
     except Exception as e:  # noqa: BLE001 - no picture is a hold, never a crash

@@ -3,6 +3,7 @@ import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import type { Story } from "./classic";
 import { PicturePanel } from "./PicturePanel";
+import { PostThumb } from "./PostThumb";
 import { StoryInsight } from "./StoryInsight";
 import "./t2.css";
 
@@ -298,7 +299,7 @@ function Meter({ label, value, kind }: { label: string; value: number; kind: "ev
 
 function FeedCard({ i, n, onOpen }: { i: Item; n: number; onOpen: () => void }) {
   return (
-    <li className={`t2-card lane-${i.lane} ${i.priority ? "priority" : ""}`} style={{ animationDelay: `${Math.min(n, 12) * 25}ms` }}>
+    <li className={`t2-card has-thumb lane-${i.lane} ${i.priority ? "priority" : ""}`} style={{ animationDelay: `${Math.min(n, 12) * 25}ms` }}>
       <button className="t2-card-btn" onClick={onOpen}>
         <span className="t2-card-top">
           <span className={`t2-lane lane-${i.lane}`}>{LANE_TEXT[i.lane] ?? i.lane}</span>
@@ -314,6 +315,8 @@ function FeedCard({ i, n, onOpen }: { i: Item; n: number; onOpen: () => void }) 
           <span className="t2-open">Open ›</span>
         </span>
       </button>
+      {/* the picture the post carries or will carry, with Regenerate (owner, 2026-12-01) */}
+      <PostThumb target={i.story ? { kind: "topic", id: i.id } : { kind: "event", id: i.desk?.id ?? i.id }} />
     </li>
   );
 }

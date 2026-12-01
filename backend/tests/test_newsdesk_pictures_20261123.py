@@ -139,7 +139,7 @@ def test_the_panel_shows_an_article_preview_as_the_publishers_own_and_a_held_pos
     assert out["source"].startswith("Article preview from The Guardian") and "re-uploaded" in out["source"]
     held = pictures.out(b"", {"kind": "held", "why": "no dated photograph of this conflict",
                               "previews": [{"url": "https://www.ft.com/x", "site": "ft.com", "ok": False, "why": "the article offers no preview picture"}]})
-    assert held["held"] and held["source"] == "No picture: held for your review" and held["previews"][0]["why"].startswith("the article offers")
+    assert held["held"] and held["source"] == "No picture passed the checks: the post goes as text only" and held["previews"][0]["why"].startswith("the article offers")
 
 
 # --- 4. Telegram never gets a text-only post on its own -------------------------------------------------------------------------------------

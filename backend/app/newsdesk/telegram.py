@@ -278,6 +278,8 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
         return None, f"no picture could be made ({type(e).__name__})"
     preview_url = ""
     text_ok = bool((ev.facts or {}).get("text_ok"))  # the owner released a held post as words alone, in the Terminal
+    # the owner's Regenerate found no other eligible picture and told them the post stays text only (app/terminal/pictures.regenerate)
+    text_ok = text_ok or bool(meta.get("pinned") and meta.get("kind") == "text")
     from app.config.settings import get_settings
     from app.newsdesk import tgformat
 

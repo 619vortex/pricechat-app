@@ -634,19 +634,24 @@ def rotation(records: list[Any], urls: list[str], seed: int = 0) -> list[str]:
     return sorted(urls, key=lambda u: (last.get(u, ""), urls.index(u)))
 
 
-async def library_photo(subject: Subject, *, transport: Any = None, records: list[Any] | None = None) -> tuple[Image.Image, dict[str, Any]] | None:
+async def library_photo(subject: Subject, *, transport: Any = None, records: list[Any] | None = None,
+                        exclude: set[str] | None = None) -> tuple[Image.Image, dict[str, Any]] | None:
     """The next photograph of the subject from the library, with its verified licence and credit; None when Commons can't be reached
-    or every file fails (the caller then searches or goes text only)."""
+    or every file fails (the caller then searches or goes text only). `exclude`: photos the owner turned down for this story in the
+    Terminal (Regenerate, 2026-12-01), by URL or file page; never offered again for it."""
     import httpx
 
     from app.newsdesk import editor, photos
 
+    banned = {photos._norm_url(u) for u in exclude or () if u}
     try:
         async with httpx.AsyncClient(transport=transport) as client:
             recs = await _records(client, subject)
             by_url = {p.url: p for p in recs}
             for url in rotation(records or [], list(by_url)):
                 p = by_url[url]
+                if banned and (photos._norm_url(p.url) in banned or photos._norm_url(str(p.page or "")) in banned):
+                    continue
                 if (named := CREDITS.get(str(p.title))):
                     p = dataclasses.replace(p, creator=named)
                 img = await photos.fetch(client, p, min_width=MIN_SOURCE if p.width >= p.height else 0, colour=False)
@@ -661,6 +666,22 @@ async def library_photo(subject: Subject, *, transport: Any = None, records: lis
     except Exception as e:  # noqa: BLE001
         logger.info("photography: library %s unavailable (%s)", subject.key, type(e).__name__)
     return None
+
+
+async def still_licensed(key: str, url: str, *, transport: Any = None) -> bool:
+    """A pinned library photo (the owner's Regenerate choice) is still in the library with a verified licence right now: the same live
+    licence check every library photo passes before it is published (records cached LIBRARY_TTL)."""
+    import httpx
+
+    subject = BY_KEY.get(key)
+    if subject is None or not url:
+        return False
+    try:
+        async with httpx.AsyncClient(transport=transport) as client:
+            return any(p.url == url for p in await _records(client, subject))
+    except Exception as e:  # noqa: BLE001 - unverifiable now: not published on the pin
+        logger.info("photography: couldn't re-check pinned %s photo (%s)", key, type(e).__name__)
+        return False
 
 
 def frame(img: Image.Image, platform: str) -> tuple[Image.Image, tuple[float, float, float, float]]:

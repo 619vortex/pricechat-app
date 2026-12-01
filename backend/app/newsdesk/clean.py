@@ -984,7 +984,8 @@ def text_only(base: dict[str, Any], why: str = "") -> tuple[bytes, dict[str, Any
 
 
 async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = None, market: Any = None, now: datetime | None = None,
-                  db: Any = None, platform: str = "telegram", records: list[Any] | None = None) -> tuple[bytes, dict[str, Any]]:
+                  db: Any = None, platform: str = "telegram", records: list[Any] | None = None,
+                  exclude: set[str] | None = None) -> tuple[bytes, dict[str, Any]]:
     """The clean picture for an event and what it was made of (stored on the event: X redraws the same photograph in its own frame).
 
     Owner, 2026-11-19 (second brief): beautiful, relevant, real photographs by default; the caption carries the news and the numbers.
@@ -994,13 +995,15 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
     3. A war or a disaster: a dated photograph of the event itself, or text. Never a stand-in.
     4. A person the story is about, then the subject the headline names first: the editor's library photograph, else the most striking
        licensed photo whose record shows the subject (app/newsdesk/editor).
-    5. A live outage with no photograph: the outage card. Otherwise text only."""
+    5. A live outage with no photograph: the outage card. Otherwise text only.
+    `exclude`: the photos the owner turned down for this story (Terminal Regenerate): never chosen, from the library or a search."""
     from app.newsdesk import editor, photography, visual
 
     now = now or datetime.now(timezone.utc)
     fmt = "x" if platform == "x" else "tg"
     f = ev.facts or {}
-    used = used or set()
+    exclude = set(exclude or ())
+    used = (used or set()) | exclude
     base = {"style": STYLE}
     b = editor.brief(ev)
     kind = getattr(ev, "kind", "")
@@ -1035,7 +1038,7 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
             return text_only(base, "no verified series")
         subject = photography.subject_for_symbol(str(f.get("coin") or (f.get("tickers") or [""])[0] or ""), str(f.get("name") or ev.headline))
     if subject is not None:
-        got = await photography.library_photo(subject, transport=transport, records=records)
+        got = await photography.library_photo(subject, transport=transport, records=records, exclude=exclude)
         if got is not None:
             return _photo_out(got, base, platform)
         return text_only(base, f"no {subject.name} photograph available")
@@ -1051,7 +1054,7 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
     lib_at = photography.subject_of(text)
     lib_pos = lib_at.rx().search(text).start() if lib_at is not None and not lib_at.fallback else len(text)  # type: ignore[union-attr]
     if who is not None and who[1] <= lib_pos and not ACT_OF_VIOLENCE.search(text):
-        got = await photography.library_photo(who[0], transport=transport, records=records)
+        got = await photography.library_photo(who[0], transport=transport, records=records, exclude=exclude)
         if got is not None:
             return _photo_out(got, base, platform)
     if b.cls in ("conflict", "disaster"):  # the event itself, dated, or nothing
@@ -1069,7 +1072,7 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
         # bugging" carried Sam Altman's portrait)
         lib = None
     if lib is not None:
-        got = await photography.library_photo(lib, transport=transport, records=records)
+        got = await photography.library_photo(lib, transport=transport, records=records, exclude=exclude)
         if got is not None:
             return _photo_out(got, base, platform)
     got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)

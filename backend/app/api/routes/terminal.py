@@ -122,24 +122,58 @@ async def publish(topic_id: int, payload: DraftInput, db: DbSession, runtime: Ru
 
 
 @router.get("/stories/{topic_id}/picture")
-async def story_picture(topic_id: int, db: DbSession, fresh: bool = Query(False)) -> dict[str, Any]:
-    """The picture a post of this story would carry, where it comes from, its licence and credit (reads only; sends nothing)."""
+async def story_picture(topic_id: int, db: DbSession, fresh: bool = Query(False), thumb: bool = Query(False)) -> dict[str, Any]:
+    """The picture a post of this story would carry, where it comes from, its licence and credit (reads only; sends nothing).
+    `thumb`: a small JPEG for the feed's row (the same cached choice)."""
     from app.terminal import pictures
 
     t = _topic(db, topic_id)
     image, meta = await pictures.for_topic(db, t, utcnow(), fresh=fresh)
-    return pictures.out(image, meta)
+    return {**pictures.out(image, meta, thumb=thumb), **pictures.state(db, "topic", t)}
 
 
 @router.get("/events/{event_id}/picture")
-async def event_picture(event_id: int, db: DbSession) -> dict[str, Any]:
-    """A News Desk event's picture: what its post used (or will use), or why it is held."""
+async def event_picture(event_id: int, db: DbSession, thumb: bool = Query(False)) -> dict[str, Any]:
+    """A News Desk event's picture: what its post used (or will use), or that it goes as text only."""
+    from app.models.newsdesk import NdEvent
     from app.terminal import pictures
 
     got = await pictures.for_event(db, event_id, utcnow())
-    if got is None:
+    ev = db.get(NdEvent, event_id)
+    if got is None or ev is None:
         raise HTTPException(404, "No such event.")
-    return pictures.out(*got)
+    return {**pictures.out(*got, thumb=thumb), **pictures.state(db, "event", ev)}
+
+
+class RegenerateInput(StrictInput):
+    reset: bool = False  # forget the owner's choices for this post (the Visual Editor chooses as before)
+
+
+async def _regenerate(db: Any, kind: str, item_id: int, reset: bool) -> dict[str, Any]:
+    from app.models.newsdesk import NdEvent
+    from app.terminal import pictures
+
+    try:
+        got = await pictures.regenerate(db, kind, item_id, utcnow(), reset=reset)
+    except pictures.AlreadySent as e:
+        raise HTTPException(409, str(e)) from None
+    if got is None:
+        raise HTTPException(404, "No such story." if kind == "topic" else "No such event.")
+    item = db.get(TtTopic, item_id) if kind == "topic" else db.get(NdEvent, item_id)
+    return {**pictures.out(*got), **pictures.state(db, kind, item)}
+
+
+@router.post("/events/{event_id}/picture/regenerate")
+async def event_picture_regenerate(event_id: int, payload: RegenerateInput, db: DbSession) -> dict[str, Any]:
+    """Regenerate (owner, 2026-12-01): a different eligible picture for a post not yet sent (same licence, relevance and vision gates as
+    publishing), pinned on the event so it is the one Telegram and X publish; text only when none passes. 409 for a sent post."""
+    return await _regenerate(db, "event", event_id, payload.reset)
+
+
+@router.post("/stories/{topic_id}/picture/regenerate")
+async def story_picture_regenerate(topic_id: int, payload: RegenerateInput, db: DbSession) -> dict[str, Any]:
+    """Regenerate for a Terminal story: pinned on the story, used by the Terminal's Telegram button and Trending's X post."""
+    return await _regenerate(db, "topic", topic_id, payload.reset)
 
 
 class HeldInput(StrictInput):
