@@ -267,6 +267,11 @@ class Settings(BaseSettings):
     # Kiwi Reconnect (app/community/reconnect.py): off = the job isn't registered; shadow = picks and drafts, posts nothing; live = tags
     # one quiet member at a time in the community group, twice a day at most
     kiwi_reconnect_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    # GUMMY Welcome (app/members/gummy_welcome.py): off = nothing anywhere; preview = only the owner/admins see the card (website with the
+    # admin cookie, Telegram from the owner's linked chat) and group prompts are only logged as shadow; live = prompts and the card for everyone.
+    # Token claims stay closed in every mode until an admin activates distribution (funded treasury, budget, rules).
+    gummy_welcome_mode: str = Field("off", pattern="^(off|preview|live)$")
+    gummy_welcome_rpc_url: str = ""  # a Solana RPC for payouts (a paid one is more reliable); empty = the public mainnet-beta endpoint
     predictions_group: str = destinations.COMMUNITY  # app/telegram/destinations.py; a retired handle falls back to it
     predictions_preview_chat: str = ""  # chat id of the private test group or the owner's own chat with the bot
     predictions_preview_members: str = ""  # comma-separated Passport usernames who see the tab in preview

@@ -132,6 +132,9 @@ def sign_in_with(db: Session, identity: dict[str, Any], purpose: str, current: M
         return member
     member = create_member(db)
     link_identity(db, member, platform, uid, identity.get("username"), identity.get("display_name"))
+    from app.members import gummy_welcome
+
+    gummy_welcome.on_new_member(db, member, platform, uid)  # attributed to a GUMMY welcome invite, if there was one (never raises)
     if referral_code:
         from app.members.referrals import attribute
 
