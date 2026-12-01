@@ -32,6 +32,7 @@ from app.radar import pc
 
 WINDOW = timedelta(hours=72)
 INCREMENT = re.compile(r"\b(another|more|again|additional|further|so far|in total|total|now at|rises? to|climbs? to|extends?)\b", re.I)
+DENY_WORDS = re.compile(r"\b(denies|denied|deny|dismiss(es|ed)?|rejects?|refutes?|false|untrue|fake|baseless|no truth)\b", re.I)
 CLOSE = timedelta(hours=3)
 MIN_MOVE = 1.0
 FIGURE_GAP = 0.30
@@ -74,6 +75,9 @@ def candidates(a: RdItem, b: RdItem) -> tuple[str, dict[str, Any]] | None:
     alike = lexical(ent.without_names(a.title), ent.without_names(b.title))  # the same story told twice, not two stories on one asset
     # a denial must answer the claim: similar words, not another story in the same thread (replay: "Iran dismisses report of a dirty bomb"
     # against "U.S. issues warning for Americans in Bahrain")
+    # both deny the same report ("SpaceX denies report…", "SpaceX says report is 'patently false'"): they agree (out-of-sample replay 11-23..30)
+    if DENY_WORDS.search(a.title) and DENY_WORDS.search(b.title):
+        return None
     if bool(fa.get("denial")) != bool(fb.get("denial")) and set(ent.strong(a.entities or [])) & set(ent.strong(b.entities or [])) and alike >= 0.2:
         return "denial", {"denies": "b" if fb.get("denial") else "a"}
     if INCREMENT.search(a.title) or INCREMENT.search(b.title):
@@ -105,6 +109,8 @@ def scan(db: Session, thread_ids: list[int], now: datetime) -> dict[str, int]:
     for tid in thread_ids:
         # the latest 60 items of the story at most: pairs grow with the square of a story's size (audit 2026-12-01)
         items = list(db.scalars(select(RdItem).where(RdItem.thread_id == tid, RdItem.at >= now - timedelta(days=10)).order_by(RdItem.at.desc()).limit(60)))[::-1]
+        seen_titles = {frozenset(((c.detail or {}).get("a", {}).get("title", "").lower(), (c.detail or {}).get("b", {}).get("title", "").lower()))
+                       for c in db.scalars(select(RdContradiction).where(RdContradiction.thread_id == tid))}
         for i, a in enumerate(items):
             for b in items[i + 1:]:
                 if (_utc(b.at) - _utc(a.at)) > WINDOW:  # type: ignore[operator]
@@ -112,9 +118,13 @@ def scan(db: Session, thread_ids: list[int], now: datetime) -> dict[str, int]:
                 key = f"{a.id}:{b.id}"
                 if db.scalar(select(RdContradiction.id).where(RdContradiction.key == key)) is not None:
                     continue
+                pair = frozenset((a.title.lower(), b.title.lower()))
+                if pair in seen_titles:
+                    continue  # the same two headlines under other links: one contradiction, not six
                 hit = candidates(a, b)
                 if hit is None:
                     continue
+                seen_titles.add(pair)
                 kind, detail = hit
                 status, by, why = first_status(kind, a, b)
                 db.add(RdContradiction(key=key, thread_id=tid, a_item=a.id, b_item=b.id, kind=kind, status=status, decided_by=by,

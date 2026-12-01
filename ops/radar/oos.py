@@ -42,7 +42,7 @@ def run(period: str, out: str) -> None:
     missing: dict[int, str] = {}  # thread id -> first time listed as "competitors are missing"
 
     def observe(db, t):  # type: ignore[no-untyped-def]
-        for m in briefing.competitors_missing(db, t):
+        for m in [m for m in briefing.competitors_missing(db, t) if m.get("class", "exclusive") == "exclusive"]:
             missing.setdefault(m["thread"], t.isoformat())
 
     with SessionLocal() as db:

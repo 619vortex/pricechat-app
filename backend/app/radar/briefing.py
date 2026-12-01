@@ -24,6 +24,7 @@ from app.models.benchmark import TbPost
 from app.models.findings import TmFinding
 from app.models.radar import RdCatalyst, RdClaim, RdContradiction, RdEarly, RdItem, RdNarrative, RdThread, RdViral
 from app.radar import entities as ent
+from app.radar import value
 
 
 def _utc(t: datetime | None) -> datetime | None:
@@ -88,9 +89,14 @@ def competitors_missing(db: Session, now: datetime) -> list[dict[str, Any]]:
         if _covered(db, t.title, strong, first - timedelta(hours=12)):  # type: ignore[operator]
             continue
         best = min(record, key=lambda i: (i.tier, _utc(i.at)))  # type: ignore[arg-type,return-value]
+        v = value.of_items(items)
+        # a genuine exclusive has value to traders; the rest are stories the desks left alone because they are not market news
+        # (out-of-sample replay 11-23..30: 21 exclusives and 51 ignored stories were one list)
+        cls = "exclusive" if v["level"] != "low" and not any(r.startswith("no clear market channel") for r in v["reasons"]) else "ignored"
         out.append({"thread": t.id, "title": t.title, "sources": sorted({i.source for i in record})[:4], "first_at": _iso(first), "key": best.key,
-                    "url": best.url, "state": t.state})
-    return out[:8]
+                    "url": best.url, "state": t.state, "value": v["score"], "value_level": v["level"], "why_it_matters": v["reasons"], "class": cls})
+    out.sort(key=lambda m: -m["value"])
+    return out[:20]
 
 
 def going_viral(db: Session, now: datetime) -> list[dict[str, Any]]:
@@ -132,8 +138,13 @@ def ready(db: Session, now: datetime, settings: Any) -> list[dict[str, Any]]:
 
 
 def build(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
-    b = {"at": now.isoformat(), "changed": changed(db, now), "accelerating": accelerating(db, now), "missing": competitors_missing(db, now),
+    gaps = competitors_missing(db, now)
+    b = {"at": now.isoformat(), "changed": changed(db, now), "accelerating": accelerating(db, now),
+         "missing": [m for m in gaps if m["class"] == "exclusive"][:8], "ignored": [m for m in gaps if m["class"] == "ignored"][:8],
          "viral": going_viral(db, now), "watch": watch(db, now), "ready": ready(db, now, settings)}
+    from app.radar import top
+
+    b["top"] = top.rank(db, now, b["missing"])
     b["summary"] = summary(b)
     return b
 
@@ -145,7 +156,7 @@ def summary(b: dict[str, Any]) -> list[str]:
     if b["accelerating"]:
         s.append("Accelerating: " + "; ".join(f"{n['title'][:70]} ({n['level']})" for n in b["accelerating"][:3]))
     if b["missing"]:
-        s.append(f"{len(b['missing'])} on-record stories no benchmark desk has carried; e.g. {b['missing'][0]['title'][:100]}")
+        s.append(f"{len(b['missing'])} exclusive{'' if len(b['missing']) == 1 else 's'} no benchmark desk has carried; top: {b['missing'][0]['title'][:100]}")
     if b["viral"]:
         v = b["viral"][0]
         s.append(f"Most viral: @{v['handle']} ({v['kind']}, {v['verification']}): {v['text'][:100]}")
