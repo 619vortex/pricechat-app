@@ -1255,6 +1255,22 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "a friendly question (shadow: drafts only). Never the same person within 60 days; never a DM or a follow-up; opt-out "
                              "by button or /reconnect_off. Tracks replies and returns for 7 days",
                              300, reconnect_tick, initial_delay_seconds=240, timeout_seconds=120))
+    if s.gummy_welcome_mode != "off":  # GUMMY Welcome payouts (app/members/gummy_welcome.py): not even registered while off
+        async def gummy_payouts(ctx: JobContext) -> dict[str, Any]:
+            import asyncio as _aio
+
+            from app.alerts import notify_owner
+            from app.members import gummy_welcome
+
+            out = await _aio.to_thread(gummy_welcome.payouts, ctx.db, s)
+            for text in out.pop("alerts", []):
+                await notify_owner(ctx.db, "gummy_welcome.payouts", text, settings=s)
+            return out
+
+        specs.append(JobSpec("community.gummy_welcome", "GUMMY welcome payouts", "Every 2 minutes, only once distribution is activated: "
+                             "confirms sent payouts, approves clean claims (flagged ones wait in Admin), and sends 100 GUMMY from the campaign "
+                             "wallet to each approved claim's verified wallet, within the daily cap. Recorded before sending, so never paid twice",
+                             120, gummy_payouts, initial_delay_seconds=150, timeout_seconds=110))
     for spec in specs:
         spec.describe = JOB_SUMMARIES.get(spec.name)
     return specs

@@ -10,7 +10,8 @@ const TX = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3Z
 const admin = (over: Partial<GummyAdmin> = {}): GummyAdmin => ({
   mode: "preview",
   config: { amount: 100, budget: 50000, treasury: "Tre4suryWa11et1111111111111111111111111111111", min_messages: 5, min_days: 2, min_age_days: 0,
-    existing_min_rank: 2, group_gap_hours: 6, group_daily_cap: 3, user_cooldown_days: 14, user_lifetime_prompts: 2, dm_cooldown_days: 30, autodelete_minutes: 30 },
+    existing_min_rank: 2, group_gap_hours: 6, group_daily_cap: 3, user_cooldown_days: 14, user_lifetime_prompts: 2, dm_cooldown_days: 30, autodelete_minutes: 30,
+    auto_pay: 0, auto_pay_daily_cap: 50, hold_flags: "telegram_new,strikes" },
   activation: { activated: false, activated_at: null, activated_by: null,
     checks: [{ name: "Treasury funded", ok: false, detail: "Balance unknown" }, { name: "Mode is live", ok: true, detail: "" }] },
   treasury: { address: "Tre4suryWa11et1111111111111111111111111111111", balance: 1200, needed: 300, checked_at: "2026-12-01T10:00:00Z", error: null },
@@ -45,7 +46,7 @@ describe("Admin › Rank rewards › GUMMY welcome", () => {
     await flush();
     expect(screen.getByText("GUMMY_WELCOME_MODE preview")).toBeTruthy();
     expect(screen.getByText(/can't be changed here/)).toBeTruthy();
-    expect(screen.getByText(/Nothing here sends tokens/)).toBeTruthy();
+    expect(screen.getByText(/never leaves it/)).toBeTruthy();
     expect(screen.getByText("Treasury funded")).toBeTruthy();
     expect(screen.getByText("1,200")).toBeTruthy();
     expect(screen.getByText("240")).toBeTruthy();

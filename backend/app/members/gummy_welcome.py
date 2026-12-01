@@ -81,12 +81,16 @@ DEFAULTS: dict[str, int | str] = {
     "min_messages": 5, "min_days": 2, "min_age_days": 7, "existing_min_rank": 2,
     "group_gap_hours": 4, "group_daily_cap": 3, "user_cooldown_days": 30, "user_lifetime_prompts": 2, "dm_cooldown_days": 7,
     "autodelete_minutes": 10, "attribution_days": 14,
+    # automatic payouts from the campaign wallet (owner, 2026-12-02: "I'll deposit GUMMY to this wallet and it will auto distribute")
+    "auto_pay": 1, "auto_pay_daily_cap": 50, "hold_flags": "telegram_new,strikes",
 }
 BOUNDS: dict[str, tuple[int, int]] = {
     "amount": (1, 100_000), "budget": (0, 100_000), "min_messages": (1, 500), "min_days": (1, 90), "min_age_days": (0, 365),
     "existing_min_rank": (1, 12), "group_gap_hours": (1, 168), "group_daily_cap": (0, 24), "user_cooldown_days": (1, 365),
     "user_lifetime_prompts": (0, 10), "dm_cooldown_days": (1, 365), "autodelete_minutes": (0, 2880), "attribution_days": (1, 90),
+    "auto_pay": (0, 1), "auto_pay_daily_cap": (0, 1000),
 }
+FLAGS = ("no_telegram", "telegram_new", "few_messages", "passport_new", "wallet_just_verified", "strikes")
 LOCKED_WHILE_ACTIVE = ("amount", "budget", "treasury")
 
 
@@ -738,8 +742,16 @@ def update_config(db: Session, values: dict[str, Any]) -> None:
     if activated(db) and any(k in values and values[k] != cfg.get(k) for k in LOCKED_WHILE_ACTIVE):
         raise RewardError("Deactivate distribution before changing the amount, budget or treasury.", 409)
     for k, v in values.items():
-        if k == "treasury":
+        if k == "hold_flags":
+            parts = [f.strip() for f in str(v or "").split(",") if f.strip()]
+            unknown = [f for f in parts if f not in FLAGS]
+            if unknown:
+                raise RewardError(f"Unknown flag {unknown[0]}: use {', '.join(FLAGS)}.")
+            cfg[k] = ",".join(parts)
+        elif k == "treasury":
             v = str(v or "").strip()
+            if v and state(db).get("wallet_address") and v != state(db)["wallet_address"]:
+                raise RewardError("Payouts come from the campaign wallet: the treasury is its address.", 409)
             if v and not solana.is_address(v):
                 raise RewardError("The treasury must be a Solana wallet address.")
             if v != cfg.get("treasury"):
@@ -790,8 +802,9 @@ def check_treasury(db: Session, transport: httpx.BaseTransport | None = None) ->
     else:
         try:
             st.update(treasury_balance=treasury_balance(str(cfg["treasury"]), transport), treasury_error=None)
+            st["treasury_sol"] = rpc(transport).sol_balance(str(cfg["treasury"])) / 1e9
         except Exception as exc:  # noqa: BLE001
-            st.update(treasury_balance=None, treasury_error=f"Couldn't read the balance ({type(exc).__name__}).")
+            st.update(treasury_balance=None, treasury_sol=None, treasury_error=f"Couldn't read the balance ({type(exc).__name__}).")
     _save(db, st=st)
     db.commit()
 
@@ -811,6 +824,12 @@ def checks(db: Session, settings: Any) -> list[dict[str, Any]]:
         {"name": "Treasury funded", "ok": fresh and bal is not None and float(bal) >= needed > 0,
          "detail": (f"{float(bal):,.0f} GUMMY of {needed:,} needed" if bal is not None else (st.get("treasury_error") or "not checked yet"))
                    + ("" if fresh else " · check again (older than 24 h)")},
+        {"name": "SOL for fees", "ok": not int(cfg["auto_pay"]) or (fresh and float(st.get("treasury_sol") or 0) >= sol_needed(cfg)),
+         "detail": (f"{float(st.get('treasury_sol') or 0):.4f} SOL of {sol_needed(cfg):.4f} needed (new token accounts' rent + fees)"
+                    if int(cfg["auto_pay"]) else "manual payouts: the fees are paid from your own wallet")},
+        {"name": "Payout wallet", "ok": not int(cfg["auto_pay"]) or (bool(st.get("wallet_address")) and st.get("wallet_address") == cfg["treasury"]),
+         "detail": ("automatic payouts from the campaign wallet " + str(st.get("wallet_address"))) if int(cfg["auto_pay"]) and st.get("wallet_address")
+                   else ("create the campaign wallet first" if int(cfg["auto_pay"]) else "manual: you send each payout and record its signature")},
         {"name": "Eligibility rules", "ok": True, "detail": f"{cfg['min_messages']} messages on {cfg['min_days']} days, first one "
                                                             f"{cfg['min_age_days']}+ days old; existing members from Kiwi Rank {cfg['existing_min_rank']}"},
     ]
@@ -895,7 +914,225 @@ def overview(db: Session, settings: Any) -> dict[str, Any]:
            "activation": {"activated": bool(st.get("activated")), "activated_at": st.get("activated_at"), "activated_by": st.get("activated_by"),
                           "checks": checks(db, settings)},
            "treasury": {"address": cfg["treasury"], "balance": st.get("treasury_balance"), "needed": int(cfg["amount"]) * int(cfg["budget"]),
-                        "checked_at": st.get("treasury_checked_at"), "error": st.get("treasury_error")},
+                        "checked_at": st.get("treasury_checked_at"), "error": st.get("treasury_error"), "sol": st.get("treasury_sol"),
+                        "sol_needed": sol_needed(cfg), "campaign_wallet": st.get("wallet_address"),
+                        "payouts": payout_summary(db)},
            "funnel": funnel(db), "claims": admin_claims(db)}
     db.commit()  # the settings row on first use
     return out
+
+
+# --- automatic payouts (owner, 2026-12-02) --------------------------------------------------------------------------------------
+# The campaign wallet is created ON THE SERVER: its key is generated here, stored encrypted (app.security.secrets.protect), never
+# shown, never sent anywhere. The owner deposits GUMMY + a little SOL to its address. A claim is paid automatically when distribution
+# is active, auto_pay is on, it carries none of hold_flags (those wait for a person in Admin) and today's auto_pay_daily_cap isn't used.
+# A payout is recorded (its signature, the blockhash's last valid height) BEFORE it's sent, so a crash can never pay twice: an
+# unconfirmed payout is only retried once its blockhash has expired with no trace of it on chain.
+
+PER_RUN = 5
+
+
+def sol_needed(cfg: dict[str, Any]) -> float:
+    from app.members.solana_tx import ATA_RENT_LAMPORTS
+
+    return round(int(cfg["budget"]) * (ATA_RENT_LAMPORTS + 15_000) / 1e9 + 0.01, 4)
+
+
+def rpc(transport: httpx.BaseTransport | None = None) -> Any:
+    from app.config.settings import get_settings
+    from app.members.solana_tx import Rpc
+
+    return Rpc(str(getattr(get_settings(), "gummy_welcome_rpc_url", "") or RPC), transport)
+
+
+def create_wallet(db: Session, actor: str) -> str:
+    from app.members.rewards import audit
+    from app.members.solana_tx import address_of, new_seed
+    from app.security.secrets import protect
+
+    st = state(db)
+    if st.get("wallet_address"):
+        raise RewardError("The campaign wallet already exists.", 409)
+    if activated(db):
+        raise RewardError("Deactivate distribution first.", 409)
+    seed = new_seed()
+    addr = address_of(seed)
+    st.update(wallet_address=addr, wallet_enc=base64.b64encode(protect(seed)).decode(), wallet_created_at=utcnow().isoformat(),
+              treasury_balance=None, treasury_sol=None, treasury_checked_at=None)
+    _save(db, st=st)
+    cfg = config(db)
+    cfg["treasury"] = addr
+    _save(db, cfg=cfg)
+    audit(db, actor, "gummy_welcome_wallet_created", None, None, address=addr)
+    db.commit()
+    return addr
+
+
+def _seed(db: Session) -> bytes:
+    from app.security.secrets import unprotect
+
+    enc = state(db).get("wallet_enc")
+    if not enc:
+        raise RewardError("No campaign wallet yet.", 409)
+    return unprotect(base64.b64decode(enc))
+
+
+def _send_tokens(db: Session, client: Any, to: str, units: int, kind: str, **details: Any) -> tuple[str, int]:
+    """Sign and send one GUMMY transfer from the campaign wallet; the event (signature + last valid height) is committed first."""
+    from app.members.solana_tx import compile_message, payout_ixs, sign
+
+    seed = _seed(db)
+    me = state(db)["wallet_address"]
+    program, decimals = client.mint_info(MINT)
+    bh, lvbh = client.blockhash()
+    wire, sig = sign(compile_message(me, payout_ixs(me, to, MINT, program, decimals, units), bh), seed)
+    event(db, kind, source="auto", sig=sig, lvbh=lvbh, to=to, units=units, **details)
+    db.commit()
+    client.send(wire)
+    return sig, lvbh
+
+
+def _units(client: Any, amount: float) -> int:
+    _, decimals = client.mint_info(MINT)
+    return int(round(amount * 10**decimals))
+
+
+def _last_send(db: Session, claim_id: str) -> GwEvent | None:
+    rows = db.scalars(select(GwEvent).where(GwEvent.kind == "payout_sent").order_by(GwEvent.id.desc()).limit(500)).all()
+    return next((e for e in rows if (e.details or {}).get("claim") == claim_id), None)
+
+
+def payout_summary(db: Session) -> dict[str, Any]:
+    day = utcnow() - timedelta(hours=24)
+    return {"sent_24h": db.scalar(select(func.count()).select_from(GwEvent).where(GwEvent.kind == "payout_sent", GwEvent.at >= day)) or 0,
+            "failed": db.scalar(select(func.count()).select_from(GwEvent).where(GwEvent.kind == "payout_failed")) or 0,
+            "held": sum(1 for c in admin_claims(db) if c["status"] == "PENDING" and set(c["flags"]) & set(_hold(config(db))))}
+
+
+def _hold(cfg: dict[str, Any]) -> list[str]:
+    return [f for f in str(cfg.get("hold_flags") or "").split(",") if f]
+
+
+def payouts(db: Session, settings: Any, client: Any = None, now: datetime | None = None) -> dict[str, Any]:
+    """One pass of the payout job: confirm what was sent, approve clean claims, pay approved ones. Returns counts and any owner alerts
+    (sent by the job). Blocking (Solana RPC): run it in a thread."""
+    from app.members import rewards
+
+    now = now or utcnow()
+    cfg = config(db)
+    out: dict[str, Any] = {"confirmed": 0, "approved": 0, "sent": 0, "retry": 0, "alerts": []}
+    if mode(settings) == "off" or not activated(db) or not int(cfg["auto_pay"]) or not state(db).get("wallet_address"):
+        return {**out, "skipped": "not active"}
+    client = client or rpc()
+    height = None
+    # 1. what was sent: confirmed -> FULFILLED; failed or expired without a trace -> sent again later
+    for c in db.scalars(select(RewardClaim).where(RewardClaim.reward_key == KEY, RewardClaim.status == "APPROVED",
+                                                  RewardClaim.fulfillment_ref.is_not(None))).all():
+        e = _last_send(db, c.public_id)
+        st = client.status(c.fulfillment_ref)
+        if st and st.get("err") is None and st.get("confirmationStatus") in ("confirmed", "finalized"):
+            rewards.decide(db, c.public_id, "fulfill", "auto", reference=c.fulfillment_ref)
+            out["confirmed"] += 1
+        elif st and st.get("err") is not None:
+            event(db, "payout_failed", member_id=c.member_id, source="auto", claim=c.public_id, sig=c.fulfillment_ref, err=str(st["err"])[:200])
+            c.fulfillment_ref = None
+            db.commit()
+            out["alerts"].append(f"A GUMMY welcome payout failed on chain ({str(st['err'])[:80]}). It will be retried; check Admin if it repeats.")
+        elif st is None:
+            height = height if height is not None else client.block_height()
+            if e is None or height > int((e.details or {}).get("lvbh") or 0):
+                c.fulfillment_ref = None  # expired and never landed: safe to send again
+                db.commit()
+                out["retry"] += 1
+    # 2. clean claims are approved automatically (flagged ones wait for a person)
+    sent_today = db.scalar(select(func.count()).select_from(GwEvent).where(GwEvent.kind == "payout_sent", GwEvent.at >= now - timedelta(hours=24))) or 0
+    room = max(0, int(cfg["auto_pay_daily_cap"]) - sent_today)
+    hold = set(_hold(cfg))
+    flags = {(e.details or {}).get("claim"): set((e.details or {}).get("flags") or []) for e in db.scalars(select(GwEvent).where(GwEvent.kind == "claim"))}
+    for c in db.scalars(select(RewardClaim).where(RewardClaim.reward_key == KEY, RewardClaim.status == "PENDING").order_by(RewardClaim.created_at)).all():
+        if flags.get(c.public_id, set()) & hold:
+            continue
+        try:
+            rewards.decide(db, c.public_id, "approve", "auto")
+            out["approved"] += 1
+        except RewardError as exc:
+            log.info("GUMMY welcome auto-approve skipped: %s", exc)
+    # 3. pay approved claims (any approved by a person too), a few per run, within today's cap
+    todo = db.scalars(select(RewardClaim).where(RewardClaim.reward_key == KEY, RewardClaim.status == "APPROVED",
+                                                RewardClaim.fulfillment_ref.is_(None)).order_by(RewardClaim.reviewed_at)).all()[:min(PER_RUN, room)]
+    if not todo:
+        return out
+    units = _units(client, float(cfg["amount"]))
+    me = state(db)["wallet_address"]
+    have = client.token_balance(me, MINT)
+    sol = client.sol_balance(me) / 1e9
+    for c in todo:
+        if have < float(cfg["amount"]) or sol < 0.005:
+            out["alerts"].append(f"GUMMY welcome payouts paused: the campaign wallet has {have:,.0f} GUMMY and {sol:.4f} SOL. "
+                                 f"Top it up ({me}).")
+            break
+        try:
+            sig, _ = _send_tokens(db, client, str(c.wallet), units, "payout_sent", claim=c.public_id, member=c.member_id)
+        except Exception as exc:  # noqa: BLE001 - the event is already recorded: the next pass confirms or retries it
+            log.warning("GUMMY welcome payout send error (%s)", type(exc).__name__)
+            sig = (_last_send(db, c.public_id).details or {}).get("sig") if _last_send(db, c.public_id) else None
+        if sig:
+            c.fulfillment_ref = sig
+            db.commit()
+            out["sent"] += 1
+            have -= float(cfg["amount"])
+            sol -= 0.0021
+    return out
+
+
+def test_payout(db: Session, to: str, amount: float, confirm: str, client: Any = None) -> dict[str, Any]:
+    """Admin: send a small amount to an address of the owner's to prove the wallet works end to end. Waits up to ~45 s."""
+    import time
+
+    from app.members.rewards import audit
+
+    if confirm != "SEND":
+        raise RewardError("Type SEND to confirm.")
+    if not solana.is_address(to):
+        raise RewardError("That isn't a Solana wallet address.")
+    if not 0 < amount <= 1000:
+        raise RewardError("A test payout is between 0 and 1,000 GUMMY.")
+    client = client or rpc()
+    try:
+        sig, _ = _send_tokens(db, client, to, _units(client, amount), "payout_test", amount=amount)
+    except RewardError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RewardError(f"Not sent: {str(exc)[:160]}", 502) from None
+    audit(db, "dashboard", "gummy_welcome_test_payout", None, None, to=to, amount=amount, sig=sig)
+    db.commit()
+    status_ = None
+    for _ in range(15):
+        st = client.status(sig)
+        if st:
+            status_ = "failed" if st.get("err") is not None else st.get("confirmationStatus")
+            if status_ in ("confirmed", "finalized", "failed"):
+                break
+        time.sleep(3)
+    return {"signature": sig, "explorer": EXPLORER + sig, "status": status_ or "sent, not confirmed yet"}
+
+
+def sweep(db: Session, to: str, confirm: str, client: Any = None) -> dict[str, Any]:
+    """Admin: send every GUMMY left in the campaign wallet to the owner's address (distribution must be off). SOL stays for fees."""
+    from app.members.rewards import audit
+
+    if confirm != "SWEEP":
+        raise RewardError("Type SWEEP to confirm.")
+    if activated(db):
+        raise RewardError("Deactivate distribution first.", 409)
+    if not solana.is_address(to):
+        raise RewardError("That isn't a Solana wallet address.")
+    client = client or rpc()
+    have = client.token_balance(state(db)["wallet_address"], MINT)
+    if have <= 0:
+        raise RewardError("The campaign wallet holds no GUMMY.", 409)
+    units = _units(client, have)
+    sig, _ = _send_tokens(db, client, to, units, "payout_sweep", amount=have)
+    audit(db, "dashboard", "gummy_welcome_sweep", None, None, to=to, amount=have, sig=sig)
+    db.commit()
+    return {"signature": sig, "explorer": EXPLORER + sig, "amount": have}

@@ -122,6 +122,9 @@ class ConfigIn(StrictInput):
     dm_cooldown_days: int | None = None
     autodelete_minutes: int | None = None
     attribution_days: int | None = None
+    auto_pay: int | None = None
+    auto_pay_daily_cap: int | None = None
+    hold_flags: str | None = Field(None, max_length=200)
 
 
 @router.put("/gummy-welcome-admin/config")
@@ -156,3 +159,40 @@ def admin_deactivate(db: DbSession, runtime: Runtime) -> dict[str, Any]:
 def admin_treasury(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     gw.check_treasury(db)
     return gw.overview(db, runtime.settings)
+
+
+@router.post("/gummy-welcome-admin/wallet")
+def admin_wallet(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Create the campaign wallet on the server (its key never leaves it). The owner deposits GUMMY + a little SOL to its address."""
+    try:
+        gw.create_wallet(db, ACTOR)
+    except RewardError as e:
+        raise _fail(e) from e
+    return gw.overview(db, runtime.settings)
+
+
+class SendIn(StrictInput):
+    to: str = Field(..., min_length=32, max_length=64)
+    amount: float = 1.0
+    confirm: str = Field("", max_length=16)
+
+
+@router.post("/gummy-welcome-admin/test-payout")
+def admin_test_payout(payload: SendIn, db: DbSession) -> dict[str, Any]:
+    try:
+        return gw.test_payout(db, payload.to, payload.amount, payload.confirm)
+    except RewardError as e:
+        raise _fail(e) from e
+
+
+class SweepIn(StrictInput):
+    to: str = Field(..., min_length=32, max_length=64)
+    confirm: str = Field("", max_length=16)
+
+
+@router.post("/gummy-welcome-admin/sweep")
+def admin_sweep(payload: SweepIn, db: DbSession) -> dict[str, Any]:
+    try:
+        return gw.sweep(db, payload.to, payload.confirm)
+    except RewardError as e:
+        raise _fail(e) from e

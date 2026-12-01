@@ -98,6 +98,8 @@ def verify_wallet(db: Session, m: Member) -> str:
 def rpc(balance: float) -> httpx.MockTransport:
     def handle(req: httpx.Request) -> httpx.Response:
         body = json.loads(req.content)
+        if body["method"] == "getBalance":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {"value": 10**9}})
         assert body["method"] == "getTokenAccountsByOwner" and body["params"][1] == {"mint": gw.MINT}
         acc = {"account": {"data": {"parsed": {"info": {"tokenAmount": {"uiAmount": balance}}}}}}
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {"value": [acc]}})
@@ -105,7 +107,7 @@ def rpc(balance: float) -> httpx.MockTransport:
 
 
 def fund_and_activate(db: Session, budget: int = 10, balance: float = 5000) -> None:
-    gw.update_config(db, {"budget": budget, "treasury": TREASURY})
+    gw.update_config(db, {"budget": budget, "treasury": TREASURY, "auto_pay": 0})  # manual payouts (automatic ones: test_gummy_welcome_payouts)
     gw.check_treasury(db, rpc(balance))
     gw.activate(db, LIVE, "test", "ACTIVATE")
 
@@ -193,7 +195,7 @@ def test_claims_stay_closed_until_activated_then_one_per_member_and_wallet(db: S
         gw.claim(db, LIVE, m)
     with pytest.raises(RewardError, match="Not ready"):
         gw.activate(db, LIVE, "test", "ACTIVATE")  # no budget / treasury yet
-    gw.update_config(db, {"budget": 10, "treasury": TREASURY})
+    gw.update_config(db, {"budget": 10, "treasury": TREASURY, "auto_pay": 0})
     gw.check_treasury(db, rpc(999))  # 999 < 10 x 100
     with pytest.raises(RewardError, match="Treasury funded"):
         gw.activate(db, LIVE, "test", "ACTIVATE")
