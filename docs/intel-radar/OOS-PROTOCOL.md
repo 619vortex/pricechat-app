@@ -88,3 +88,22 @@ Fixes are measured on the original week only. Any "after fixes" run on this peri
 - The "missing" list is now almost entirely relevant.
 - "High" is not yet better than "medium" on importance. The ranking separates relevant from irrelevant better than it separates important from ordinary.
 - Recall is unchanged at 75.8 %. The misses are single-report company news and market moves, which a first report should already flag. That is next.
+
+## Top intelligence (later looks: disclosed)
+
+**What Top intelligence is.** The briefing now opens on one ranked list of up to 10 items of medium value or higher (value ≥ 40, the level's own definition). It covers every kind:
+- exclusives;
+- real developments;
+- a single on-record report that is already valuable, marked "one source so far, unconfirmed";
+- narratives, early signals, settled claims, confirmed contradictions, verified viral posts and findings.
+
+**Story values.** A story is valued by its own headline plus its corroboration. It is no longer valued by the best of several reports under another headline: a strong side report had been lifting weak stories.
+
+| Top intelligence | Original week (no benchmark data, so every on-record story counts as uncovered) | Out-of-sample week |
+|---|---|---|
+| Events shown over the week | 67 | 36 (about 5 a day) |
+| Financially relevant | 83.6 % | **94.4 %** |
+| Important (M/S) | 41.8 % | **44.4 %** (base rate 29.2 %) |
+| Share of all important stories that reached it | 23.5 % | 25.8 % |
+
+It is deliberately selective. All stories stay in Radar and Stories. Top intelligence is what to read first.

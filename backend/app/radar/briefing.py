@@ -89,7 +89,7 @@ def competitors_missing(db: Session, now: datetime) -> list[dict[str, Any]]:
         if _covered(db, t.title, strong, first - timedelta(hours=12)):  # type: ignore[operator]
             continue
         best = min(record, key=lambda i: (i.tier, _utc(i.at)))  # type: ignore[arg-type,return-value]
-        v = value.of_items(items)
+        v = value.of_items(items, t.title)
         # a genuine exclusive has value to traders; the rest are stories the desks left alone because they are not market news
         # (out-of-sample replay 11-23..30: 21 exclusives and 51 ignored stories were one list)
         cls = "exclusive" if v["level"] != "low" and not any(r.startswith("no clear market channel") for r in v["reasons"]) else "ignored"

@@ -16,6 +16,7 @@ import tempfile
 from collections import Counter
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,8 +42,22 @@ def run(period: str, out: str) -> None:
     events, posts = d["items"], d.get("benchmark_posts") or []
     missing: dict[int, str] = {}  # thread id -> first time listed as "competitors are missing"
     values: dict[int, float] = {}  # thread id -> highest value score it reached while listed (exclusive or ignored)
+    top_threads: dict[int, str] = {}  # Top intelligence (the first thing the owner sees): thread id / item key -> first time shown
+    top_keys: dict[str, str] = {}
+    top_kind: dict[Any, str] = {}
 
     def observe(db, t):  # type: ignore[no-untyped-def]
+        from app.radar import top
+
+        gaps = briefing.competitors_missing(db, t)
+        for r_ in top.rank(db, t, [m for m in gaps if m.get("class") == "exclusive"][:8]):
+            o = r_.get("open") or {}
+            if o.get("thread"):
+                top_threads.setdefault(o["thread"], t.isoformat())
+                top_kind.setdefault(o["thread"], r_["kind"])
+            if o.get("key"):
+                top_keys.setdefault(o["key"], t.isoformat())
+                top_kind.setdefault(o["key"], r_["kind"])
         for m in briefing.competitors_missing(db, t):
             if "value" in m:
                 values[m["thread"]] = max(values.get(m["thread"], 0.0), float(m["value"]))
@@ -64,7 +79,9 @@ def run(period: str, out: str) -> None:
             tids = {i.thread_id for i in its if i.thread_id}
             per[e["id"]] = {"narrative_evidence": bool(ids & n_ev), "early_evidence": bool(ids & e_ev),
                             "missing_at": min((missing[t] for t in tids if t in missing), default=None),
-                            "value": max((values[t] for t in tids if t in values), default=None)}
+                            "value": max((values[t] for t in tids if t in values), default=None),
+                            "top_kind": next(iter([top_kind[t] for t in tids if t in top_kind] + [top_kind[i.key] for i in its if i.key in top_kind]), None),
+                            "top_at": min([top_threads[t] for t in tids if t in top_threads] + [top_keys[i.key] for i in its if i.key in top_keys], default=None)}
         signals = [{"title": w.title, "kind": w.kind, "status": w.status, "why": w.why, "detected_at": w.detected_at.isoformat()} for w in db.scalars(select(RdEarly))]
         cx = [{"kind": c.kind, "status": c.status, "a": (c.detail or {}).get("a", {}).get("title"), "b": (c.detail or {}).get("b", {}).get("title")}
               for c in db.scalars(select(RdContradiction))]
@@ -148,11 +165,19 @@ def score(period: str, run_f: str, labels_f: str, out: str) -> None:
                           "released_important_pct": pct(sum(1 for i in news if news[i].get("status") == "released" and i in imp),
                                                         sum(1 for i in news if news[i].get("status") == "released"))},
         "value_levels": by_level,
+        "top_intelligence": {"shown": len([i for i in news if pe(i).get("top_at")]),
+                             "important_recall_pct": pct(sum(1 for i in imp if pe(i).get("top_at")), len(imp)),
+                             "fin_pct": pct(sum(1 for i in news if pe(i).get("top_at") and lab[i]["fin"]), len([i for i in news if pe(i).get("top_at")])),
+                             "important_pct": pct(sum(1 for i in news if pe(i).get("top_at") and i in imp), len([i for i in news if pe(i).get("top_at")])),
+                             "by_kind": {k: {"n": len(v), "fin_pct": pct(sum(1 for i in v if lab[i]["fin"]), len(v)), "important_pct": pct(sum(1 for i in v if i in imp), len(v))}
+                                         for k, v in __import__("itertools").groupby(sorted([i for i in news if pe(i).get("top_kind")], key=lambda i: pe(i)["top_kind"]), key=lambda i: pe(i)["top_kind"])
+                                         for v in [list(v)]},
+                             "not_relevant": [news[i]["title"] for i in news if pe(i).get("top_at") and not lab[i]["fin"]][:10]},
         "median_latency_min": rr["evaluate"]["important"].get("median_minutes_first_report_to_flag"),
     }
     Path(out).write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps({k: res[k] for k in ("labelled_news", "tiers", "fin", "recall", "precision", "flagged_precision", "early_signals", "desk_releases", "look_ahead",
-                                          "baseline_desk", "value_levels") if k in res}, ensure_ascii=False, default=str)[:3000])
+                                          "baseline_desk", "value_levels", "top_intelligence") if k in res}, ensure_ascii=False, default=str)[:3000])
     print({k: v["n"] for k, v in res["exclusives"].items()})
     _ = statistics
 

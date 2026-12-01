@@ -19,7 +19,9 @@ from app.models.findings import TmFinding
 from app.models.radar import RdClaim, RdContradiction, RdEarly, RdItem, RdNarrative, RdThread, RdViral
 from app.radar import value
 
-KIND_LABEL = {"exclusive": "Exclusive", "development": "Development", "narrative": "Narrative", "early": "Early signal", "claim": "Claim settled",
+FIRST_REPORT_MIN = 60.0
+TOP_MIN = 40.0  # medium and above: the value levels own definition, not a number tuned to a replay
+KIND_LABEL = {"first_report": "First report", "exclusive": "Exclusive", "development": "Development", "narrative": "Narrative", "early": "Early signal", "claim": "Claim settled",
               "contradiction": "Contradiction", "viral": "Viral, verified", "finding": "Finding"}
 
 
@@ -50,10 +52,27 @@ def rank(db: Session, now: datetime, briefing_missing: list[dict[str, Any]] | No
         if not ch or t.id in used_threads:
             continue
         its = list(db.scalars(select(RdItem).where(RdItem.thread_id == t.id).order_by(RdItem.at.desc()).limit(30)))
-        v = value.of_items(its)
+        v = value.of_items(its, t.title)
         out.append({"kind": "development", "title": f"{t.title}: {ch[-1]['what']}", "value": v["score"], "level": v["level"], "why": v["reasons"][:3],
                     "at": ch[-1]["at"], "open": {"thread": t.id}, "sources": sorted({i.source for i in its})[:4]})
         used_threads.add(t.id)
+    # a single on-record report that is already valuable (a bankruptcy, a big move, a sanction): shown at once, marked unconfirmed, instead of
+    # waiting for a second source (out-of-sample replay: most missed important stories were single reports)
+    for it in db.scalars(select(RdItem).where(RdItem.at >= now - timedelta(hours=6), RdItem.kind == "news", RdItem.tier <= 1).order_by(RdItem.at.desc()).limit(150)):
+        if it.thread_id and it.thread_id in used_threads:
+            continue
+        th = db.get(RdThread, it.thread_id) if it.thread_id else None
+        if th is not None and th.sources_n >= 2:
+            continue  # corroborated stories come in as developments or exclusives
+        v = value.score(it.title, sources=1, on_record=1, primary=it.tier == 0, entities=it.entities or [], sector=it.sector,
+                        hedged=bool((it.facts or {}).get("hedged")))
+        if v["score"] < FIRST_REPORT_MIN:
+            continue
+        out.append({"kind": "first_report", "title": it.title, "value": round(v["score"] - 5, 1), "level": v["level"],
+                    "why": ["one source so far, unconfirmed"] + v["reasons"][:2], "at": _iso(it.at), "open": {"key": it.key, "thread": it.thread_id or None},
+                    "sources": [it.source]})
+        if it.thread_id:
+            used_threads.add(it.thread_id)
     for n in db.scalars(select(RdNarrative).where(RdNarrative.state != "fading")):
         if not ((n.stats or {}).get("momentum") == "rising" or _utc(n.discovered_at) >= since):  # type: ignore[operator]
             continue
@@ -86,5 +105,6 @@ def rank(db: Session, now: datetime, briefing_missing: list[dict[str, Any]] | No
                     "why": [f"{f.kind} finding, waiting for your approval"] + v["reasons"][:2], "at": _iso(f.found_at), "open": {"finding": f.id}})
     for r in out:
         r["label"] = KIND_LABEL[r["kind"]]
+    out = [r for r in out if r["value"] >= TOP_MIN]  # a quiet day shows fewer items, never filler
     out.sort(key=lambda r: (-r["value"], r.get("at") or ""))
     return out[:limit]

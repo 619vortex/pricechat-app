@@ -105,18 +105,21 @@ def score(title: str, summary: str = "", *, sources: int = 1, on_record: int = 0
     return {"score": round(s, 1), "level": "high" if s >= 60 else "medium" if s >= 40 else "low", "reasons": reasons[:4]}
 
 
-def of_items(items: list[Any]) -> dict[str, Any]:
-    """A developing story's value: its best report, with the story's own corroboration (independent on-record sources, a primary)."""
+def of_items(items: list[Any], title: str | None = None) -> dict[str, Any]:
+    """A developing story's value: its headline (the one the owner sees) with the story's own corroboration (independent on-record sources,
+    a primary). Without a headline: its best report. Never the best of several reports under another headline (a strong side report lifted
+    weak stories into "exclusive": in-sample check 2026-12-01)."""
     if not items:
         return {"score": 0.0, "level": "low", "reasons": []}
     rec = [i for i in items if i.tier <= 1 and not (i.facts or {}).get("hedged")]
     best = max(items, key=lambda i: (i.tier <= 1, -i.tier))
     measured = [float((i.facts or {}).get("pct")) for i in items if (i.facts or {}).get("measured") and (i.facts or {}).get("pct") is not None]
-    keys: list[str] = list(dict.fromkeys(k for i in items for k in (i.entities or [])))
+    keys: list[str] = ent.entities_of(title) if title else list(dict.fromkeys(k for i in items for k in (i.entities or [])))
     news = [i for i in items if i.kind in ("news", "update")] or items
     cand = []
-    for i in sorted(news, key=lambda i: i.tier)[:4]:
-        cand.append(score(i.title, "", sources=len({x.source for x in items}), on_record=len({x.source for x in rec}), primary=any(x.tier == 0 for x in items),
+    for t_ in ([title] if title else [i.title for i in sorted(news, key=lambda i: i.tier)[:4]]):
+        i = next((x for x in news if x.title == t_), news[0])
+        cand.append(score(t_, "", sources=len({x.source for x in items}), on_record=len({x.source for x in rec}), primary=any(x.tier == 0 for x in items),
                           entities=keys, sector=best.sector, measured_pct=max(measured, key=abs) if measured else None,
                           hedged=bool((i.facts or {}).get("hedged")) and not rec))
     return max(cand, key=lambda v: v["score"])
