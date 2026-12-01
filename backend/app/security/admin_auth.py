@@ -255,6 +255,7 @@ PUBLIC_EXACT = {
     ("GET", "/api/website/latest"),
     ("GET", "/api/website/content"),
     ("GET", "/api/website/chat"),  # read-only preview of the public Telegram group (chat bubble)
+    ("GET", "/api/earn/gummy"),  # GUMMY's public market figures (DEX Screener) and price samples: what the page shows
 }
 
 

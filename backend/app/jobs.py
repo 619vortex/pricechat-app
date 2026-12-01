@@ -408,6 +408,12 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 errors += 1
         return {"auto_entries": auto, "paper_tracked": paper, "reconciled": reconciled, "reconcile_errors": errors}
 
+    async def earn_gummy(ctx: JobContext) -> dict[str, Any]:
+        """pricechat.live/earn/gummy: one DEX Screener read and one chart point a minute (no data is ever simulated)."""
+        from app.earn import gummy_market
+
+        return await gummy_market.tick(ctx.db, ctx.now)
+
     async def affiliate_snapshot(ctx: JobContext) -> dict[str, Any]:
         """Hyperliquid affiliate wallet: store the current referral numbers (Hyperliquid keeps no history for us)."""
         import asyncio
@@ -434,6 +440,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
     specs = [
         JobSpec("workers.verify", "Worker invites: verification", "Verify Telegram invites submitted by workers and count engagement", 300,
                 workers_verify, initial_delay_seconds=150, timeout_seconds=600),
+        JobSpec("earn.gummy", "GUMMY page: market sampler", "Read GUMMY's live DEX figures and keep one price point a minute (24 h)", 60,
+                earn_gummy, initial_delay_seconds=45, timeout_seconds=30),
         JobSpec("tradingbot.affiliate", "Hyperliquid affiliate snapshot", "Record the referral wallet's referrals, volume and rewards (hourly)", 3600,
                 affiliate_snapshot, initial_delay_seconds=120, timeout_seconds=300),
         JobSpec("tradingos.scan", "Trading OS: market scan", "Scan Hyperliquid markets for signals (deterministic rules)", 900, tradingos_scan,
