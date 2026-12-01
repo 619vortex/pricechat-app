@@ -663,18 +663,16 @@ def test_telegram_participation_counts_meaningful_messages_only(db: Session) -> 
 
 
 def test_repeated_telegram_messages_are_flagged_not_rewarded(db: Session) -> None:
-    # 2026-12-01: repeats are counted per UTC day, so a run just after midnight split these six messages 3 + 3 across two days and the
-    # test failed (00:31 UTC). The messages are now kept inside one UTC day whatever the clock says.
-    now = utcnow()
-    shift = timedelta(hours=1, minutes=now.minute) if now.hour == 0 else timedelta(0)
+    # 2026-12-01: this failed at 00:31 UTC when repeats were counted per UTC day (the six messages split 3 + 3 across midnight). Repeats
+    # are now counted over a rolling 24 hours, so it holds at any time of day (test_repeated_messages_flag_holds_at_any_time_of_day).
     m = new_member(db, "spammer")
     _link(db, m, "telegram", "777", ago=timedelta(hours=3))
     src = TelegramSource(chat_id=-100111, display_name="Price Chat Community", enabled=True)
     db.add(src)
     db.flush()
     for i in range(6):
-        _tg_msg(db, src, 777, "join my channel for free signals now", timedelta(minutes=30 + i) + shift, 100 + i)
-    _tg_msg(db, src, 777, "and also something else that is long enough", timedelta(minutes=20) + shift, 200)
+        _tg_msg(db, src, 777, "join my channel for free signals now", timedelta(minutes=30 + i), 100 + i)
+    _tg_msg(db, src, 777, "and also something else that is long enough", timedelta(minutes=20), 200)
     db.commit()
     out = verified.telegram_participation(db)
     assert out["awarded"] == 0 and out["flags"] == 1  # a spamming day earns nothing at all
@@ -696,6 +694,50 @@ def test_repeated_messages_flag_holds_at_any_time_of_day(db: Session, monkeypatc
         if getattr(mod, "utcnow", None) is real:
             monkeypatch.setattr(mod, "utcnow", lambda: fixed)
     test_repeated_telegram_messages_are_flagged_not_rewarded(db)
+
+
+def _at_clock(monkeypatch: pytest.MonkeyPatch, clock: str) -> None:
+    import sys
+    from datetime import datetime, timezone
+
+    import app.db.base as base
+
+    fixed = datetime.fromisoformat(clock).replace(tzinfo=timezone.utc)
+    real = base.utcnow
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "utcnow", None) is real:
+            monkeypatch.setattr(mod, "utcnow", lambda: fixed)
+
+
+def test_repeats_split_across_midnight_no_longer_escape(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The loophole (owner, 2026-12-01): 3 copies before midnight and 3 after. A rolling 24 hours catches the burst, and neither day pays."""
+    _at_clock(monkeypatch, "2026-12-01T06:00:00")
+    m = new_member(db, "splitter")
+    _link(db, m, "telegram", "778", ago=timedelta(days=2))
+    src = TelegramSource(chat_id=-100111, display_name="Price Chat Community", enabled=True)
+    db.add(src)
+    db.flush()
+    for i, mins in enumerate((375, 370, 365, 355, 350, 345)):  # 23:45 .. 00:15 UTC
+        _tg_msg(db, src, 778, "join my channel for free signals now", timedelta(minutes=mins), 300 + i)
+    _tg_msg(db, src, 778, "a genuinely different thought before midnight", timedelta(minutes=380), 310)
+    _tg_msg(db, src, 778, "and another real message after midnight here", timedelta(minutes=340), 311)
+    db.commit()
+    out = verified.telegram_participation(db)
+    assert out["awarded"] == 0 and out["flags"] == 1
+    flag = db.scalar(select(ModerationFlag).where(ModerationFlag.member_id == m.id))
+    assert flag.kind == "repeated_messages" and "within 24 hours" in flag.reason and flag.details["window_hours"] == 24
+    assert verified.telegram_message_xp(db)["awarded"] == 0
+
+
+def test_the_same_words_spread_over_more_than_a_day_are_not_spam(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Five copies, but never five inside 24 hours: no flag (a member saying "gm, good luck today everyone" each morning is fine)."""
+    _at_clock(monkeypatch, "2026-12-03T12:00:00")
+    times = (timedelta(hours=h) for h in (60, 50, 40, 30, 20))
+    assert verified.spam_days([TelegramMessage(source_id=1, chat_id=1, message_id=n, author_id=1, author_name="U", text="gm good luck today everyone",
+                                               sent_at=verified.utcnow() - t) for n, t in enumerate(times)]) == {}
+    burst = [TelegramMessage(source_id=1, chat_id=1, message_id=n, author_id=1, author_name="U", text="same", sent_at=verified.utcnow() - timedelta(hours=h))
+             for n, h in enumerate((23, 18, 12, 6, 1))]
+    assert set(verified.spam_days(burst).values()) == {5}
 
 
 def test_x_activity_never_earns_xp_x_developer_policy(db: Session) -> None:

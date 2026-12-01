@@ -156,3 +156,30 @@ class RdClaim(IdMixin, TimestampMixin, Base):
     judge_job: Mapped[int | None] = mapped_column(Integer)
     finding_id: Mapped[int | None] = mapped_column(Integer)
     significant: Mapped[bool] = mapped_column(default=False, nullable=False)
+
+
+
+class RdEarly(IdMixin, TimestampMixin, Base):
+    """R5 (owner, 2026-12-01): an early signal (an emerging theme, a cluster of announcements, an accelerating community discussion, a change
+    in narrative momentum) found before widespread media coverage, and what happened next: useful (major outlets, a benchmark desk, a
+    narrative or an unusual move followed within seven days, with the lead time) or noise. Internal: never published."""
+
+    __tablename__ = "rd_early"
+    __table_args__ = (Index("ix_rd_early_status", "status", "detected_at"), Index("ix_rd_early_subject", "kind", "subject_key", "detected_at"))
+
+    key: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)  # theme | cluster | community | momentum
+    subject: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # entity keys
+    subject_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    why: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    detected_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    first_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # its earliest evidence
+    strength: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # counts, baseline, ratio, venues
+    coverage: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # major-outlet coverage at detection
+    evidence: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # [{item, key, title, source, tier, kind, at}]
+    status: Mapped[str] = mapped_column(String(10), default="watching", nullable=False)  # watching | useful | noise | dismissed
+    settled_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    outcome: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # what came next, reasons, lead_min
+    narrative_id: Mapped[int | None] = mapped_column(Integer)

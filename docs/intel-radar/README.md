@@ -1,4 +1,4 @@
-# Terminal Intelligence Radar: R0–R4 (built 2026-12-01, NOT deployed)
+# Terminal Intelligence Radar: R0–R5 (built 2026-12-01, NOT deployed)
 
 The owner approved all four decisions on 2026-12-01:
 - build R1, R2 and R3 on a separate branch;
@@ -152,10 +152,21 @@ Code: `app/radar/claims.py`, table `rd_claims` (migration `0132_radar_claims`), 
 - **Hedging** for claims means reportedly / sources say / may / could / considering / in talks. The words "plans to" and "expects" are the claim itself, not a hedge.
 
 ### Outcomes
+The owner (2026-12-01, second round) asked for delayed, cancelled, incorrect and unresolved claims to be kept apart: "A delay is not necessarily a failed promise."
+
+| Status | Meaning |
+|---|---|
+| **delayed** | Reported postponed. The original deadline stays on record. The new date (when the report gives one) becomes the deadline, and the claim **stays followed**: it can still come true ("delivered after the delay"), be cancelled, or prove incorrect. With no new date, it is followed for 180 days from the delay, then unresolved. |
+| **cancelled** | Reported called off, scrapped or withdrawn. Final. |
+| **contradicted** | Shown as "Incorrect: did not happen as stated". Final. |
+| **unresolved** | No evidence either way. Final, but it settles nothing. |
+
+Track records count delayed claims apart and never as failures. The "came true" rate is fulfilled plus half of partly fulfilled, out of fulfilled, partly fulfilled, cancelled and incorrect.
+
 | Kind of claim | How it is settled |
 |---|---|
 | Price claim on a measured instrument | By Hyperliquid daily closes (`terminal.signal.closes`). **fulfilled** if a close reached the target by the deadline; **partially_fulfilled** if, at the deadline, it had moved at least 50 % of the way; otherwise **contradicted**. Before the deadline it stays open, with its progress shown. |
-| Promise or guidance with a deadline, later delayed or cancelled | A later on-record report by the same speaker that it was delayed, postponed, cancelled or scrapped makes it **contradicted**, by rule. |
+| Promise or guidance with a deadline, later delayed or cancelled | A later on-record report by the same speaker that it was cancelled, scrapped or withdrawn makes it **cancelled**. A report that it was delayed, postponed or pushed back makes it **delayed**, tracked against the new date. Both are rules. |
 | Any other claim, after its deadline | The PC judges the later items (`radar.think` "outcome", key `rd:o:`). It must cite item numbers from the list, and at least one cited item must be on the record (tier 0 or 1). An X post alone never settles a claim. |
 | No evidence | **overdue** for 30 days after the deadline, then **unresolved**. A claim without a deadline becomes unresolved after 180 days. |
 
@@ -183,22 +194,63 @@ When a significant claim settles (came true, partly, or not as stated), it becom
 - a neutral headline, and a body with the original source and date, the deadline and the outcome, ending "An outcome records what happened, not intent.";
 - status `internal` unless every source behind it is in `CONFIRMED_DATA_SOURCES` (news outlets and Hyperliquid are not). Publishing still needs the owner's approval through the existing Findings queue. The X experiment is untouched: findings never post to X.
 
-### Retention
-Claims copy their source's headline, outlet, link and date, so they outlive the 180-day item archive. A claim is deleted 180 days after it settles, or after its deadline if it never settled; open claims are kept. This follows the owner's 180-day rule, so **track records cover about the last 6 months of settled claims**. Keeping them longer is the owner's call.
+### Retention (owner, 2026-12-01: 5 years, subject to source permissions)
+- **What is copied:** each claim copies its source's headline, outlet, link and date, and keeps its evidence the same way, so it outlives the 180-day item archive.
+- **How long:** claims, outcomes and that supporting metadata are kept **5 years** after the claim settles (or after its deadline, if it never settled). Open and delayed claims are kept while they are followed. Early signals are also kept 5 years.
+- **Source permissions:** `RADAR_SOURCE_RETENTION="Name:days,…"` lists sources whose terms allow less. After that many days, the source's headline and link are removed from the claim and its evidence; the outlet's name and the date stay. The default is empty, because no source's terms are known to require it. The owner fills it in from the licence registry.
 
 ### Tests
-`tests/test_radar_claims_20261201.py` (19 tests); frontend `RadarClaims.test.tsx`.
+`tests/test_radar_claims_20261201.py` (25 tests); frontend `RadarClaims.test.tsx` and the delay test in `RadarEarly.test.tsx`.
+
+## R5: Early Signals (owner, 2026-12-01)
+
+The owner asked for R5 to detect emerging themes, unusual clusters of announcements, accelerating community discussions and changes in narrative momentum before widespread media coverage. Every early signal is tracked against what happened next, to measure whether it was useful or noise.
+
+Code: `app/radar/early.py`, table `rd_early` (migration `0133_radar_early`), UI `RadarEarly.tsx` (the Early signals tab). Rules only, so no model and no cost. Internal: it is never published.
+
+### Detectors (every pass, against a 14-day baseline)
+| Kind | Fires when |
+|---|---|
+| **Emerging theme** | A subject pair (asset, company, institution or country, plus a second subject) has at least 3 items in 24 hours from at least 2 sources, and that is at least 3× its daily baseline (smoothed: (n+1)/(baseline+1)). |
+| **Cluster of announcements** | At least 3 primary signals (filings, exchange notices) about one subject in 48 hours, from at least 2 venues, and at least 3× its usual 48-hour rate. |
+| **Accelerating community discussion** | A Community Radar topic has at least 5 messages in 24 hours and at least doubled day over day, about a named asset, company, institution or country. |
+| **Change in narrative momentum** | A narrative turns "rising" after at least 24 hours steady or falling. |
+
+"Before widespread coverage": major outlets (tier 0–1 news) carried the subject at most once in the last 24 hours (at most twice for momentum). The coverage at detection is stored with each signal. A signal is never repeated for the same kind and subject within 72 hours.
+
+### Was it useful?
+Each signal is followed for 7 days.
+- **Useful** if any of these happened:
+  - 3 or more major outlets covered the subject;
+  - a benchmark desk (`tb_posts`) covered it;
+  - a narrative formed on it;
+  - its instrument made an unusual move (more than 2× its typical daily move, scaled by √days, from Hyperliquid daily closes).
+- **Lead time:** from detection to the first of those reports (the third major outlet, or the desk).
+- **Noise** if nothing followed within 7 days.
+- The owner's call (`POST /radar/early/{id}`: useful, noise or dismissed) always wins.
+- **The scoreboard** (`GET /radar/early`) shows precision for each detector (useful ÷ settled) and the median lead time.
+
+Tests: `tests/test_radar_early_20261201.py` (14); frontend `RadarEarly.test.tsx`.
+
+## Rewards: the midnight loophole (owner, 2026-12-01: "Fix the rewards midnight loophole using a rolling time window")
+- **The change:** `verified.spam_days` now judges repeated messages over a rolling 24 hours (`REPEAT_WINDOW`) instead of the UTC calendar day.
+- **Effect:** 5 copies of the same text inside any 24 hours flag the member, and every day those copies touch earns nothing, in both `telegram_participation` and `telegram_message_xp`. Splitting repeats across midnight no longer helps.
+- **No false flags:** the same words spread over more than 24 hours are not spam.
+- **Tests:** `test_repeats_split_across_midnight_no_longer_escape` and `test_the_same_words_spread_over_more_than_a_day_are_not_spam` in `tests/test_members.py`.
+
+## Time-independent tests (owner, 2026-12-01)
+- **How the date-dependent tests were found:** the whole backend suite was run under four fixed, ticking clocks: 00:31 UTC, 23:58 UTC on the last day of a month, 00:20 on 1 January, and a midday baseline. This used `freezegun` from a scratch folder and a small pytest plugin (`FAKE_CLOCK`); neither is added to the project.
+- **The fix:** every test that failed at one clock and passed at another was changed so its data no longer depends on the time of day or the calendar. The list is in the commit.
 
 ## Test note: `test_repeated_telegram_messages_are_flagged_not_rewarded`
 - **What happened:** it failed once in the full run (00:31 UTC, 12-01) and passed when run alone.
 - **Cause:** `verified.telegram_participation` counts repeats per UTC day. The test's 6 identical messages were 30–35 minutes old, so just after midnight they split 3 + 3 across two days, and neither day reached the flag.
-- **Fix (test only):** the messages are now kept inside one UTC day, and `test_repeated_messages_flag_holds_at_any_time_of_day` replays the test at 00:31 and at 12:00 UTC.
-- **Product note for the owner (not changed):** a spammer whose repeats straddle UTC midnight can avoid the flag the same way. That is rewards logic outside the radar.
-- **Still open:** the older `test_telegram_participation_counts_meaningful_messages_only` (00:00–01:00 UTC) has the same cause and still fails in that hour.
+- **Fix:** first a test-only fix; then the product fix (rolling 24 hours, above), which makes the original test hold at any time. `test_repeated_messages_flag_holds_at_any_time_of_day` replays it at 00:31 and at 12:00 UTC.
+- **The real-world gap:** a spammer whose repeats straddled UTC midnight could avoid the flag the same way. Now fixed by the rolling window (owner approved).
 
 ## Deploy (when the owner approves; after the Terminal freeze)
 
-1. **Rollback first.** Migrations 0131 and 0132 run at startup. The rollback build `owner/rollback/pre-intel-radar` has both migration files and the inert `app/models/radar.py`; keep it in step if more migrations are added, the same way earlier migrations were handled, so a rollback build starts on a 0132 database.
+1. **Rollback first.** Migrations 0131, 0132 and 0133 run at startup. The rollback build `owner/rollback/pre-intel-radar` has all three migration files and the inert `app/models/radar.py`; keep it in step if more migrations are added, the same way earlier migrations were handled, so a rollback build starts on a 0133 database.
 2. **Merge onto `production`.** It must include everything already live there. Deploy with `scripts/deploy-production.sh` (`PROD_COMMIT` guard), then Vercel.
 3. **Turn it on.** Set Railway `RADAR_MODE=shadow`. The job is `newsdesk.radar`, which is already covered by the `newsdesk.` entry in `SCHEDULER_ONLY_JOBS`.
 4. **First pass.** The first pass ingests from the beginning of `nd_stories`, which holds the last 7 days. That takes a few passes at 500 items per source per pass.

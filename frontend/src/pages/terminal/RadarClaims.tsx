@@ -11,17 +11,19 @@ export type ClaimEvidence = { item: number; key: string; title: string; source: 
 export type Claim = { id: number; kind: string; speaker: string; speaker_key: string; claim: string; status: string; label: string; asset: string | null;
   comparator: string; value: number | null; unit: string; deadline: string | null; deadline_text: string; made_at: string | null;
   source: { key?: string; title?: string; name?: string; url?: string | null; tier?: number; at?: string }; hedged: boolean; extracted_by: string;
-  resolved_at: string | null; baseline: number | null; resolution: { why?: string; by?: string; how?: string; progress?: { share_of_move: number; best: number };
+  resolved_at: string | null; baseline: number | null; resolution: { why?: string; by?: string; how?: string; original_deadline?: string | null; after_delay?: boolean;
+    delays?: { at: string; source: string; title: string; new_deadline: string | null }[]; progress?: { share_of_move: number; best: number };
     measured?: { best: number; best_on: string } }; evidence: ClaimEvidence[]; significant: boolean; finding_id: number | null; subject: string[] };
 export type TrackRecord = { speaker_key: string; speaker: string; claims: number; counts: Record<string, number>; settled: number; came_true_pct: number | null;
   enough: boolean; note: string | null; by_kind: Record<string, Record<string, number>>; first_at: string | null };
-type ClaimsView = { open: Claim[]; overdue: Claim[]; settled: Claim[]; counts: Record<string, number>; records: TrackRecord[]; labels: Record<string, string>;
+type ClaimsView = { open: Claim[]; delayed?: Claim[]; overdue: Claim[]; settled: Claim[]; counts: Record<string, number>; records: TrackRecord[]; labels: Record<string, string>;
   min_record: number };
 
 const KIND: Record<string, string> = { prediction: "Prediction", promise: "Promise", target: "Target", guidance: "Guidance" };
 const BY: Record<string, string> = { rules: "the rules", pc: "your PC's model", owner: "you" };
-const ROLE: Record<string, string> = { supports: "supports", contradicts: "contradicts", development: "later development" };
-const CALL: Record<string, string> = { fulfilled: "Came true", partially_fulfilled: "Partly", contradicted: "Didn't happen", dismissed: "Not a claim" };
+const ROLE: Record<string, string> = { supports: "supports", contradicts: "contradicts", delays: "delay", development: "later development" };
+const CALL: Record<string, string> = { fulfilled: "Came true", partially_fulfilled: "Partly", delayed: "Delayed", cancelled: "Cancelled", contradicted: "Incorrect",
+  dismissed: "Not a claim" };
 
 function daysTo(iso: string | null): string {
   if (!iso) return "no deadline";
@@ -54,6 +56,7 @@ export function ClaimCard({ c, onSpeaker, onOpen, onDecided }: { c: Claim; onSpe
       <p className="rd-claim-text">“{c.claim}”{c.asset && c.value != null ? <span className="t2-meta"> · {c.asset} {c.comparator === "at_most" ? "≤" : "≥"} {fmt(c.value)}</span> : null}</p>
       <p className="t2-meta">Made {when(c.made_at)} · {c.source.key && onOpen ? <button className="t2-link" onClick={() => onOpen(c.source.key!)}>{c.source.name}</button> : c.source.name}
         {c.source.url && <> · <a href={c.source.url} target="_blank" rel="noreferrer">original</a></>}{c.extracted_by === "pc" ? " · read by your PC" : ""}</p>
+      {(c.resolution?.delays?.length ?? 0) > 0 && <p className="t2-fine">Originally due {when(c.resolution.original_deadline ?? null) || "with no date"} · delayed {c.resolution.delays!.length}× ({c.resolution.delays!.map((d) => d.source).join(", ")}){c.resolution.after_delay ? " · delivered after the delay" : ""}.</p>}
       {prog && c.status === "open" && <p className="t2-fine">So far: {Math.round(prog.share_of_move * 100)}% of the way (best close {fmt(prog.best)}).</p>}
       {c.resolution?.why && c.status !== "open" && <p className="t2-fine">{c.resolution.why}{c.resolution.by ? ` · by ${BY[c.resolution.by] ?? c.resolution.by}` : ""}</p>}
       {c.evidence.length > 0 && (
@@ -82,7 +85,7 @@ function Record({ r, onOpen }: { r: TrackRecord; onOpen: () => void }) {
     <button className="rd-record" onClick={onOpen}>
       <strong>{r.speaker}</strong>
       <span className="rd-record-n">{r.came_true_pct != null ? `${r.came_true_pct}% came true` : "too few to judge"}</span>
-      <span className="t2-meta">{r.claims} {r.claims === 1 ? "claim" : "claims"} · {c.fulfilled ?? 0} true · {c.partially_fulfilled ?? 0} partly · {c.contradicted ?? 0} not as stated · {(c.overdue ?? 0) + (c.unresolved ?? 0)} open questions</span>
+      <span className="t2-meta">{r.claims} {r.claims === 1 ? "claim" : "claims"} · {c.fulfilled ?? 0} true · {c.partially_fulfilled ?? 0} partly · {c.delayed ?? 0} delayed · {c.cancelled ?? 0} cancelled · {c.contradicted ?? 0} incorrect · {(c.overdue ?? 0) + (c.unresolved ?? 0)} unresolved</span>
     </button>
   );
 }
@@ -114,15 +117,17 @@ export function ClaimsTab({ onOpen }: { onOpen: (key: string) => void }) {
   const [speaker, setSpeaker] = useState<string | null>(null);
   if (!data) return <p className="t2-meta">{error ? `Can't load claims: ${error}` : "Loading claims…"}</p>;
   const n = data.counts;
-  const groups: [string, string, Claim[]][] = [["open", "Open: waiting for the deadline", data.open], ["overdue", "Overdue: the deadline passed, no evidence yet", data.overdue],
-    ["settled", "Settled", data.settled]];
+  const groups: [string, string, Claim[]][] = [["open", "Open: waiting for the deadline", data.open], ["delayed", "Delayed: followed against the new date", data.delayed ?? []],
+    ["overdue", "Overdue: the deadline passed, no evidence yet", data.overdue], ["settled", "Settled", data.settled]];
   return (
     <div className="rd-claims">
-      <div className="rd-board" aria-label="Claims">
+      <div className="rd-board rd-board-6" aria-label="Claims">
         <div><span className="ed-k">Open</span><strong>{n.open ?? 0}</strong><span className="t2-meta">deadline ahead</span></div>
         <div><span className="ed-k">Came true</span><strong>{(n.fulfilled ?? 0) + (n.partially_fulfilled ?? 0)}</strong><span className="t2-meta">{n.partially_fulfilled ?? 0} of them partly</span></div>
-        <div><span className="ed-k">Not as stated</span><strong>{n.contradicted ?? 0}</strong><span className="t2-meta">an outcome, not a judgement</span></div>
-        <div><span className="ed-k">No evidence</span><strong>{(n.overdue ?? 0) + (n.unresolved ?? 0)}</strong><span className="t2-meta">{n.overdue ?? 0} overdue · {n.unresolved ?? 0} unresolved</span></div>
+        <div><span className="ed-k">Delayed</span><strong>{n.delayed ?? 0}</strong><span className="t2-meta">not a failure: still followed</span></div>
+        <div><span className="ed-k">Cancelled</span><strong>{n.cancelled ?? 0}</strong><span className="t2-meta">called off</span></div>
+        <div><span className="ed-k">Incorrect</span><strong>{n.contradicted ?? 0}</strong><span className="t2-meta">an outcome, not a judgement</span></div>
+        <div><span className="ed-k">Unresolved</span><strong>{(n.overdue ?? 0) + (n.unresolved ?? 0)}</strong><span className="t2-meta">{n.overdue ?? 0} overdue · {n.unresolved ?? 0} no evidence</span></div>
       </div>
       {data.records.length > 0 && (
         <section>

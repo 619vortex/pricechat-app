@@ -491,3 +491,17 @@
 .rd-record { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--t2-line); background: var(--t2-card-2); color: var(--t2-text); cursor: pointer; }
 .rd-record:hover { border-color: rgba(46, 224, 122, 0.35); }
 .rd-record-n { font-size: 13px; color: var(--t2-green); }
+
+.rd-board-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 900px) { .rd-board-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.rd-outcome.o-delayed { color: var(--t2-blue); background: transparent; border: 1px dashed rgba(95, 178, 255, 0.5); }
+.rd-outcome.o-cancelled { color: var(--t2-muted); background: rgba(255, 255, 255, 0.08); }
+.rd-role.r-delays { color: var(--t2-blue); }
+
+.rd-board-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) { .rd-board-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.rd-early-status { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; }
+.rd-early-status.s-watching { color: var(--t2-blue); background: var(--t2-blue-soft); }
+.rd-early-status.s-useful { color: var(--t2-green); background: var(--t2-green-soft); }
+.rd-early-status.s-noise, .rd-early-status.s-dismissed { color: var(--t2-muted); background: rgba(255, 255, 255, 0.06); }
+.rd-early-verdict { font-size: 13px; color: var(--t2-green); }

@@ -312,7 +312,7 @@ def radar_speaker(db: DbSession, key: str = Query(..., max_length=80, min_length
 
 
 class ClaimInput(StrictInput):
-    status: Literal["fulfilled", "partially_fulfilled", "contradicted", "overdue", "unresolved", "dismissed"]
+    status: Literal["fulfilled", "partially_fulfilled", "delayed", "cancelled", "contradicted", "overdue", "unresolved", "dismissed"]
     note: str = Field("", max_length=300)
 
 
@@ -328,6 +328,31 @@ def radar_claim_decide(claim_id: int, payload: ClaimInput, db: DbSession) -> dic
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     return view.claim_out(c)
+
+
+@router.get("/radar/early")
+def radar_early(db: DbSession) -> dict[str, Any]:
+    """R5: early signals (emerging themes, clusters of announcements, accelerating community discussions, momentum changes) and whether
+    each proved useful or noise, with each detector's precision and lead time."""
+    from app.radar import early
+
+    return early.view(db, utcnow())
+
+
+class EarlyInput(StrictInput):
+    status: Literal["useful", "noise", "dismissed"]
+    note: str = Field("", max_length=300)
+
+
+@router.post("/radar/early/{signal_id}")
+def radar_early_decide(signal_id: int, payload: EarlyInput, db: DbSession) -> dict[str, Any]:
+    """The owner's verdict on an early signal: it always wins."""
+    from app.radar import early
+
+    try:
+        return early.out(early.decide(db, signal_id, payload.status, payload.note, utcnow()))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
 
 
 @router.post("/radar/run")

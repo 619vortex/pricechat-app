@@ -10,7 +10,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable
 from functools import wraps
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, TypeVar
 
 from sqlalchemy import func, select
@@ -27,7 +27,9 @@ from app.models.telegram import TelegramMessage, TelegramSource
 LOOKBACK = timedelta(days=14)
 MIN_CHARS = 15  # a message / post must say something: "gm", "lol" or an emoji never count
 CHAT_MIN_CHARS = 3  # the per-message XP ("telegram.message"): any real message, just not empty / a single emoji
-REPEAT_FLAG_AT = 5  # the same text this many times in a day raises a flag for review
+REPEAT_FLAG_AT = 5  # the same text this many times within REPEAT_WINDOW raises a flag for review
+# owner, 2026-12-01: a rolling 24 hours, not the UTC calendar day: repeats split across midnight (3 before, 3 after) used to escape
+REPEAT_WINDOW = timedelta(hours=24)
 _MENTION_OR_LINK = re.compile(r"(@\w+|https?://\S+)")
 
 
@@ -83,6 +85,28 @@ def daily_breakdown(msgs: list[TelegramMessage]) -> dict[str, dict[str, Any]]:
     return days
 
 
+def spam_days(msgs: list[TelegramMessage]) -> dict[str, int]:
+    """UTC days touched by a burst of the same text (REPEAT_FLAG_AT or more copies inside any rolling REPEAT_WINDOW), with the burst's
+    size. Every day a burst touches earns nothing, so splitting repeats across midnight no longer escapes the rule."""
+    by_text: dict[str, list[datetime]] = defaultdict(list)
+    for m in msgs:
+        at = m.sent_at if m.sent_at.tzinfo else m.sent_at.replace(tzinfo=timezone.utc)
+        by_text[_norm(m.text or "")].append(at)
+    out: dict[str, int] = {}
+    for times in by_text.values():
+        times.sort()
+        start = 0
+        for i, at in enumerate(times):
+            while at - times[start] > REPEAT_WINDOW:
+                start += 1
+            n = i - start + 1
+            if n >= REPEAT_FLAG_AT:
+                for t in times[start:i + 1]:
+                    d = ledger.day_of(t)
+                    out[d] = max(out.get(d, 0), n)
+    return out
+
+
 def _paid_refs(db: Session, member: Member, event_types: tuple[str, ...], since: datetime) -> set[tuple[str, str]]:
     """(event type, source ref) already in the member's ledger since `since`: the job re-reads LOOKBACK days of activity
     every run, and what was paid is skipped here instead of being sent to the ledger (and refused) again."""
@@ -99,11 +123,13 @@ def telegram_participation(db: Session) -> dict[str, int]:
     for ident, member in _identities(db, "telegram"):
         out["members"] += 1
         paid = _paid_refs(db, member, ("telegram.active_day", "telegram.first_participation", "telegram.discussion"), since)
-        for day, info in daily_breakdown(telegram_messages(db, ident, since)).items():
-            repeats = max(info["texts"].values(), default=0)
+        msgs = telegram_messages(db, ident, since)
+        spam = spam_days(msgs)
+        for day, info in daily_breakdown(msgs).items():
+            repeats = spam.get(day, 0)
             if repeats >= REPEAT_FLAG_AT:
-                if ledger.raise_flag(db, member, "repeated_messages", f"Sent the same Telegram message {repeats} times on {day}",
-                                     {"day": day, "count": repeats}):
+                if ledger.raise_flag(db, member, "repeated_messages", f"Sent the same Telegram message {repeats} times within 24 hours ({day})",
+                                     {"day": day, "count": repeats, "window_hours": 24}):
                     out["flags"] += 1
                 continue  # a spamming day earns nothing
             if len(info["eligible"]) >= 3 and ("telegram.active_day", f"tg-day:{day}") not in paid \
@@ -147,8 +173,10 @@ def telegram_message_xp(db: Session) -> dict[str, int]:
     for ident, member in _identities(db, "telegram"):
         out["members"] += 1
         paid = _paid_refs(db, member, ("telegram.message",), since)
-        for info in daily_breakdown(telegram_messages(db, ident, since)).values():
-            if max(info["texts"].values(), default=0) >= REPEAT_FLAG_AT:
+        msgs = telegram_messages(db, ident, since)
+        spam = spam_days(msgs)
+        for day, info in daily_breakdown(msgs).items():
+            if spam.get(day, 0) >= REPEAT_FLAG_AT:
                 continue
             for m in info["each"]:
                 if ("telegram.message", f"tg-each:{m.chat_id}:{m.message_id}") in paid \

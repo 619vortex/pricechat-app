@@ -34,17 +34,22 @@ from app.models.radar import RdClaim, RdItem, RdThread
 from app.radar import entities as ent
 from app.radar import pc
 
-OUTCOMES = ("fulfilled", "partially_fulfilled", "contradicted", "overdue", "unresolved")
+# owner, 2026-12-01: delayed, cancelled, incorrect (contradicted) and unresolved are kept apart. A delay is not a failed promise: a delayed
+# claim stays tracked against its new date, and can still come true.
+OUTCOMES = ("fulfilled", "partially_fulfilled", "delayed", "cancelled", "contradicted", "overdue", "unresolved")
+ACTIVE = ("open", "overdue", "delayed")  # still followed
+SETTLED = ("fulfilled", "partially_fulfilled", "cancelled", "contradicted")  # a final outcome (unresolved is final, but settles nothing)
 STATUSES = ("open", *OUTCOMES, "dismissed")
 OVERDUE_FOR = timedelta(days=30)
 NO_DEADLINE_HORIZON = timedelta(days=180)
-KEEP_AFTER = timedelta(days=180)  # owner, 2026-12-01: compact metadata for 180 days (after the claim's outcome or deadline)
+KEEP_AFTER = timedelta(days=5 * 365)  # owner, 2026-12-01: public claims, outcomes and supporting metadata for 5 years, subject to source permissions
 EXTRACT_LOOKBACK = timedelta(days=3)
 EXTRACT_PER_TICK = 6
 PARTIAL_SHARE = 0.5
 MIN_RECORD = 5  # resolved claims before a track record is shown as a rate
 
-LABEL = {"open": "Open", "fulfilled": "Came true", "partially_fulfilled": "Partly came true", "contradicted": "Did not happen as stated",
+LABEL = {"open": "Open", "fulfilled": "Came true", "partially_fulfilled": "Partly came true", "delayed": "Delayed: new date being tracked",
+         "cancelled": "Cancelled", "contradicted": "Incorrect: did not happen as stated",
          "overdue": "Overdue: no evidence yet", "unresolved": "Unresolved", "dismissed": "Not a claim"}
 
 # speaker entity -> the instrument Terminal measures (app/newsdesk/marketlane INSTRUMENTS)
@@ -75,14 +80,16 @@ PRICE = re.compile(r"\b(to|will|could|can|at)\s+(hit|reach|top|surpass|exceed|br
                    r"tumble to)?\s*\$?\s?(?P<value>\d[\d,]*(?:\.\d+)?)\s?(?P<mult>k|K|m|M|bn|billion|million|trillion|tn)?\b", re.I)
 DOWNWARD = re.compile(r"\b(fall|drop|sink|slide|tumble|crash|plunge)\w*\b", re.I)
 MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m} | {m.lower(): i for i, m in enumerate(calendar.month_abbr) if m}
-DEADLINE = re.compile(r"\b(by|before|until|in|within|end of|by the end of|by end of|next|this|in early|in late|in mid)\s+"
+DEADLINE = re.compile(r"\b(by|before|until|in|within|to|into|end of|by the end of|by end of|next|this|in early|in late|in mid)\s+"
                       r"(?P<what>(the )?(end of )?(the )?(year|20\d\d|q[1-4](\s*20\d\d)?|(first|second|third|fourth) quarter|h[12](\s*20\d\d)?|"
                       r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(\s+20\d\d)?|\d+\s+(days?|weeks?|months?|years?)|week|month|"
                       r"summer|year-end))\b", re.I)
 SAYER = re.compile(r"^(?P<who>(?:[A-Z][\w.&'’-]+|of|the|de|van)(?:\s+(?:[A-Z][\w.&'’-]+|of|the|de|van)){0,4}?)(?:'s|’s)?\s+"
                    rf"(?:CEO\s+)?(?={PREDICT}|{PROMISE}|{TARGET}|{GUIDANCE}|says)", re.I)
-DELAY = re.compile(r"\b(delays?|delayed|postpones?|postponed|pushes? back|scraps?|scrapped|cancels?|cancell?ed|abandons?|abandoned|withdraws?|"
-                   r"shelves|shelved|halts? plans?|drops? plans?|misses? (its |the )?(deadline|target))\b", re.I)
+DELAY = re.compile(r"\b(delays?|delayed|postpones?|postponed|pushes? back|pushed back|reschedul\w*|misses? (its |the )?(deadline|target)|"
+                   r"slips? to|now (expected|due|set) (in|for|by))\b", re.I)
+CANCEL = re.compile(r"\b(scraps?|scrapped|cancels?|cancell?ed|abandons?|abandoned|withdraws?|withdrawn|shelves|shelved|calls? off|called off|"
+                    r"halts? plans?|drops? plans?|ends? plans?|terminates?|terminated)\b", re.I)
 # never in anything Terminal writes about a claim's outcome (owner, 2026-12-01: "Never infer dishonesty from an incorrect prediction")
 BLAME = re.compile(r"\b(li(e|ed|es|ar|ars)|lying|dishonest\w*|deceiv\w*|deceit\w*|misled|mislead\w*|fraud\w*|scam\w*|con\s?man|bogus|fake|"
                    r"broke (his|her|their|its) (promise|word)|broken promise|false promise|bad faith|hoax|grift\w*)\b", re.I)
@@ -196,7 +203,8 @@ EXTRACT_SYSTEM = ("You read one financial news headline and say whether it repor
 OUTCOME_SYSTEM = ("You check whether a public claim came true, using ONLY the later news items listed. fulfilled: an item reports it happened as "
                   "stated by the deadline. partially_fulfilled: part of it happened. contradicted: an item reports it did not happen, was delayed "
                   "past the deadline, cancelled, or the opposite happened. no_evidence: the items don't say. Cite the item numbers you rely on. Say "
-                  "what happened, never why; never suggest anyone lied or acted in bad faith: a wrong prediction is not dishonesty. Answer in JSON.")
+                  "what happened, never why; never suggest anyone lied or acted in bad faith: a wrong prediction is not dishonesty. delayed: it was "
+                  "postponed to a later date (not a failure). cancelled: it was called off. Answer in JSON.")
 CLAIM_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False, "required": ["is_claim", "kind", "speaker", "claim", "value", "deadline_text", "hedged"],
     "properties": {"is_claim": {"type": "boolean"}, "kind": {"type": "string", "enum": ["prediction", "promise", "target", "guidance", "none"]},
@@ -204,7 +212,7 @@ CLAIM_SCHEMA: dict[str, Any] = {
                    "value": {"type": "string", "maxLength": 24}, "deadline_text": {"type": "string", "maxLength": 60}, "hedged": {"type": "boolean"}}}
 OUTCOME_SCHEMA: dict[str, Any] = {
     "type": "object", "additionalProperties": False, "required": ["outcome", "evidence", "why"],
-    "properties": {"outcome": {"type": "string", "enum": ["fulfilled", "partially_fulfilled", "contradicted", "no_evidence"]},
+    "properties": {"outcome": {"type": "string", "enum": ["fulfilled", "partially_fulfilled", "delayed", "cancelled", "contradicted", "no_evidence"]},
                    "evidence": {"type": "array", "items": {"type": "integer"}, "maxItems": 6}, "why": {"type": "string", "maxLength": 240}}}
 
 
@@ -218,8 +226,8 @@ def validate(output: dict[str, Any]) -> dict[str, Any]:
                 "claim": str(output.get("claim") or "")[:240].strip(), "value": str(output.get("value") or "")[:24].strip(),
                 "deadline_text": str(output.get("deadline_text") or "")[:60].strip(), "hedged": bool(output.get("hedged"))}
     oc = output.get("outcome")
-    if oc not in ("fulfilled", "partially_fulfilled", "contradicted", "no_evidence"):
-        raise ValueError("outcome must be fulfilled | partially_fulfilled | contradicted | no_evidence")
+    if oc not in ("fulfilled", "partially_fulfilled", "delayed", "cancelled", "contradicted", "no_evidence"):
+        raise ValueError("outcome must be fulfilled | partially_fulfilled | delayed | cancelled | contradicted | no_evidence")
     ev = [int(x) for x in output.get("evidence") or [] if isinstance(x, int) and not isinstance(x, bool)][:6]
     why = str(output.get("why") or "")[:240].strip()
     if not neutral(why):
@@ -378,6 +386,8 @@ def _add_evidence(c: RdClaim, items: list[RdItem], role: str = "development") ->
 
 
 def _settle(c: RdClaim, status: str, now: datetime, how: dict[str, Any]) -> None:
+    if c.status == "delayed" and status in ("fulfilled", "partially_fulfilled"):
+        how = {**how, "after_delay": True}
     c.status, c.resolved_at = status, now
     text = str(how.get("why") or "")
     how = {**how, "why": text if neutral(text) else LABEL[status]}
@@ -416,7 +426,7 @@ def price_outcome(c: RdClaim, series: list[list[Any]], now: datetime) -> tuple[s
 def resolve(db: Session, now: datetime, settings: Any) -> dict[str, int]:
     done = Counter()
     closes: dict[str, list[list[Any]]] | None = None
-    for c in db.scalars(select(RdClaim).where(RdClaim.status.in_(("open", "overdue")))):
+    for c in db.scalars(select(RdClaim).where(RdClaim.status.in_(ACTIVE))):
         if (c.resolution or {}).get("by") == "owner":
             continue
         items = developments(db, c, now)
@@ -429,13 +439,20 @@ def resolve(db: Session, now: datetime, settings: Any) -> dict[str, int]:
                 _settle(c, got[0], now, got[1])
                 done[got[0]] += 1
                 continue
-        # a later on-record delay or cancellation by the same speaker contradicts a promise with a deadline (rule; no model needed)
-        if c.kind in ("promise", "guidance") and deadline is not None:
-            stop = next((i for i in items if DELAY.search(i.title) and i.tier <= 1 and c.speaker_key in (i.entities or [])), None)
+        # a later on-record cancellation by the same speaker ends a promise (rule); a delay moves it to its new date and it stays followed
+        if c.kind in ("promise", "guidance") and (deadline is not None or c.status == "delayed"):
+            mine = [i for i in items if i.tier <= 1 and c.speaker_key in (i.entities or [])]
+            stop = next((i for i in mine if CANCEL.search(i.title)), None)
             if stop is not None:
                 _add_evidence(c, [stop], "contradicts")
-                _settle(c, "contradicted", now, {"how": "reported", "by": "rules", "evidence": [stop.id], "why": f"{stop.source} reported: {stop.title}"})
-                done["contradicted"] += 1
+                _settle(c, "cancelled", now, {"how": "reported", "by": "rules", "evidence": [stop.id], "why": f"{stop.source} reported: {stop.title}"})
+                done["cancelled"] += 1
+                continue
+            seen = {d.get("item") for d in (c.resolution or {}).get("delays") or []}
+            late = next((i for i in mine if DELAY.search(i.title) and i.id not in seen), None)
+            if late is not None:
+                delay(c, late, now)
+                done["delayed"] += 1
                 continue
         # after the deadline: the PC reads the evidence
         if c.judge_job:
@@ -443,13 +460,20 @@ def resolve(db: Session, now: datetime, settings: Any) -> dict[str, int]:
             if how == "pending":
                 continue
             c.judge_job = None
-            if how == "pc" and isinstance(out, dict) and out.get("outcome") in ("fulfilled", "partially_fulfilled", "contradicted"):
+            if how == "pc" and isinstance(out, dict) and out.get("outcome") in ("fulfilled", "partially_fulfilled", "delayed", "cancelled", "contradicted"):
                 listed = (c.resolution or {}).get("asked_items") or []
                 cited = [listed[n - 1] for n in out.get("evidence") or [] if 1 <= n <= len(listed)]
                 cited_items = [i for i in (db.get(RdItem, x) for x in cited) if i is not None]
                 if cited_items and any(i.tier <= 1 for i in cited_items):
-                    _add_evidence(c, cited_items, "supports" if out["outcome"] != "contradicted" else "contradicts")
-                    _settle(c, out["outcome"], now, {"how": "judged", "by": "pc", "evidence": [i.id for i in cited_items], "why": out.get("why", "")})
+                    if out["outcome"] == "delayed":
+                        delay(c, max((i for i in cited_items if i.tier <= 1), key=lambda i: _utc(i.at)), now, by="pc", why=out.get("why", ""))  # type: ignore[arg-type,return-value]
+                        done["delayed"] += 1
+                        continue
+                    _add_evidence(c, cited_items, "supports" if out["outcome"] in ("fulfilled", "partially_fulfilled") else "contradicts")
+                    how_ = {"how": "judged", "by": "pc", "evidence": [i.id for i in cited_items], "why": out.get("why", "")}
+                    if c.status == "delayed":
+                        how_["after_delay"] = True
+                    _settle(c, out["outcome"], now, how_)
                     done[out["outcome"]] += 1
                     continue
                 c.resolution = {**(c.resolution or {}), "pc_note": "the PC's reading rested on no on-record source"}
@@ -463,14 +487,14 @@ def resolve(db: Session, now: datetime, settings: Any) -> dict[str, int]:
                 if job is not None:
                     c.judge_job = job.id
                     c.resolution = {**(c.resolution or {}), "asked_items": listed}
-            if c.status == "open" and now - deadline <= OVERDUE_FOR:
+            if c.status in ("open", "delayed") and now - deadline <= OVERDUE_FOR:
                 c.status = "overdue"
                 c.resolution = {**(c.resolution or {}), "why": f"the deadline ({deadline.date()}) has passed and no report says whether it happened"}
                 done["overdue"] += 1
             elif now - deadline > OVERDUE_FOR:
                 _settle(c, "unresolved", now, {"how": "no evidence", "by": "rules", "why": f"no report settled it within {OVERDUE_FOR.days} days of the deadline"})
                 done["unresolved"] += 1
-        elif deadline is None and now - _utc(c.made_at) > NO_DEADLINE_HORIZON:  # type: ignore[operator]
+        elif deadline is None and now - (_utc(c.resolved_at) if c.status == "delayed" and c.resolved_at else _utc(c.made_at)) > NO_DEADLINE_HORIZON:  # type: ignore[operator]
             _settle(c, "unresolved", now, {"how": "no evidence", "by": "rules", "why": f"no report settled it within {NO_DEADLINE_HORIZON.days} days"})
             done["unresolved"] += 1
     db.commit()
@@ -498,7 +522,7 @@ def record(db: Session, speaker_key: str) -> dict[str, Any]:
     """A speaker's track record. A rate is shown only with enough resolved claims; it describes outcomes, never intent."""
     rows = list(db.scalars(select(RdClaim).where(RdClaim.speaker_key == speaker_key, RdClaim.status != "dismissed").order_by(RdClaim.made_at.desc())))
     c = Counter(r.status for r in rows)
-    settled = c["fulfilled"] + c["partially_fulfilled"] + c["contradicted"]
+    settled = sum(c[s] for s in SETTLED)  # delayed claims are still being followed: never counted as a failure
     by_kind: dict[str, dict[str, int]] = {}
     for r in rows:
         by_kind.setdefault(r.kind, Counter())[r.status] += 1  # type: ignore[index]
@@ -509,7 +533,7 @@ def record(db: Session, speaker_key: str) -> dict[str, Any]:
             "by_kind": {k: dict(v) for k, v in by_kind.items()}, "first_at": _utc(rows[-1].made_at).isoformat() if rows else None}  # type: ignore[union-attr]
 
 
-FINDING_TEXT = {"fulfilled": "came true", "partially_fulfilled": "partly came true", "contradicted": "did not happen as stated"}
+FINDING_TEXT = {"fulfilled": "came true", "partially_fulfilled": "partly came true", "contradicted": "did not happen as stated", "cancelled": "was cancelled"}
 
 
 def findings(db: Session, now: datetime, settings: Any) -> dict[str, int]:
@@ -543,13 +567,66 @@ def findings(db: Session, now: datetime, settings: Any) -> dict[str, int]:
     return {"findings": made}
 
 
-def prune(db: Session, now: datetime) -> int:
-    """180 days after a claim settled (or after its deadline, for one never settled)."""
+def source_limits(settings: Any) -> dict[str, int]:
+    """Sources whose terms allow keeping their metadata for less time than the radar's 5 years: RADAR_SOURCE_RETENTION, "Name:days,Name:days"."""
+    out: dict[str, int] = {}
+    for part in str(getattr(settings, "radar_source_retention", "") or "").split(","):
+        name, _, days = part.partition(":")
+        if name.strip() and days.strip().isdigit():
+            out[name.strip().lower()] = int(days)
+    return out
+
+
+def _redact(entry: dict[str, Any], name_key: str) -> dict[str, Any]:
+    return {k: v for k, v in entry.items() if k not in ("title", "url")} | {"redacted": "source permission"}
+
+
+def prune(db: Session, now: datetime, settings: Any = None) -> int:
+    """5 years after a claim settled (or after its deadline, for one never settled); open and delayed claims are kept. Subject to source
+    permissions: a source listed in RADAR_SOURCE_RETENTION has its headline and link removed from the claim and its evidence once its
+    limit has passed (the outlet's name and the date stay, so the outcome still says who reported it and when)."""
+    limits = source_limits(settings)
     gone = 0
-    for c in db.scalars(select(RdClaim).where(RdClaim.status != "open")):
+    for c in db.scalars(select(RdClaim)):
         end = _utc(c.resolved_at) or _utc(c.deadline) or _utc(c.made_at)
-        if end is not None and now - end > KEEP_AFTER:
+        if c.status not in ("open", "delayed") and end is not None and now - end > KEEP_AFTER:
             db.delete(c)
             gone += 1
+            continue
+        if not limits:
+            continue
+
+        def expired(entry: dict[str, Any], name_key: str) -> bool:
+            days = limits.get(str(entry.get(name_key) or "").lower())
+            at = entry.get("at")
+            return bool(days is not None and at and "redacted" not in entry and now - datetime.fromisoformat(str(at)) > timedelta(days=days))
+
+        if expired(c.source or {}, "name"):
+            if c.claim == (c.source or {}).get("title"):
+                c.claim = f"(claim reported by {c.source.get('name')}; headline removed under the source's terms)"
+            c.source = _redact(dict(c.source), "name")
+        ev = [_redact(dict(e), "source") if expired(e, "source") else e for e in c.evidence or []]
+        if ev != (c.evidence or []):
+            c.evidence = ev
     db.commit()
     return gone
+
+
+def delay(c: RdClaim, item: RdItem, now: datetime, by: str = "rules", why: str = "") -> None:
+    """A delay is not a failed promise (owner, 2026-12-01): the claim is marked delayed, keeps its original deadline on record, takes the
+    new date when the report gives one, and stays followed: it can still come true (or be cancelled, or prove incorrect)."""
+    made = _utc(item.at) or now
+    new, said = deadline_of(item.title, made)
+    res = dict(c.resolution or {})
+    res.setdefault("original_deadline", _utc(c.deadline).isoformat() if c.deadline else None)  # type: ignore[union-attr]
+    res["delays"] = list(res.get("delays") or []) + [{"item": item.id, "at": made.isoformat(), "source": item.source, "title": item.title,
+                                                    "new_deadline": new.isoformat() if new else None, "by": by}]
+    res["why"] = (why if why and neutral(why) else f"{item.source} reported a delay: {item.title}") + ("" if new else "; no new date given")
+    res["by"] = by
+    c.resolution = res
+    if new is not None:
+        c.deadline, c.deadline_text = new, said
+    else:
+        c.deadline, c.deadline_text = None, "no new date given"  # followed for up to 180 days from the delay, then unresolved
+    c.status, c.resolved_at = "delayed", now  # resolved_at: when the delay was recorded (a delayed claim is still followed)
+    _add_evidence(c, [item], "delays")

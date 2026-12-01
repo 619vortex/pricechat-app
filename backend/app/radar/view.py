@@ -230,12 +230,13 @@ def claims_view(db: Session, now: datetime) -> dict[str, Any]:
     rows = list(db.scalars(select(RdClaim).where(RdClaim.status != "dismissed").order_by(RdClaim.made_at.desc()).limit(500)))
     open_ = sorted((c for c in rows if c.status == "open"), key=lambda c: (_utc(c.deadline) is None, _utc(c.deadline) or now))
     overdue = [c for c in rows if c.status == "overdue"]
-    settled = sorted((c for c in rows if c.status in ("fulfilled", "partially_fulfilled", "contradicted", "unresolved")),
+    delayed = sorted((c for c in rows if c.status == "delayed"), key=lambda c: (_utc(c.deadline) is None, _utc(c.deadline) or now))
+    settled = sorted((c for c in rows if c.status in ("fulfilled", "partially_fulfilled", "cancelled", "contradicted", "unresolved")),
                      key=lambda c: _utc(c.resolved_at) or now, reverse=True)
     speakers = Counter(c.speaker_key for c in rows)
     records = [claims.record(db, k) for k, _ in speakers.most_common(12)]
     records.sort(key=lambda r: (-r["settled"], -r["claims"]))
-    return {"open": [claim_out(c) for c in open_[:40]], "overdue": [claim_out(c) for c in overdue[:40]], "settled": [claim_out(c) for c in settled[:40]],
+    return {"open": [claim_out(c) for c in open_[:40]], "delayed": [claim_out(c) for c in delayed[:40]], "overdue": [claim_out(c) for c in overdue[:40]], "settled": [claim_out(c) for c in settled[:40]],
             "counts": dict(Counter(c.status for c in rows)), "records": records, "labels": claims.LABEL, "min_record": claims.MIN_RECORD}
 
 
