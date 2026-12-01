@@ -261,6 +261,13 @@ def viral_discussions(db: Session, items: list[RdItem], now: datetime) -> int:
 
 
 def detect(db: Session, now: datetime, settings: Any = None) -> dict[str, int]:
+    # the thresholds: defaults, or the owner's accepted overrides (R10, app/radar/learning: never changed silently)
+    global THEME_MIN, THEME_RATIO, CLUSTER_MIN, COMMUNITY_MIN, QUIET_MAJORS
+    from app.radar.learning import param
+
+    THEME_MIN, THEME_RATIO = int(param(db, "early.theme_min", now)), float(param(db, "early.theme_ratio", now))
+    CLUSTER_MIN, COMMUNITY_MIN = int(param(db, "early.cluster_min", now)), int(param(db, "early.community_min", now))
+    QUIET_MAJORS = int(param(db, "early.quiet_majors", now))
     items = _items(db, now - BASELINE - timedelta(days=1))
     out = {"theme": themes(db, items, now), "cluster": clusters(db, items, now), "community": community(db, items, now),
            "momentum": momentum(db, items, now), "viral": viral_discussions(db, items, now)}

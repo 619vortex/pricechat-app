@@ -402,6 +402,41 @@ def radar_briefing(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     return briefing.build(db, utcnow(), runtime.settings)
 
 
+@router.get("/radar/learning")
+def radar_learning(db: DbSession) -> dict[str, Any]:
+    """R10: how well the radar does (early signals, narratives, claims, contradictions, briefings, missed opportunities), recurring mistakes,
+    and proposed rule changes with their evidence. Nothing changes until the owner accepts a proposal."""
+    from app.radar import learning
+
+    return learning.view(db, utcnow())
+
+
+class ProposalDecision(StrictInput):
+    accept: bool
+
+
+@router.post("/radar/learning/proposals/{proposal_id}")
+def radar_learning_decide(proposal_id: str, payload: ProposalDecision, db: DbSession) -> dict[str, Any]:
+    """The owner accepts or rejects a proposed rule change. Accepting stores a dated, visible, reversible override."""
+    from app.radar import learning
+
+    try:
+        return learning.decide(db, proposal_id[:40], payload.accept, utcnow())
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.post("/radar/learning/overrides/{rule}/revert")
+def radar_learning_revert(rule: str, db: DbSession) -> dict[str, Any]:
+    """Undo an accepted rule change: the default applies again."""
+    from app.radar import learning
+
+    try:
+        return learning.revert(db, rule[:40], utcnow())
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
 @router.post("/radar/run")
 def radar_run(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """One radar pass now (owner). Off unless RADAR_MODE is shadow."""
