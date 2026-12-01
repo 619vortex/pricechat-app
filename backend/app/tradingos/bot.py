@@ -1745,7 +1745,7 @@ MENU_PRIVATE = [("rules", "The group rules"), ("kiwi", "Your Kiwi Passport and r
                 ("positions", "Your bot and Hyperliquid positions"), ("pnl", "Your Hyperliquid P&L"), ("trades", "Your bot trades and results"),
                 ("risk", "Your limits · /risk BTC: committee risk review"), ("pause", "STOP NEW TRADES"), ("close", "Close a bot position"), ("connect", "Connect Hyperliquid"),
                 ("vpn", "Kiwi VPN: your devices and configs"), ("help", "All commands")]
-MENU_GROUP = [("rules", "The group rules"), ("kiwi", "Your Kiwi Passport and rewards"), ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
+MENU_GROUP = [("rules", "The group rules"), ("kiwi", "Your Kiwi Passport and rewards"), ("gummy", "GUMMY Life Support: keep him alive together"), ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
               ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
               ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("ta", "4H technical analysis, e.g. /ta BTC"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
               ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),

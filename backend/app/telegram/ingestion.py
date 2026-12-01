@@ -686,6 +686,16 @@ class TelegramIngestor:
         from app.community import reconnect
 
         for chat_id, user_id, text, group, msg_id, chat_username, author in pending:
+            from app.gummy_game import service as gummy_life
+
+            if gummy_life.is_ours(text):  # GUMMY Life Support: /gummy (inert while GUMMY_LIFE_MODE is off)
+                try:
+                    if await gummy_life.handle_command(self.db, self.client, psettings, chat_id, user_id, group, msg_id):
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY Life command not answered (%s)", type(exc).__name__)
+                    continue
             if reconnect.is_ours(text):  # Kiwi Reconnect: /reconnect_off, /reconnect_on (always answered: opting out never depends on a mode)
                 try:
                     await reconnect.handle_command(self.db, self.client, chat_id, user_id, text, group, msg_id, author)
@@ -727,6 +737,15 @@ class TelegramIngestor:
         for cq in callbacks:
             from app.members import gummy_welcome
 
+            from app.gummy_game import service as gummy_life
+
+            if str(cq.get("data") or "").startswith(gummy_life.PREFIX):  # GUMMY Life Support buttons
+                try:
+                    await gummy_life.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY Life button not handled (%s)", type(exc).__name__)
+                continue
             if str(cq.get("data") or "").startswith(gummy_welcome.CALLBACK):  # GUMMY Welcome: "Not interested"
                 try:
                     await gummy_welcome.handle_callback(self.db, self.client, cq)

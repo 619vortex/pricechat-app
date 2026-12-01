@@ -1255,6 +1255,21 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "a friendly question (shadow: drafts only). Never the same person within 60 days; never a DM or a follow-up; opt-out "
                              "by button or /reconnect_off. Tracks replies and returns for 7 days",
                              300, reconnect_tick, initial_delay_seconds=240, timeout_seconds=120))
+    if s.gummy_life_mode != "off":  # GUMMY Life Support (app/gummy_game): not even registered while off
+        async def gummy_life_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.gummy_game import service as gummy_life
+
+            client = make_client(s, runtime.telegram.transport) if s.telegram_configured else None
+            try:
+                return await gummy_life.tick_job(ctx.db, client, s)
+            finally:
+                if client is not None:
+                    await client.aclose()
+
+        specs.append(JobSpec("community.gummy_life", "GUMMY Life Support", "Every minute: time passes for the community's shared GUMMY "
+                             "(hunger, mood, random events, the daily boss and mission; nothing happens 00:00-07:00 Dubai) and the one game "
+                             "message in the group is brought up to date. Never posts a new message",
+                             60, gummy_life_tick, initial_delay_seconds=75, timeout_seconds=50))
     if s.gummy_welcome_mode != "off":  # GUMMY Welcome payouts (app/members/gummy_welcome.py): not even registered while off
         async def gummy_payouts(ctx: JobContext) -> dict[str, Any]:
             import asyncio as _aio

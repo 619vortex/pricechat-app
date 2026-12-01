@@ -196,3 +196,35 @@ def admin_sweep(payload: SweepIn, db: DbSession) -> dict[str, Any]:
         return gw.sweep(db, payload.to, payload.confirm)
     except RewardError as e:
         raise _fail(e) from e
+
+
+# --- GUMMY Life Support (app/gummy_game): the Passport side and the admin's repost ------------------------------------------------
+
+
+@router.get("/members/gummy-life")
+def member_gummy_life(db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
+    """The signed-in member's caretaker record (achievements, title, level) when their linked Telegram account has played."""
+    from app.gummy_game import service as gummy_life
+
+    member = _require(db, pc_session)
+    return {"caretaker": gummy_life.member_view(db, member.id)}
+
+
+@router.post("/gummy-life-admin/post")
+async def gummy_life_post(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Post the game message again in the community chat (the old one says where it went)."""
+    from app.community.reconnect import community_ids
+    from app.gummy_game import service as gummy_life
+    from app.telegram.service import make_client
+
+    if gummy_life.mode(runtime.settings) != "live":
+        raise HTTPException(409, "GUMMY_LIFE_MODE isn't live.")
+    chat = community_ids(db)[0]
+    if not chat:
+        raise HTTPException(409, "No community chat configured.")
+    client = make_client(runtime.settings, runtime.telegram.transport)
+    try:
+        mid = await gummy_life.post(db, client, chat)
+    finally:
+        await client.aclose()
+    return {"chat": chat, "message_id": mid}

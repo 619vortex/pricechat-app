@@ -85,9 +85,18 @@ def new_player(name: str) -> dict[str, Any]:
             "achievements": [], "boss_wins": 0}
 
 
+def r2(v: float) -> float:
+    """Half-up to 2 decimals, the same as the JavaScript copy (Python's round() is half-to-even)."""
+    return math.floor(v * 100 + 0.5) / 100
+
+
+def r0(v: float) -> int:
+    return math.floor(v + 0.5)
+
+
 def _clamp(s: dict[str, Any], k: str) -> None:
     v = s["stats"][k]
-    s["stats"][k] = round(max(0, min(RULES["max"][k], v)), 2)
+    s["stats"][k] = r2(max(0, min(RULES["max"][k], v)))
 
 
 def _apply(s: dict[str, Any], effects: dict[str, float]) -> None:
@@ -375,7 +384,7 @@ def condition(s: dict[str, Any], now: float) -> str:
 
 
 def bar(v: float, top: float = 100) -> str:
-    n = max(0, min(8, round(v / top * 8)))
+    n = max(0, min(8, r0(v / top * 8)))
     return "▰" * n + "▱" * (8 - n)
 
 
@@ -392,10 +401,10 @@ def caption(s: dict[str, Any], now: float) -> str:
         lines.append(f"💀 <b>DEAD</b>: {s['cause']}. Revive {len(s['revive_votes'])}/{RULES['revive']['needed']}")
     elif is_night(now):
         lines.append("💤 Asleep until 7:00 (Dubai). Nothing happens overnight.")
-    lines += [f"❤️ Health {bar(st['health'])} {round(st['health'])}",
-              f"🍔 Food   {bar(st['food'])} {round(st['food'])}",
-              f"😊 Mood   {bar(st['happy'])} {round(st['happy'])}",
-              f"🧠 IQ {round(st['iq'])} · ☠️ died {s['deaths']}x · ⚡ revived {s['revives']}x"]
+    lines += [f"❤️ Health {bar(st['health'])} {r0(st['health'])}",
+              f"🍔 Food   {bar(st['food'])} {r0(st['food'])}",
+              f"😊 Mood   {bar(st['happy'])} {r0(st['happy'])}",
+              f"🧠 IQ {r0(st['iq'])} · ☠️ died {s['deaths']}x · ⚡ revived {s['revives']}x"]
     if s["boss"]:
         b = s["boss"]
         bd = _boss_def(b["key"])
@@ -406,7 +415,7 @@ def caption(s: dict[str, Any], now: float) -> str:
         progress = "done ✅" if m["done"] else f"{m['progress']}/{m['goal']}"
         lines.append(f"🎯 {m['text']}: {progress}")
     nxt = next((e for e in RULES["evolutions"] if e["xp"] > s["evo_xp"]), None)
-    lines.append(f"✨ Evolution {int(s['evo_xp'])}" + (f"/{nxt['xp']} → {nxt['name']}" if nxt else " (final form)"))
+    lines.append(f"✨ Evolution {math.floor(s['evo_xp'])}" + (f"/{nxt['xp']} → {nxt['name']}" if nxt else " (final form)"))
     if s["feed"]:
         lines.append("")
         lines += [_esc(x) for x in s["feed"]]
