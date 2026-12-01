@@ -35,6 +35,7 @@ HELP = """🥝 <b>Price Chat bot</b> · what can I do?
 <b>Charts</b>
 fc btc · chart + timeframe buttons
 /chart BTC 1h rsi · chart + read (/chart lists add-ons)
+/ta BTC · simple 4H analysis
 
 <b>Technical analysis</b>
 /signal · best setup now · /signal DOGE · one coin
@@ -115,9 +116,9 @@ def usd(x: float) -> str:
 
 
 # ---------------------------------------------------------------- commands (private chats and groups)
-PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
+PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/ta", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
           "/committee", "/debate", "/research", "/rules", "/market"}  # groups too ("/risk <coin>" as well: the committee's risk review)
-MARKET_ARGS = {"/fc", "/chart", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research"}
+MARKET_ARGS = {"/fc", "/chart", "/ta", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research"}
 COMMITTEE = {"/committee", "/debate", "/research"}  # committeecmd.py (Kiwi AI Investment Committee)
 INDICATOR_WORDS = {"indicator", "indicators", "rsi"}  # "SUI indicator" / "sui rsi" -> /indicator SUI
 PRIVATE = ({"/status", "/positions", "/pnl", "/connect", "/trades", "/risk", "/auto", "/pause", "/resume", "/close", "/vpn"} | alerts.COMMANDS
@@ -127,12 +128,12 @@ TRADE_LIMITED = {"/open", "/enter", "/closeall", "/sl", "/tp", "/orders", "/canc
 # Trading also works in groups, in public (owner's decision 2026-11-10). Still private only: wallet linking (/connect), Kiwi VPN,
 # price alerts and AUTO. In a group every trade button only works for the member who typed the command (see _not_yours).
 GROUP_TRADING = PRIVATE - {"/connect", "/vpn", "/auto"} - alerts.COMMANDS
-HEAVY = {"/chart"}  # image replies that chart_routing "bot_chat" moves out of the main community chat
+HEAVY = {"/chart", "/ta"}  # image replies that chart_routing "bot_chat" moves out of the main community chat
 # Per-user throttle for the commands that fetch candles and draw or scan ("fc" is /chart): one per THROTTLE_SECONDS per
 # Telegram user (rate_limit "tg_heavy"), so one person can't keep the listener busy for everyone else (TG-3). Only the
 # commands read from Telegram are throttled (ingestion passes throttle=True). Over the limit: one short reply, then silence
 # until a heavy command of theirs gets through again.
-THROTTLED = {"/chart", "/signal", "/scan"}
+THROTTLED = {"/chart", "/ta", "/signal", "/scan"}
 THROTTLE_SECONDS = 10
 THROTTLE_TEXT = "⏳ One chart, scan or signal every {} seconds, please. Try again in a moment."
 _THROTTLE_WARNED: set[int] = set()  # users told about the limit since their last heavy command went through
@@ -679,6 +680,8 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         return await _indicator(md, args)
     if cmd == "/chart":
         return await _chart(db, client, chat_id, md, args, reply_to, brief=brief)
+    if cmd == "/ta":
+        return await _ta(client, chat_id, md, args, reply_to)
     if cmd == "/scan":
         return await _scan(db, md, args)
     if cmd == "/signals":
@@ -1022,6 +1025,22 @@ async def _chart(db: Session, client: Any, chat_id: int | str, md: Any, args: li
     await client.send_photo(chat_id, png, caption, reply_to=reply_to, html=True)
     if details:
         await client.send_message(chat_id, details, html=True)
+    return None
+
+
+async def _ta(client: Any, chat_id: int | str, md: Any, args: list[str], reply_to: int | None) -> str | None:
+    """/ta BTC [tf]: a basic technical analysis (ta.py), 4H by default: one chart with levels and trendlines, plain text, no
+    entries, stops or targets (that's /signal)."""
+    from app.tradingos import ta
+
+    words, tf = ta.parse_tf(args)
+    sym, _ = tickers.symbol_args(words)
+    if sym is None:
+        return ta.USAGE
+    vs = venues.client()
+    listing = await _md(venues.resolve, sym, md, vs)
+    png, caption = await asyncio.to_thread(ta.build, md, listing, tf, vs)
+    await client.send_photo(chat_id, png, caption, reply_to=reply_to, html=True)
     return None
 
 
@@ -1713,7 +1732,7 @@ MENU_PRIVATE = [("rules", "The group rules"), ("market", "One perp: price, fundi
                 ("balance", "Your balance"), ("orders", "Open orders"), ("settings", "Your trading limits and mode"),
                 ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
                 ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
-                ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
+                ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("ta", "4H technical analysis, e.g. /ta BTC"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
                 ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),
                 ("research", "Full committee report, e.g. /research SOL"),
                 ("record", "How /signal ideas played out"), ("idea", "Share an idea: /idea BTC long tp 72000"), ("ideas", "Community ideas"), ("status", "Your account"),
@@ -1722,7 +1741,7 @@ MENU_PRIVATE = [("rules", "The group rules"), ("market", "One perp: price, fundi
                 ("vpn", "Kiwi VPN: your devices and configs"), ("help", "All commands")]
 MENU_GROUP = [("rules", "The group rules"), ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
               ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
-              ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
+              ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("ta", "4H technical analysis, e.g. /ta BTC"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
               ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),
               ("research", "Full committee report, e.g. /research SOL"), ("risk", "Committee risk review, e.g. /risk BTC"),
               ("record", "How /signal ideas played out"), ("idea", "Share an idea: /idea BTC long tp 72000"), ("ideas", "Community ideas"), ("help", "All commands")]
