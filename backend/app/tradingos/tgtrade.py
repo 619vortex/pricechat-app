@@ -708,11 +708,14 @@ def market_text(coin: str) -> str:
     f = market.fmt_price
     oi_usd = m.open_interest * m.mark
     spread = f"{m.spread_bps:.1f} bps" if m.spread_bps is not None else "n/a"
-    return "\n".join([f"<b>{esc(m.coin)}</b> perp on Hyperliquid", f"Price {f(m.mark)} ({m.change_24h:+.2f}% 24h)",
-                      f"Funding {m.funding * 100:+.4f}%/h ({m.funding * 24 * 365 * 100:+.1f}% a year)",
-                      f"Open interest ${oi_usd:,.0f} · 24h volume ${m.day_volume:,.0f}",
-                      f"Max leverage {m.max_leverage}x (Price Chat caps it at {risk.HARD_MAX_LEVERAGE}x) · spread {spread}",
-                      "", f"Trade it privately: /open {esc(m.coin)} long 50 3x"])
+    from app.tradingos.readout import usd_short
+    from app.tradingos.signalcard import px
+
+    # bot declutter (2026-12-01): 7 lines with 12-digit dollar amounts down to 4 short ones; the same numbers
+    return "\n".join([f"<b>{esc(m.coin)}</b> perp · Hyperliquid  <b>{px(m.mark)}</b>  {m.change_24h:+.1f}% 24h",
+                      f"Funding {m.funding * 100:+.4f}%/h ({m.funding * 24 * 365 * 100:+.1f}% a year) · spread {spread}",
+                      f"OI {usd_short(oi_usd)} · 24h volume {usd_short(m.day_volume)} · max {min(m.max_leverage, risk.HARD_MAX_LEVERAGE)}x here",
+                      f"Trade it privately: /open {esc(m.coin)} long 50 3x (a preview first)"])
 
 
 def bot_positions_text(db: Session, acc: TrAccount) -> str:
@@ -804,16 +807,15 @@ SETTING_KEYS = {"leverage": ("max_leverage", int), "maxloss": ("max_loss_per_tra
 
 def settings_text(db: Session, member: Member, acc: TrAccount) -> str:
     gate = entry_gate(db, member)
+    # bot declutter (2026-12-01): the values first, the ways to change them in one line (was a command after every value)
     return "\n".join([f"<b>Your trading settings</b> · mode {acc.mode}",
-                      f"Max leverage {acc.max_leverage}x (cap {risk.HARD_MAX_LEVERAGE}x) · /settings leverage 3",
-                      f"Max loss per trade ${acc.max_loss_per_trade_usd:,.2f} · /settings maxloss 10",
-                      f"Max margin per trade {acc.max_allocation_pct:g}% of equity · /settings margin 10",
-                      f"Max open positions {acc.max_positions} · /settings positions 2",
-                      f"Daily loss limit ${acc.daily_loss_limit_usd:,.2f} · /settings dailyloss 20",
-                      "Mode: /settings mode paper · /settings mode testnet (live is switched on at the website)",
-                      f"New trades: {'STOPPED (/resume)' if acc.paused else 'on (/pause)'}",
+                      f"Max leverage {acc.max_leverage}x (cap {risk.HARD_MAX_LEVERAGE}x) · max loss per trade ${acc.max_loss_per_trade_usd:,.2f}",
+                      f"Max margin per trade {acc.max_allocation_pct:g}% of equity · max open positions {acc.max_positions}",
+                      f"Daily loss limit ${acc.daily_loss_limit_usd:,.2f} · new trades {'STOPPED (/resume)' if acc.paused else 'on (/pause)'}",
                       f"Telegram trading: {'open (Price Chat referral verified)' if gate is None else 'not available: ' + esc(gate)}",
-                      f"Mainnet orders from /open: {'on' if telegram_live(db) else 'off (owner approval)'}"])
+                      f"Mainnet orders from /open: {'on' if telegram_live(db) else 'off (owner approval)'}",
+                      "Change: /settings leverage 3 · maxloss 10 · margin 10 · positions 2 · dailyloss 20 · mode paper|testnet "
+                      "(live is switched on at the website)"])
 
 
 def change_setting(db: Session, member: Member, words: list[str]) -> str:

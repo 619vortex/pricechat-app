@@ -277,13 +277,13 @@ def test_private_start_explains_how_it_works_and_shows_this_members_own_setup(db
     m = kiwi(db, 4, "992")
     asyncio.run(bot.handle_command(db, tg, 992, 992, "/start"))
     out = tg.sent[-1][2]
-    assert "Mode: <b>PAPER</b>" in out and "API wallet: not yet" in out and "AUTO: off" in out and "tap ENTER" in out
+    assert "PAPER (simulated)" in out and "API wallet not yet" in out and "AUTO off" in out and "tap ENTER" in out  # one setup line (2026-12-01)
     assert "private key" in out  # the safety line, every time
     from app.tradingos import accounts
 
     accounts.update(db, m, {"auto_enabled": True, "auto_hours": 4})
     asyncio.run(bot.handle_command(db, tg, 992, 992, "/start"))
-    assert "AUTO trades new signals" in tg.sent[-1][2] and "AUTO: ON" in tg.sent[-1][2]
+    assert "AUTO trades new signals" in tg.sent[-1][2] and "AUTO on" in tg.sent[-1][2]
 
 
 

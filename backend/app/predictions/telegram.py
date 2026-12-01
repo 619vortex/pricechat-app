@@ -869,7 +869,7 @@ def full_stats(db: Session, settings: Any, voter: service.Voter, now: datetime, 
     lvl = st["level"]
     nxt = f" · {lvl['next_at'] - lvl['xp']} XP to {lvl['next_name']}" if lvl["next_at"] else ""
     acc = f"{st['accuracy']:.0%}" if st["accuracy"] is not None else f"shown after {st['accuracy_after']} calls"
-    lines = [f"📊 <b>{e(who)} stats</b>", "This week: " + _week_words(wk).removeprefix("this week "),
+    lines = [f"📊 <b>{e(who)} stats</b>", "This week: " + _week_words(wk).removeprefix("this week: ").removeprefix("this week "),  # never "This week: this week:"
              f"All time: {st['calls']} calls · {st['right']} right ({acc}) · streak {st['streak']}",
              f"Predictor: {lvl['name']}{nxt} · {st['xp']} XP" + (f" · {st['pending_xp']} pending (link a Passport to keep it)" if st["pending_xp"] else "")]
     bests = [f"streak {pb['best_streak']}"]
