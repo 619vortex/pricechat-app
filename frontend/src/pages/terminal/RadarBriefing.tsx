@@ -28,6 +28,7 @@ function Q({ n, title, empty, children }: { n: number; title: string; empty: boo
 export function BriefingView({ onOpen, onNarrative }: { onOpen: (key: string) => void; onNarrative?: (id: number) => void }) {
   const { data, error } = useApi(() => request<Briefing>("/terminal/radar/briefing"), 300_000);
   if (!data) return <p className="t2-meta">{error ? `Can't load the briefing: ${error}` : "Preparing the briefing…"}</p>;
+  if (!Array.isArray(data.summary)) return <p className="t2-meta">The briefing isn't available on this server yet.</p>;
   return (
     <div className="rd-briefing">
       <ul className="rd-summary">{data.summary.map((s, i) => <li key={i}>{s}</li>)}</ul>

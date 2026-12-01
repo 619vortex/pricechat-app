@@ -108,10 +108,10 @@ export function EntitiesTab({ onEntity }: { onEntity: (key: string) => void; onO
       </form>
       {!data ? <p className="t2-meta">{error ? `Can't load entities: ${error}` : "Loading…"}</p> : (
         <>
-          {data.connections.length > 0 && (
+          {(data.connections ?? []).length > 0 && (
             <section>
               <h3 className="rd-h">Hidden connections <span className="t2-meta">stories that share no name, linked through the graph</span></h3>
-              <ul className="rd-vlist">{data.connections.map((c, i) => (
+              <ul className="rd-vlist">{(data.connections ?? []).map((c, i) => (
                 <li key={i} className="rd-claim">
                   <p className="rd-claim-text">{c.a.title} <span className="t2-meta">↔</span> {c.b.title}</p>
                   <p className="t2-meta">via <EntityChip k={c.via.from_key} name={c.via.from} onEntity={onEntity} /> – <EntityChip k={c.via.to_key} name={c.via.to} onEntity={onEntity} /> · {c.why}</p>
@@ -120,7 +120,7 @@ export function EntitiesTab({ onEntity }: { onEntity: (key: string) => void; onO
           )}
           <section>
             <h3 className="rd-h">{q ? "Matches" : "Most discussed this week"}</h3>
-            <div className="rd-records">{data.entities.map((e) => (
+            <div className="rd-records">{(data.entities ?? []).map((e) => (
               <button key={e.key} className="rd-record" onClick={() => onEntity(e.key)}>
                 <strong>{e.name}</strong><span className="t2-meta">{TYPE[e.type] ?? e.type} · {e.mentions_7d} this week · {e.mentions} in all</span>
               </button>))}</div>

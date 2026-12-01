@@ -29,7 +29,8 @@ describe("Terminal › Intelligence Radar", () => {
     serve(data());
     const { container } = render(<IntelRadar />);
     await settle();
-    expect(screen.getByText("Intelligence Radar")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    expect(screen.getByText("Intelligence")).toBeTruthy();
     expect(screen.getByText("PREVIEW · read only")).toBeTruthy();
     expect(screen.getByText(/^SCANNING/)).toBeTruthy();
     expect(container.querySelector(".rd-sweep")).toBeTruthy();
@@ -45,6 +46,7 @@ describe("Terminal › Intelligence Radar", () => {
     serve(data());
     const { container } = render(<IntelRadar />);
     await settle();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
     fireEvent.click(screen.getByRole("button", { pressed: false, name: /BTC/ }));
     expect(container.querySelectorAll(".rd-blip.dim")).toHaveLength(1);
     fireEvent.mouseEnter(screen.getByRole("button", { name: /Finding: Gold at a record, 10h ago/ }));
@@ -55,6 +57,7 @@ describe("Terminal › Intelligence Radar", () => {
     serve(data({ blips: [], total: 0, counts: {}, threads: [], last_hour: 0 }));
     render(<IntelRadar />);
     await settle();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
     expect(screen.getByText("No contacts in the last week. The radar keeps scanning.")).toBeTruthy();
     expect(screen.getByText("No subject has come back across hours yet.")).toBeTruthy();
   });
@@ -63,8 +66,19 @@ describe("Terminal › Intelligence Radar", () => {
     serve(data());
     const { container } = render(<IntelRadar />);
     await settle();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
     const first = (container.querySelector(".rd-dot") as SVGElement).style.animationDelay;
     await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
     expect((container.querySelector(".rd-dot") as SVGElement).style.animationDelay).toBe(first);
+  });
+  it("is one product: the briefing first, seven views, and entities from the header", async () => {
+    serve(data());
+    render(<IntelRadar />);
+    await settle();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Briefing", "Radar", "Stories", "Signals", "Viral Radar", "Calendar & claims", "Learning"]);
+    expect(screen.getByRole("tab", { name: "Briefing" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Explore entities" }));
+    await settle();
+    expect(screen.getByRole("dialog", { name: "Entities" })).toBeTruthy();
   });
 });

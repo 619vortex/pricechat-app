@@ -6,6 +6,8 @@ import { EarlyTab } from "./RadarEarly";
 import { ViralTab } from "./RadarViral";
 import { EntitiesTab, EntityPanel } from "./RadarGraph";
 import { CatalystsTab } from "./RadarCatalysts";
+import { BriefingView } from "./RadarBriefing";
+import { LearningTab } from "./RadarLearning";
 import { ContactPanel, ContradictionsTab, NarrativesTab } from "./RadarPanels";
 
 /** TERMINAL INTELLIGENCE RADAR (owner, 2026-12-01): the scanning radar at the bottom of the Terminal. Every contact is something Terminal
@@ -58,7 +60,9 @@ export function IntelRadar() {
   const [hover, setHover] = useState<RadarBlip | null>(null);
   const [open, setOpen] = useState<string | null>(null); // a contact's key
   const [entity, setEntity] = useState<string | null>(null); // an entity's key (R7)
-  const [tab, setTab] = useState<"radar" | "narratives" | "contradictions" | "claims" | "early" | "viral" | "entities" | "catalysts">("radar");
+  // owner, 2026-12-01 overnight: one product, few views; the briefing (what to act on) first; entities open from anywhere
+  const [tab, setTab] = useState<"briefing" | "radar" | "stories" | "signals" | "viral" | "calendar" | "learning">("briefing");
+  const [entities, setEntities] = useState(false);
 
   const sectors = data?.sectors ?? [];
   const width = sectors.length ? 360 / sectors.length : 60;
@@ -76,25 +80,47 @@ export function IntelRadar() {
   return (
     <section className="rd" aria-label="Intelligence radar" data-testid="intel-radar">
       <header className="rd-head">
-        <span className="rd-title"><span className="rd-pip" />Intelligence Radar</span>
-        <span className="rd-badge">{data.mode === "memory" ? "MEMORY · shadow · read only" : "PREVIEW · read only"}</span>
+        <span className="rd-title"><span className="rd-pip" />Intelligence</span>
+        <span className="rd-badge">{data.mode === "memory" ? "SHADOW · read only" : "PREVIEW · read only"}</span>
         <div className="t2-chips rd-tabs" role="tablist">
-          {([["radar", "Radar"], ["narratives", `Narratives${data.narratives?.length ? ` ${data.narratives.length}` : ""}`],
-            ["contradictions", `Contradictions${data.contradictions?.confirmed ? ` ${data.contradictions.confirmed}` : ""}`], ["claims", "Claims"], ["early", "Early signals"], ["viral", "Viral Radar"], ["entities", "Entities"], ["catalysts", "Catalysts"]] as const).map(([k, label]) => (
+          {([["briefing", "Briefing"], ["radar", "Radar"], ["stories", `Stories${data.narratives?.length ? ` ${data.narratives.length}` : ""}`],
+            ["signals", "Signals"], ["viral", "Viral Radar"], ["calendar", "Calendar & claims"], ["learning", "Learning"]] as const).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={`t2-chip ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>))}
         </div>
         <span className="t2-grow" />
-        <Readout t0={t0.current} sectors={sectors} inSector={inSector} />
+        <button className="t2-btn sm ghost rd-ent-search" onClick={() => setEntities(true)} aria-label="Explore entities">Entities ⌕</button>
+        {tab === "radar" && <Readout t0={t0.current} sectors={sectors} inSector={inSector} />}
       </header>
       {open && <ContactPanel key={open} contactKey={open} onClose={() => setOpen(null)} onOpen={setOpen} onEntity={(k) => { setOpen(null); setEntity(k); }} />}
       {entity && <EntityPanel key={entity} entityKey={entity} onClose={() => setEntity(null)} onOpen={(k) => { setEntity(null); setOpen(k); }} onEntity={setEntity} />}
-      {tab === "narratives" && <NarrativesTab onOpen={setOpen} />}
-      {tab === "contradictions" && <ContradictionsTab />}
-      {tab === "claims" && <ClaimsTab onOpen={setOpen} />}
-      {tab === "early" && <EarlyTab onOpen={setOpen} />}
+      {entities && (
+        <div className="t2-scrim" onClick={() => setEntities(false)}>
+          <aside className="t2-panel wide" role="dialog" aria-modal="true" aria-label="Entities" onClick={(e) => e.stopPropagation()}>
+            <div className="t2-sheet-head"><h3>Entities</h3><button className="t2-icon" aria-label="Close" onClick={() => setEntities(false)}>✕</button></div>
+            <div className="t2-body"><EntitiesTab onEntity={(k) => { setEntities(false); setEntity(k); }} onOpen={setOpen} /></div>
+          </aside>
+        </div>
+      )}
+      {tab === "briefing" && <BriefingView onOpen={setOpen} onNarrative={() => setTab("stories")} />}
+      {tab === "stories" && (
+        <div className="rd-claims">
+          <h3 className="rd-h">Narratives <span className="t2-meta">themes across stories and days</span></h3>
+          <NarrativesTab onOpen={setOpen} />
+          <h3 className="rd-h">Contradictions <span className="t2-meta">inside developing stories</span></h3>
+          <ContradictionsTab />
+        </div>
+      )}
+      {tab === "signals" && <EarlyTab onOpen={setOpen} />}
       {tab === "viral" && <ViralTab />}
-      {tab === "entities" && <EntitiesTab onEntity={setEntity} onOpen={setOpen} />}
-      {tab === "catalysts" && <CatalystsTab onEntity={setEntity} onOpen={setOpen} />}
+      {tab === "calendar" && (
+        <div className="rd-claims">
+          <h3 className="rd-h">Calendar <span className="t2-meta">official events, deadlines, earnings</span></h3>
+          <CatalystsTab onEntity={setEntity} onOpen={setOpen} />
+          <h3 className="rd-h">Claims and track records</h3>
+          <ClaimsTab onOpen={setOpen} />
+        </div>
+      )}
+      {tab === "learning" && <LearningTab onOpen={setOpen} />}
       <div className="rd-grid" hidden={tab !== "radar"}>
         <div className="rd-scope-wrap">
           <div className="rd-scope" style={{ width: SIZE, height: SIZE }}>

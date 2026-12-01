@@ -61,7 +61,8 @@ describe("Intelligence Radar › contacts, narratives, contradictions", () => {
     serve();
     render(<IntelRadar />);
     await settle();
-    expect(screen.getByText("MEMORY · shadow · read only")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    expect(screen.getByText("SHADOW · read only")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /News: Bitcoin ETF redemptions weigh on price/ }));
     await settle();
     expect(calls.some((c) => c.url.includes("/terminal/radar/contact?key=story%3Aabc"))).toBe(true);
@@ -84,6 +85,7 @@ describe("Intelligence Radar › contacts, narratives, contradictions", () => {
     serve();
     render(<IntelRadar />);
     await settle();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
     fireEvent.keyDown(screen.getByRole("button", { name: /Primary signal: BTC down/ }), { key: "Enter" });
     await settle();
     expect(calls.some((c) => c.url.includes("key=signal%3A7"))).toBe(true);
@@ -93,7 +95,8 @@ describe("Intelligence Radar › contacts, narratives, contradictions", () => {
     serve();
     render(<IntelRadar />);
     await settle();
-    fireEvent.click(screen.getByRole("tab", { name: "Narratives 1" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Stories 1" }));
     await settle();
     expect(screen.getByText("medium · 55")).toBeTruthy();
     expect(screen.getByText("Ahead of WatcherGuru by 5 h")).toBeTruthy();
@@ -110,7 +113,8 @@ describe("Intelligence Radar › contacts, narratives, contradictions", () => {
     serve();
     render(<IntelRadar />);
     await settle();
-    fireEvent.click(screen.getByRole("tab", { name: "Contradictions 1" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Stories 1" }));
     await settle();
     expect(screen.getByRole("heading", { name: /Confirmed contradictions/ })).toBeTruthy();
     expect(screen.getByRole("heading", { name: /Speculation/ })).toBeTruthy();
