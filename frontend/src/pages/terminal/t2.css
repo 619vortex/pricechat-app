@@ -550,3 +550,18 @@
 .rd-q-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--t2-green-soft); color: var(--t2-green); font-size: 12px; font-weight: 800; }
 .rd-plain-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 13.5px; }
 @media (max-width: 760px) { .rd-q-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Top intelligence (2026-12-01): one ranked list, value first */
+.rd-top-strip { margin: 14px 0; }
+.rd-top-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.rd-top-head h2 { font-size: 16px; margin: 0; }
+.rd-top-head .t2-link { margin-left: auto; }
+.rd-top { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rd-top-item { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: start; padding: 8px 10px; border: 1px solid var(--t2-line); border-radius: 10px; background: var(--t2-card); }
+.rd-top-item.lv-high { border-color: rgba(46, 224, 122, 0.35); }
+.rd-top-v { font: 700 18px/1 ui-monospace, monospace; text-align: center; padding: 6px 0; border-radius: 8px; background: var(--t2-card-2); font-variant-numeric: tabular-nums; }
+.rd-top-v.lv-high { color: var(--t2-green); background: var(--t2-green-soft); }
+.rd-top-v.lv-medium { color: var(--t2-amber); background: var(--t2-amber-soft); }
+.rd-top-body { min-width: 0; overflow-wrap: anywhere; }
+.rd-top-q { grid-column: 1 / -1; margin-bottom: 12px; }
+.rd-ignored { margin-top: 6px; }

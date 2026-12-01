@@ -21,6 +21,7 @@ const Bench = lazy(() => import("./BenchmarkTab").then((m) => ({ default: m.Benc
 const Findings = lazy(() => import("./FindingsTab").then((m) => ({ default: m.FindingsTab })));
 import { EditorLive } from "./EditorLive";
 import { IntelRadar } from "./IntelRadar";
+import { TopStrip } from "./RadarBriefing";
 const Editor = lazy(() => import("./EditorTab").then((m) => ({ default: m.EditorTab })));
 const WorldMonitor = lazy(() => import("../WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
 
@@ -161,6 +162,7 @@ export function TerminalPage() {
             <Featured s={featured} onOpen={() => setOpen({ ...feedOf({ ...data, stories: [featured], desk_only: [] })[0] })} onPublish={() => setQuick(featured)}
               onSkip={() => void run(() => post(`/terminal/stories/${featured.id}/reject`, { reason: "Skipped from the Terminal" }), "Skipped.")} />
           ) : <div className="t2-featured empty"><span className="t2-dot" /> Quiet right now. New stories appear here the moment they break.</div>}
+          <TopStrip />
           <section className="t2-feed" aria-label="Live feed">
             <div className="t2-feed-head">
               <h2>Live feed</h2>

@@ -78,7 +78,7 @@ export function IntelRadar() {
   const kinds = KIND_ORDER.filter((k) => data.counts[k]);
 
   return (
-    <section className="rd" aria-label="Intelligence radar" data-testid="intel-radar">
+    <section className="rd" id="intel" aria-label="Intelligence radar" data-testid="intel-radar">
       <header className="rd-head">
         <span className="rd-title"><span className="rd-pip" />Intelligence</span>
         <span className="rd-badge">{data.mode === "memory" ? "SHADOW · read only" : "PREVIEW · read only"}</span>
