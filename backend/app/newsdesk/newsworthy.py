@@ -34,7 +34,12 @@ def _rx(p: str) -> re.Pattern[str]:
 
 # event families, most specific first: a headline belongs to the first that matches ("Duffy pitches $50B for FAA after ground stop" is the
 # ground stop's story, not a budget story)
+# a vehicle crash is an accident, never a market crash or a war (production audit 2026-12-01: "At least 30 killed as fuel tanker crash
+# ignites large fire on Cairo highway" went out as "a market shock (crash)"; "FAA probes Amazon delivery drone crash" as an FAA outage)
+ACCIDENT = re.compile(r"\b(?:(?:fuel|oil|gas|petrol)\s+)?(?:tanker|truck|lorry|bus|minibus|train|car|vehicle|motorbike|drone|helicopter|small plane|"
+                      r"boat|ferry)s?\s+(?:crash\w*|collision|collides?|overturn\w*|plunges?)\b|\b(?:road|highway|traffic|car|bus)\s+(?:accident|crash)\b", re.I)
 FAMILIES: list[tuple[str, re.Pattern[str]]] = [
+    ("accident", ACCIDENT),
     ("conflict", _rx(r"\b(air ?strikes?|strikes? (?:on|at|against)|struck|missiles?|drones?|bomb\w*|shell(?:ed|ing)|troops|invasion|invad\w*|"
                      r"ceasefire|truce|(?<!pre-)(?<!post-)\bwar\b|(?:ship|tanker|vessel|carrier|base|embassy)s? (?:\w+ )?(?:attack\w*|hit|seized|struck|targeted)|"
                      r"attack\w* (?:on|against) (?:a |an |the )?(?:\w+ )?(?:ship|tanker|vessel|base|embassy|city|port)|"
@@ -60,7 +65,7 @@ FAMILIES: list[tuple[str, re.Pattern[str]]] = [
                    r"breaks? (?:below|above)|liquidat\w*|holds? near|loses?|lost)\b")),
 ]
 # families that are one running story when they share actors and place: an attack on a tanker is part of the war that caused it
-KIN = {"conflict": "conflict", "aviation": "disruption", "outage": "disruption"}
+KIN = {"conflict": "conflict", "aviation": "disruption", "outage": "disruption", "accident": "disaster"}
 
 REGIONS: dict[str, re.Pattern[str]] = {
     "GULF": _rx(r"\b(iran\w*|tehran|irgc|bahrain\w*|kuwait\w*|qatar\w*|doha|uae|emirat\w*|abu dhabi|dubai|saudi\w*|riyadh|oman\w*|hormuz|"
@@ -389,7 +394,8 @@ def _consequence(title: str, summary: str, ev: Event) -> tuple[str, str]:
         if strength == "major" or best[0] == "none":
             best = (strength, why) if best[0] != "major" else best
 
-    deaths = deaths_of(head)
+    # an accident's toll is a tragedy, not a market consequence for this channel's readers (audit 2026-12-01: the Cairo tanker crash)
+    deaths = 0 if ev.family == "accident" else deaths_of(head)
     # a single strike in a war already running kills people most days: it takes a toll that changes the story
     strong_at, major_at = (25, 75) if ev.kin() == "conflict" else (10, 50)
     if deaths >= major_at:
@@ -812,7 +818,10 @@ def exceptional(title: str, summary: str = "", *, outlets: int = 0, **_: Any) ->
     if (actor := AUTHORITY.search(lead)) and (act := DECISIVE.search(main[actor.end():])) and len(main[actor.end():actor.end() + act.start()].split()) <= 3 \
             and not ROUTINE.search(main[:act.start() + actor.end()]) and not MODAL.search(main[actor.end():actor.end() + act.start()]):
         return Exceptional(True, f"exceptional: {actor.group(0)} {act.group(0)} (a decisive act by an institution)", "")
-    if SYSTEMIC.search(main) and OUTAGE.search(main) and not OVER.search(head):
+    out = OUTAGE.search(main)
+    if out and out.group(0).lower().startswith("crash") and ACCIDENT.search(main):  # a drone or vehicle crash is not a service outage
+        out = None
+    if SYSTEMIC.search(main) and out and not OVER.search(head):
         return Exceptional(True, f"exceptional: {SYSTEMIC.search(main).group(0)} outage, happening now", "")  # type: ignore[union-attr]
     if CYBER.search(main) and CRITICAL.search(head) and not OVER.search(head):
         return Exceptional(True, f"exceptional: cyberattack on {CRITICAL.search(head).group(0)}, ongoing", "")  # type: ignore[union-attr]

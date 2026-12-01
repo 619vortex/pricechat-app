@@ -145,7 +145,27 @@ def check_post(text: str, *, source_text: str, source_names: list[str], breaking
         add("figure_units", not wrong, f"Figures the sources give with another unit, scale or sign: {', '.join(wrong)}")
     unsupported = unsupported_tickers(t, source_text)
     add("tickers", not unsupported, f"Tickers the sources don't establish: {', '.join(unsupported)} (a company's name never brings its token or stock)")
+    cut = dangling(t)
+    add("complete", not cut, f"A sentence ends mid-thought: “…{cut}.” (a shortened headline lost its last word)")
     return Result(all(c["passed"] for c in checks), checks)
+
+
+# a sentence can't end on a negation, an article, a conjunction or a linking word (production audit 2026-12-01, TG88: "...an attack both U.S.
+# intelligence and Trump say did not." where the source said "did not happen"). Kept narrow: "Powell said." or "investors cash in." are fine
+DANGLING = re.compile(r"(?:^|\s)((?:\S+\s+){0,2}(?:not|\S*n't|the|a|an|and|or|but|of|to|from|than|with|by|is|are|was|were))$", re.I)
+
+
+def dangling(text: str) -> str:
+    """The last words of the first story sentence that ends mid-thought, or "" (never the sources line or signature)."""
+    for para in re.split(r"\n\s*\n", story_of(text or "")):
+        for sent in re.split(r"(?<=[.!?])\s+", para.strip()):
+            sent = re.sub(r"[\s\"”’')\]]+$", "", sent.strip())
+            if not sent.endswith((".", "!", "?")) or len(sent.split()) < 4:
+                continue
+            m = DANGLING.search(sent.rstrip(".!?").rstrip())
+            if m:
+                return m.group(1).strip()
+    return ""
 
 
 CASHTAG = re.compile(r"(?<![\w$])\$([A-Z]{2,6})\b")

@@ -288,7 +288,7 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
 
         links = [x.url for x in pkg.links if x.kind != "pricechat"] if pkg is not None else []
         links += [str(x.get("url") or "") for x in ev.sources or []]
-        got, looks = await preview.first_working(links, transport)
+        got, looks = await preview.first_working(links, transport, story=str(getattr(ev, "title", "") or getattr(ev, "headline", "") or ""))
         if got is None:
             why = "; ".join(f"{p.url and preview.site_of(p.url)}: {p.why}" for p in looks) or "the story has no source article link"
             ev.facts = {**(ev.facts or {}), "visual": {**meta, "kind": "held", "layout": "held", "previews": [p.out() for p in looks], "why": meta.get("why", "")}}

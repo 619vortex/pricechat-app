@@ -69,6 +69,15 @@ def is_roundup(title: str) -> bool:
     # "Trump Downplays Microsoft, JPMorgan Outages, Saying 'It's Life'" was refused as a round-up)
     if any(CONTINUATION.match(p) for p in parts[1:]):
         return False
+    # a sentence-case headline whose last part joins two clauses that each have their own capitalised subject is a list too (audit
+    # 2026-12-01, a podcast episode title: "Iranian drone attack hits Kuwait, Hatta opens hydroelectric plant and Abu Dhabi menus to add
+    # calorie counts"). Title Case headlines are left alone: every word is capitalised there, so a subject can't be told from a verb
+    words = [w for w in re.findall(r"[A-Za-z][\w'’-]*", t)]
+    sentence_case = len(words) >= 8 and sum(w[0].isupper() for w in words[1:]) <= 0.4 * (len(words) - 1)
+    if sentence_case and len(parts) >= 2:
+        halves = re.split(r"\s+and\s+(?=[A-Z])", parts[-1], maxsplit=1)
+        if len(halves) == 2 and all(len(h.split()) >= 3 for h in halves) and halves[0][:1].isupper():
+            parts = parts[:-1] + halves
     return len(parts) >= 3 and all(len(p.split()) >= _SEGMENT_WORDS for p in parts)
 
 

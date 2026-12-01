@@ -617,6 +617,8 @@ def chart_subject(text: str) -> tuple[str, str, str] | None:
 # and no implication of guilt". A controversy story may show the public figure it is about; never a private person, never on a story of
 # violence or death, and never a photo of an arrest, a courtroom, a police scene or a prison (that photo would imply the guilt).
 # an act of violence in the headline: never a person's portrait for it (the war's diplomacy is fine: "Trump tells Xi ... end Ukraine war")
+ACCUSATION = re.compile(r"\b(charged|charges?|indict\w*|arrest\w*|accus\w*|alleg\w*|convict\w*|sentenc\w*|guilty|fraud|bribe\w*|bugging|spy\w*|"
+                        r"espionage|stole|stolen|theft|smuggl\w*|laundering|sued|sues|lawsuit|probe\w*|investigat\w*)\b", re.I)
 ACT_OF_VIOLENCE = re.compile(r"\b(strikes?|struck|attack\w*|kill\w*|dead|deaths?|dies|died|bomb\w*|shell(?:ed|ing)|missiles?|drones?|explosions?|"
                              r"blasts?|shooting|shot|gunm[ae]n|invad\w*|invasion|intercept\w*|wounded|injur\w*|casualt\w*|massacre\w*|"
                              r"assassinat\w*|hostages?|murder\w*|terror\w*|raids?)\b", re.I)
@@ -1061,8 +1063,11 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
         got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)  # the person first in its plans
         if got is not None:
             return await _person_out(got, ev, text, used, transport, records, base, platform)
-    if lib is not None and lib.key in photography.PORTRAITS and ACT_OF_VIOLENCE.search(text):
-        lib = None  # a company shown by its chief's portrait: never on a story of violence (validation.audit_image's rule, applied before)
+    if lib is not None and lib.key in photography.PORTRAITS and (ACT_OF_VIOLENCE.search(text) or ACCUSATION.search(text)):
+        # a company shown by its chief's portrait: never on a story of violence (validation.audit_image's rule, applied before), and never on
+        # a charge, arrest or crime story, where the face reads as the accused's (audit 2026-12-01, TG81: "Saudi national charged in OpenAI
+        # bugging" carried Sam Altman's portrait)
+        lib = None
     if lib is not None:
         got = await photography.library_photo(lib, transport=transport, records=records)
         if got is not None:

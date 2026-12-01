@@ -121,11 +121,32 @@ async def check(url: str, transport: Any = None) -> Preview:
         return Preview(url, False, f"the article could not be read ({type(e).__name__})")
 
 
-async def first_working(urls: list[str], transport: Any = None, limit: int = 3) -> tuple[Preview | None, list[Preview]]:
-    """The first source article (in the post's own order) whose preview shows a real picture, and every look taken."""
+def same_story(page_title: str, story: str) -> bool:
+    """Whether the article page's own title tells the post's story: at least a third of the story's content words (or two of them, for a
+    short headline) are in the page's title. An empty page title passes (nothing says it's another story)."""
+    import re as _re
+
+    if not page_title or not story:
+        return True
+    words = lambda t: {w for w in _re.findall(r"[a-z0-9$]{3,}", t.lower()) if w not in _STOP}  # noqa: E731
+    a, b = words(story), words(page_title)
+    shared = len(a & b)
+    return shared >= 2 or (bool(a) and shared / len(a) >= 1 / 3)
+
+
+_STOP = {"the", "and", "for", "with", "from", "that", "this", "after", "amid", "over", "into", "says", "said", "will", "new", "its", "his", "her",
+         "has", "have", "are", "was", "were", "not", "but", "about", "more", "than", "just", "now"}
+
+
+async def first_working(urls: list[str], transport: Any = None, limit: int = 3, story: str = "") -> tuple[Preview | None, list[Preview]]:
+    """The first source article (in the post's own order) whose preview shows a real picture and whose page tells the same story, and every
+    look taken. story: the post's headline (audit 2026-12-01, TG85: a Tether-fees post showed Bitcoin Magazine's "Bithumb Hack Exposed
+    Passports" preview, another story's page)."""
     looks: list[Preview] = []
     for u in list(dict.fromkeys(u for u in urls if u))[:limit]:
         p = await check(u, transport)
+        if p.ok and story and not same_story(p.title, story):
+            p = Preview(p.url, False, f"the page's title is another story: {p.title[:90]}", p.image_url, p.width, p.height, p.site, p.title)
         looks.append(p)
         if p.ok:
             return p, looks
