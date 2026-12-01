@@ -56,6 +56,12 @@ class Bot:
         self.sent.append((chat, text))
         return {"message_id": len(self.sent)}
 
+    async def send_photo(self, chat: Any, png: bytes, caption: str, buttons: Any = None, html: bool = False, **_: Any) -> dict[str, Any]:
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        self.sent.append((chat, caption))
+        self.photos = getattr(self, "photos", 0) + 1
+        return {"message_id": len(self.sent)}
+
 
 def test_no_backlog_then_new_trades_are_posted_once(db: Session) -> None:
     rpc, bot = Rpc(["none"]), Bot()
@@ -75,3 +81,17 @@ def test_small_trades_are_skipped_and_off_means_off(db: Session) -> None:
     asyncio.run(g.run(db, bot, SimpleNamespace(gummy_trades_chat="@x", gummy_trades_min_usd=10**9), rpc, {"price_usd": 0.000375}))
     assert bot.sent == []
     assert asyncio.run(g.run(db, bot, SimpleNamespace(gummy_trades_chat="", gummy_trades_min_usd=10), rpc, {})) == {"skipped": "off"}
+
+
+def test_trades_go_out_as_picture_cards_and_whales_are_called_out(db: Session) -> None:
+    from app.earn.gummy_card import card
+
+    for side, usd in (("buy", 962.0), ("buy", 12.5), ("sell", 63.7), ("buy", None)):
+        assert card(side, usd, 1_000_000.0, 2)[:8] == b"\x89PNG\r\n\x1a\n"
+    t = {"side": "buy", "gummy": 2_566_370.0, "sol": 6.5, "usdc": None, "wallet": "H46Uxka3KFiWC5niCkKhEWbNg3TQR7YWARN9Ege2hvmV", "sig": "x"}
+    assert g.message(t, 0.000375, None).startswith("🐳🐳🐳 <b>GUMMY WHALE BUY</b>")
+    rpc, bot = Rpc(["none"]), Bot()
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
+    rpc.sigs = ["trade1", "none"]
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
+    assert getattr(bot, "photos", 0) == 1 and "GUMMY" in bot.sent[0][1]

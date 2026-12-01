@@ -80,13 +80,27 @@ def message(t: dict[str, Any], price: float | None, mcap: float | None) -> str:
     if t["usdc"]:
         paid.append(f"{t['usdc']:,.2f} USDC")
     w = t["wallet"]
-    lines = [f"{'🟢' if buy else '🔴'} <b>GUMMY {'BUY' if buy else 'SELL'}</b>",
+    from app.earn.gummy_card import WHALE_USD
+
+    whale = buy and usd is not None and usd >= WHALE_USD
+    lines = [("🐳🐳🐳 <b>GUMMY WHALE BUY</b>" if whale else f"{'🟢' if buy else '🔴'} <b>GUMMY {'BUY' if buy else 'SELL'}</b>"),
              candies if buy else "",
              (f"💵 <b>${usd:,.2f}</b>" if usd is not None else "💵 value n/a") + (f" ({' + '.join(paid)})" if paid else ""),
              f"🍬 {_num(t['gummy'])} GUMMY",
              f"👛 <a href=\"https://solscan.io/account/{w}\">{w[:4]}…{w[-4:]}</a>" + (f" · MC ${_num(mcap)}" if mcap else ""),
              f"<a href=\"https://solscan.io/tx/{html.escape(t['sig'])}\">Transaction</a> · <a href=\"https://dexscreener.com/solana/{MINT}\">Chart</a>"]
     return "\n".join(x for x in lines if x)
+
+
+def _game_stage(db: Session) -> int:
+    """GUMMY's evolution in the game, so the card shows the same GUMMY (0 before the game has started)."""
+    try:
+        from app.models.exchange import ExSetting
+
+        row = db.get(ExSetting, "gummy_life")
+        return int(((row.value or {}).get("game") or {}).get("stage") or 0) if row is not None else 0
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def _state(db: Session) -> tuple[Any, dict[str, Any]]:
@@ -147,9 +161,17 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
     floor = float(getattr(settings, "gummy_trades_min_usd", 10) or 0)
     worth = [t for t in trades if price is None or t["gummy"] * price >= floor]
     posted = 0
+    stage = _game_stage(db)
     for t in worth[:MAX_POSTS]:
+        text = message(t, price, mcap)
         try:
-            await client.send_message(chat, message(t, price, mcap), html=True)
+            try:  # the card makes it impossible to miss (owner, 2026-12-02); text alone if the picture can't go
+                from app.earn.gummy_card import card
+
+                await client.send_photo(chat, card(t["side"], t["gummy"] * price if price else None, t["gummy"], stage), text, html=True)
+            except Exception as exc:  # noqa: BLE001
+                log.info("GUMMY trade card not sent (%s): text instead", type(exc).__name__)
+                await client.send_message(chat, text, html=True)
             posted += 1
         except Exception as exc:  # noqa: BLE001 - a refused post never stops the cursor (no repeats)
             log.warning("GUMMY trade not announced (%s: %s)", type(exc).__name__, str(exc)[:120])
