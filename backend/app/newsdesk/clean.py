@@ -1075,10 +1075,8 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
     got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)
     if got is not None:
         return await _person_out(got, ev, text, used, transport, records, base, platform)
-    if b.cls in ("outage", "cyber") and b.incident is not None:  # no photograph of the service: its name and status, nothing invented
-        got = _template("outage", _outage(ev, b, None), fmt, base)
-        if got:
-            return got
+    # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph -> text only; no drawn poster stands in (the outage graphic
+    # was such a stand-in)
     return text_only(base, f"no photograph shows this {b.cls} story's subject")
 
 

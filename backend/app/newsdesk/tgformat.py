@@ -70,9 +70,20 @@ def news_rules_live(settings: Any) -> bool:
     return mode(settings) == "live" or str(getattr(settings, "terminal_tg_news_rules", "off") or "off") == "live"
 
 
+# Words of MARKET_LINK that also name places or non-financial things (owner, 2026-12-01 URGENT: message 252 "Israeli settlers target
+# churches in attacks on Palestinian villages" passed as a market story because its summary said "West Bank"). Removed before matching.
+NOT_MARKET = re.compile(
+    r"\b(west|left|south|north|east) bank\b|\b(food|blood|sperm|river|data|memory|power|seed|gene) banks?\b"
+    r"|\b(prisoner|hostage|captive|detainee|body|bodies|fire|gunfire|rocket|missile|cultural|student|information|views?) exchanges?\b"
+    r"|\bexchanges? (of|between) (fire|gunfire|prisoners|hostages|captives|detainees|bodies|strikes|blows|views)\b"
+    r"|\b(relief|aid|humanitarian|charity|emergency|refugee|victims'?|memorial|scholarship|legal defen[cs]e) funds?\b"
+    r"|\bships? of the desert\b|\b(hospital|rescue|migrant|aid|flotilla) ships?\b|\bflotilla\b",
+    re.I)
+
+
 def market_link(ev: NdEvent) -> str:
-    """The words that tie a story to a market ("" = none)."""
-    text = f"{ev.headline or ''} {ev.title or ''} {ev.summary or ''}"
+    """The words that tie a story to a market ("" = none). Place names and non-financial uses of market words don't count."""
+    text = NOT_MARKET.sub(" ", f"{ev.headline or ''} {ev.title or ''} {ev.summary or ''}")
     m = MARKET_LINK.search(text)
     return m.group(0) if m else ""
 

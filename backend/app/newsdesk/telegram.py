@@ -31,7 +31,7 @@ from app.db.singleton import get_or_create
 from app.config.settings import Settings
 from app.db.base import utcnow
 from app.models.newsdesk import NdEvent, NdStory, NdTelegramPost, NdTelegramSettings
-from app.newsdesk import brief, card, chaos, checks, engine, events, livedata, moves, sources, writer
+from app.newsdesk import brief, chaos, checks, engine, events, livedata, moves, sources, writer
 from app.security import credentials
 from app.telegram.errors import TelegramError, TelegramRateLimitError, TelegramRequestError, TelegramUnavailableError
 
@@ -198,9 +198,8 @@ async def compose(settings: Settings, ev: NdEvent, transport: Any = None, *, db:
         h, plain, choice = brief.telegram_html(ev.headline, summary, srcs, b, ev.key, recent)
         result = brief.check(plain, source_text=told, names=names, brief=b, max_len=MAX_LEN)
         if result.ok:
-            at = _aware(datetime.fromisoformat(f["as_of"] if f.get("as_of") else f["published_at"]), now) if (f.get("as_of") or f.get("published_at")) else now
-            png = card.render(ev.headline, b, names, at or now, stat=str(f.get("stat") or ""), spark=list(f.get("spark") or []),
-                              stat_window=str(f.get("window") or "") if f.get("kind") in ("move", "wide") else "")
+            # owner, 2026-12-01: the branded headline card is gone from every path; without a verified photo the post is text only
+            png = None
             return {"headline": ev.headline, "summary": summary, "html": h, "plain": plain, "sources": srcs, "writer": origin, "card": png, "choice": choice,
                     "link": f"event:{ev.id}", "title": ev.title, "source": (srcs[0]["name"] if srcs else "Price Chat")[:60], "fingerprint": checks.fingerprint(ev.headline),
                     "label": b.label, "evidence": ev.evidence}, ""
@@ -383,13 +382,9 @@ async def _deliver(client: Any, chat_id: int, message: dict[str, Any]) -> dict[s
         try:
             return await client.send_photo(chat_id, message["card"], caption=message["html"], html=True, silent=True, **extra)
         except TelegramRequestError as e:
-            logger.info("tgnews: the card was refused (%s)", e)
-            if not message.get("preview") and not message.get("text_ok"):
-                raise  # never bare text instead: the lane pauses and the post is tried again later, picture and all
+            logger.info("tgnews: the picture was refused (%s): the words go alone", e)
     if message.get("preview"):  # the source article's own preview, shown by Telegram above the words (app/newsdesk/preview)
         return await client.send_message(chat_id, message["html"], html=True, silent=True, preview_url=message["preview"], **extra)
-    if not message.get("text_ok"):  # owner, 2026-11-23: the desk never sends a text-only post unless the owner chose to
-        raise NoPicture("Telegram refused the picture and the post has no article preview: held, not sent as text")
     return await client.send_message(chat_id, message["html"], html=True, silent=True, **extra)
 
 
@@ -604,14 +599,12 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         v2 = tgformat.compose(message, ev, now)  # the market-first caption (sent live; shown to the owner in preview)
         if news_rules:  # no link preview, no source list, one headline (owner-approved format, 2026-11-29)
             message["html"], message["plain"], message["preview"] = v2[0], v2[1], ""
-        if not has_picture(message):  # owner, 2026-11-24: the branded Price Chat card before holding (app/newsdesk/newscard)
-            from app.newsdesk import newscard
-
-            png = newscard.fallback(db, ev, now)
-            if png:
-                message["card"] = png
-                message["choice"] = {**(message.get("choice") or {}), "picture": "branded card"}
-                ev.facts = {**(ev.facts or {}), "visual": {**((ev.facts or {}).get("visual") or {}), "telegram": "branded card"}}
+        if not has_picture(message):
+            # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph -> text only. The branded headline card that used to
+            # fill this gap (2026-11-24) is removed from every path: it went out on message 252 after the visual editor chose text only
+            message["text_ok"] = True
+            message["choice"] = {**(message.get("choice") or {}), "picture": "text only"}
+            ev.facts = {**(ev.facts or {}), "visual": {**((ev.facts or {}).get("visual") or {}), "telegram": "text only"}}
         if not has_picture(message):  # any format: no picture, no article preview, no card, no owner's choice -> waiting in the Terminal
             events.mark(ev, "telegram", "held", "no picture and no article preview")
             logger.info("tgnews: event %s held for review: no picture and no article preview", ev.id)
@@ -649,7 +642,7 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
 async def _preview_copy(db: Session, client: Any, ev: NdEvent, message: dict[str, Any], v2: tuple[str, str], now: datetime) -> None:
     """Market-first preview: the post the channel just got, in the new format, to the owner's chat, with what the new rules would do."""
     from app import alerts
-    from app.newsdesk import newscard, tgformat
+    from app.newsdesk import tgformat
 
     chat = alerts.owner_chat(db)
     if not chat:
@@ -662,7 +655,7 @@ async def _preview_copy(db: Session, client: Any, ev: NdEvent, message: dict[str
             verdict += f". In its place: {sub.headline or sub.title}"
     else:
         verdict = "would post"
-    card = message.get("card") if message.get("card") and not message.get("preview") else newscard.render(ev, now)
+    card = message.get("card") if message.get("card") and not message.get("preview") else None
     head = f"🔎 PREVIEW · channel message {ev.tg_message_id} · new rules: {verdict}" + "\n\n"
     try:
         if card:

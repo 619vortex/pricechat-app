@@ -204,7 +204,7 @@ def test_approval_posts_to_telegram_only_after_a_recheck(db: Session, channel: l
     out = asyncio.run(findings.approve(db, get_settings(), object(), f.id, "owner", now=NOW + timedelta(minutes=2)))
     assert out == {"ok": True, "message": 321}
     msg = channel[0]
-    assert msg["card"] and msg["writer"] == "finding-unexplained"
+    assert msg["card"] is None and msg["text_ok"] and msg["writer"] == "finding-unexplained"  # owner, 2026-12-01: no headline card
     assert msg["plain"].startswith("🔍 UNEXPLAINED #1")  # the series, numbered
     assert "Data: Hyperliquid" in msg["plain"] and "not financial advice" in msg["plain"] and msg["plain"].endswith("@thepricechat")
     db.refresh(f)

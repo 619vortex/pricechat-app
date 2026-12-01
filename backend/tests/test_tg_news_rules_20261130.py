@@ -71,7 +71,7 @@ async def test_a_financial_story_goes_out_in_the_branded_format(client: Any, db:
     assert out.get("sent"), out
     cap = tg.sent[0]["caption"]
     assert not tg.sent[0].get("preview_url")  # no other site's link preview
-    assert tg.sent[0]["image"] is not None
+    assert tg.sent[0]["image"] is None  # owner, 2026-12-01: no verified photo -> text only (the branded card is gone)
     assert cap.rstrip().endswith("@thepricechat") and "<a href" not in cap and "Source" not in cap and "🔗" not in cap
     assert len(tg.sent) == 1  # no owner preview copy: the rules are live, not previewed
 

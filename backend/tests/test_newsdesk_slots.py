@@ -175,17 +175,8 @@ async def test_priority_subjects_rank_first_but_never_lower_the_bar(db: Session)
 async def test_telegram_and_x_each_deliver_the_market_check_in_their_own_format(db: Session) -> None:
     now = SLOT + timedelta(minutes=1)
     await decide(db, now)
-    row = engine.settings_row(db)  # the owner's switch off (2026-11-24: the branded card is the default fallback; off = the hold below)
-    row.state = {**(row.state or {}), "card_fallback": False}
-    db.commit()
     tg = Tg()
-    out = await lane.tick(db, get_settings(), tg, now, quotes={})
-    # owner, 2026-11-23: the market check has no source article and (with no quotes here) no verified chart or photo: it waits for the
-    # owner instead of going out as bare text. Released as words alone, it goes in its own format.
-    assert out["sent"] is None and tg.sent == [] and released(db)[0].tg_status == "held"
-    from app.terminal import feed
-
-    feed.release_held(db, released(db)[0].id, "text", now)
+    # owner, 2026-12-01: no verified chart or photo -> the words alone, in its own format (no branded card, no waiting)
     out = await lane.tick(db, get_settings(), tg, now, quotes={})
     assert out["sent"] == 144 and tg.sent[0]["card"] is False and tg.sent[0]["text"].startswith("<b>Crypto holds steady")
     desk = engine.settings_row(db)

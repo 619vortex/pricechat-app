@@ -330,7 +330,7 @@ async def test_live_channel_gets_the_branded_format_without_a_preview_and_x_is_u
     sent = tg.sent[0]
     cap = sent["caption"]
     assert "preview_url" not in sent or not sent.get("preview_url")  # never another site's link preview
-    assert sent["image"] is not None  # the Price Chat card instead
+    assert sent["image"] is None  # owner, 2026-12-01: no verified photo -> text only (the branded card is gone)
     assert "Ras Tanura" in cap and cap.rstrip().endswith("@thepricechat") and "<a href" not in cap and "Source" not in cap
     db.expire_all()
     ev = db.get(NdEvent, ev.id)

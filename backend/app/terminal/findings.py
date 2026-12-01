@@ -488,17 +488,6 @@ def _caption(r: TmFinding) -> tuple[str, str]:
     return htm, plain
 
 
-def _card(r: TmFinding, now: datetime) -> bytes | None:
-    from app.models.newsdesk import NdEvent
-    from app.newsdesk import newscard
-
-    f = r.facts or {}
-    stat = f"{float(f['pct']):+.1f}%" if isinstance(f.get("pct"), (int, float)) else ""
-    ev = NdEvent(key=f"finding:{r.id}", kind="data", title=r.headline, headline=r.headline, summary=r.body[:300], topic="markets",
-                 category="markets", status="candidate", virality=70.0, label="", parts={}, evidence="official",
-                 facts={"stat": stat, "symbol": r.subject if stat else None, "as_of": now.isoformat()},
-                 sources=[{"name": "Price Chat", "url": ""}], first_seen=now)
-    return newscard.render(ev, now)
 
 
 def recheck(db: Session, r: TmFinding, now: datetime) -> str:
@@ -547,9 +536,6 @@ async def approve(db: Session, settings: Any, client: Any, finding_id: int, who:
     if (ser := series_of(r)) is not None:
         r.facts = {**(r.facts or {}), "series": ser[0], "series_no": series_number(db, ser[0])}
     htm, plain = _caption(r)
-    png = _card(r, now)
-    if png is None:
-        return {"ok": False, "why": "the card couldn't be drawn; nothing was posted"}
     handle = channel_handle(db)
     rights, problem = await tgl.bot_rights(client, handle) if handle else (None, "no announcement channel")
     if rights is None:
@@ -557,7 +543,7 @@ async def approve(db: Session, settings: Any, client: Any, finding_id: int, who:
     s = tgl.settings_row(db)
     post = await tgl.send(db, s, client, {"link": f"finding:{r.id}", "title": r.headline, "headline": r.headline, "plain": plain, "html": htm,
                                           "source": "Price Chat", "sources": [], "fingerprint": f"finding:{r.key}"[:64], "writer": f"finding-{r.kind}",
-                                          "card": png}, handle, rights, now)
+                                          "card": None, "text_ok": True}, handle, rights, now)  # owner, 2026-12-01: no headline card
     if post is None:
         return {"ok": False, "why": (s.state or {}).get("problem") or "not delivered"}
     r.status, r.message_id, r.decided_at, r.decided_by, r.note = "published", post.message_id, now, _owner_who(who), "approved by the owner"
