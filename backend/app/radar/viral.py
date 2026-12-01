@@ -26,7 +26,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.radar import RdItem, RdNarrative, RdThread, RdViral
+from app.models.radar import RdEarly, RdItem, RdNarrative, RdThread, RdViral
 from app.radar import entities as ent
 from app.radar import pc
 
@@ -391,13 +391,20 @@ def estimate(db: Session, settings: Any, now: datetime) -> dict[str, Any]:
     plans = [
         {"name": "Shadow (now)", "posts_per_day": seen_n, "users_per_day": 0, "usd_day": 0.0, "usd_month": 0.0, "fits_today": True,
          "note": "posts Terminal already reads (the X Intelligence watchlist and ingested posts): no new cost, no small-account discovery"},
+        {"name": "Targeted (recommended)", "posts_per_day": 3 * 10 + 3, "users_per_day": 9,
+         "usd_day": round(33 * PRICE_POST_READ + 9 * PRICE_USER_READ, 2), "usd_month": round(30 * (33 * PRICE_POST_READ + 9 * PRICE_USER_READ), 2),
+         "fits_today": 33 * PRICE_POST_READ + 9 * PRICE_USER_READ <= head_day + 1e-9,
+         "note": "up to 3 searches a day, only on the radar's most valuable live subjects (value 55+), authors only for the top 3 posts, a same-day "
+                 "re-read of the leader; own cap $8/month and $10 of the month always left for the X experiment and posting"},
         plan("Light discovery", 12, 10, 0.8, 0, "one sector search every 2 hours, 10 posts each, with author follower counts"),
         plan("Hourly discovery", 24, 10, 0.8, 24, "one sector search an hour, plus an hourly re-read of the leading post for its velocity"),
         plan("Wide discovery", 96, 25, 0.7, 200, "a sector search every 15 minutes and re-reads of the top 20: beyond the owner's caps"),
     ]
     reads = str(getattr(settings, "viral_radar_reads", "off"))
     cap = float(getattr(settings, "viral_radar_daily_usd", 0.5))
-    return {"x_budget": {"daily_usd": float(lim["daily_usd"]), "monthly_usd": float(lim["monthly_usd"]), "spent_today": round(today, 2), "spent_month": round(month, 2),
+    return {"mode": str(getattr(settings, "viral_radar_mode", "targeted")), "monthly_cap_usd": float(getattr(settings, "viral_radar_monthly_usd", 8.0)),
+            "spent_month": round(_spent_month(db, now), 2), "account_month_reserve": ACCOUNT_MONTH_RESERVE, "targets": targets(db, now)[:5],
+            "x_budget": {"daily_usd": float(lim["daily_usd"]), "monthly_usd": float(lim["monthly_usd"]), "spent_today": round(today, 2), "spent_month": round(month, 2),
                          "posting_reserve_day": WRITE_RESERVE_DAY, "headroom_today": round(head_day, 2), "refusal_now": protect_posting(db, settings, now, extra=0.05)},
             "reads": reads, "cap_usd_day": cap, "plans": plans, "spent_today": round(_spent(db, now), 2),
             "coverage": {"watchlist_posts_24h": seen_n, "sectors": list(SECTORS),
@@ -427,6 +434,15 @@ def refusal(db: Session, settings: Any, now: datetime, cost: float) -> str | Non
     cap = float(getattr(settings, "viral_radar_daily_usd", 0.5))
     if _spent(db, now) + cost > cap + 1e-9:
         return f"the Viral Radar's own cap of ${cap:.2f} a day is reached"
+    mcap = float(getattr(settings, "viral_radar_monthly_usd", 8.0))
+    if _spent_month(db, now) + cost > mcap + 1e-9:
+        return f"the Viral Radar's own cap of ${mcap:.2f} a month is reached"
+    from app.social.budget import PlatformBudget as _PB
+
+    pb = _PB(db, settings)
+    room = float(pb.limits()["monthly_usd"]) - ACCOUNT_MONTH_RESERVE - float(pb.month()["cost"])
+    if cost > room + 1e-9:  # the X experiment and posting keep their share of the month, whatever the Viral Radar wants
+        return f"keeps ${ACCOUNT_MONTH_RESERVE:.0f} of the month's X budget for the experiment and posting"
     if (why := protect_posting(db, settings, now, extra=cost)):
         return f"posting reserve: {why}"
     try:
@@ -434,6 +450,56 @@ def refusal(db: Session, settings: Any, now: datetime, cost: float) -> str | Non
     except XBudgetExceededError as e:
         return str(e)
     return None
+
+
+def _spent_month(db: Session, now: datetime) -> float:
+    _, s = _spend_state(db, now)
+    return float(sum(v for k, v in (s.get("viral_spend") or {}).items() if k.startswith(now.strftime("%Y-%m"))))
+
+
+ACCOUNT_MONTH_RESERVE = 10.0  # of the $30 month: November's whole account spend was $5.96 (reads $4.63, posting $1.33)
+TARGETED_PER_DAY = 3  # searches a day; each: 10 posts ($0.05) + the top 3 authors ($0.03) + a same-day re-read of the leader ($0.005)
+TARGET_MIN_VALUE = 55.0
+_STOP = {"the", "and", "for", "with", "from", "after", "over", "into", "says", "said", "amid", "as", "its", "his", "her", "their", "this", "that",
+         "new", "first", "more", "than", "will", "could", "would", "about", "report", "reports", "shares", "stock", "stocks"}
+
+
+def targets(db: Session, now: datetime) -> list[dict[str, Any]]:
+    """What is worth an X search right now: the radar's most valuable live subjects (exclusives, developments, early signals, narratives),
+    never a broad scan. Query: the subject's names (and cashtag) plus up to two distinctive words of its headline."""
+    from app.radar import briefing, top
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    gaps = [m for m in briefing.competitors_missing(db, now) if m["class"] == "exclusive"]
+    for r in top.rank(db, now, gaps, limit=15):
+        if r["value"] < TARGET_MIN_VALUE or r["kind"] not in ("exclusive", "development", "early", "narrative"):
+            continue
+        o = r.get("open") or {}
+        keys: list[str] = []
+        if o.get("thread"):
+            th = db.get(RdThread, o["thread"])
+            keys = ent.strong((th.entities or []) if th else [])
+        elif o.get("signal"):
+            w = db.get(RdEarly, o["signal"])
+            keys = list((w.subject or []) if w else [])
+        elif o.get("narrative"):
+            n = db.get(RdNarrative, o["narrative"])
+            keys = list((n.entities or []) if n else [])
+        keys = [k for k in keys if ent.type_of(k) != "theme"][:2] or keys[:1]
+        if not keys or "|".join(keys) in seen:
+            continue
+        seen.add("|".join(keys))
+        names = []
+        for k in keys:
+            nm = ent.name_of(k)
+            names.append(f'"{nm}"' if " " in nm else nm)
+            if k.startswith("asset:"):
+                names.append("$" + k.split(":", 1)[1])
+        words = [w for w in re.findall(r"[A-Za-z][A-Za-z-]{3,}", r["title"]) if w.lower() not in _STOP and w.lower() not in " ".join(names).lower()][:2]
+        q = "(" + " OR ".join(names) + ")" + (f" ({' OR '.join(words)})" if words else "") + " -is:retweet -is:reply lang:en"
+        out.append({"subject": "|".join(keys), "query": q[:480], "value": r["value"], "kind": r["kind"], "title": r["title"]})
+    return out
 
 
 def _record(db: Session, now: datetime, cost: float) -> None:
@@ -453,13 +519,38 @@ async def discover(db: Session, now: datetime, settings: Any, client: Any) -> di
     from app.connectors.x.client import PRICE_POST_READ, PRICE_USER_READ
     from app.radar import memory
 
+    if str(getattr(settings, "viral_radar_reads", "off")) != "on":
+        return {"skipped": "Viral Radar reads are off (VIRAL_RADAR_READS)"}
     st, s = memory._state(db, now)
-    sector = SECTORS[int(s.get("viral_next", 0)) % len(SECTORS)]
-    cost = 10 * PRICE_POST_READ + 10 * PRICE_USER_READ
+    targeted = str(getattr(settings, "viral_radar_mode", "targeted")) == "targeted"
+    sector, target = SECTORS[int(s.get("viral_next", 0)) % len(SECTORS)], None
+    if targeted:
+        day = now.strftime("%Y-%m-%d")
+        done = {k: v for k, v in (s.get("viral_searched") or {}).items() if v >= (now - timedelta(hours=12)).isoformat()}
+        if sum(1 for v in (s.get("viral_searched") or {}).values() if v.startswith(day)) >= TARGETED_PER_DAY:
+            return {"skipped": f"{TARGETED_PER_DAY} targeted searches today already"}
+        target = next((t for t in targets(db, now) if t["subject"] not in done), None)
+        if target is None:
+            return {"skipped": "nothing valuable enough to search for right now (no search, no cost)"}
+        cost = 10 * PRICE_POST_READ + 3 * PRICE_USER_READ
+    else:
+        cost = 10 * PRICE_POST_READ + 10 * PRICE_USER_READ
     if (why := refusal(db, settings, now, cost)):
         return {"skipped": why}
-    body = await client.search_recent(QUERIES[sector], max_results=10, authors=True)
-    _record(db, now, cost)
+    if targeted:
+        body = await client.search_recent(target["query"], max_results=10, authors=False)  # type: ignore[index]
+        top3 = sorted(body.get("data") or [], key=lambda p: -sum((p.get("public_metrics") or {}).get(k, 0) for k in ("like_count", "retweet_count", "reply_count", "quote_count")))[:3]
+        ub = await client.users_by_ids([str(p.get("author_id") or "") for p in top3]) if top3 else {}
+        body = {**body, "includes": {"users": ub.get("data") or []}}
+        _record(db, now, 10 * PRICE_POST_READ + len(ub.get("data") or []) * PRICE_USER_READ)
+        st, s = memory._state(db, now)
+        searched = {k: v for k, v in (s.get("viral_searched") or {}).items() if v >= (now - timedelta(days=2)).isoformat()}
+        searched[target["subject"]] = now.isoformat()  # type: ignore[index]
+        s["viral_searched"] = searched
+        memory._save(st, s, now)
+    else:
+        body = await client.search_recent(QUERIES[sector], max_results=10, authors=True)
+        _record(db, now, cost)
     users = {u["id"]: u for u in ((body.get("includes") or {}).get("users") or []) if u.get("id")}
     got = 0
     for p in body.get("data") or []:
@@ -489,7 +580,8 @@ async def discover(db: Session, now: datetime, settings: Any, client: Any) -> di
                 _snap(lead, now, p.get("public_metrics") or {})
                 reread = lead.post_id
         db.commit()
-    return {"sector": sector, "posts": got, "reread": reread, "spent_today": round(_spent(db, now), 3)}
+    return {"mode": "targeted" if targeted else "sectors", "target": target, "sector": None if targeted else sector, "posts": got, "reread": reread,
+            "spent_today": round(_spent(db, now), 3), "spent_month": round(_spent_month(db, now), 3)}
 
 
 def out(v: RdViral) -> dict[str, Any]:

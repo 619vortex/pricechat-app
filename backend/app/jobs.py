@@ -829,7 +829,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 300, radar_pass, initial_delay_seconds=150, timeout_seconds=240),
         JobSpec("newsdesk.radar_catalysts", "Terminal: Catalyst Radar calendars", "The Federal Reserve's FOMC calendar and the BEA's release dates (free official pages), every 6 hours; only with RADAR_MODE=shadow",
                 21600, radar_catalysts, initial_delay_seconds=240, timeout_seconds=90),
-        JobSpec("newsdesk.viral_discovery", "Terminal: Viral Radar discovery", "Topical X searches across crypto, stocks, commodities and macro, with author follower counts, and a same-day re-read of the leading post: off until the owner turns on VIRAL_RADAR_READS; own daily cap, the account's X budget and the posting reserve",
+        JobSpec("newsdesk.viral_discovery", "Terminal: Viral Radar discovery", "Targeted X searches only on the radar's most valuable live subjects (max 3 a day, top 3 authors, a same-day re-read of the leader): off until the owner turns on VIRAL_RADAR_READS; own caps ($0.50/day, $8/month), $10 of the month kept for the X experiment and posting, the posting reserve",
                 3600, viral_discovery, initial_delay_seconds=300, timeout_seconds=120),
         JobSpec("newsdesk.x_conversion_report", "X: follower-conversion audit", "Impressions, profile visits and follows by content type, logged (read only)",
                 21600, x_conversion_report, initial_delay_seconds=150, timeout_seconds=180),

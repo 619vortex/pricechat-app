@@ -192,6 +192,10 @@ class FakeX:
                           "public_metrics": m(300, 50, 20, 5)}],
                 "includes": {"users": [{"id": "u1", "username": "oilwatcher", "public_metrics": {"followers_count": 1200}}]}}
 
+    async def users_by_ids(self, ids: list[str]) -> dict[str, Any]:
+        self.calls.append("users")
+        return {"data": [{"id": "u1", "username": "oilwatcher", "public_metrics": {"followers_count": 1200}}]}
+
     async def public_posts(self, ids: list[str]) -> dict[str, Any]:
         self.calls.append("lookup")
         return {"data": [{"id": ids[0], "public_metrics": m(900, 150, 60, 20)}]}
@@ -205,6 +209,7 @@ def test_discovery_never_reads_while_off(db: Session, s: Any) -> None:
 
 def test_discovery_reads_inside_its_cap_and_the_posting_reserve(db: Session, monkeypatch: pytest.MonkeyPatch, s: Any) -> None:
     monkeypatch.setattr(s, "viral_radar_reads", "on")
+    monkeypatch.setattr(s, "viral_radar_mode", "sectors")
     monkeypatch.setattr(s, "viral_radar_daily_usd", 0.2)
     monkeypatch.setattr(s, "x_daily_budget_usd", 5.0)
     monkeypatch.setattr(s, "x_monthly_budget_usd", 30.0)
@@ -219,6 +224,29 @@ def test_discovery_reads_inside_its_cap_and_the_posting_reserve(db: Session, mon
     monkeypatch.setattr(s, "viral_radar_daily_usd", 5.0)
     monkeypatch.setattr(s, "x_daily_budget_usd", 1.6)  # leaves under the $1.50 posting reserve
     assert "posting reserve" in asyncio.run(viral.discover(db, NOW, s, x))["skipped"]
+
+
+def test_targeted_discovery_searches_only_valuable_subjects_inside_the_month(db: Session, monkeypatch: pytest.MonkeyPatch, s: Any) -> None:
+    """Owner 2026-12-01: a Viral Radar strategy inside the existing $30/month X budget, high-value discovery over broad scanning."""
+    from app.radar import memory as mem
+
+    monkeypatch.setattr(s, "viral_radar_reads", "on")
+    monkeypatch.setattr(s, "x_daily_budget_usd", 5.0)
+    monkeypatch.setattr(s, "x_monthly_budget_usd", 30.0)
+    x = FakeX()
+    assert "nothing valuable" in asyncio.run(viral.discover(db, NOW, s, x))["skipped"] and x.calls == []  # nothing worth it: no read
+    monkeypatch.setattr(viral, "targets", lambda db, now: [{"subject": "asset:OIL", "query": "(Oil) (OPEC) -is:retweet -is:reply lang:en", "value": 70,
+                                                           "kind": "exclusive", "title": "Oil spikes as OPEC cuts output"}])
+    out = asyncio.run(viral.discover(db, NOW, s, x))
+    assert out["mode"] == "targeted" and out["target"]["subject"] == "asset:OIL" and x.calls[:2] == ["search", "users"]
+    assert out["spent_today"] == pytest.approx(0.05 + 0.01 + 0.005)  # 10 posts read at most, 1 author returned, 1 re-read
+    assert "nothing valuable" in asyncio.run(viral.discover(db, NOW, s, x))["skipped"]  # the same subject waits 12 h
+    st, st_s = mem._state(db, NOW)
+    st_s["viral_spend"] = {NOW.strftime("%Y-%m-%d"): 0.065, (NOW.replace(day=2 if NOW.day == 1 else 1)).strftime("%Y-%m-%d"): 7.99}  # another day of this month
+    mem._save(st, st_s, NOW)
+    db.commit()
+    monkeypatch.setattr(viral, "targets", lambda db, now: [{"subject": "asset:GOLD", "query": "(Gold)", "value": 70, "kind": "early", "title": "Gold"}])
+    assert "a month is reached" in asyncio.run(viral.discover(db, NOW, s, x))["skipped"]
 
 
 def test_the_api_and_the_engine(client: TestClient, db: Session, s: Any) -> None:

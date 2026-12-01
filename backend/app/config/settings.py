@@ -314,6 +314,9 @@ class Settings(BaseSettings):
     # budget and the posting reserve
     viral_radar_reads: str = Field("off", pattern="^(off|on)$")
     viral_radar_daily_usd: float = Field(0.5, ge=0, le=5)
+    # targeted (2026-12-01): search X only for the radar's most valuable subjects, inside the existing $30/month; sectors: the old rotation
+    viral_radar_mode: str = Field("targeted", pattern="^(targeted|sectors)$")
+    viral_radar_monthly_usd: float = Field(8.0, ge=0, le=15)
     # owner, 2026-11-30: "do not publish market data without confirmed redistribution rights". Only findings whose every source is listed
     # here can be approved for publication. Hyperliquid's terms don't address it, so it stays out until the owner confirms the rights.
     confirmed_data_sources: str = "SEC EDGAR,exchange announcements,alternative_me,eia,fred"

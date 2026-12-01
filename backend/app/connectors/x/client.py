@@ -153,6 +153,12 @@ class XClient:
         return await self._get(f"/2/tweets/{post_id}/retweeted_by", {"max_results": str(n), "user.fields": "username"},
                                est_cost=PRICE_USER_READ * n, endpoint="tweets/retweeted_by", count_users=True)
 
+    async def users_by_ids(self, ids: list[str]) -> dict[str, Any]:
+        """Accounts by id with their follower counts (GET /2/users): $0.010 per user returned (Viral Radar: only the top few authors)."""
+        ids = [i for i in ids if i][:100]
+        return await self._get("/2/users", {"ids": ",".join(ids), "user.fields": "username,public_metrics"}, est_cost=PRICE_USER_READ * len(ids),
+                               endpoint="users/lookup", count_users=True)
+
     async def public_posts(self, ids: list[str]) -> dict[str, Any]:
         """Look up public posts by id (app-only Bearer is enough)."""
         params = {"ids": ",".join(ids[:100]), "tweet.fields": "created_at,public_metrics", "expansions": "author_id", "user.fields": "username,name"}

@@ -395,3 +395,23 @@ Tests: `tests/test_radar_viral_20261201.py` (19); frontend `RadarViral.test.tsx`
 4. **First pass.** The first pass ingests from the beginning of `nd_stories`, which holds the last 7 days. That takes a few passes at 500 items per source per pass.
 5. **Update the PC worker** (`worker/pricechat_worker/intel.py`) so narratives can be named on the PC.
 6. **Switch it off.** `RADAR_MODE=off` stops the job. The tables stay, and the Terminal falls back to the preview after 24 h.
+
+## Viral Radar inside the existing $30/month (2026-12-01)
+
+**Actual X spend, from the production backup of 2026-11-30 (`ops/radar/x_usage.py`):**
+- November: **$5.96** in total ($4.63 reads, $1.33 posting).
+- The last week ran at about $0.45 a day, which comes to about $14 a month.
+- Caps: $5/day and $30/month. They are not changed.
+
+**Strategy: targeted, not broad.** `VIRAL_RADAR_MODE=targeted` is the default; the old sector rotation is still available as `sectors`.
+- It searches X only for the radar's most valuable live subjects: Top intelligence items with value 55+ (an exclusive, a real development, an early signal or a rising narrative).
+- At most 3 searches a day, and the same subject only once in 12 hours. When nothing qualifies there is no search and no cost.
+- Per search: 10 posts ($0.05), follower counts for only the 3 most-engaged authors ($0.03), and a same-day re-read of the leading post for its velocity ($0.005).
+- Worst case: **$0.255 a day, about $7.65 a month.** The Viral Radar's own cap is $8/month (`VIRAL_RADAR_MONTHLY_USD`), and $0.50/day as before.
+- **$10 of the month is always left** for the X experiment and posting. Any read that would cut into that is refused before it happens.
+- The posting reserve and the account's caps still apply.
+- Projected December total: about $14 at the current run rate plus at most $8, so about **$22 of $30**.
+
+**Why this is worth more than broad scanning.** A sector search finds whatever is loud. A targeted search asks X about a story the radar already ranks as valuable, which brings back early, original accounts and evidence for the verification step. Virality still never counts as evidence.
+
+**Still off:** `VIRAL_RADAR_READS=off` until you turn it on. No spending starts without that switch.
