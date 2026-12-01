@@ -48,6 +48,7 @@ MOMENTUM_QUIET = 2
 USEFUL_MAJORS = 3
 MOVE_FACTOR = 2.0
 KINDS = {"theme": "Emerging theme", "cluster": "Cluster of announcements", "community": "Accelerating community discussion",
+         "viral": "Emerging discussion on X",
          "momentum": "Change in narrative momentum"}
 
 
@@ -221,10 +222,48 @@ def momentum(db: Session, items: list[RdItem], now: datetime) -> int:
     return made
 
 
+def viral_discussions(db: Session, items: list[RdItem], now: datetime) -> int:
+    """An emerging discussion on X (the Viral Radar's topics): at least three independent accounts on one subject in the last 6 hours,
+    growing against the 6 hours before, while major outlets carried it at most once in 24 hours. Tracked like every other early signal."""
+    from app.models.radar import RdViral
+    from app.radar import viral
+
+    made = 0
+    taken: list[set[str]] = []
+    for t in viral.topics(db, now):
+        if t["accounts"] < 3 or not t["growing"] or t["last_6h"] < 3:
+            continue
+        subject = [t["key"]]
+        cov = _coverage(items, subject, now - timedelta(hours=24), now)
+        if len(cov) > QUIET_MAJORS:
+            continue
+        rows = db.scalars(select(RdViral).where(RdViral.last_seen >= now - timedelta(hours=24)).order_by(RdViral.score.desc()).limit(300))
+        posts = [v for v in rows if t["key"] in (v.entities or []) or t["key"].split(":", 1)[-1] in (v.cashtags or [])][:8]
+        ids = {v.post_id for v in posts}
+        if any(len(ids & seen) >= 0.8 * max(1, len(ids)) for seen in taken):
+            continue  # the same posts under another name (Silver and $SLV): one discussion
+        taken.append(ids)
+        why = (f"{t['posts']} posts on X about {t['subject']} from {t['accounts']} accounts ({t['small_accounts']} small), {t['last_6h']} in 6 hours "
+               f"against {t['prev_6h']} before; major outlets: {len(cov)}")
+        if _open(db, "viral", subject, now):
+            continue
+        sig = RdEarly(key=f"viral:{t['key']}:{now:%Y%m%d%H}"[:200], kind="viral", subject=subject, subject_key=t["key"][:160], title=t["subject"][:200],
+                      why=why[:500], detected_at=now, first_at=min((_utc(v.posted_at) for v in posts), default=now), strength=min(1.0, t["accounts"] / 8),  # type: ignore[type-var]
+                      metrics={"posts": t["posts"], "accounts": t["accounts"], "small_accounts": t["small_accounts"], "velocity_per_h": t["velocity_per_h"]},
+                      coverage={"majors_24h": len(cov), "outlets": sorted({i.source for i in cov})},
+                      evidence=[{"item": None, "key": f"x:{v.post_id}", "title": v.text[:300], "source": f"@{v.handle}", "tier": 3, "kind": "x",
+                                 "at": _utc(v.posted_at).isoformat(), "url": v.url} for v in posts],  # type: ignore[union-attr]
+                      status="watching", outcome={})
+        db.add(sig)
+        db.flush()
+        made += 1
+    return made
+
+
 def detect(db: Session, now: datetime, settings: Any = None) -> dict[str, int]:
     items = _items(db, now - BASELINE - timedelta(days=1))
     out = {"theme": themes(db, items, now), "cluster": clusters(db, items, now), "community": community(db, items, now),
-           "momentum": momentum(db, items, now)}
+           "momentum": momentum(db, items, now), "viral": viral_discussions(db, items, now)}
     db.commit()
     return out
 
@@ -323,7 +362,7 @@ def decide(db: Session, sid: int, status: str, note: str, now: datetime) -> RdEa
 def scoreboard(db: Session, now: datetime, days: int = 30) -> dict[str, Any]:
     rows = list(db.scalars(select(RdEarly).where(RdEarly.detected_at >= now - timedelta(days=days), RdEarly.status != "dismissed")))
     out: dict[str, Any] = {"days": days, "kinds": {}}
-    for k in [*KINDS, "all"]:
+    for k in [*KINDS, "all"]:  # viral: the Viral Radar's emerging discussions
         rs = rows if k == "all" else [r for r in rows if r.kind == k]
         c = Counter(r.status for r in rs)
         judged = c["useful"] + c["noise"]

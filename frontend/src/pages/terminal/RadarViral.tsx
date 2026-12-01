@@ -11,7 +11,7 @@ type Growth = [string, number][];
 export type ViralPost = { id: number; post_id: string; handle: string; followers: number | null; url: string; text: string; posted_at: string; source: string;
   tier: string; sector: string; entities: string[]; cashtags: string[]; score: number; kind: string; story: string | null; claims: string[]; read_by: string | null;
   scores: { velocity_per_h?: number; acceleration?: number | null; relative?: number; relevance?: number; originality?: number; discussion?: number;
-    engagement?: number; small_account?: boolean; accelerating?: boolean; copy_of?: string | null };
+    engagement?: number; small_account?: boolean; accelerating?: boolean; copy_of?: string | null; research?: boolean };
   verification: { status?: string; why?: string; sources?: { name: string; url?: string | null }[] }; narrative_id: number | null; thread_id: number | null;
   draft: { text?: string; label?: string; attribution?: { handle: string; url: string; posted_at: string }; status?: string }; growth: Growth };
 type Topic = { subject: string; key: string; posts: number; accounts: number; velocity_per_h: number; last_6h: number; prev_6h: number; growing: boolean;
@@ -20,7 +20,7 @@ type Plan = { name: string; posts_per_day: number; users_per_day: number; usd_da
 type Costs = { x_budget: { daily_usd: number; monthly_usd: number; spent_today: number; spent_month: number; posting_reserve_day: number; headroom_today: number;
   refusal_now: string | null }; reads: string; cap_usd_day: number; plans: Plan[]; spent_today: number;
   coverage: { watchlist_posts_24h: number; sectors: string[]; small_accounts: string } };
-type ViralView = { posts: ViralPost[]; small_accounts: ViralPost[]; drafts: ViralPost[]; topics: Topic[]; costs: Costs; counts: Record<string, number>;
+type ViralView = { posts: ViralPost[]; small_accounts: ViralPost[]; research?: ViralPost[]; ready?: ViralPost[]; drafts: ViralPost[]; topics: Topic[]; costs: Costs; counts: Record<string, number>;
   verification: Record<string, number> };
 
 const KIND: Record<string, string> = { news: "News", opinion: "Opinion", prediction: "Prediction", rumour: "Rumour", unclassified: "Unread" };
@@ -46,7 +46,7 @@ function PostCard({ p }: { p: ViralPost }) {
         <span className={`rd-vkind k-${p.kind}`}>{KIND[p.kind] ?? p.kind}</span>
         <span className={`rd-vver v-${st}`} title={p.verification?.why}>{VER[st] ?? st}</span>
         <a href={p.url} target="_blank" rel="noreferrer" className="rd-vhandle">@{p.handle}</a>
-        <span className="t2-meta">{p.followers != null ? `${n(p.followers)} followers` : p.tier ? `watchlist ${p.tier}` : ""}{s.small_account ? " · small account" : ""}</span>
+        <span className="t2-meta">{p.followers != null ? `${n(p.followers)} followers` : p.tier ? `watchlist ${p.tier}` : ""}{s.small_account ? " · small account" : ""}{s.research ? " · research" : ""}</span>
         <span className="t2-grow" />
         <Spark growth={p.growth} />
       </div>
@@ -103,6 +103,13 @@ export function ViralTab() {
         {data.posts.length === 0 ? <p className="t2-meta">No price-related posts are moving yet.</p> : <ol className="rd-vlist">{data.posts.slice(0, 20).map((p) => <PostCard key={p.id} p={p} />)}</ol>}
       </section>
 
+      {(data.research?.length ?? 0) > 0 && (
+        <section>
+          <h3 className="rd-h">Research from smaller accounts <span className="t2-meta">their own figures, charts or data</span></h3>
+          <ol className="rd-vlist">{data.research!.map((p) => <PostCard key={`r-${p.id}`} p={p} />)}</ol>
+        </section>
+      )}
+
       {data.small_accounts.length > 0 && (
         <section>
           <h3 className="rd-h">From small accounts <span className="t2-meta">under 10k followers</span></h3>
@@ -111,7 +118,7 @@ export function ViralTab() {
       )}
 
       <section>
-        <h3 className="rd-h">News drafts <span className="t2-meta">internal: nothing posts</span></h3>
+        <h3 className="rd-h">News drafts <span className="t2-meta">internal: nothing posts · {data.ready?.length ?? 0} verified and ready for your review</span></h3>
         {data.drafts.length === 0 ? <p className="t2-meta">No drafts yet.</p> : (
           <ul className="rd-vdrafts">{data.drafts.map((p) => (
             <li key={`d-${p.id}`} className="rd-claim">

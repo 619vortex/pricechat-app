@@ -230,3 +230,42 @@ def test_the_api_and_the_engine(client: TestClient, db: Session, s: Any) -> None
     r = client.get("/api/terminal/radar/viral").json()
     assert r["posts"][0]["handle"] == "smalltrader" and r["costs"]["reads"] == "off" and "topics" in r and "drafts" in r
     assert r["posts"][0]["growth"] and r["small_accounts"][0]["scores"]["small_account"]
+
+
+# ------------------------------------------------------------------ stage 1 (overnight): emerging discussions, research, ready drafts
+
+def test_an_emerging_discussion_on_x_becomes_an_early_signal_before_the_major_outlets(db: Session) -> None:
+    from app.models.radar import RdEarly
+    from app.radar import early
+
+    for i in range(4):
+        post(db, f"Silver squeeze: $SLV up {5 + i}% as shorts cover, vaults draining", m(400, 80, 30, 10), hours_ago=1 + i, handle=f"silver{i}", followers=500)
+    post(db, "Silver steady", m(10), hours_ago=10, handle="old", followers=500)
+    viral.rank(db, NOW)
+    assert early.detect(db, NOW)["viral"] == 1
+    w = db.scalar(select(RdEarly).where(RdEarly.kind == "viral"))
+    assert w.subject == ["asset:SILVER"] and w.coverage["majors_24h"] == 0 and "from 5 accounts" in w.why and w.evidence[0]["source"].startswith("@silver")
+    assert early.detect(db, NOW + timedelta(minutes=5))["viral"] == 0  # once
+
+
+def test_research_from_a_small_account_is_flagged(db: Session) -> None:
+    r = post(db, "On-chain data: exchange BTC reserves fell 4.2% this week, the lowest since 2018; chart below. Bitcoin outflows keep rising.",
+             m(600, 120, 60, 30), followers=1500, handle="chainsleuth")
+    big = post(db, "On-chain data: exchange BTC reserves fell 4.2% this week, the lowest since 2018; chart below. Bitcoin outflows keep rising (2)",
+               m(600, 120, 60, 30), followers=500_000, handle="megafund")
+    hype = post(db, "BTC to the moon!!! Bitcoin going parabolic, buy now", m(600, 120, 60, 30), followers=1500, handle="moonboy")
+    viral.rank(db, NOW)
+    assert r.scores["research"] and not big.scores["research"] and not hype.scores["research"]
+    assert [p["handle"] for p in viral.view(db, __import__("app.config.settings", fromlist=["get_settings"]).get_settings(), NOW)["research"]] == ["chainsleuth"]
+
+
+def test_only_verified_discoveries_are_ready_as_news_drafts(db: Session, s: Any) -> None:
+    v = post(db, "Coinbase to list stock tokens next week, says exec", m(5000, 900, 300, 200), followers=3000)
+    db.add(RdItem(key="r1", kind="news", title="Coinbase to list tokenized stocks next week", source="Reuters", tier=1, at=NOW - timedelta(hours=1),
+                  entities=["company:Coinbase"], facts={}))
+    u = post(db, "Hearing Kraken will list stock tokens too", m(5000, 900, 300, 200), followers=3000)
+    db.commit()
+    viral.rank(db, NOW)
+    viral.finish(db, NOW)
+    got = viral.view(db, s, NOW)
+    assert [p["post_id"] for p in got["ready"]] == [v.post_id] and u.draft.get("label") in (None, "rumour") and v.draft["label"] == "verified news"

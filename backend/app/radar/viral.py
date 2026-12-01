@@ -47,9 +47,13 @@ QUERIES = {
 }
 FIN_WORDS = re.compile(r"\b(price|prices|rall(y|ies)|crash\w*|pump\w*|dump\w*|surge\w*|plunge\w*|breakout|liquidat\w*|earnings|guidance|rate cut|rate hike|"
                        r"inflation|cpi|yields?|etf|record high|all-time high|ath|market cap|short squeeze|bull\w*|bear\w*|\d+(\.\d+)?%|\$\d)", re.I)
-PREDICT = re.compile(r"\b(will|going to|gonna|to (hit|reach)|target|by (end of )?20\d\d|next (week|month)|expect\w*|predict\w*|incoming|soon)\b", re.I)
+PREDICT = re.compile(r"\b(will (hit|reach|go|break|rally|crash|dump|pump|explode|flip)|going to|gonna|to (hit|reach) \$?\d|price target|"
+                     r"by (end of )?20\d\d|expect\w*|predict\w*|forecast\w*|incoming|imminent)\b", re.I)
 OPINION = re.compile(r"\b(i think|imo|imho|in my (view|opinion)|i believe|feels like|looks like|should|bullish|bearish|my take|unpopular opinion|thread)\b", re.I)
 RUMOUR = re.compile(r"^\s*hearing\b|\b(rumou?r\w*|reportedly|unconfirmed|hearing that|i'?m hearing|sources say|allegedly|leak\w*|insiders?|word is|apparently)\b|\?", re.I)
+# a small account's own work: figures, charts, on-chain data, flows, a thread of analysis (owner: "valuable research and observations")
+RESEARCH = re.compile(r"\b(chart|data|on-?chain|flows?|wallets?|addresses|filings?|13f|order ?book|open interest|funding|basis|spread|ratio|"
+                      r"backtest|model|analysis|thread)\b|\d+(\.\d+)?%|\$\d[\d,.]*[kmb]?\b", re.I)
 DENIAL = re.compile(r"\b(denies|denied|false|fake|not true|debunk\w*|retract\w*)\b", re.I)
 URL = re.compile(r"(https?://|www\.)\S*", re.I)
 
@@ -194,7 +198,9 @@ def rank(db: Session, now: datetime) -> dict[str, int]:
         score = 100 * (0.35 * vnorm + 0.20 * rnorm + 0.20 * relv + 0.10 * orig + 0.15 * disc)
         if relv < 0.3:
             score *= 0.3  # not about prices: never ranks high, however viral
-        v.scores = {"velocity_per_h": round(vel, 1), "acceleration": round(accel, 2) if accel else None, "relative": round(rel, 2), "relevance": relv,
+        small = bool(v.followers is not None and v.followers < SMALL)
+        research = small and orig == 1.0 and relv >= 0.5 and len(v.text) >= 80 and bool(RESEARCH.search(v.text)) and rel >= 2
+        v.scores = {"velocity_per_h": round(vel, 1), "research": research, "acceleration": round(accel, 2) if accel else None, "relative": round(rel, 2), "relevance": relv,
                     "originality": orig, "copy_of": dup.post_id if dup else None, "discussion": round(disc, 3), "engagement": eng,
                     "small_account": bool(v.followers is not None and v.followers < SMALL), "accelerating": bool(accel and accel >= 1.5)}
         v.score = round(score, 1)
@@ -498,6 +504,8 @@ def view(db: Session, settings: Any, now: datetime) -> dict[str, Any]:
     rows = list(db.scalars(select(RdViral).where(RdViral.last_seen >= now - WINDOW).order_by(RdViral.score.desc()).limit(200)))
     ranked = [v for v in rows if (v.scores or {}).get("relevance", 0) >= 0.3]
     return {"posts": [out(v) for v in ranked[:40]], "small_accounts": [out(v) for v in ranked if (v.scores or {}).get("small_account")][:10],
+            "research": [out(v) for v in ranked if (v.scores or {}).get("research")][:10],
+            "ready": [out(v) for v in ranked if (v.draft or {}).get("label") == "verified news"][:10],
             "drafts": [out(v) for v in ranked if (v.draft or {}).get("text")][:20], "topics": topics(db, now), "costs": estimate(db, settings, now),
             "counts": dict(Counter(v.kind for v in ranked)), "verification": dict(Counter((v.verification or {}).get("status", "pending") for v in ranked))}
 

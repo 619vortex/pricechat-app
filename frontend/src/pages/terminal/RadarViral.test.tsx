@@ -44,6 +44,6 @@ describe("Intelligence Radar › Viral Radar", () => {
     expect(screen.getAllByLabelText("engagement 60 to 750").length).toBeGreaterThan(0);
     expect(screen.getByText("From small accounts")).toBeTruthy();
     expect(screen.getByText(/^Unverified: @tinygold on X says/)).toBeTruthy();
-    expect(screen.getByText("internal: nothing posts")).toBeTruthy();
+    expect(screen.getByText(/internal: nothing posts · 0 verified and ready for your review/)).toBeTruthy();
   });
 });
