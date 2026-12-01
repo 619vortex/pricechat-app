@@ -216,6 +216,10 @@ class Bot:
     async def answer_callback(self, cid: Any, text: str, alert: bool = False) -> None:
         self.calls.append(("answer", text, alert))
 
+    async def edit_message_text(self, chat: Any, mid: int, text: str, html: bool = False, buttons: Any = None) -> dict[str, Any]:
+        self.calls.append(("ticker_edit", mid, text))
+        return {}
+
     async def send_message(self, chat: Any, text: str, buttons: Any = None, html: bool = False, reply_to: Any = None, **_: Any) -> dict[str, Any]:
         self.calls.append(("send_message", chat, text, reply_to))
         return {"message_id": 5}
@@ -253,8 +257,10 @@ def test_presses_answer_instantly_and_edits_are_throttled(db: Session, community
     clock = [NOON + 10]
     monkeypatch.setattr(svc.time, "time", lambda: clock[0])
     press(db, bot, 1, "feed")
-    assert bot.calls[-2][0] == "answer" and "P1" in bot.calls[-2][1]
-    assert bot.calls[-1][0] in ("edit_caption", "edit_animation")
+    kinds = [c[0] for c in bot.calls]
+    answer = next(c for c in bot.calls if c[0] == "answer")
+    assert "P1" in answer[1] and kinds.index("answer") < kinds.index("send_message")  # the pop-up first, then the chat ticker
+    assert bot.calls[-1][0] in ("edit_caption", "edit_animation")  # and the game message
     edits = sum(1 for c in bot.calls if c[0].startswith("edit"))
     press(db, bot, 2, "slap")  # 0 s later: no edit, marked dirty
     assert sum(1 for c in bot.calls if c[0].startswith("edit")) == edits
@@ -393,3 +399,42 @@ def test_the_trade_feed_feeds_the_game(db: Session, community: None) -> None:
     _, v1, _ = svc.load(db)
     assert v1["game"]["stats"]["food"] > food0 or e.is_night(NOON)
     assert any(x.startswith("🛒") for x in v1["game"]["feed"])
+
+
+# --- taps show up in the chat (owner, 2026-12-02) -------------------------------------------------------------------------------
+
+
+def test_a_burst_of_taps_is_one_ticker_message_edited_and_a_new_burst_gets_a_new_one(db: Session, community: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.gummy_game import chat
+    from app.models.tradingos import TsAutoDelete
+
+    bot = Bot()
+    asyncio.run(svc.post(db, bot, CHAT))
+    clock = [NOON + 10]
+    monkeypatch.setattr(svc.time, "time", lambda: clock[0])
+    monkeypatch.setattr(chat.time, "time", lambda: clock[0])
+    press(db, bot, 1, "feed")
+    tickers = [c for c in bot.calls if c[0] == "send_message" and "GUMMY live" in c[2]]
+    assert len(tickers) == 1 and "P1" in tickers[0][2]
+    clock[0] += 5
+    press(db, bot, 2, "slap")  # same burst: the ticker is edited, not re-posted
+    assert sum(1 for c in bot.calls if c[0] == "send_message" and "GUMMY live" in c[2]) == 1
+    edit = [c for c in bot.calls if c[0] == "ticker_edit"][-1]
+    assert "P2" in edit[2] and "P1" in edit[2]
+    clock[0] += chat.BURST_GAP + 60  # quiet for a while: the next tap posts a fresh ticker at the bottom
+    press(db, bot, 3, "educate")
+    assert sum(1 for c in bot.calls if c[0] == "send_message" and "GUMMY live" in c[2]) == 2
+    assert db.scalar(select(TsAutoDelete)) is not None  # tickers tidy themselves away
+
+
+def test_big_moments_get_their_own_message_capped_per_hour() -> None:
+    from app.gummy_game import chat
+
+    bot = Bot()
+    v = {"msg": {"chat": CHAT, "id": 77, "link": "https://t.me/thegummyonsolana/77"}}
+    n = asyncio.run(chat.announce(bot, v, ["📰 a small event", "💀 GUMMY died. Cause of death: vibes.", "🤗 GROUP HUG! 5 caretakers"], NOON))
+    assert n == 2 and all(c[0] == "send_message" for c in bot.calls)
+    for i in range(10):
+        asyncio.run(chat.announce(bot, v, [f"✨ GUMMY evolved {i}"], NOON + i))
+    assert sum(1 for c in bot.calls if c[0] == "send_message") == chat.BIG_PER_HOUR
+    assert chat.is_big("👻 BOSS: FUD Phantom! ...") and not chat.is_big("📰 GUMMY melted")

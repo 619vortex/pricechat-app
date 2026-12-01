@@ -256,7 +256,24 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         text += "\n\n" + nudge
     await client.answer_callback(cq.get("id"), text[:200], alert=bool(out["new_achievements"] or nudge))
     if out["ok"]:
+        await _to_chat(db, client, [out["toast"]], out["announce"])
         await flush(db, client)
+
+
+async def _to_chat(db: Session, client: Any, actions: list[str], moments: list[str]) -> None:
+    """The ticker and the big moments in the chat (app/gummy_game/chat.py). Never raises."""
+    from app.gummy_game import chat
+
+    try:
+        row, v, rnd = load(db)
+        for line in actions:
+            await chat.on_action(db, client, v, line)
+        await chat.announce(client, v, moments)
+        save(db, row, v, rnd)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        log.warning("GUMMY chat activity skipped (%s)", type(exc).__name__)
 
 
 async def on_buys(db: Session, client: Any, settings: Any, usds: list[float]) -> int:
@@ -264,9 +281,12 @@ async def on_buys(db: Session, client: Any, settings: Any, usds: list[float]) ->
     if mode(settings) == "off" or not usds:
         return 0
     row, v, rnd = load(db)
-    said = sum(1 for u in usds if engine.chain_buy(v["game"], u, time.time(), rnd))
+    lines = [x for x in (engine.chain_buy(v["game"], u, time.time(), rnd) for u in usds) if x]
+    said = len(lines)
     save(db, row, v, rnd)
     db.commit()
+    if lines and client is not None:
+        await _to_chat(db, client, lines, [])
     if said and client is not None:
         await flush(db, client)
     return said
@@ -279,11 +299,12 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     mood = await _market_mood()
     row, v, rnd = load(db)
     today = engine.day_key(time.time())
+    crowned = None
     if v["game"].get("crowned") is None:
         v["game"]["crowned"] = today - 1  # nobody is crowned for the days before the game existed
     elif v["game"]["crowned"] < today - 1:
         ps, _ = players(db)
-        engine.crown(v["game"], ps, today - 1)
+        crowned = engine.crown(v["game"], ps, today - 1)
     if mode(settings) == "live" and client is not None and not (v.get("msg") or {}).get("id"):
         chat = target_chat(db, settings)
         if chat:  # launch: the first run posts the game message by itself
@@ -293,7 +314,15 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
             except Exception as exc:  # noqa: BLE001 - e.g. the bot can't post there yet: try again next minute
                 log.warning("GUMMY Life message not posted in %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
                 return {"post_failed": type(exc).__name__}
-    said = engine.tick(v["game"], time.time(), rnd, mood)
+    said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
+    if client is not None:  # big moments in the chat (boss, death, crown...) and any ticker edit still waiting
+        from app.gummy_game import chat
+
+        try:
+            await chat.announce(client, v, said)
+            await chat.flush_ticker(client, v)
+        except Exception as exc:  # noqa: BLE001
+            log.info("GUMMY chat activity not sent (%s)", type(exc).__name__)
     save(db, row, v, rnd)
     db.commit()
     edited = await flush(db, client) if client is not None else False
