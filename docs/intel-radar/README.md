@@ -318,8 +318,8 @@ Tests: `tests/test_radar_viral_20261201.py` (19); frontend `RadarViral.test.tsx`
 | … with an early signal | 12 | 14 |
 | Desk releases the radar flagged before the desk released them | 20 / 26 | **22 / 26**, median lead **413 min (6.9 h)** |
 | Contradictions found | 8,170 (8,029 pending) | **4** (pending the PC's check) |
-| Full-week replay time | 303 s | **49 s** |
-| Narratives / early signals / threads | 19 / 18 / 194 | 20 / 21 / 205 |
+| Full-week replay time | 303 s | **59 s** |
+| Narratives / early signals / threads | 19 / 18 / 194 | 20 / 18 / 205 |
 
 **What the replay found, and what was fixed:**
 1. **False contradictions.** Hourly market-data readings (for example "BTC longs liquidated: $7M in an hour", then "$16M in an hour") were flagged as conflicting figures. Fix: only two news reports can contradict each other, and they must tell the same story in similar words. Market data contradicts a headline only through the measured-price check. This took the count from 8,170 to 24. A second round (a denial must answer the claim in similar words; "another $142M" then "another $248M" are two events; the desk's market data is never threaded as a story) took it to 4.
