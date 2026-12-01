@@ -260,6 +260,9 @@ class Settings(BaseSettings):
     # off: nothing runs and every member route answers 404. preview: the full experience, but the group posts go to
     # predictions_preview_chat (a private test chat) and the Passport tab shows only to predictions_preview_members; live: the community group.
     predictions_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # Kiwi Reconnect (app/community/reconnect.py): off = the job isn't registered; shadow = picks and drafts, posts nothing; live = tags
+    # one quiet member at a time in the community group, twice a day at most
+    kiwi_reconnect_mode: str = Field("off", pattern="^(off|shadow|live)$")
     predictions_group: str = destinations.COMMUNITY  # app/telegram/destinations.py; a retired handle falls back to it
     predictions_preview_chat: str = ""  # chat id of the private test group or the owner's own chat with the bot
     predictions_preview_members: str = ""  # comma-separated Passport usernames who see the tab in preview

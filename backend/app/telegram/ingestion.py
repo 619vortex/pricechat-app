@@ -652,7 +652,16 @@ class TelegramIngestor:
         from app.predictions import telegram as predictions
 
         psettings = get_settings()
+        from app.community import reconnect
+
         for chat_id, user_id, text, group, msg_id, chat_username, author in pending:
+            if reconnect.is_ours(text):  # Kiwi Reconnect: /reconnect_off, /reconnect_on (always answered: opting out never depends on a mode)
+                try:
+                    await reconnect.handle_command(self.db, self.client, chat_id, user_id, text, group, msg_id, author)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Reconnect command not answered (%s)", type(exc).__name__)
+                continue
             try:  # Price Chat Predictions: /predict /rank /stats /leaderboard /remind (inert while PREDICTIONS_MODE is off)
                 if predictions.mode(psettings) != "off" and predictions.is_ours(text):
                     if await predictions.handle_command(self.db, self.client, psettings, chat_id, user_id, text, group, msg_id, author):
@@ -680,6 +689,13 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("Trade check follow-up not handled (%s)", type(exc).__name__)
         for cq in callbacks:
+            if str(cq.get("data") or "").startswith(reconnect.PREFIX):  # Kiwi Reconnect: "Don't tag me"
+                try:
+                    await reconnect.handle_callback(self.db, self.client, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Reconnect button not handled (%s)", type(exc).__name__)
+                continue
             if str(cq.get("data") or "").startswith(predictions.PREFIX):  # Price Chat Predictions buttons
                 try:
                     await predictions.handle_callback(self.db, self.client, psettings, cq)
@@ -702,6 +718,18 @@ class TelegramIngestor:
         failure here never loses messages). Updates for any other chat are ignored."""
         from app.tradingbot.service import on_update
 
+        if any("chat_member" in u for u in updates):  # Kiwi Reconnect: who left, was removed or became an admin in the community group
+            try:
+                from app.community import reconnect
+
+                _, ids = reconnect.community_ids(self.db)
+                for u in updates:
+                    if "chat_member" in u:
+                        reconnect.on_member_update(self.db, u, ids, utcnow())
+                self.db.commit()
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Reconnect membership update not stored (%s)", type(exc).__name__)
         for update in updates:
             try:
                 await on_update(self.db, self.client, update)
