@@ -310,6 +310,13 @@ async def test_the_pilot_starts_once_when_the_budget_supports_it(db: Session, mo
     connect_x_user(db)
     _budget(monkeypatch)
     _spend(db, 0.1, 1.47)
+    # Calendar-independent (failed from 1 Dec 2026, and near any month's end): pin 10 days left and $1.47 spent this month, as the test
+    # below does; the fixture's "yesterday" spend falls in the previous month on the 1st.
+    from app.social.budget import PlatformBudget
+
+    monkeypatch.setattr(xintel, "_days_left", lambda now: 10)
+    real_month = PlatformBudget.month
+    monkeypatch.setattr(PlatformBudget, "month", lambda self: {**real_month(self), "cost": 1.47})
     web = XWeb(NOW)
     with caplog.at_level(logging.INFO, logger="app.trending.engine"):
         await tick(db, web)

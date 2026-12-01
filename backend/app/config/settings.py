@@ -309,6 +309,11 @@ class Settings(BaseSettings):
     # owner, 2026-12-01: radar claims and their supporting metadata are kept 5 years, subject to source permissions: "Name:days,..." lists
     # sources whose terms allow less (their headline and link are removed from a claim after that many days)
     radar_source_retention: str = ""
+    # owner, 2026-12-01: the Viral Radar (app/radar/viral). Shadow scoring of X posts Terminal already reads costs nothing; discovery reads
+    # (topical searches with author follower counts) stay off until the owner turns them on, inside their own daily cap, the account's X
+    # budget and the posting reserve
+    viral_radar_reads: str = Field("off", pattern="^(off|on)$")
+    viral_radar_daily_usd: float = Field(0.5, ge=0, le=5)
     # owner, 2026-11-30: "do not publish market data without confirmed redistribution rights". Only findings whose every source is listed
     # here can be approved for publication. Hyperliquid's terms don't address it, so it stays out until the owner confirms the rights.
     confirmed_data_sources: str = "SEC EDGAR,exchange announcements,alternative_me,eia,fred"

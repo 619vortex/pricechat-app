@@ -505,3 +505,24 @@
 .rd-early-status.s-useful { color: var(--t2-green); background: var(--t2-green-soft); }
 .rd-early-status.s-noise, .rd-early-status.s-dismissed { color: var(--t2-muted); background: rgba(255, 255, 255, 0.06); }
 .rd-early-verdict { font-size: 13px; color: var(--t2-green); }
+
+.rd-vlist, .rd-vdrafts { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.rd-vscore { font-weight: 800; font-size: 13px; min-width: 30px; text-align: center; padding: 2px 6px; border-radius: 8px; background: var(--t2-green-soft); color: var(--t2-green); }
+.rd-vkind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); color: var(--t2-muted); }
+.rd-vkind.k-news { color: var(--t2-blue); background: var(--t2-blue-soft); }
+.rd-vkind.k-prediction { color: #b48cff; background: rgba(180, 140, 255, 0.12); }
+.rd-vkind.k-rumour { color: var(--t2-amber); background: var(--t2-amber-soft); }
+.rd-vver { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--t2-line-2); color: var(--t2-muted); }
+.rd-vver.v-verified { color: var(--t2-green); border-color: rgba(46, 224, 122, 0.45); }
+.rd-vver.v-disputed { color: var(--t2-red); border-color: rgba(255, 90, 78, 0.45); }
+.rd-vver.v-unverified { color: var(--t2-amber); border-style: dashed; }
+.rd-vhandle { font-weight: 700; }
+.rd-spark { display: block; }
+.rd-spark polyline { fill: none; stroke: var(--t2-green); stroke-width: 1.6; }
+.rd-spark-none { font-size: 11px; }
+.rd-table-wrap { overflow-x: auto; margin-top: 10px; border: 1px solid var(--t2-line); border-radius: 12px; }
+.rd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rd-table th, .rd-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--t2-line); vertical-align: top; }
+.rd-table th { color: var(--t2-muted); font-weight: 600; font-size: 12px; }
+.rd-table tr:last-child td { border-bottom: 0; }
+.rd-topic { cursor: default; }

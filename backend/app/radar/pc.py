@@ -91,6 +91,10 @@ def validate(output: Any) -> dict[str, Any]:
     """A radar.think answer (app.intel.channel.validate_output): a narrative's name, or a contradiction's verdict. Never a URL."""
     if not isinstance(output, dict):
         raise ValueError("radar.think output must be an object")
+    if "story" in output and "claims" in output:  # R6: a viral post read by the PC (app/radar/viral.py)
+        from app.radar import viral
+
+        return viral.validate(output)
     if "is_claim" in output or "outcome" in output:  # R4: a claim read from a headline, or a claim's outcome (app/radar/claims.py)
         from app.radar import claims
 

@@ -22,7 +22,8 @@ from app.terminal import benchmark as bench
 from app.terminal import editor as ed
 
 UTC = timezone.utc
-NOW = datetime(2026, 11, 30, 14, 0, tzinfo=UTC)
+# date-independent (2026-12-01): yesterday at 14:00 UTC. A fixed 30 Nov fell out of the editor record's 7-day window after a week.
+NOW = (datetime.now(UTC) - timedelta(days=1)).replace(hour=14, minute=0, second=0, microsecond=0)
 
 
 def settings(**kw):

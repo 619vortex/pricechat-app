@@ -13,6 +13,7 @@ from app.models.routing import ScheduledJob
 from app.models.telegram import TelegramMessage, TelegramMessageVector
 from app.scheduler.scheduler import JobContext, JobSkipped, JobSpec, Scheduler
 from tests.conftest import FakeProvider
+from tests.clock import at_clock
 from tests.fakes import FakeTelegram
 
 FUNDING = [
@@ -176,7 +177,8 @@ def _ingest(tg_client: TestClient, tg: FakeTelegram) -> None:
         assert tg_client.post(f"/api/jobs/{job}/run").json()["status"] == "success"
 
 
-def test_community_pipeline_via_api(tg_client: TestClient, fake_telegram: FakeTelegram, fake_provider: FakeProvider) -> None:
+def test_community_pipeline_via_api(tg_client: TestClient, fake_telegram: FakeTelegram, fake_provider: FakeProvider, monkeypatch: pytest.MonkeyPatch) -> None:
+    at_clock(monkeypatch)  # time-independent (failed in the minutes around midnight UTC: the day's counts split across two days)
     _ingest(tg_client, fake_telegram)
 
     overview = tg_client.get("/api/community/overview").json()

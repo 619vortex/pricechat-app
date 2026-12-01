@@ -355,6 +355,15 @@ def radar_early_decide(signal_id: int, payload: EarlyInput, db: DbSession) -> di
         raise HTTPException(404, str(e)) from e
 
 
+@router.get("/radar/viral")
+def radar_viral(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """R6: the Viral Radar: trending price-related X posts, their engagement growth, emerging topics, news drafts (internal), and what X
+    costs and covers now and under each discovery plan."""
+    from app.radar import viral
+
+    return viral.view(db, runtime.settings, utcnow())
+
+
 @router.post("/radar/run")
 def radar_run(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """One radar pass now (owner). Off unless RADAR_MODE is shadow."""

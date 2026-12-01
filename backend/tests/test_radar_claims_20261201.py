@@ -22,6 +22,7 @@ from app.radar import claims, memory, pc, view
 from tests.test_radar_memory_20261201 import NOW, on, pc_up, run, s, story  # noqa: F401  (on, s: fixtures)
 
 D = timezone.utc
+Y1, Y2 = NOW.year + 1, NOW.year + 2  # years ahead of the real date (date-independent)
 
 
 def closes(db: Session, asset: str, rows: list[tuple[str, float]]) -> None:
@@ -66,12 +67,12 @@ def test_the_speaker_is_the_name_in_front_of_the_claim() -> None:
 def test_a_price_call_is_extracted_by_rules_with_its_source_kept(db: Session, s: Any) -> None:
     rows = days(NOW - timedelta(days=3), [88_000, 90_000, 91_000, 92_000])
     closes(db, "BTC", rows)
-    story(db, "Tom Lee predicts Bitcoin will hit $250,000 by end of 2026", 2, source="CNBC")
+    story(db, f"Tom Lee predicts Bitcoin will hit $250,000 by end of {Y1}", 2, source="CNBC")
     story(db, "Bitcoin slides below $90,000", 1, source="Reuters")  # no claim
     run(db, s)
     c = claim(db)
     assert (c.kind, c.speaker, c.speaker_key, c.asset, c.comparator, c.value) == ("prediction", "Tom Lee", "person:Tom Lee", "BTC", "at_least", 250_000)
-    assert channel.aware(c.deadline) == datetime(2026, 12, 31, 23, 59, tzinfo=D) and c.deadline_text.lower().startswith("by end of 2026")
+    assert channel.aware(c.deadline) == datetime(Y1, 12, 31, 23, 59, tzinfo=D) and c.deadline_text.lower().startswith(f"by end of {Y1}")
     assert c.source["name"] == "CNBC" and c.source["url"].startswith("https://news.test/") and c.source["title"].startswith("Tom Lee predicts")
     assert c.source["at"] == (NOW - timedelta(hours=2)).isoformat() and channel.aware(c.made_at) == NOW - timedelta(hours=2)
     assert c.baseline == dict(rows)[(NOW - timedelta(hours=2)).date().isoformat()]  # the close on the day it was made
@@ -81,7 +82,8 @@ def test_a_price_call_is_extracted_by_rules_with_its_source_kept(db: Session, s:
 
 # ------------------------------------------------------------------ outcomes
 
-def _btc_call(db: Session, s: Any, target: str = "$100,000", by: str = "by end of 2026", tier: int = 1) -> RdClaim:
+def _btc_call(db: Session, s: Any, target: str = "$100,000", by: str = "", tier: int = 1) -> RdClaim:
+    by = by or f"by end of {Y1}"
     closes(db, "BTC", days(NOW - timedelta(days=1), [90_000, 90_000]))
     story(db, f"Tom Lee predicts Bitcoin will hit {target} {by}", 2, source="Bloomberg", tier=tier)
     run(db, s)
@@ -123,25 +125,25 @@ def test_after_the_deadline_partly_or_not_as_stated(db: Session, s: Any) -> None
 def test_a_delay_is_not_a_failed_promise_it_moves_to_the_new_date(db: Session, s: Any) -> None:
     """Owner, 2026-12-01: "A delay is not necessarily a failed promise." The claim is marked delayed, keeps its original deadline on record,
     takes the new date and stays followed."""
-    story(db, "Tesla plans to launch robotaxis in Q2 2027", 40, source="Reuters", category="stocks")
+    story(db, f"Tesla plans to launch robotaxis in Q2 {Y1}", 40, source="Reuters", category="stocks")
     run(db, s)
     c = claim(db)
     assert c.kind == "promise" and c.speaker_key == "company:Tesla" and c.comparator == "happens"
     first = channel.aware(c.deadline)
-    story(db, "Tesla delays robotaxi launch to 2028", 1, source="Bloomberg", category="stocks")
+    story(db, f"Tesla delays robotaxi launch to {Y2}", 1, source="Bloomberg", category="stocks")
     run(db, s)
     db.refresh(c)
     assert c.status == "delayed" and claims.LABEL["delayed"].startswith("Delayed")
-    assert c.resolution["original_deadline"] == first.isoformat() and channel.aware(c.deadline) == datetime(2028, 12, 31, 23, 59, tzinfo=D)
-    assert c.resolution["delays"][0]["source"] == "Bloomberg" and c.resolution["delays"][0]["new_deadline"].startswith("2028-12-31")
+    assert c.resolution["original_deadline"] == first.isoformat() and channel.aware(c.deadline) == datetime(Y2, 12, 31, 23, 59, tzinfo=D)
+    assert c.resolution["delays"][0]["source"] == "Bloomberg" and c.resolution["delays"][0]["new_deadline"].startswith(f"{Y2}-12-31")
     assert {e["source"]: e["role"] for e in c.evidence}["Bloomberg"] == "delays"
     assert claims.record(db, "company:Tesla")["settled"] == 0  # still followed: never counted as a failure
 
 
 def test_a_cancellation_is_its_own_outcome(db: Session, s: Any) -> None:
-    story(db, "Tesla plans to launch robotaxis in Q2 2027", 40, source="Reuters", category="stocks")
+    story(db, f"Tesla plans to launch robotaxis in Q2 {Y1}", 40, source="Reuters", category="stocks")
     run(db, s)
-    story(db, "Tesla delays robotaxi launch to 2028", 20, source="Bloomberg", category="stocks")
+    story(db, f"Tesla delays robotaxi launch to {Y2}", 20, source="Bloomberg", category="stocks")
     run(db, s, NOW - timedelta(hours=10))
     story(db, "Tesla scraps robotaxi plans", 1, source="WSJ", category="stocks")
     run(db, s)
@@ -385,7 +387,7 @@ def test_track_records_keep_delays_apart(db: Session) -> None:
 def test_the_api_and_the_contact_panel(client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch, s: Any) -> None:
     monkeypatch.setattr(s, "radar_mode", "shadow")
     closes(db, "BTC", days(NOW - timedelta(days=1), [90_000, 90_000]))
-    story(db, "Tom Lee predicts Bitcoin will hit $250,000 by end of 2026", 2, source="CNBC")
+    story(db, f"Tom Lee predicts Bitcoin will hit $250,000 by end of {Y1}", 2, source="CNBC")
     assert client.post("/api/terminal/radar/run").status_code == 200
     v = client.get("/api/terminal/radar/claims").json()
     c = v["open"][0]

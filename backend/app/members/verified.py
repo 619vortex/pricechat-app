@@ -85,9 +85,37 @@ def daily_breakdown(msgs: list[TelegramMessage]) -> dict[str, dict[str, Any]]:
     return days
 
 
+def _at(m: TelegramMessage) -> datetime:
+    return m.sent_at if m.sent_at.tzinfo else m.sent_at.replace(tzinfo=timezone.utc)
+
+
+def spam_windows(msgs: list[TelegramMessage]) -> list[tuple[datetime, datetime, int]]:
+    """(start, end, copies) for every burst of the same text: REPEAT_FLAG_AT or more copies inside a rolling REPEAT_WINDOW. The window
+    runs from the burst's first copy for REPEAT_WINDOW; nothing sent inside it earns XP."""
+    by_text: dict[str, list[datetime]] = defaultdict(list)
+    for m in msgs:
+        by_text[_norm(m.text or "")].append(_at(m))
+    out: list[tuple[datetime, datetime, int]] = []
+    for times in by_text.values():
+        times.sort()
+        start = 0
+        for i, at in enumerate(times):
+            while at - times[start] > REPEAT_WINDOW:
+                start += 1
+            if i - start + 1 >= REPEAT_FLAG_AT:
+                out.append((times[start], times[start] + REPEAT_WINDOW, i - start + 1))
+    return out
+
+
+def in_spam_window(m: TelegramMessage, windows: list[tuple[datetime, datetime, int]]) -> bool:
+    at = _at(m)
+    return any(a <= at <= b for a, b, _ in windows)
+
+
 def spam_days(msgs: list[TelegramMessage]) -> dict[str, int]:
     """UTC days touched by a burst of the same text (REPEAT_FLAG_AT or more copies inside any rolling REPEAT_WINDOW), with the burst's
-    size. Every day a burst touches earns nothing, so splitting repeats across midnight no longer escapes the rule."""
+    size. Every day a burst touches earns nothing, so splitting repeats across midnight no longer escapes the rule; and on other days,
+    anything sent inside a burst's 24-hour window earns nothing either (in_spam_window)."""
     by_text: dict[str, list[datetime]] = defaultdict(list)
     for m in msgs:
         at = m.sent_at if m.sent_at.tzinfo else m.sent_at.replace(tzinfo=timezone.utc)
@@ -125,7 +153,9 @@ def telegram_participation(db: Session) -> dict[str, int]:
         paid = _paid_refs(db, member, ("telegram.active_day", "telegram.first_participation", "telegram.discussion"), since)
         msgs = telegram_messages(db, ident, since)
         spam = spam_days(msgs)
+        windows = spam_windows(msgs)
         for day, info in daily_breakdown(msgs).items():
+            info["eligible"] = [m for m in info["eligible"] if not in_spam_window(m, windows)]  # the 24 hours around a burst earn nothing
             repeats = spam.get(day, 0)
             if repeats >= REPEAT_FLAG_AT:
                 if ledger.raise_flag(db, member, "repeated_messages", f"Sent the same Telegram message {repeats} times within 24 hours ({day})",
@@ -175,10 +205,13 @@ def telegram_message_xp(db: Session) -> dict[str, int]:
         paid = _paid_refs(db, member, ("telegram.message",), since)
         msgs = telegram_messages(db, ident, since)
         spam = spam_days(msgs)
+        windows = spam_windows(msgs)
         for day, info in daily_breakdown(msgs).items():
             if spam.get(day, 0) >= REPEAT_FLAG_AT:
                 continue
             for m in info["each"]:
+                if in_spam_window(m, windows):
+                    continue
                 if ("telegram.message", f"tg-each:{m.chat_id}:{m.message_id}") in paid \
                         or ledger.known_capped(db, member, "telegram.message", m.sent_at):
                     continue

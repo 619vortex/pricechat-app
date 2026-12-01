@@ -1,4 +1,4 @@
-# Terminal Intelligence Radar: R0–R5 (built 2026-12-01, NOT deployed)
+# Terminal Intelligence Radar: R0–R6 (built 2026-12-01, NOT deployed)
 
 The owner approved all four decisions on 2026-12-01:
 - build R1, R2 and R3 on a separate branch;
@@ -232,6 +232,70 @@ Each signal is followed for 7 days.
 
 Tests: `tests/test_radar_early_20261201.py` (14); frontend `RadarEarly.test.tsx`.
 
+
+## R6: Viral Radar (owner, 2026-12-01)
+
+The owner asked for:
+- scanning X for viral and rapidly accelerating price-related posts (crypto, stocks, commodities, macro), small accounts included;
+- ranking by engagement velocity, relative account performance, financial relevance, originality and discussion;
+- the PC to extract the story, verify claims, connect to narratives and prepare attributed drafts;
+- verified news, opinions, predictions and rumours kept apart, with virality never establishing accuracy;
+- an audit and a cost estimate first;
+- a Viral Radar tab;
+- the X experiment and the AI Editor untouched;
+- shadow only.
+
+Code: `app/radar/viral.py`, table `rd_viral` (migration `0134_radar_viral`), job `newsdesk.viral_discovery` (hourly, off), UI `RadarViral.tsx` (the Viral Radar tab), route `GET /api/terminal/radar/viral`.
+
+### Audit of today's X scanning (2026-12-01, summary)
+- **What is read today.** Every read goes through `app/connectors/x/client.py`, checked against `PlatformBudget` (account-wide). X Intelligence (`terminal/xintel.py`) reads a fixed watchlist of about 50 handles (16 in the pilot) with `from:` searches every 5 minutes, under a $1-a-day cap and the posting reserve (`protect_posting`: $1.50 a day, at least $4 a month). Other reads cover our own posts and metrics, mentions and the X experiment's engagement reads.
+- **Prices in code:** a post read is $0.005, a user read $0.010, an owned read $0.001, and trends $0.010 a request. X bills each resource once per UTC day.
+- **Why the existing scanning can't be a viral radar:**
+  - It only reads the watchlist, so it can't discover small accounts.
+  - Each post is read once, so there is no engagement time series for other people's posts.
+  - Author follower counts are skipped, so relative account performance can't be computed.
+  - `tt_signals` is deleted after 3 days.
+- **Owner's caps:** $5 a day and $30 a month across all X activity, never to be raised. After the posting reserve, about $3.50 a day is left for all reads.
+
+### Plans and costs (shown live in the tab)
+| Plan | Posts / day | Author lookups / day | Per day | Per month |
+|---|---|---|---|---|
+| Shadow (now) | what the watchlist already reads | 0 | $0 | $0 |
+| Light discovery | 120 | 96 | $1.56 | $46.80 |
+| Hourly discovery | 264 | 192 | $3.24 | $97.20 |
+| Wide discovery | 2,600 | 1,680 | $29.80 | $894 |
+
+Even "Light" needs more than the $30 month on its own. The default per-day cap (`VIRAL_RADAR_DAILY_USD` = $0.50, about 3 searches a day) is what fits beside the X pilot inside the owner's month. **Recommendation: stay in shadow until the owner decides on the budget.**
+
+### How it works
+- **Collect (free):** X posts Terminal already reads (`tt_signals` x_accounts, `social_posts`) become `rd_viral` rows, each with engagement snapshots taken only when the numbers move.
+- **Discovery (off, `VIRAL_RADAR_READS`):**
+  - one sector search per hour (10 posts, with authors and follower counts), plus a same-day re-read of the leading post for its velocity;
+  - every read is checked first against its own daily cap, `protect_posting` and `PlatformBudget`, and a refused read costs nothing;
+  - spend is recorded in `radar.state.viral_spend`.
+- **Rank:**
+  - velocity: engagement per hour between snapshots, or since posting;
+  - relative performance: engagement per 100 followers, or against the author's usual engagement;
+  - financial relevance: entities, cashtags and price words; posts below 0.3 are scaled down to 30 %;
+  - originality: a near-copy of an earlier post by another account scores 0.3, a quote 0.6;
+  - discussion: the share of replies and quotes;
+  - a small account is one under 10k followers.
+- **Kind:** rules first (rumour, prediction, opinion, news), then the PC's reading (`radar.think` "viral", key `rd:x:`, leading posts only, after the editor). Rumour wording in the post always wins over the reading.
+- **Verify:**
+  - **verified** only by an on-record item in the radar's memory (major outlet or official, within a day, same subject and words), or an official tier-A account speaking for itself;
+  - **disputed** if such an item reports a denial;
+  - otherwise **unverified**, "its reach is not evidence".
+- **Connect:** to the leading active narrative on its subject, and to a developing thread.
+- **Draft:** an internal post, always attributed (handle, link, time) and worded by kind and verification:
+  - verified news: "… Reported by Reuters. First flagged on X by @…";
+  - prediction: "… A forecast, not a fact.";
+  - opinion: "… Opinion, not reporting.";
+  - anything else: "Unverified: @… on X says …. No major outlet or official source has confirmed it."
+  - Nothing posts.
+- **Retention:** 30 days.
+
+Tests: `tests/test_radar_viral_20261201.py` (19); frontend `RadarViral.test.tsx`.
+
 ## Rewards: the midnight loophole (owner, 2026-12-01: "Fix the rewards midnight loophole using a rolling time window")
 - **The change:** `verified.spam_days` now judges repeated messages over a rolling 24 hours (`REPEAT_WINDOW`) instead of the UTC calendar day.
 - **Effect:** 5 copies of the same text inside any 24 hours flag the member, and every day those copies touch earns nothing, in both `telegram_participation` and `telegram_message_xp`. Splitting repeats across midnight no longer helps.
@@ -240,7 +304,17 @@ Tests: `tests/test_radar_early_20261201.py` (14); frontend `RadarEarly.test.tsx`
 
 ## Time-independent tests (owner, 2026-12-01)
 - **How the date-dependent tests were found:** the whole backend suite was run under four fixed, ticking clocks: 00:31 UTC, 23:58 UTC on the last day of a month, 00:20 on 1 January, and a midday baseline. This used `freezegun` from a scratch folder and a small pytest plugin (`FAKE_CLOCK`); neither is added to the project.
-- **The fix:** every test that failed at one clock and passed at another was changed so its data no longer depends on the time of day or the calendar. The list is in the commit.
+- **The rule for reading the results:** a test failing at every clock, including midday, is a freezegun artifact. Examples are the brand-manager and VPN rate-limit tests, the candle tests, and the API lockout tests; under freezegun, threads and some C code keep the real clock. A test failing only at clocks *before* the real time is the same kind of artifact: rows the database stamps itself look like they come from the future.
+- **Real date or time dependence found, and fixed:**
+  - `test_members`: participation (00:00–01:00 UTC), the daily XP cap (late evening), the repeated-messages tests, and **"Early Kiwi" badge** (fails from 1 Jan 2027: its cutoff).
+  - `test_missions`: two Telegram mission tests (around midnight).
+  - `test_jobs_and_community_api`: the community pipeline (around midnight).
+  - `test_x_intelligence`: the pilot starts once (fails on the 1st and near month ends: pinned like its sibling).
+  - `test_ai_editor_20261129`: **fixed date 30 Nov** fell out of the editor record's 7-day window, so it would fail from about 7 Dec. Now relative (yesterday 14:00). Test only; the editor is untouched.
+  - `test_committee_paper`: local time zone instead of UTC.
+  - The radar's own claim tests: years like "by end of 2026" are now relative.
+- **The tool:** `tests/clock.py`'s `at_clock()` fixes the time of day on today's real date, so database timestamps stay on the same day.
+- **Flaky under load, not date-dependent (each passes alone at every clock):** `test_kiwi_riskteam`, the `test_trending` latency test.
 
 ## Test note: `test_repeated_telegram_messages_are_flagged_not_rewarded`
 - **What happened:** it failed once in the full run (00:31 UTC, 12-01) and passed when run alone.
@@ -250,7 +324,7 @@ Tests: `tests/test_radar_early_20261201.py` (14); frontend `RadarEarly.test.tsx`
 
 ## Deploy (when the owner approves; after the Terminal freeze)
 
-1. **Rollback first.** Migrations 0131, 0132 and 0133 run at startup. The rollback build `owner/rollback/pre-intel-radar` has all three migration files and the inert `app/models/radar.py`; keep it in step if more migrations are added, the same way earlier migrations were handled, so a rollback build starts on a 0133 database.
+1. **Rollback first.** Migrations 0131–0134 run at startup. The rollback build `owner/rollback/pre-intel-radar` has all four migration files and the inert `app/models/radar.py`; keep it in step if more migrations are added, the same way earlier migrations were handled, so a rollback build starts on a 0134 database.
 2. **Merge onto `production`.** It must include everything already live there. Deploy with `scripts/deploy-production.sh` (`PROD_COMMIT` guard), then Vercel.
 3. **Turn it on.** Set Railway `RADAR_MODE=shadow`. The job is `newsdesk.radar`, which is already covered by the `newsdesk.` entry in `SCHEDULER_ONLY_JOBS`.
 4. **First pass.** The first pass ingests from the beginning of `nd_stories`, which holds the last 7 days. That takes a few passes at 500 items per source per pass.

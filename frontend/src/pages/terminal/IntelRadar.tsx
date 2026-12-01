@@ -3,6 +3,7 @@ import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { ClaimsTab } from "./RadarClaims";
 import { EarlyTab } from "./RadarEarly";
+import { ViralTab } from "./RadarViral";
 import { ContactPanel, ContradictionsTab, NarrativesTab } from "./RadarPanels";
 
 /** TERMINAL INTELLIGENCE RADAR (owner, 2026-12-01): the scanning radar at the bottom of the Terminal. Every contact is something Terminal
@@ -54,7 +55,7 @@ export function IntelRadar() {
   const tkey = (t: RadarThread) => String(t.id ?? t.subject);
   const [hover, setHover] = useState<RadarBlip | null>(null);
   const [open, setOpen] = useState<string | null>(null); // a contact's key
-  const [tab, setTab] = useState<"radar" | "narratives" | "contradictions" | "claims" | "early">("radar");
+  const [tab, setTab] = useState<"radar" | "narratives" | "contradictions" | "claims" | "early" | "viral">("radar");
 
   const sectors = data?.sectors ?? [];
   const width = sectors.length ? 360 / sectors.length : 60;
@@ -76,7 +77,7 @@ export function IntelRadar() {
         <span className="rd-badge">{data.mode === "memory" ? "MEMORY · shadow · read only" : "PREVIEW · read only"}</span>
         <div className="t2-chips rd-tabs" role="tablist">
           {([["radar", "Radar"], ["narratives", `Narratives${data.narratives?.length ? ` ${data.narratives.length}` : ""}`],
-            ["contradictions", `Contradictions${data.contradictions?.confirmed ? ` ${data.contradictions.confirmed}` : ""}`], ["claims", "Claims"], ["early", "Early signals"]] as const).map(([k, label]) => (
+            ["contradictions", `Contradictions${data.contradictions?.confirmed ? ` ${data.contradictions.confirmed}` : ""}`], ["claims", "Claims"], ["early", "Early signals"], ["viral", "Viral Radar"]] as const).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={`t2-chip ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>))}
         </div>
         <span className="t2-grow" />
@@ -87,6 +88,7 @@ export function IntelRadar() {
       {tab === "contradictions" && <ContradictionsTab />}
       {tab === "claims" && <ClaimsTab onOpen={setOpen} />}
       {tab === "early" && <EarlyTab onOpen={setOpen} />}
+      {tab === "viral" && <ViralTab />}
       <div className="rd-grid" hidden={tab !== "radar"}>
         <div className="rd-scope-wrap">
           <div className="rd-scope" style={{ width: SIZE, height: SIZE }}>
