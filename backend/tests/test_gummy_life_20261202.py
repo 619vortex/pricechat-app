@@ -48,17 +48,40 @@ def test_actions_change_stats_and_cooldowns_apply() -> None:
     assert e.act(s, ps, "2", "Bob", "feed", NOON + 60, rnd)["ok"]  # cooldowns are per person
 
 
-def test_nothing_happens_at_night() -> None:
+def test_he_sleeps_but_every_button_works_24_7() -> None:
+    """Owner, 2026-12-02: an international audience must never find the game unavailable. He naps (nothing decays), the game doesn't."""
     s, ps, rnd = fresh()
     night = NOON
     while not e.is_night(night):
         night += 1800
     e.tick(s, night, rnd)
     stats = dict(s["stats"])
-    e.tick(s, night + 5 * 3600, rnd)  # five hours of night
+    e.tick(s, night + 5 * 3600, rnd)  # five hours of night: no decay, nobody has to play
     assert s["stats"] == stats and not s["dead"]
-    r = e.act(s, ps, "1", "Ann", "slap", night + 3600, rnd)
-    assert not r["ok"] and r["toast"] in R["sleep_lines"] and e.condition(s, night + 3600) == "sleeping"
+    for i, action in enumerate(("feed", "slap", "heal", "educate", "exercise")):
+        r = e.act(s, ps, str(i), f"P{i}", action, night + 3600 + i, rnd)
+        assert r["ok"] and r["points"] >= 0 and r["toast"] in [x.format(name=f"P{i}") for x in R["actions"][action]["night_lines"]
+                                                              + R["actions"][action].get("useless_lines", []) + R["actions"][action].get("overfed_lines", [])]
+    assert ps["0"]["counts"]["feed"] == 1 and e.condition(s, night + 3600) == "sleeping"
+    assert "tap away" in e.caption(s, night + 3600) and "Nothing happens overnight" not in e.caption(s, night + 3600)
+    assert not e.act(s, ps, "0", "P0", "feed", night + 3700, rnd)["ok"]  # cooldowns still apply at night
+
+
+def test_reactions_on_the_game_message_are_taps(db: Session, community: None) -> None:
+    bot = Bot()
+    asyncio.run(svc.post(db, bot, CHAT))
+    r = {"chat": {"id": CHAT}, "message_id": 77, "user": {"id": 5, "first_name": "Ann"}, "old_reaction": [],
+         "new_reaction": [{"type": "emoji", "emoji": "🍌"}]}
+    assert asyncio.run(svc.on_reaction(db, bot, LIVE, r)) is True
+    row = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == 5))
+    assert row.data["counts"]["feed"] == 1 and not any(c[0] == "answer" and c[1] for c in bot.calls)  # no pop-up, the ticker shows it
+    assert any(c[0] == "send_message" and "GUMMY live" in c[2] for c in bot.calls)
+    assert asyncio.run(svc.on_reaction(db, bot, LIVE, {**r, "message_id": 12})) is False  # another message: ignored
+    assert asyncio.run(svc.on_reaction(db, bot, LIVE, {**r, "new_reaction": [{"type": "emoji", "emoji": "🍌"}],
+                                                          "old_reaction": [{"type": "emoji", "emoji": "🍌"}]})) is False  # not newly added
+    assert asyncio.run(svc.on_reaction(db, bot, LIVE, {**r, "new_reaction": [{"type": "emoji", "emoji": "👀"}]})) is False  # means nothing
+    g = {"dead": True}
+    assert svc.reaction_action(g, ["❤"]) == "revive" and svc.reaction_action({"dead": False}, ["❤"]) is None
 
 
 def test_neglect_kills_him_and_it_takes_three_people_to_revive() -> None:

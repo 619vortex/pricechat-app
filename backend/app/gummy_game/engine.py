@@ -290,8 +290,6 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
     a = RULES["actions"].get(action)
     if a is None:
         return {"ok": False, "toast": "?", "points": 0, "announce": announce, "new_achievements": []}
-    if is_night(now):
-        return {"ok": False, "toast": rnd.pick(RULES["sleep_lines"]), "points": 0, "announce": announce, "new_achievements": []}
     if s["dead"] and action != "revive":
         return {"ok": False, "toast": rnd.pick(RULES["dead_lines"]), "points": 0, "announce": announce, "new_achievements": []}
     if not s["dead"] and action == "revive":
@@ -342,7 +340,7 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
             if action == "slap":
                 lo, hi = a["happy_range"]
                 _apply(s, {"happy": rnd.int(lo, hi)})
-            line = rnd.pick(a["lines"]).format(name=who)
+            line = rnd.pick(a["night_lines"] if is_night(now) and a.get("night_lines") else a["lines"]).format(name=who)  # he sleeps, the game doesn't
         _say(s, line)
         toast = line
         if s["boss"] and a["boss_damage"]:
@@ -404,7 +402,7 @@ def chain_buy(s: dict[str, Any], usd: float, now: float, rnd: Rnd) -> str | None
     """An on-chain GUMMY purchase is shown in the feed and changes nothing in the game (owner, 2026-12-02: market activity is kept
     apart from game progression). At most hour_cap lines an hour; nothing while he's dead or asleep. Returns the line."""
     tick(s, now, rnd)
-    if s["dead"] or is_night(now) or usd <= 0:
+    if s["dead"] or usd <= 0:  # shown day and night
         return None
     c = RULES["chain_buy"]
     hour = math.floor(now / HOUR)
@@ -467,7 +465,7 @@ def caption(s: dict[str, Any], now: float) -> str:
     if s["dead"]:
         lines.append(f"💀 <b>DEAD</b>: {s['cause']}. Revive {len(s['revive_votes'])}/{RULES['revive']['needed']}")
     elif is_night(now):
-        lines.append("💤 Asleep until 7:00 (Dubai). Nothing happens overnight.")
+        lines.append("💤 GUMMY is asleep (he still feels everything). Every button works: tap away.")
     lines += [f"❤️ Health {bar(st['health'])} {r0(st['health'])}",
               f"🍔 Food   {bar(st['food'])} {r0(st['food'])}",
               f"😊 Mood   {bar(st['happy'])} {r0(st['happy'])}",
@@ -519,4 +517,4 @@ def leaderboard(players: dict[str, dict[str, Any]], now: float, uid: str | None 
 
 
 HELP = ("Keep GUMMY alive together. Tap a button: 🍬 food, 💉 health, 🏋️ health (costs food), 📚 IQ (he hates it), 👋 mood (risky). "
-        "Dead? 3 people tap Revive. He sleeps 00-07 Dubai.")[:200]
+        "Dead? 3 people tap Revive. He naps 00-07 Dubai but plays 24/7.")[:200]

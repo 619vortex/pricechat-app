@@ -176,7 +176,9 @@ class TelegramIngestor:
             await self._gummy_welcome()
             await self._predictions_pin_lines()
             await self._poll_answers([u["poll_answer"] for u in access_updates if "poll_answer" in u])
-            await self._private_group([u for u in access_updates if "callback_query" not in u and "poll_answer" not in u])
+            await self._gummy_reactions([u["message_reaction"] for u in access_updates if "message_reaction" in u])
+            await self._private_group([u for u in access_updates if "callback_query" not in u and "poll_answer" not in u
+                                       and "message_reaction" not in u])
             from app.members.auth import TELEGRAM_CONFIRM_PREFIX
 
             cbs = [u["callback_query"] for u in access_updates if "callback_query" in u]
@@ -219,6 +221,10 @@ class TelegramIngestor:
                     max_update_id = max(max_update_id, uid)
                 if isinstance(update, dict) and "callback_query" in update:
                     access_updates.append(update)  # Trading OS signal buttons (handled after the commit)
+                    report.ignored_other += 1
+                    continue
+                if isinstance(update, dict) and "message_reaction" in update:
+                    access_updates.append(update)  # GUMMY Life: a reaction on the game message (handled after the commit); never stored
                     report.ignored_other += 1
                     continue
                 if isinstance(update, dict) and "poll_answer" in update:
@@ -642,6 +648,21 @@ class TelegramIngestor:
             except Exception as exc:  # noqa: BLE001
                 self.db.rollback()
                 logger.warning("Owner alert link not handled (%s)", type(exc).__name__)
+
+    async def _gummy_reactions(self, reactions: list[dict]) -> None:
+        """GUMMY Life: emoji reactions on the game message are taps (app/gummy_game/service.on_reaction). Never raises."""
+        if not reactions:
+            return
+        from app.config.settings import get_settings
+        from app.gummy_game import service as gummy_life
+
+        settings = get_settings()
+        for r in reactions:
+            try:
+                await gummy_life.on_reaction(self.db, self.client, settings, r)
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("GUMMY reaction not handled (%s)", type(exc).__name__)
 
     async def _gummy_welcome(self) -> None:
         """GUMMY Welcome (app/members/gummy_welcome.py): the card for t.me/<bot>?start=gw, and the chance of an invite after a
