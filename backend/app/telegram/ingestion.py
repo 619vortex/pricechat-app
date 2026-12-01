@@ -362,6 +362,14 @@ class TelegramIngestor:
                     self._moderation.append(("link", parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, parsed.text))
                 report.ignored_other += 1
                 return
+            # banned words (owner, 2026-12-01): the message is deleted and never stored, like a link (admins are checked after the commit)
+            if moderation.banned_in(parsed.text):
+                if parsed.as_channel:
+                    self._moderation.append(("delete", parsed.chat.chat_id, parsed.message_id))
+                else:
+                    self._moderation.append(("word", parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, parsed.text))
+                report.ignored_other += 1
+                return
         if not (source.enabled and source.ingestion_enabled):
             report.ignored_disabled += 1
             return
@@ -444,6 +452,9 @@ class TelegramIngestor:
                 if item[0] == "cmd":
                     _, chat, uid, anon, cmd, words, r_uid, r_name, r_mid, mid = item
                     reply = await moderation.command(self.db, self.client, chat, uid, anon, cmd, words, r_uid, r_name, r_mid, mid, state.bot_id)
+                elif item[0] == "word":
+                    _, chat, uid, name, mid, text = item
+                    reply = await moderation.check_words(self.db, self.client, chat, uid, name, mid, text)
                 else:
                     _, chat, uid, name, mid, text = item
                     reply = await moderation.check_links(self.db, self.client, chat, uid, name, mid, text, state.bot_username)
