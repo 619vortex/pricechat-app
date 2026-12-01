@@ -549,7 +549,15 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
 
         if s.radar_mode == "off":
             raise JobSkipped("RADAR_MODE is off")
-        return await asyncio.to_thread(engine.tick, ctx.db, ctx.now, s)
+        out = await asyncio.to_thread(engine.tick, ctx.db, ctx.now, s)
+        try:  # the owner's daily intelligence and performance report (app/terminal/dailyops), once a day at 08:00 UTC
+            from app.terminal import dailyops
+
+            out["daily_report"] = await dailyops.tick(ctx.db, ctx.now, s)
+        except Exception as e:  # noqa: BLE001 - the report never fails the radar pass
+            ctx.db.rollback()
+            out["daily_report"] = f"failed: {type(e).__name__}"
+        return out
 
     async def radar_catalysts(ctx: JobContext) -> dict[str, Any]:
         """The Catalyst Radar's official calendars (app/radar/catalysts.refresh): the Fed's FOMC calendar and the BEA's release dates, free
