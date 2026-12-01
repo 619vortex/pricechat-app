@@ -291,6 +291,32 @@ class TelegramBotClient:
                                 "reply_markup": _json.dumps({"inline_keyboard": buttons or []})}
         await self._call("editMessageMedia", data, files={"chart": ("chart.png", png, "image/png")})
 
+    async def send_animation(self, chat_id: int | str, gif: bytes, caption: str, buttons: list[list[dict[str, str]]] | None = None,
+                             html: bool = False, silent: bool = False) -> dict[str, Any]:
+        """An animated GIF with a caption (GUMMY Life Support's game message). Multipart: the GIF is generated here."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html)}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        if silent:
+            data["disable_notification"] = "true"
+        return _sent(await self._call("sendAnimation", data, files={"animation": ("gummy.gif", gif, "image/gif")}))
+
+    async def edit_animation(self, chat_id: int | str, message_id: int, gif: bytes, caption: str,
+                             buttons: list[list[dict[str, str]]] | None = None, html: bool = False) -> None:
+        """Replace the GIF of one of the bot's own animation messages, with its caption and buttons."""
+        import json as _json
+
+        media: dict[str, Any] = {"type": "animation", "media": "attach://anim", "caption": fit_text(caption, CAPTION_LIMIT, html)}
+        if html:
+            media["parse_mode"] = "HTML"
+        data: dict[str, Any] = {"chat_id": str(chat_id), "message_id": str(message_id), "media": _json.dumps(media),
+                                "reply_markup": _json.dumps({"inline_keyboard": buttons or []})}
+        await self._call("editMessageMedia", data, files={"anim": ("gummy.gif", gif, "image/gif")})
+
     async def set_commands(self, commands: list[tuple[str, str]], scope: str = "default") -> None:
         """The "/" menu Telegram shows (scope: default = private chats, all_group_chats = groups)."""
         await self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands], "scope": {"type": scope}})

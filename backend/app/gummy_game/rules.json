@@ -1,0 +1,107 @@
+{
+  "_doc": "GUMMY Life Support: every number and every line of text of the game. Read by app/gummy_game/engine.py AND by the preview (tools/gummy-life-preview), so both play the same game. Times in minutes unless named otherwise.",
+  "start": {"health": 70, "food": 60, "happy": 50, "iq": 69},
+  "max": {"health": 100, "food": 100, "happy": 100, "iq": 250},
+  "decay_per_hour": {"food": 6, "happy": 4, "iq": 0.5},
+  "starving_health_per_hour": 5,
+  "miserable_health_per_hour": 3,
+  "thriving_health_per_hour": 1,
+  "night": {"tz_offset_hours": 4, "from_hour": 0, "to_hour": 7, "_doc": "GUMMY sleeps: nothing decays, nothing dies, buttons only make him snore. Nobody has to play overnight."},
+  "cooldown_minutes": 5,
+  "daily_point_cap": 40,
+  "revive": {"needed": 3, "window_minutes": 60, "health": 40, "food": 40, "happy": 30, "iq_penalty": 10},
+  "actions": {
+    "feed": {"label": "Feed", "emoji": "🍬", "points": 1, "boss_damage": 4, "effects": {"food": 18},
+             "overfed_at": 90, "overfed_effects": {"health": -8, "happy": 5},
+             "lines": ["{name} fed GUMMY a gummy bear. He knows. He doesn't care.", "{name} fed GUMMY a whole pizza. He ate the box too.",
+                       "{name} gave GUMMY a protein bar. He tried to stake it.", "{name} fed GUMMY one (1) sugar cube. He is vibrating."],
+             "overfed_lines": ["{name} overfed GUMMY. He is now 40% gummy worm.", "{name} kept feeding. GUMMY unbuttoned a button he doesn't have."]},
+    "slap": {"label": "Slap", "emoji": "👋", "points": 1, "boss_damage": 12, "effects": {"iq": -1}, "happy_range": [-5, 12],
+             "lines": ["{name} slapped GUMMY. He said thank you.", "{name} slapped GUMMY back to 2021.", "{name} slapped GUMMY. His bag dropped 3%.",
+                       "{name} slapped GUMMY. He's calling it a 'healthy correction'.", "{name} slapped GUMMY so hard he forgot his seed phrase. He never had one."]},
+    "heal": {"label": "Heal", "emoji": "💉", "points": 2, "boss_damage": 0, "effects": {"health": 15}, "useless_above": 90, "useless_effects": {"happy": -3},
+             "lines": ["{name} gave GUMMY an IV of electrolytes and hopium.", "{name} put a band-aid on GUMMY's feelings.", "{name} healed GUMMY. The nurse is also a gummy bear."],
+             "useless_lines": ["{name} tried to heal a perfectly healthy GUMMY. He enjoyed the needle anyway.", "{name} prescribed GUMMY a vacation. Denied."]},
+    "educate": {"label": "Educate", "emoji": "📚", "points": 2, "boss_damage": 6, "effects": {"iq": 4, "happy": -4},
+                "lines": ["{name} taught GUMMY what a stop loss is. He set one at 0.", "{name} explained the Fed to GUMMY. He now fears money printers.",
+                          "{name} taught GUMMY to read charts. He sees a gummy bear in every candle.", "{name} made GUMMY read a whitepaper. It was just a JPEG.",
+                          "{name} taught GUMMY 2 + 2. He said 'wen 5'."]},
+    "exercise": {"label": "Exercise", "emoji": "🏋️", "points": 2, "boss_damage": 8, "effects": {"health": 8, "food": -8, "happy": 3},
+                 "lines": ["{name} made GUMMY do 3 push-ups. He posted about it twice.", "{name} took GUMMY for a run. He ran from his responsibilities.",
+                           "{name} made GUMMY lift. He lifted his own spirits. Barely.", "{name} did cardio with GUMMY. He's chewier now."]},
+    "revive": {"label": "Revive", "emoji": "⚡", "points": 5, "boss_damage": 0, "effects": {},
+               "lines": ["{name} is doing CPR on GUMMY. It's mostly chewing.", "{name} shouted CLEAR! and slapped a defibrillator on GUMMY."]}
+  },
+  "sleep_lines": ["Shhh. GUMMY is asleep. He is dreaming of green candles.", "GUMMY is asleep and snored at you.", "GUMMY sleep-talks: 'wen moon'. Come back after 7:00."],
+  "dead_lines": ["GUMMY is dead. Pressing that won't help. Press Revive.", "You poked a dead gummy bear. Respect the departed. Press Revive."],
+  "cooldown_line": "Easy. You can {action} GUMMY again in {minutes} min.",
+  "death_lines": ["💀 GUMMY died. Cause of death: {cause}. Press Revive: {needed} caretakers needed."],
+  "death_causes": {"food": "starvation (he tried to eat his own chart)", "happy": "sadness (he looked at his portfolio)", "health": "neglect and vibes", "boss": "{boss}"},
+  "revived_line": "⚡ GUMMY IS ALIVE! Revived by {names}. IQ -{iq} (brain damage, worth it).",
+  "events": {
+    "every_minutes": [90, 240],
+    "list": [
+      {"text": "GUMMY found a rug in the couch cushions. He pulled it.", "effects": {"happy": -8}},
+      {"text": "GUMMY tried to stake himself. Rewards: 0.0001 GUMMY.", "effects": {"iq": -2, "happy": 4}},
+      {"text": "A pigeon stole GUMMY's lunch.", "effects": {"food": -12}},
+      {"text": "GUMMY watched a 2-hour crypto video. Learned nothing, gained confidence.", "effects": {"iq": -3, "happy": 10}},
+      {"text": "GUMMY found 20 GUMMY on the floor. Spent it on GUMMY.", "effects": {"happy": 6, "food": 8}},
+      {"text": "GUMMY melted a bit in the sun.", "effects": {"health": -7}},
+      {"text": "GUMMY read the terms and conditions. Nobody has ever done that.", "effects": {"iq": 6, "happy": -5}},
+      {"text": "GUMMY got a like on X. From a bot. He's thrilled.", "effects": {"happy": 9}},
+      {"text": "GUMMY tried intermittent fasting. Lasted 4 minutes.", "effects": {"food": -5, "health": 3}},
+      {"text": "GUMMY joined a pump group by mistake. It was a fitness class.", "effects": {"health": 6, "happy": -3}},
+      {"text": "GUMMY's ex texted 'u up?'. He is now emotionally liquidated.", "effects": {"happy": -12}},
+      {"text": "GUMMY discovered vegetables. He's suspicious.", "effects": {"health": 5, "happy": -4}}
+    ],
+    "market_partying": {"text": "GUMMY saw his own chart and started dancing. The monitor is beeping in 4/4.", "effects": {"happy": 12}},
+    "market_asleep": {"text": "GUMMY checked his chart. Flat. He went back to bed for a bit.", "effects": {"happy": -6}}
+  },
+  "boss": {
+    "spawn_hour": [10, 19],
+    "duration_hours": 6,
+    "list": [
+      {"key": "rug", "name": "The Rug Puller", "emoji": "🧹", "hp": 260, "steal": {"food": -30}, "intro": "The Rug Puller wants GUMMY's carpet. And his snacks."},
+      {"key": "gas", "name": "Gas Fee Goblin", "emoji": "⛽", "hp": 220, "steal": {"happy": -30}, "intro": "The Gas Fee Goblin charges GUMMY 4 dollars per blink."},
+      {"key": "bear", "name": "The Bear Market Bear", "emoji": "🐻", "hp": 320, "steal": {"health": -35}, "intro": "A real bear is here. GUMMY is a bear too. It's awkward."},
+      {"key": "fud", "name": "FUD Phantom", "emoji": "👻", "hp": 200, "steal": {"iq": -15}, "intro": "The FUD Phantom whispers 'it's going to zero' to GUMMY."}
+    ],
+    "win_line": "🏆 {boss} defeated! {count} caretakers saved GUMMY. +{xp} evolution XP.",
+    "lose_line": "😵 {boss} got away and {stole}. Next time, slap harder.",
+    "win_xp": 120
+  },
+  "missions": {
+    "list": [
+      {"key": "feed", "text": "Feed GUMMY {goal} times", "action": "feed", "goal": 40},
+      {"key": "exercise", "text": "Exercise GUMMY {goal} times", "action": "exercise", "goal": 25},
+      {"key": "educate", "text": "Teach GUMMY {goal} lessons", "action": "educate", "goal": 25},
+      {"key": "slap", "text": "Slap some sense into GUMMY {goal} times", "action": "slap", "goal": 50},
+      {"key": "carers", "text": "{goal} different caretakers today", "action": "*people", "goal": 15}
+    ],
+    "win_line": "🎯 Mission done: {mission}! +{xp} evolution XP.",
+    "win_xp": 80
+  },
+  "evolutions": [
+    {"stage": 0, "name": "Baby GUMMY", "xp": 0},
+    {"stage": 1, "name": "Toddler GUMMY", "xp": 300},
+    {"stage": 2, "name": "Degen GUMMY", "xp": 1000},
+    {"stage": 3, "name": "Gigabrain GUMMY", "xp": 2500},
+    {"stage": 4, "name": "Galaxy GUMMY", "xp": 5000}
+  ],
+  "evolve_line": "✨ GUMMY evolved into {name}!",
+  "xp_per_point": 1,
+  "achievements": {
+    "first_feed": {"name": "First Snack", "title": "Snack Dealer", "need": {"feed": 1}},
+    "first_slap": {"name": "Tough Love", "title": "Certified Slapper", "need": {"slap": 1}},
+    "medic": {"name": "Gummy Medic", "title": "Gummy Medic", "need": {"heal": 10}},
+    "professor": {"name": "Professor", "title": "Professor of Gummy", "need": {"educate": 20}},
+    "gym": {"name": "Gym Buddy", "title": "Gym Bro", "need": {"exercise": 20}},
+    "cpr": {"name": "CPR Certified", "title": "Defibrillator", "need": {"revive": 1}},
+    "slayer": {"name": "Boss Slayer", "title": "Boss Slayer", "need": {"boss_wins": 1}},
+    "caretaker": {"name": "Caretaker", "title": "Head Caretaker", "need": {"points": 100}},
+    "legend": {"name": "Legend", "title": "Gummy Legend", "need": {"points": 1000}}
+  },
+  "levels": [0, 20, 60, 150, 300, 600, 1000, 1600, 2500, 4000],
+  "passport_nudge": "Link a free Kiwi Passport to keep your GUMMY achievements, and claim the 100 GUMMY welcome gift: /kiwi",
+  "conditions": ["dead", "sleeping", "boss", "sick", "hungry", "sad", "happy", "ok"]
+}

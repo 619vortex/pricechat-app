@@ -1,0 +1,446 @@
+"""GUMMY Life Support: the game itself, as pure functions over plain JSON state. No database, no Telegram, no clock: callers pass
+`now` (unix seconds) and a Rnd. tools/gummy-life-preview/engine.js is a line-by-line copy for the interactive preview, and
+tests/test_gummy_life_*.py replays one scripted session through both and compares every result (the parity test).
+
+Everything tunable, and every line of text, is in rules.json. Design rules from the owner (2026-12-02): genuinely funny, social,
+extremely simple; one editable message; no payments, wagering or token prizes of chance; no pressure to play overnight (GUMMY
+sleeps from 00:00 to 07:00 Dubai time: nothing decays, nothing dies)."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+RULES: dict[str, Any] = json.loads((Path(__file__).with_name("rules.json")).read_text(encoding="utf-8"))
+STATS = ("health", "food", "happy", "iq")
+DAY = 86400
+HOUR = 3600
+
+
+class Rnd:
+    """mulberry32: the same numbers in Python and JavaScript for the same seed (the parity test depends on it)."""
+
+    def __init__(self, seed: int) -> None:
+        self.a = seed & 0xFFFFFFFF
+
+    def next(self) -> float:
+        self.a = (self.a + 0x6D2B79F5) & 0xFFFFFFFF
+        t = self.a
+        t = ((t ^ (t >> 15)) * (t | 1)) & 0xFFFFFFFF
+        t ^= (t + (((t ^ (t >> 7)) * (t | 61)) & 0xFFFFFFFF)) & 0xFFFFFFFF
+        return ((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296
+
+    def int(self, lo: int, hi: int) -> int:
+        """lo..hi inclusive."""
+        return lo + math.floor(self.next() * (hi - lo + 1))
+
+    def pick(self, items: list[Any]) -> Any:
+        return items[math.floor(self.next() * len(items))]
+
+
+# --- time -----------------------------------------------------------------------------------------------------------------------
+
+
+def local(now: float) -> float:
+    return now + RULES["night"]["tz_offset_hours"] * HOUR
+
+
+def day_key(now: float) -> int:
+    return math.floor(local(now) / DAY)
+
+
+def week_key(now: float) -> int:
+    return math.floor((day_key(now) + 3) / 7)  # weeks start on Monday (1970-01-01 was a Thursday)
+
+
+def hour_of(now: float) -> float:
+    return (local(now) % DAY) / HOUR
+
+
+def is_night(now: float) -> bool:
+    n = RULES["night"]
+    h = hour_of(now)
+    return n["from_hour"] <= h < n["to_hour"]
+
+
+def day_start(now: float) -> float:
+    return day_key(now) * DAY - RULES["night"]["tz_offset_hours"] * HOUR
+
+
+# --- state ----------------------------------------------------------------------------------------------------------------------
+
+
+def new_state(now: float, rnd: Rnd) -> dict[str, Any]:
+    s: dict[str, Any] = {"born_at": now, "stats": dict(RULES["start"]), "dead": False, "died_at": None, "cause": None, "deaths": 0,
+                         "revives": 0, "revive_votes": [], "evo_xp": 0, "stage": 0, "last_tick": now, "next_event_at": None,
+                         "boss": None, "boss_plan": None, "mission": None, "feed": [], "rev": 0}
+    _plan_event(s, now, rnd)
+    return s
+
+
+def new_player(name: str) -> dict[str, Any]:
+    return {"name": name, "points": 0, "day": None, "day_points": 0, "week": None, "week_points": 0, "counts": {}, "last": {},
+            "achievements": [], "boss_wins": 0}
+
+
+def _clamp(s: dict[str, Any], k: str) -> None:
+    v = s["stats"][k]
+    s["stats"][k] = round(max(0, min(RULES["max"][k], v)), 2)
+
+
+def _apply(s: dict[str, Any], effects: dict[str, float]) -> None:
+    for k, v in effects.items():
+        if k in s["stats"]:
+            s["stats"][k] += v
+            _clamp(s, k)
+
+
+def _say(s: dict[str, Any], line: str) -> None:
+    s["feed"] = ([line] + s["feed"])[:3]
+    s["rev"] += 1
+
+
+def _plan_event(s: dict[str, Any], now: float, rnd: Rnd) -> None:
+    lo, hi = RULES["events"]["every_minutes"]
+    s["next_event_at"] = now + rnd.int(lo, hi) * 60
+
+
+def stage_for(xp: float) -> int:
+    return max(e["stage"] for e in RULES["evolutions"] if xp >= e["xp"])
+
+
+def _xp(s: dict[str, Any], amount: float, out: list[str]) -> None:
+    s["evo_xp"] += amount
+    stage = stage_for(s["evo_xp"])
+    if stage > s["stage"]:
+        s["stage"] = stage
+        line = RULES["evolve_line"].format(name=RULES["evolutions"][stage]["name"])
+        _say(s, line)
+        out.append(line)
+
+
+def _die(s: dict[str, Any], now: float, cause: str, out: list[str], boss: str = "") -> None:
+    s["dead"], s["died_at"], s["revive_votes"] = True, now, []
+    s["deaths"] += 1
+    s["cause"] = RULES["death_causes"][cause].format(boss=boss)
+    s["stats"]["health"] = 0
+    line = RULES["death_lines"][0].format(cause=s["cause"], needed=RULES["revive"]["needed"])
+    _say(s, line)
+    out.append(line)
+
+
+def _mission_for(day: int) -> dict[str, Any]:
+    m = RULES["missions"]["list"][day % len(RULES["missions"]["list"])]
+    return {"day": day, "key": m["key"], "action": m["action"], "goal": m["goal"], "text": m["text"].format(goal=m["goal"]),
+            "progress": 0, "people": [], "done": False}
+
+
+def _new_day(s: dict[str, Any], now: float, rnd: Rnd) -> None:
+    d = day_key(now)
+    if not s["mission"] or s["mission"]["day"] != d:
+        s["mission"] = _mission_for(d)
+    if not s["boss_plan"] or s["boss_plan"]["day"] != d:
+        lo, hi = RULES["boss"]["spawn_hour"]
+        b = rnd.pick(RULES["boss"]["list"])
+        s["boss_plan"] = {"day": d, "at": day_start(now) + rnd.int(lo * 60, hi * 60) * 60, "key": b["key"], "spawned": False}
+
+
+def _boss_def(key: str) -> dict[str, Any]:
+    return next(b for b in RULES["boss"]["list"] if b["key"] == key)
+
+
+def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> list[str]:
+    """Bring the state up to `now`: hourly decay in steps (skipping the night), random events, the day's mission and boss.
+    Returns the announcements made (also in the feed)."""
+    out: list[str] = []
+    t = s["last_tick"]
+    while t < now:
+        step = min(600.0, now - t)
+        mid = t + step / 2
+        t += step
+        _new_day(s, t, rnd)
+        if is_night(mid) or s["dead"]:
+            continue
+        h = step / HOUR
+        st = s["stats"]
+        for k, per in RULES["decay_per_hour"].items():
+            st[k] -= per * h
+            _clamp(s, k)
+        if st["food"] <= 0:
+            st["health"] -= RULES["starving_health_per_hour"] * h
+        if st["happy"] <= 0:
+            st["health"] -= RULES["miserable_health_per_hour"] * h
+        if st["food"] > 60 and st["happy"] > 60:
+            st["health"] += RULES["thriving_health_per_hour"] * h
+        _clamp(s, "health")
+        if st["health"] <= 0:
+            _die(s, t, "food" if st["food"] <= 0 else "happy" if st["happy"] <= 0 else "health", out)
+            continue
+        if s["next_event_at"] is not None and t >= s["next_event_at"]:
+            ev = RULES["events"]["market_" + market] if market in ("partying", "asleep") and rnd.next() < 0.5 else rnd.pick(RULES["events"]["list"])
+            _apply(s, ev["effects"])
+            _say(s, "📰 " + ev["text"])
+            out.append("📰 " + ev["text"])
+            _plan_event(s, t, rnd)
+            if s["stats"]["health"] <= 0:
+                _die(s, t, "health", out)
+                continue
+        plan = s["boss_plan"]
+        if plan and not plan["spawned"] and t >= plan["at"] and not s["boss"]:
+            b = _boss_def(plan["key"])
+            plan["spawned"] = True
+            s["boss"] = {"key": b["key"], "hp": b["hp"], "max": b["hp"], "ends_at": t + RULES["boss"]["duration_hours"] * HOUR, "hits": {}}
+            line = f"{b['emoji']} BOSS: {b['name']}! {b['intro']}"
+            _say(s, line)
+            out.append(line)
+        if s["boss"] and t >= s["boss"]["ends_at"]:
+            b = _boss_def(s["boss"]["key"])
+            _apply(s, b["steal"])
+            stole = ", ".join(f"took {abs(v)} {k}" for k, v in b["steal"].items())
+            line = RULES["boss"]["lose_line"].format(boss=b["name"], stole=stole)
+            s["boss"] = None
+            _say(s, line)
+            out.append(line)
+            if s["stats"]["health"] <= 0:
+                _die(s, t, "boss", out, b["name"])
+    _new_day(s, now, rnd)  # today's mission and boss plan exist even before any time has passed
+    s["last_tick"] = now
+    return out
+
+
+# --- players --------------------------------------------------------------------------------------------------------------------
+
+
+def _roll_player(p: dict[str, Any], now: float) -> None:
+    if p["day"] != day_key(now):
+        p["day"], p["day_points"] = day_key(now), 0
+    if p["week"] != week_key(now):
+        p["week"], p["week_points"] = week_key(now), 0
+
+
+def _award(p: dict[str, Any], points: int, now: float) -> int:
+    _roll_player(p, now)
+    room = max(0, RULES["daily_point_cap"] - p["day_points"])
+    got = min(points, room)
+    p["points"] += got
+    p["day_points"] += got
+    p["week_points"] += got
+    return got
+
+
+def achievements_due(p: dict[str, Any]) -> list[str]:
+    have = []
+    for key, a in RULES["achievements"].items():
+        if key in p["achievements"]:
+            continue
+        ok = all((p["points"] if k == "points" else p["boss_wins"] if k == "boss_wins" else p["counts"].get(k, 0)) >= n for k, n in a["need"].items())
+        if ok:
+            have.append(key)
+    return have
+
+
+def level_of(points: int) -> int:
+    return sum(1 for x in RULES["levels"] if points >= x)
+
+
+def title_of(p: dict[str, Any]) -> str | None:
+    """The most recent achievement's title (shown on the leaderboard and the Passport)."""
+    return RULES["achievements"][p["achievements"][-1]]["title"] if p["achievements"] else None
+
+
+def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: str, action: str, now: float, rnd: Rnd) -> dict[str, Any]:
+    """One button press. Returns {ok, toast, points, announce: [..], new_achievements: [..]}. Ticks first."""
+    announce = tick(s, now, rnd)
+    p = players.setdefault(uid, new_player(name))
+    p["name"] = name
+    a = RULES["actions"].get(action)
+    if a is None:
+        return {"ok": False, "toast": "?", "points": 0, "announce": announce, "new_achievements": []}
+    if is_night(now):
+        return {"ok": False, "toast": rnd.pick(RULES["sleep_lines"]), "points": 0, "announce": announce, "new_achievements": []}
+    if s["dead"] and action != "revive":
+        return {"ok": False, "toast": rnd.pick(RULES["dead_lines"]), "points": 0, "announce": announce, "new_achievements": []}
+    if not s["dead"] and action == "revive":
+        return {"ok": False, "toast": "GUMMY is alive. Please don't defibrillate the living.", "points": 0, "announce": announce, "new_achievements": []}
+    last = p["last"].get(action)
+    cd = RULES["cooldown_minutes"] * 60
+    if last is not None and now - last < cd and action != "revive":
+        mins = math.ceil((cd - (now - last)) / 60)
+        return {"ok": False, "toast": RULES["cooldown_line"].format(action=a["label"].lower(), minutes=mins), "points": 0,
+                "announce": announce, "new_achievements": []}
+    who = name
+    points = a["points"]
+    if action == "revive":
+        votes = [v for v in s["revive_votes"] if now - v["at"] <= RULES["revive"]["window_minutes"] * 60]
+        if any(v["uid"] == uid for v in votes):
+            return {"ok": False, "toast": "You're already doing CPR. Someone else has to help!", "points": 0, "announce": announce,
+                    "new_achievements": []}
+        votes.append({"uid": uid, "name": name, "at": now})
+        s["revive_votes"] = votes
+        line = rnd.pick(a["lines"]).format(name=who) + f" ({len(votes)}/{RULES['revive']['needed']})"
+        if len(votes) >= RULES["revive"]["needed"]:
+            r = RULES["revive"]
+            s["dead"], s["died_at"], s["cause"] = False, None, None
+            s["stats"].update(health=r["health"], food=r["food"], happy=r["happy"])
+            s["stats"]["iq"] = max(0, s["stats"]["iq"] - r["iq_penalty"])
+            s["revives"] += 1
+            names = ", ".join(v["name"] for v in votes)
+            s["revive_votes"] = []
+            line = RULES["revived_line"].format(names=names, iq=r["iq_penalty"])
+            announce.append(line)
+            _plan_event(s, now, rnd)
+        _say(s, line)
+        toast = line
+    else:
+        st = s["stats"]
+        if action == "feed" and st["food"] >= a["overfed_at"]:
+            _apply(s, a["effects"])
+            _apply(s, a["overfed_effects"])
+            line = rnd.pick(a["overfed_lines"]).format(name=who)
+        elif action == "heal" and st["health"] >= a["useless_above"]:
+            _apply(s, a["useless_effects"])
+            line = rnd.pick(a["useless_lines"]).format(name=who)
+            points = 0
+        else:
+            _apply(s, a["effects"])
+            if action == "slap":
+                lo, hi = a["happy_range"]
+                _apply(s, {"happy": rnd.int(lo, hi)})
+            line = rnd.pick(a["lines"]).format(name=who)
+        _say(s, line)
+        toast = line
+        if s["boss"] and a["boss_damage"]:
+            b = s["boss"]
+            b["hp"] = max(0, b["hp"] - a["boss_damage"])
+            b["hits"][uid] = b["hits"].get(uid, 0) + a["boss_damage"]
+            points += 1
+            if b["hp"] <= 0:
+                bd = _boss_def(b["key"])
+                hitters = list(b["hits"].keys())
+                for h in hitters:
+                    if h in players:
+                        players[h]["boss_wins"] += 1
+                line = RULES["boss"]["win_line"].format(boss=bd["name"], count=len(hitters), xp=RULES["boss"]["win_xp"])
+                s["boss"] = None
+                _say(s, line)
+                announce.append(line)
+                _xp(s, RULES["boss"]["win_xp"], announce)
+        if s["stats"]["health"] <= 0:
+            _die(s, now, "health", announce)
+    p["counts"][action] = p["counts"].get(action, 0) + 1
+    p["last"][action] = now
+    got = _award(p, points, now)
+    _xp(s, got * RULES["xp_per_point"], announce)
+    m = s["mission"]
+    if m and not m["done"] and m["day"] == day_key(now):
+        if m["action"] == "*people":
+            if uid not in m["people"]:
+                m["people"].append(uid)
+            m["progress"] = len(m["people"])
+        elif m["action"] == action:
+            m["progress"] += 1
+        if m["progress"] >= m["goal"]:
+            m["done"] = True
+            line = RULES["missions"]["win_line"].format(mission=m["text"], xp=RULES["missions"]["win_xp"])
+            _say(s, line)
+            announce.append(line)
+            _xp(s, RULES["missions"]["win_xp"], announce)
+    new = achievements_due(p)
+    p["achievements"] += new
+    return {"ok": True, "toast": toast, "points": got, "announce": announce, "new_achievements": new}
+
+
+# --- what people see ------------------------------------------------------------------------------------------------------------
+
+
+def condition(s: dict[str, Any], now: float) -> str:
+    st = s["stats"]
+    if s["dead"]:
+        return "dead"
+    if is_night(now):
+        return "sleeping"
+    if s["boss"]:
+        return "boss"
+    if st["health"] < 30:
+        return "sick"
+    if st["food"] < 25:
+        return "hungry"
+    if st["happy"] < 30:
+        return "sad"
+    if st["happy"] > 75 and st["health"] > 60:
+        return "happy"
+    return "ok"
+
+
+def bar(v: float, top: float = 100) -> str:
+    n = max(0, min(8, round(v / top * 8)))
+    return "▰" * n + "▱" * (8 - n)
+
+
+def age_days(s: dict[str, Any], now: float) -> int:
+    return int((now - s["born_at"]) // DAY)
+
+
+def caption(s: dict[str, Any], now: float) -> str:
+    """The game message's text (Telegram HTML, under 1024 characters)."""
+    st = s["stats"]
+    stage = RULES["evolutions"][s["stage"]]["name"]
+    lines = [f"🍬 <b>GUMMY Life Support</b> · {stage} · day {age_days(s, now) + 1}"]
+    if s["dead"]:
+        lines.append(f"💀 <b>DEAD</b>: {s['cause']}. Revive {len(s['revive_votes'])}/{RULES['revive']['needed']}")
+    elif is_night(now):
+        lines.append("💤 Asleep until 7:00 (Dubai). Nothing happens overnight.")
+    lines += [f"❤️ Health {bar(st['health'])} {round(st['health'])}",
+              f"🍔 Food   {bar(st['food'])} {round(st['food'])}",
+              f"😊 Mood   {bar(st['happy'])} {round(st['happy'])}",
+              f"🧠 IQ {round(st['iq'])} · ☠️ died {s['deaths']}x · ⚡ revived {s['revives']}x"]
+    if s["boss"]:
+        b = s["boss"]
+        bd = _boss_def(b["key"])
+        left = max(0, math.ceil((b["ends_at"] - now) / 60))
+        lines.append(f"{bd['emoji']} <b>{bd['name']}</b> {bar(b['hp'], b['max'])} {b['hp']}/{b['max']} HP · {left // 60}h{left % 60:02d} left")
+    m = s["mission"]
+    if m:
+        progress = "done ✅" if m["done"] else f"{m['progress']}/{m['goal']}"
+        lines.append(f"🎯 {m['text']}: {progress}")
+    nxt = next((e for e in RULES["evolutions"] if e["xp"] > s["evo_xp"]), None)
+    lines.append(f"✨ Evolution {int(s['evo_xp'])}" + (f"/{nxt['xp']} → {nxt['name']}" if nxt else " (final form)"))
+    if s["feed"]:
+        lines.append("")
+        lines += [_esc(x) for x in s["feed"]]
+    return "\n".join(lines)
+
+
+def _esc(t: str) -> str:
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def buttons(s: dict[str, Any], prefix: str = "gg:") -> list[list[dict[str, str]]]:
+    a = RULES["actions"]
+    if s["dead"]:
+        return [[{"text": f"{a['revive']['emoji']} Revive ({len(s['revive_votes'])}/{RULES['revive']['needed']})", "callback_data": prefix + "revive"}],
+                [{"text": "🏆 Top", "callback_data": prefix + "top"}, {"text": "❓ How", "callback_data": prefix + "help"}]]
+    row1 = [{"text": f"{a[k]['emoji']} {a[k]['label']}", "callback_data": prefix + k} for k in ("feed", "slap", "heal")]
+    row2 = [{"text": f"{a[k]['emoji']} {a[k]['label']}", "callback_data": prefix + k} for k in ("educate", "exercise")]
+    return [row1, row2 + [{"text": "🏆 Top", "callback_data": prefix + "top"}]]
+
+
+def leaderboard(players: dict[str, dict[str, Any]], now: float, uid: str | None = None, n: int = 5) -> str:
+    """The 🏆 popup (Telegram allows 200 characters in an alert): today's and this week's top caretakers, and your place."""
+    d, w = day_key(now), week_key(now)
+    today = sorted(((p["day_points"] if p["day"] == d else 0, p["name"], k) for k, p in players.items()), reverse=True)
+    week = sorted(((p["week_points"] if p["week"] == w else 0, p["name"], k) for k, p in players.items()), reverse=True)
+    today = [x for x in today if x[0] > 0][:n]
+    week = [x for x in week if x[0] > 0][:3]
+    out = ["Today: " + (" · ".join(f"{i + 1}.{x[1][:10]} {x[0]}" for i, x in enumerate(today)) or "nobody yet"),
+           "Week: " + (" · ".join(f"{i + 1}.{x[1][:10]} {x[0]}" for i, x in enumerate(week)) or "nobody yet")]
+    if uid and uid in players:
+        p = players[uid]
+        out.append(f"You: {p['day_points'] if p['day'] == d else 0} today, level {level_of(p['points'])}")
+    return "\n".join(out)[:200]
+
+
+HELP = ("Keep GUMMY alive together. Tap a button: 🍬 food, 💉 health, 🏋️ health (costs food), 📚 IQ (he hates it), 👋 mood (risky). "
+        "Dead? 3 people tap Revive. He sleeps 00-07 Dubai.")[:200]
