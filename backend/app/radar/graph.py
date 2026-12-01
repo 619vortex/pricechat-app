@@ -196,22 +196,26 @@ def connections(db: Session, now: datetime, limit: int = 10) -> list[dict[str, A
             edge_cache[k] = db.scalar(select(RdEdge).where(RdEdge.a == k[0], RdEdge.b == k[1]))
         return edge_cache[k]
 
+    mentions = {e.key: max(1, e.mentions) for e in db.scalars(select(RdEntity))}
     out = []
+    used: set[int] = set()
     for t1, t2 in combinations(active, 2):
         s1, s2 = strong_of[t1.id], strong_of[t2.id]
-        if not s1 or not s2 or s1 & s2:
+        if not s1 or not s2 or s1 & s2 or t1.id in used or t2.id in used:
             continue
-        best = None
-        for a in s1:
-            for b in s2:
-                e = edge(a, b)
-                if e is not None and e.count >= STRONG_EDGE and (best is None or e.weight > best[2].weight):
-                    best = (a, b, e)
+        # between the two stories' MAIN subjects, through a relationship specific to them (not two big countries named together in
+        # everything: replay, China-Russia linked an Nvidia spy story to every Ukraine story); each story once
+        a, b = (t1.entities or [None])[0], (t2.entities or [None])[0]
+        if a not in s1 or b not in s2:
+            continue
+        e = edge(a, b)
+        best = (a, b, e) if e is not None and e.count >= STRONG_EDGE and e.count / min(mentions.get(a, 1), mentions.get(b, 1)) >= 0.2 else None
         if best:
             a, b, e = best
             out.append({"a": {"id": t1.id, "title": t1.title, "state": t1.state}, "b": {"id": t2.id, "title": t2.title, "state": t2.state},
                         "via": {"from": ent.name_of(a), "to": ent.name_of(b), "from_key": a, "to_key": b, "weight": e.weight, "count": e.count,
                                 "kinds": e.kinds, "examples": (e.examples or [])[:2]},
                         "why": f"{ent.name_of(a)} and {ent.name_of(b)} were named together in {e.count} reports"})
+            used.update((t1.id, t2.id))
     out.sort(key=lambda c: -c["via"]["weight"])
     return out[:limit]

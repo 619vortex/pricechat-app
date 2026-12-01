@@ -110,7 +110,9 @@ def watch(db: Session, now: datetime) -> list[dict[str, Any]]:
     for c in db.scalars(select(RdClaim).where(RdClaim.status.in_(("open", "delayed")), RdClaim.deadline >= now, RdClaim.deadline <= now + timedelta(hours=48))):
         out.append({"kind": "deadline", "at": _iso(c.deadline), "text": f"{c.speaker}: “{c.claim[:120]}”", "claim": c.id})
     for w in db.scalars(select(RdEarly).where(RdEarly.status == "watching").order_by(RdEarly.strength.desc()).limit(4)):
-        out.append({"kind": "early_signal", "at": _iso(w.detected_at), "text": f"{w.title}: {w.why[:140]}", "signal": w.id})
+        from app.radar.early import KINDS
+
+        out.append({"kind": "early_signal", "at": _iso(w.detected_at), "text": f"{w.title} ({KINDS.get(w.kind, w.kind).lower()})", "why": w.why, "signal": w.id})
     out.sort(key=lambda r: (r["kind"] != "catalyst", r.get("at") or ""))
     return out[:10]
 

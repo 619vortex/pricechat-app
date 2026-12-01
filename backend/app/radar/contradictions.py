@@ -19,6 +19,7 @@ Nothing here is published. A confirmed contradiction lowers its narrative's conf
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -30,6 +31,7 @@ from app.radar import entities as ent
 from app.radar import pc
 
 WINDOW = timedelta(hours=72)
+INCREMENT = re.compile(r"\b(another|more|again|additional|further|so far|in total|total|now at|rises? to|climbs? to|extends?)\b", re.I)
 CLOSE = timedelta(hours=3)
 MIN_MOVE = 1.0
 FIGURE_GAP = 0.30
@@ -67,11 +69,15 @@ def candidates(a: RdItem, b: RdItem) -> tuple[str, dict[str, Any]] | None:
     # gives a new reading every time, which is a new measurement, not a conflicting claim (replay 2026-11-16: 8,029 false "figure" pairs)
     if a.kind not in ("news", "update") or b.kind not in ("news", "update"):
         return None
-    if bool(fa.get("denial")) != bool(fb.get("denial")) and set(ent.strong(a.entities or [])) & set(ent.strong(b.entities or [])):
-        return "denial", {"denies": "b" if fb.get("denial") else "a"}
     from app.terminal.edmemory import lexical
 
     alike = lexical(ent.without_names(a.title), ent.without_names(b.title))  # the same story told twice, not two stories on one asset
+    # a denial must answer the claim: similar words, not another story in the same thread (replay: "Iran dismisses report of a dirty bomb"
+    # against "U.S. issues warning for Americans in Bahrain")
+    if bool(fa.get("denial")) != bool(fb.get("denial")) and set(ent.strong(a.entities or [])) & set(ent.strong(b.entities or [])) and alike >= 0.2:
+        return "denial", {"denies": "b" if fb.get("denial") else "a"}
+    if INCREMENT.search(a.title) or INCREMENT.search(b.title):
+        return None  # "moves another $142M", then "another $248M": two events, not two answers to one question
     if shared and gap <= CLOSE.total_seconds() and fa.get("dir") and fb.get("dir") and fa["dir"] != fb["dir"] and alike >= 0.25:
         return "direction", {"asset": shared[0], "a": fa["dir"], "b": fb["dir"]}
     ua, ub = fa.get("usd"), fb.get("usd")

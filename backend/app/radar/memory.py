@@ -381,8 +381,10 @@ def thread(db: Session, now: datetime) -> dict[str, int]:
     for it in waiting:
         if it.vec is None and it.vec_job is not None and now - _utc(it.created_at) < WAIT_FOR_VEC:  # type: ignore[operator]
             continue
-        if not it.entities and it.kind == "news":
-            it.thread_id = 0  # nothing to follow it by: kept on the radar, never threaded
+        if (not it.entities and it.kind == "news") or it.kind == "market":
+            # nothing to follow it by, or the desk's own market data (hourly liquidations, moves): a reading, not a story. Kept on the
+            # radar, never threaded (replay: a liquidation series became a "story" whose "development" was a new hourly sum)
+            it.thread_id = 0
             continue
         cands = list(db.scalars(select(RdThread).where(RdThread.last_at >= _utc(it.at) - THREAD_LOOKBACK, RdThread.state != "dormant")  # type: ignore[operator]
                                 .order_by(RdThread.last_at.desc()).limit(300)))
