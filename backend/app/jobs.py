@@ -1155,6 +1155,22 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "Bitcoin calls and posts them, keeps the vote count current, locks them, settles them from two matching reads of the "
                              "Hyperliquid daily close and writes Predictor XP (never rank or money XP). PREDICTIONS_MODE preview posts to the test chat only",
                              60, predictions_tick, initial_delay_seconds=90, timeout_seconds=240))
+    if s.kiwi_reconnect_mode != "off":  # Kiwi Reconnect (app/community/reconnect.py): not even registered while off
+        async def reconnect_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.community import reconnect
+
+            client = make_client(s, runtime.telegram.transport) if s.telegram_configured else None
+            try:
+                return await reconnect.tick(ctx.db, s, client, ctx.now)
+            finally:
+                if client is not None:
+                    await client.aclose()
+
+        specs.append(JobSpec("community.reconnect", "Kiwi Reconnect", "Every 5 minutes: at two random times a day inside the owner's windows, "
+                             "picks one member of the community group who took part before but has been quiet for 14+ days and tags them once with "
+                             "a friendly question (shadow: drafts only). Never the same person within 60 days; never a DM or a follow-up; opt-out "
+                             "by button or /reconnect_off. Tracks replies and returns for 7 days",
+                             300, reconnect_tick, initial_delay_seconds=240, timeout_seconds=120))
     for spec in specs:
         spec.describe = JOB_SUMMARIES.get(spec.name)
     return specs
