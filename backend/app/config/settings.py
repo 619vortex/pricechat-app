@@ -273,6 +273,10 @@ class Settings(BaseSettings):
     gummy_welcome_mode: str = Field("off", pattern="^(off|preview|live)$")
     # GUMMY Life Support (app/gummy_game): off = nothing; preview = only in the owner's private chat; live = the community group.
     gummy_life_mode: str = Field("off", pattern="^(off|preview|live)$")
+    gummy_life_chat: str = ""  # where the game message lives (e.g. @thegummyonsolana); empty = the Price Chat community group
+    # GUMMY buys and sells announced in a Telegram chat (app/earn/gummy_trades.py): empty = off
+    gummy_trades_chat: str = ""
+    gummy_trades_min_usd: float = 10.0
     gummy_welcome_rpc_url: str = ""  # a Solana RPC for payouts (a paid one is more reliable); empty = the public mainnet-beta endpoint
     predictions_group: str = destinations.COMMUNITY  # app/telegram/destinations.py; a retired handle falls back to it
     predictions_preview_chat: str = ""  # chat id of the private test group or the owner's own chat with the bot

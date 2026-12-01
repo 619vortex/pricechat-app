@@ -115,7 +115,11 @@ async def post(db: Session, client: Any, chat_id: int) -> int | None:
     lk = look(v["game"], now)
     sent = await client.send_animation(chat_id, _gif(lk), engine.caption(v["game"], now), engine.buttons(v["game"], PREFIX), html=True, silent=True)
     mid = (sent or {}).get("message_id")
-    v["msg"] = {"chat": chat_id, "id": mid, "look": lk, "edited": now, "rev": v["game"]["rev"], "dirty": False}
+    chat_obj = (sent or {}).get("chat") or {}
+    real = chat_obj.get("id", chat_id)  # @username -> the numeric id Telegram answered with (edits use it)
+    uname = chat_obj.get("username") or (str(chat_id)[1:] if str(chat_id).startswith("@") else None)
+    link = f"https://t.me/{uname}/{mid}" if uname and mid else None
+    v["msg"] = {"chat": real, "id": mid, "look": lk, "edited": now, "rev": v["game"]["rev"], "dirty": False, "link": link}
     save(db, row, v, rnd)
     db.commit()
     if old and old.get("id"):
@@ -168,6 +172,16 @@ def is_ours(text: str) -> bool:
     return text.strip().split()[0].split("@")[0].lower() in COMMANDS if text.strip() else False
 
 
+def target_chat(db: Session, settings: Any) -> int | str | None:
+    """Where the game message lives: GUMMY_LIFE_CHAT (e.g. @thegummyonsolana) or the Price Chat community group."""
+    chat = str(getattr(settings, "gummy_life_chat", "") or "").strip()
+    if chat:
+        return chat
+    from app.community.reconnect import community_ids
+
+    return community_ids(db)[0]
+
+
 def _allowed_chat(db: Session, settings: Any, chat_id: int, user_id: int) -> bool:
     if mode(settings) == "preview":
         from app.members.gummy_welcome import is_owner_tg
@@ -190,6 +204,9 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
     msg = v.get("msg")
     if msg and msg.get("chat") == chat_id and msg.get("id"):
         await client.send_message(chat_id, "🍬 GUMMY is right here ↑ (tap the message above)", reply_to=msg["id"])
+        return True
+    if msg and msg.get("id") and msg.get("link"):  # he lives in another group (the GUMMY group)
+        await client.send_message(chat_id, f"🍬 GUMMY lives here: {msg['link']}", reply_to=reply_to)
         return True
     await post(db, client, chat_id)
     return True
@@ -248,6 +265,15 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         return {"mode": "off"}
     mood = await _market_mood()
     row, v, rnd = load(db)
+    if mode(settings) == "live" and client is not None and not (v.get("msg") or {}).get("id"):
+        chat = target_chat(db, settings)
+        if chat:  # launch: the first run posts the game message by itself
+            try:
+                await post(db, client, chat)
+                return {"posted": str(chat)}
+            except Exception as exc:  # noqa: BLE001 - e.g. the bot can't post there yet: try again next minute
+                log.warning("GUMMY Life message not posted in %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
+                return {"post_failed": type(exc).__name__}
     said = engine.tick(v["game"], time.time(), rnd, mood)
     save(db, row, v, rnd)
     db.commit()
@@ -273,7 +299,7 @@ def life_view(db: Session) -> dict[str, Any]:
             "revives": g["revives"], "stage": g["stage"], "stage_name": engine.RULES["evolutions"][g["stage"]]["name"],
             "condition": engine.condition(g, now), "look": look(g, now), "age_days": engine.age_days(g, now) + 1,
             "evo_xp": int(g["evo_xp"]), "boss": boss, "mission": g["mission"], "feed": g["feed"], "asleep": engine.is_night(now),
-            "play_url": "https://t.me/thepricechat" + (f"/{msg['id']}" if msg.get("id") and str(msg.get("chat", "")).startswith("-100") else "")}
+            "play_url": msg.get("link") or "https://t.me/thepricechat"}
 
 
 def member_view(db: Session, member_id: int) -> dict[str, Any] | None:

@@ -167,3 +167,20 @@ describe("GUMMY on /earn/gummy", () => {
     expect(fmtPct(-3.456)).toBe("−3.46%");
   });
 });
+
+describe("GUMMY Life Support on /earn/gummy", () => {
+  it("shows the Telegram game's GUMMY when the API sends him", async () => {
+    const { render, screen } = await import("@testing-library/react");
+    const { EarnGummyView } = await import("./EarnGummyPage");
+    const life = { stats: { health: 70, food: 20, happy: 50, iq: 69 }, dead: false, cause: null, deaths: 2, revives: 2, stage: 1,
+      stage_name: "Toddler GUMMY", condition: "hungry", look: "1:hungry", age_days: 4, evo_xp: 320, boss: null,
+      mission: { text: "Feed GUMMY 40 times", progress: 12, goal: 40, done: false }, feed: [], asleep: false,
+      play_url: "https://t.me/thegummyonsolana/77" };
+    const data = { token: { symbol: "GUMMY", name: "GUMMY", chain: "Solana", mint: "m", links: {} }, market: null, mood: null, chart: [],
+      source: { name: "DEX Screener", url: "" }, life };
+    render(<EarnGummyView live={{ data, failed: false, syncedAt: 0, paused: false }} />);
+    expect(screen.getByTestId("gm-lifewin").textContent).toContain("Toddler GUMMY");
+    expect(screen.getByText("Keep him alive in Telegram").getAttribute("href")).toBe("https://t.me/thegummyonsolana/77");
+    expect(screen.getByAltText(/GUMMY, Toddler GUMMY, hungry/).getAttribute("src")).toBe("/api/earn/gummy/life.gif?1%3Ahungry");
+  });
+});

@@ -414,6 +414,17 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
 
         return await gummy_market.tick(ctx.db, ctx.now)
 
+    async def earn_gummy_trades(ctx: JobContext) -> dict[str, Any]:
+        from app.earn import gummy_trades
+
+        if not s.gummy_trades_chat.strip() or not s.telegram_configured:
+            return {"skipped": "off"}
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return await gummy_trades.run(ctx.db, client, s)
+        finally:
+            await client.aclose()
+
     async def affiliate_snapshot(ctx: JobContext) -> dict[str, Any]:
         """Hyperliquid affiliate wallet: store the current referral numbers (Hyperliquid keeps no history for us)."""
         import asyncio
@@ -442,6 +453,9 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 workers_verify, initial_delay_seconds=150, timeout_seconds=600),
         JobSpec("earn.gummy", "GUMMY page: market sampler", "Read GUMMY's live DEX figures and keep one price point a minute (24 h)", 60,
                 earn_gummy, initial_delay_seconds=45, timeout_seconds=30),
+        JobSpec("earn.gummy_trades", "GUMMY buys and sells: announcements", "Every minute: new GUMMY swaps on Solana (the fee payer paid or "
+                "received SOL/USDC for GUMMY) posted in GUMMY_TRADES_CHAT, from GUMMY_TRADES_MIN_USD up, at most 6 a minute. Off while the chat is empty",
+                60, earn_gummy_trades, initial_delay_seconds=55, timeout_seconds=55),
         JobSpec("tradingbot.affiliate", "Hyperliquid affiliate snapshot", "Record the referral wallet's referrals, volume and rewards (hourly)", 3600,
                 affiliate_snapshot, initial_delay_seconds=120, timeout_seconds=300),
         JobSpec("tradingos.scan", "Trading OS: market scan", "Scan Hyperliquid markets for signals (deterministic rules)", 900, tradingos_scan,

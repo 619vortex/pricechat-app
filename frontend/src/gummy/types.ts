@@ -35,6 +35,17 @@ export interface EarnGummyState {
   mood: Mood | null;
   chart: [number, number][]; // [unix seconds, price usd], our own samples, one a minute
   source: { name: string; url: string };
+  /** GUMMY Life Support (the community's shared GUMMY in Telegram), when the game is live. */
+  life?: GummyLife | null;
+}
+
+export interface GummyLife {
+  stats: { health: number; food: number; happy: number; iq: number };
+  dead: boolean; cause: string | null; deaths: number; revives: number;
+  stage: number; stage_name: string; condition: string; look: string; age_days: number; evo_xp: number;
+  boss: { name: string; emoji: string; hp: number; max: number; ends_at: number } | null;
+  mission: { text: string; progress: number; goal: number; done: boolean } | null;
+  feed: string[]; asleep: boolean; play_url: string;
 }
 
 /** The backend's thresholds (gummy_market.MOODS): real DEX trades (buys + sells) in the last hour. */

@@ -1,0 +1,158 @@
+"""GUMMY buys and sells, announced in the GUMMY Telegram group (owner, 2026-12-02: "announce any token buys/sells in the gummy chat
+too so people see activity").
+
+Where the trades come from: Solana itself (public RPC, or GUMMY_WELCOME_RPC_URL): the newest transactions that touch the GUMMY
+mint, read every minute. A transaction is a trade when the wallet that signed and paid for it (the fee payer) gained or lost GUMMY
+AND paid or received SOL / wrapped SOL / USDC in the same transaction. A plain transfer between wallets is not announced.
+Values: the GUMMY amount from the chain; the dollar value from GUMMY's DEX price (app/earn/gummy_market, DEX Screener); the SOL
+amount as the payer's own SOL change, without the network fee and without a new (or closed) GUMMY account's rent.
+
+Settings: GUMMY_TRADES_CHAT (e.g. @thegummyonsolana; empty = off), GUMMY_TRADES_MIN_USD (smaller trades aren't posted).
+Never a backlog: the first run only remembers where the chain is. At most MAX_POSTS messages a minute; the rest is one summary."""
+
+from __future__ import annotations
+
+import html
+import logging
+import time
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.db.base import utcnow
+from app.earn.gummy_market import MINT
+
+log = logging.getLogger(__name__)
+KEY = "gummy_trades"
+WSOL = "So11111111111111111111111111111111111111112"
+USDC = "EPjFWdd5AufqSSqeM2qNoxqHUSm3ewcPS1d6eRbTZS6g"
+MAX_POSTS = 6
+RENT = 0.00203928  # a token account's rent-exempt minimum, in SOL
+MIN_SOL = 0.005  # below this a "trade" is fees and rent, not a swap
+FETCH = 25
+
+
+def _bal(rows: list[dict[str, Any]], owner: str, mint: str) -> float:
+    return sum(float(((r.get("uiTokenAmount") or {}).get("uiAmount")) or 0) for r in rows or [] if r.get("owner") == owner and r.get("mint") == mint)
+
+
+def parse(tx: dict[str, Any]) -> dict[str, Any] | None:
+    """{side, gummy, sol, usdc, wallet, sig} for a swap by the fee payer, else None."""
+    if not tx or (tx.get("meta") or {}).get("err") is not None:
+        return None
+    meta, msg = tx["meta"], tx["transaction"]["message"]
+    keys = [k["pubkey"] if isinstance(k, dict) else k for k in msg["accountKeys"]]
+    payer = keys[0]
+    pre, post = meta.get("preTokenBalances") or [], meta.get("postTokenBalances") or []
+    gummy = _bal(post, payer, MINT) - _bal(pre, payer, MINT)
+    if abs(gummy) < 1e-9:
+        return None
+    lamports = (meta["postBalances"][0] - meta["preBalances"][0] + int(meta.get("fee") or 0)) / 1e9
+    sol = lamports + _bal(post, payer, WSOL) - _bal(pre, payer, WSOL)
+    usdc = _bal(post, payer, USDC) - _bal(pre, payer, USDC)
+    had = any(r.get("owner") == payer and r.get("mint") == MINT for r in pre)
+    has = any(r.get("owner") == payer and r.get("mint") == MINT for r in post)
+    if has and not had:
+        sol += RENT  # a new GUMMY account's rent isn't part of the price
+    elif had and not has:
+        sol -= RENT  # a closed one's rent came back
+    swapped = (abs(sol) >= MIN_SOL or abs(usdc) >= 1) and (gummy > 0) == (sol < 0 or usdc < 0)
+    if not swapped:  # transfers, claims, staking: GUMMY moved but nothing was paid for it
+        return None
+    return {"side": "buy" if gummy > 0 else "sell", "gummy": abs(gummy), "sol": abs(sol) if abs(sol) >= MIN_SOL else None,
+            "usdc": abs(usdc) if abs(usdc) >= 1 else None, "wallet": payer, "sig": tx["transaction"]["signatures"][0]}
+
+
+def _num(v: float) -> str:
+    for div, unit in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if v >= div:
+            return f"{v / div:.2f}{unit}"
+    return f"{v:,.0f}"
+
+
+def message(t: dict[str, Any], price: float | None, mcap: float | None) -> str:
+    usd = t["gummy"] * price if price else None
+    buy = t["side"] == "buy"
+    candies = "🍬" * max(1, min(20, int((usd or 0) // 25) + 1))
+    paid = []
+    if t["sol"]:
+        paid.append(f"{t['sol']:.3f} SOL")
+    if t["usdc"]:
+        paid.append(f"{t['usdc']:,.2f} USDC")
+    w = t["wallet"]
+    lines = [f"{'🟢' if buy else '🔴'} <b>GUMMY {'BUY' if buy else 'SELL'}</b>",
+             candies if buy else "",
+             (f"💵 <b>${usd:,.2f}</b>" if usd is not None else "💵 value n/a") + (f" ({' + '.join(paid)})" if paid else ""),
+             f"🍬 {_num(t['gummy'])} GUMMY",
+             f"👛 <a href=\"https://solscan.io/account/{w}\">{w[:4]}…{w[-4:]}</a>" + (f" · MC ${_num(mcap)}" if mcap else ""),
+             f"<a href=\"https://solscan.io/tx/{html.escape(t['sig'])}\">Transaction</a> · <a href=\"https://dexscreener.com/solana/{MINT}\">Chart</a>"]
+    return "\n".join(x for x in lines if x)
+
+
+def _state(db: Session) -> tuple[Any, dict[str, Any]]:
+    from app.models.exchange import ExSetting
+
+    row = db.get(ExSetting, KEY)
+    if row is None:
+        row = ExSetting(key=KEY, value={}, updated_at=utcnow())
+        db.add(row)
+        db.flush()
+    return row, dict(row.value or {})
+
+
+async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One pass: new GUMMY transactions since the last one seen -> announcements. Blocking RPC calls run in a thread."""
+    import asyncio
+
+    chat = str(getattr(settings, "gummy_trades_chat", "") or "").strip()
+    if not chat or client is None:
+        return {"skipped": "off"}
+    if rpc is None:
+        from app.members.gummy_welcome import rpc as make_rpc
+
+        rpc = make_rpc()
+    row, st = _state(db)
+    sigs = await asyncio.to_thread(rpc.call, "getSignaturesForAddress",
+                                   [MINT, {"limit": FETCH, **({"until": st["last"]} if st.get("last") else {})}])
+    sigs = [s for s in sigs or [] if s.get("err") is None]
+    if not st.get("last"):  # first run: no backlog, start from now
+        if sigs:
+            row.value = {"last": sigs[0]["signature"], "posted": 0}
+            row.updated_at = utcnow()
+            db.commit()
+        return {"started": True}
+    if not sigs:
+        return {"new": 0}
+    trades = []
+    for s in reversed(sigs):  # oldest first
+        tx = await asyncio.to_thread(rpc.call, "getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1}])
+        t = parse(tx) if tx else None
+        if t:
+            trades.append(t)
+        await asyncio.sleep(0.2)
+    if market is None:
+        from app.earn import gummy_market
+
+        market = await gummy_market.market() or {}
+    price, mcap = market.get("price_usd"), market.get("market_cap_usd")
+    floor = float(getattr(settings, "gummy_trades_min_usd", 10) or 0)
+    worth = [t for t in trades if price is None or t["gummy"] * price >= floor]
+    posted = 0
+    for t in worth[:MAX_POSTS]:
+        try:
+            await client.send_message(chat, message(t, price, mcap), html=True)
+            posted += 1
+        except Exception as exc:  # noqa: BLE001 - a refused post never stops the cursor (no repeats)
+            log.warning("GUMMY trade not announced (%s: %s)", type(exc).__name__, str(exc)[:120])
+            break
+    rest = worth[MAX_POSTS:]
+    if rest:
+        buys = sum(1 for t in rest if t["side"] == "buy")
+        try:
+            await client.send_message(chat, f"🍬 …and {len(rest)} more GUMMY trades this minute ({buys} buys, {len(rest) - buys} sells).", html=True)
+        except Exception:  # noqa: BLE001
+            pass
+    row.value = {"last": sigs[0]["signature"], "posted": int(st.get("posted") or 0) + posted, "at": time.time()}
+    row.updated_at = utcnow()
+    db.commit()
+    return {"new": len(sigs), "trades": len(trades), "posted": posted}

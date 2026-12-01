@@ -219,3 +219,12 @@
   font-weight: 700; font-size: 14px; text-decoration: none; border: 2px solid; border-color: var(--gm-hi) var(--gm-dark) var(--gm-dark) var(--gm-hi); }
 .gm-taskbar a:active { border-color: var(--gm-dark) var(--gm-hi) var(--gm-hi) var(--gm-dark); }
 .gm-taskbar__start { font-weight: 800; }
+
+/* GUMMY Life Support window: the Telegram game's GUMMY */
+.gm-lifewin { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 14px; align-items: start; }
+.gm-lifewin img { width: 168px; height: 168px; border: 2px solid var(--gm-ink, #222); background: #e9fbff; }
+.gm-lifewin p { margin: 0 0 6px; }
+.gm-lifebar { display: grid; grid-template-columns: 56px minmax(0, 1fr) 32px; gap: 8px; align-items: center; font-size: 13px; }
+.gm-lifebar meter { width: 100%; }
+.gm-lifenote { font-size: 13px; }
+@media (max-width: 520px) { .gm-lifewin { grid-template-columns: 1fr; } }

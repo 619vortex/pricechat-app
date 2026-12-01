@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useHead } from "../website/useHead";
 import { Ecg, Mascot } from "./Mascot";
 import { NO_SIGNAL_QUIP, fmtCount, fmtPct, fmtPrice, fmtUsd, hhmm, quipFor } from "./format";
-import { MOODS, type EarnGummyState, type GummyMarket, type Mood } from "./types";
+import { MOODS, type EarnGummyState, type GummyLife, type GummyMarket, type Mood } from "./types";
 import "./gummy.css";
 
 export const POLL_MS = 30_000;
@@ -211,6 +211,28 @@ function ChartWin({ points }: { points: [number, number][] }) {
   );
 }
 
+/** The community's GUMMY from the Telegram game: the same picture (the bot's GIF) and the same numbers. */
+function LifeWin({ life }: { life: GummyLife }) {
+  const bars: [string, number, number][] = [["Health", life.stats.health, 100], ["Food", life.stats.food, 100], ["Mood", life.stats.happy, 100], ["IQ", life.stats.iq, 250]];
+  return (
+    <Win id="gm-life" title="GUMMY_LIFE_SUPPORT.EXE" icon="🎮">
+      <div className="gm-lifewin" data-testid="gm-lifewin">
+        <img src={`/api/earn/gummy/life.gif?${encodeURIComponent(life.look)}`} alt={`GUMMY, ${life.stage_name}, ${life.dead ? "dead" : life.condition}`}
+             width={168} height={168} style={{ imageRendering: "pixelated" }} />
+        <div>
+          <p><b>{life.stage_name}</b> · day {life.age_days}{life.dead ? " · 💀 dead" : life.asleep ? " · 💤 asleep" : ""}</p>
+          {bars.map(([k, v, top]) => (
+            <div key={k} className="gm-lifebar"><span>{k}</span><meter min={0} max={top} value={v} aria-label={k} /><span>{v}</span></div>
+          ))}
+          <p className="gm-lifenote">Died {life.deaths}x · revived {life.revives}x{life.boss ? ` · ${life.boss.emoji} ${life.boss.name} ${life.boss.hp}/${life.boss.max} HP` : ""}</p>
+          {life.mission && <p className="gm-lifenote">🎯 {life.mission.text}: {life.mission.done ? "done" : `${life.mission.progress}/${life.mission.goal}`}</p>}
+          <a className="gm-btn" href={life.play_url} target="_blank" rel="noopener noreferrer">Keep him alive in Telegram</a>
+        </div>
+      </div>
+    </Win>
+  );
+}
+
 function PassportWin() {
   return (
     <Win id="gm-passport" title="PASSPORT.EXE" icon="🪪">
@@ -281,6 +303,7 @@ export function EarnGummyView({ live, preview }: { live: EarnGummyLive; preview?
         <LifeSupport mood={mood} market={m} now={now} override={moodOverride !== null} />
         {d && m && <MarketWin m={m} source={d.source} live={live} snapshotAt={preview?.snapshotAt} />}
         {d && m && <ChartWin points={d.chart} />}
+        {d?.life && <LifeWin life={d.life} />}
         {!m && <p className="gm-nosignal" role="status">{d || live.failed ? "No market reading right now. The nurses are on it." : "Connecting to the ward…"}</p>}
         <PassportWin />
         <EarnWin />

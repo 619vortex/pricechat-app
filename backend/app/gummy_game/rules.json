@@ -102,6 +102,6 @@
     "legend": {"name": "Legend", "title": "Gummy Legend", "need": {"points": 1000}}
   },
   "levels": [0, 20, 60, 150, 300, 600, 1000, 1600, 2500, 4000],
-  "passport_nudge": "Link a free Kiwi Passport to keep your GUMMY achievements, and claim the 100 GUMMY welcome gift: /kiwi",
+  "passport_nudge": "Make a free Kiwi Passport to keep your GUMMY achievements, and claim the 100 GUMMY welcome gift: t.me/botpricechat?start=gw",
   "conditions": ["dead", "sleeping", "boss", "sick", "hungry", "sad", "happy", "ok"]
 }

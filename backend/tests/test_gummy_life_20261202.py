@@ -285,3 +285,15 @@ def test_earn_page_sees_the_same_gummy(db: Session, community: None) -> None:
     _, state, _ = svc.load(db)
     assert v["stats"]["food"] == e.r0(state["game"]["stats"]["food"]) and v["look"] == svc.look(state["game"], NOON)
     assert v["stage_name"] == "Baby GUMMY" and v["condition"] in sprite.CONDITIONS
+
+
+def test_launch_posts_once_in_the_gummy_group_and_price_chat_gets_a_link(db: Session, community: None) -> None:
+    settings = SimpleNamespace(gummy_life_mode="live", gummy_welcome_mode="off", gummy_life_chat="@thegummyonsolana")
+    bot = Bot()
+    out = asyncio.run(svc.tick_job(db, bot, settings))
+    assert out == {"posted": "@thegummyonsolana"} and bot.calls[0][:2] == ("send_animation", "@thegummyonsolana")
+    asyncio.run(svc.tick_job(db, bot, settings))
+    assert sum(1 for c in bot.calls if c[0] == "send_animation") == 1  # never a second game message
+    asyncio.run(svc.handle_command(db, bot, settings, CHAT, 5, True, 9))  # /gummy in the Price Chat group
+    assert bot.calls[-1] == ("send_message", CHAT, "🍬 GUMMY lives here: https://t.me/thegummyonsolana/77", 9)
+    assert svc.life_view(db)["play_url"] == "https://t.me/thegummyonsolana/77"
