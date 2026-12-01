@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 # chat_join_request / chat_member: only acted on for the VIP Trading Bot private group (app/tradingbot/service.on_update).
 ALLOWED_UPDATES = ["message", "edited_message", "channel_post", "edited_channel_post", "my_chat_member", "chat_join_request", "chat_member",
                    "callback_query",  # callback_query: the ENTER / REJECT / AUTO buttons on Trading OS signal cards
-                   "poll_answer"]  # Predictions' native polls (non-anonymous): each vote, change and retraction
+                   "poll_answer",  # Predictions' native polls (non-anonymous): each vote, change and retraction
+                   "message_reaction"]  # GUMMY Life: an emoji reaction on the game message is a tap (the bot is an admin there)
 
 
 TEXT_LIMIT, CAPTION_LIMIT = 4096, 1024  # Telegram's limits, in UTF-16 units of the text it shows (after the HTML is parsed)

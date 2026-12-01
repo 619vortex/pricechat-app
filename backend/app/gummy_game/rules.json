@@ -24,7 +24,7 @@
     "tz_offset_hours": 4,
     "from_hour": 0,
     "to_hour": 7,
-    "_doc": "GUMMY sleeps: nothing decays, nothing dies, buttons only make him snore. Nobody has to play overnight."
+    "_doc": "GUMMY sleeps 00:00-07:00 Dubai as part of his personality: nothing decays and nobody has to play, but every button works 24/7 with sleepy reactions (owner, 2026-12-02: an international audience must never find the game unavailable)."
   },
   "cooldown_minutes": 5,
   "daily_point_cap": 40,
@@ -62,6 +62,11 @@
       "overfed_lines": [
         "{name} overfed GUMMY. He is now 40% gummy worm.",
         "{name} kept feeding. GUMMY unbuttoned a button he doesn't have."
+      ],
+      "night_lines": [
+        "{name} fed GUMMY in his sleep. He chewed with his eyes closed and whispered 'thank you, mum'.",
+        "{name} slipped a gummy into sleeping GUMMY's mouth. He's dreaming of a buffet now.",
+        "{name} fed GUMMY a midnight snack. He sleep-ate it and asked for the receipt."
       ]
     },
     "slap": {
@@ -84,6 +89,11 @@
         "{name} slapped GUMMY so hard he forgot his seed phrase. He never had one.",
         "{name} slapped GUMMY. He's now 5% more aerodynamic.",
         "{name} slapped GUMMY and he said 'buy the dip'. Concerning."
+      ],
+      "night_lines": [
+        "{name} slapped sleeping GUMMY. He mumbled 'five more minutes, mum' and rolled over.",
+        "{name} slapped GUMMY awake for a second. He said 'buy the dip' and fell back asleep.",
+        "{name} slapped GUMMY in his sleep. He's now dreaming about a lawsuit."
       ]
     },
     "heal": {
@@ -108,6 +118,11 @@
       "useless_lines": [
         "{name} tried to heal a perfectly healthy GUMMY. He enjoyed the needle anyway.",
         "{name} prescribed GUMMY a vacation. Denied."
+      ],
+      "night_lines": [
+        "{name} gave sleeping GUMMY his medicine. He snored in gratitude.",
+        "{name} checked GUMMY's pulse at night. Still gummy. Still alive.",
+        "{name} tucked GUMMY in and topped up his IV. Five-star nurse."
       ]
     },
     "educate": {
@@ -127,6 +142,11 @@
         "{name} taught GUMMY 2 + 2. He said 'wen 5'.",
         "{name} taught GUMMY about compound interest. He compounded his naps.",
         "{name} showed GUMMY a candlestick chart. He tried to light it."
+      ],
+      "night_lines": [
+        "{name} read GUMMY a bedtime whitepaper. He fell asleep at the abstract. He was already asleep.",
+        "{name} whispered market history to sleeping GUMMY. He's dreaming in candlesticks now.",
+        "{name} taught GUMMY in his sleep. He learned nothing but looks smarter."
       ]
     },
     "exercise": {
@@ -146,6 +166,11 @@
         "{name} did cardio with GUMMY. He's chewier now.",
         "{name} took GUMMY to yoga. He's stuck in downward bear.",
         "{name} made GUMMY do a plank. He became a gummy plank."
+      ],
+      "night_lines": [
+        "{name} did sleep-yoga with GUMMY. He's in downward bear and won't come out.",
+        "{name} moved GUMMY's arms up and down while he slept. Technically cardio.",
+        "{name} took sleeping GUMMY for a walk. He sleepwalked into the IV pole."
       ]
     },
     "revive": {
@@ -160,11 +185,6 @@
       ]
     }
   },
-  "sleep_lines": [
-    "Shhh. GUMMY is asleep. He is dreaming of green candles.",
-    "GUMMY is asleep and snored at you.",
-    "GUMMY sleep-talks: 'wen moon'. Come back after 7:00."
-  ],
   "dead_lines": [
     "GUMMY is dead. Pressing that won't help. Press Revive.",
     "You poked a dead gummy bear. Respect the departed. Press Revive."
@@ -582,5 +602,48 @@
     ]
   },
   "member_badge": "🥝",
-  "kiwi_sticker_minutes": 30
+  "kiwi_sticker_minutes": 30,
+  "reactions": {
+    "_doc": "Emoji reactions on the game message count as taps (owner, 2026-12-02), same cooldowns, points and XP. Telegram only allows its own reaction set, so these are the ones that mean something to GUMMY.",
+    "feed": [
+      "🍌",
+      "🍓",
+      "🌭",
+      "🍾"
+    ],
+    "heal": [
+      "💊",
+      "🙏",
+      "😇",
+      "❤‍🔥"
+    ],
+    "slap": [
+      "🤬",
+      "🤡",
+      "💩",
+      "😡",
+      "🖕"
+    ],
+    "educate": [
+      "🤓",
+      "✍",
+      "👨‍💻",
+      "🤔",
+      "🤯"
+    ],
+    "exercise": [
+      "🔥",
+      "💯",
+      "🏆",
+      "⚡",
+      "👏"
+    ],
+    "revive": [
+      "⚡",
+      "❤",
+      "🙏",
+      "❤‍🔥",
+      "😭"
+    ]
+  }
 }

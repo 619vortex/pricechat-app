@@ -149,7 +149,6 @@ export function makeEngine(RULES) {
     p.name = name;
     const a = RULES.actions[action];
     if (!a) return fail("?", announce);
-    if (isNight(now)) return fail(rnd.pick(RULES.sleep_lines), announce);
     if (s.dead && action !== "revive") return fail(rnd.pick(RULES.dead_lines), announce);
     if (!s.dead && action === "revive") return fail("GUMMY is alive. Please don't defibrillate the living.", announce);
     const last = p.last[action], cd = RULES.cooldown_minutes * 60;
@@ -187,7 +186,7 @@ export function makeEngine(RULES) {
       else {
         apply(s, a.effects);
         if (action === "slap") { const [lo, hi] = a.happy_range; apply(s, { happy: rnd.int(lo, hi) }); }
-        line = fmt(rnd.pick(a.lines), { name });
+        line = fmt(rnd.pick(isNight(now) && a.night_lines ? a.night_lines : a.lines), { name });
       }
       say(s, line); toast = line;
       if (s.boss && a.boss_damage) {
@@ -235,7 +234,7 @@ export function makeEngine(RULES) {
 
   function chainBuy(s, usd, now, rnd) {
     tick(s, now, rnd);
-    if (s.dead || isNight(now) || usd <= 0) return null;
+    if (s.dead || usd <= 0) return null;
     const c = RULES.chain_buy, hour = Math.floor(now / HOUR);
     if (s.chain_hour !== hour) { s.chain_hour = hour; s.chain_lines = 0; }
     if ((s.chain_lines || 0) >= c.hour_cap) return null;
@@ -275,7 +274,7 @@ export function makeEngine(RULES) {
     const st = s.stats;
     const lines = [`🍬 <b>GUMMY Life Support</b> · ${RULES.evolutions[s.stage].name} · day ${ageDays(s, now) + 1}`];
     if (s.dead) lines.push(`💀 <b>DEAD</b>: ${s.cause}. Revive ${s.revive_votes.length}/${RULES.revive.needed}`);
-    else if (isNight(now)) lines.push("💤 Asleep until 7:00 (Dubai). Nothing happens overnight.");
+    else if (isNight(now)) lines.push("💤 GUMMY is asleep (he still feels everything). Every button works: tap away.");
     lines.push(`❤️ Health ${bar(st.health)} ${r0(st.health)}`, `🍔 Food   ${bar(st.food)} ${r0(st.food)}`,
       `😊 Mood   ${bar(st.happy)} ${r0(st.happy)}`, `🧠 IQ ${r0(st.iq)} · ☠️ died ${s.deaths}x · ⚡ revived ${s.revives}x`);
     if (s.boss) {
@@ -311,7 +310,7 @@ export function makeEngine(RULES) {
   }
 
   const HELP = ("Keep GUMMY alive together. Tap a button: 🍬 food, 💉 health, 🏋️ health (costs food), 📚 IQ (he hates it), 👋 mood (risky). " +
-    "Dead? 3 people tap Revive. He sleeps 00-07 Dubai.").slice(0, 200);
+    "Dead? 3 people tap Revive. He naps 00-07 Dubai but plays 24/7.").slice(0, 200);
 
   return { Rnd, STATS, crown, chainBuy, newState, newPlayer, tick, act, condition, caption, buttons, leaderboard, levelOf, titleOf, isNight, dayKey, HELP };
 }

@@ -406,6 +406,54 @@ async def _to_chat(db: Session, client: Any, actions: list[str], moments: list[s
         log.warning("GUMMY chat activity skipped (%s)", type(exc).__name__)
 
 
+class _Quiet:
+    """The Telegram client for a reaction tap: Telegram has no pop-up for a reaction, so the answer goes to the chat ticker only."""
+
+    def __init__(self, client: Any) -> None:
+        self._c = client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._c, name)
+
+    async def answer_callback(self, *a: Any, **k: Any) -> None:
+        return None
+
+
+def reaction_action(game: dict[str, Any], emojis: list[str]) -> str | None:
+    """The action an emoji means (rules.json "reactions"); revive only when he's dead, never otherwise."""
+    rx = engine.RULES["reactions"]
+    for em in emojis:
+        if game["dead"]:
+            if em in rx["revive"]:
+                return "revive"
+            continue
+        for action in ("feed", "heal", "slap", "educate", "exercise"):
+            if em in rx[action]:
+                return action
+    return None
+
+
+async def on_reaction(db: Session, client: Any, settings: Any, r: dict[str, Any]) -> bool:
+    """A message_reaction update. Only reactions on the current game message, from a person (not an anonymous admin), and only the
+    emojis just added count. It is a tap in every way (cooldowns, points, XP, the chat ticker). True when it did something."""
+    if mode(settings) == "off":
+        return False
+    _, v, _ = load(db)
+    msg = v.get("msg") or {}
+    chat = (r.get("chat") or {}).get("id")
+    user = r.get("user") or {}
+    if not msg.get("id") or r.get("message_id") != msg["id"] or str(chat) != str(msg.get("chat")) or not user.get("id") or user.get("is_bot"):
+        return False
+    old = {x.get("emoji") for x in r.get("old_reaction") or [] if x.get("type") == "emoji"}
+    new = [x.get("emoji") for x in r.get("new_reaction") or [] if x.get("type") == "emoji" and x.get("emoji") not in old]
+    action = reaction_action(v["game"], new)
+    if action is None:
+        return False
+    cq = {"id": "", "data": PREFIX + action, "from": user}
+    await handle_callback(db, _Quiet(client), settings, cq)
+    return True
+
+
 async def on_buys(db: Session, client: Any, settings: Any, usds: list[float]) -> int:
     """GUMMY purchases seen on Solana this minute (app/earn/gummy_trades): each feeds him (engine.chain_buy). Returns lines said."""
     if mode(settings) == "off" or not usds:
