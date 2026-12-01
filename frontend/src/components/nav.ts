@@ -78,6 +78,8 @@ export const AREAS: NavArea[] = [
       { to: "/activity", label: "Activity log", about: "Everything Price Chat did, newest first.", kind: "panel", panel: "activity" },
       { to: "/kalshi", label: "Kalshi bot", about: "Your Kalshi prediction-market bot on your PC: balance, fee curve and the markets it watches. Read-only.", kind: "panel", panel: "kalshi" },
       // owner, 2026-11-30: "add VORTEX to the admin panel": the home AI on its own page
+      // owner, 2026-12-02: "we need Finance in admin panel": every running cost and the wallets, its own tab under System
+      { to: "/finance", label: "Finance", about: "Every running cost (Railway, Vercel, Hetzner, AI, X, subscriptions), the monthly run-rate, renewals and the project's Solana wallets. Nothing here moves money.", kind: "tool", sidebar: true },
       { to: "/vortex", label: "Vortex", about: "Your home AI: whether it's connected, ask it something, the trade checks and committee calls it answered, its settings and token.", kind: "tool", sidebar: true },
       { to: "/intelligence", label: "Intelligence (shadow)", about: "The Terminal Intelligence Engine in shadow: AI decisions next to the lanes', disagreements, possible missed stories, latency, the PC worker and AI spend. Read-only: nothing is published by AI.", kind: "tool" },
       { to: "/vpn", label: "Kiwi VPN", about: "Who can use it, whether it costs anything, servers and devices.", kind: "tool" },
