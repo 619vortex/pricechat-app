@@ -1,7 +1,7 @@
 """GUMMY Life Support (2026-12-02, app/gummy_game). Additive: gg_players. The shared GUMMY lives in ex_settings ("gummy_life").
 
-Revision ID: 0140_gummy_life
-Revises: 0139_gummy_welcome
+Revision ID: 0141_gummy_life
+Revises: 0140_finance
 """
 
 from collections.abc import Sequence
@@ -9,8 +9,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = '0140_gummy_life'
-down_revision: str | None = '0139_gummy_welcome'
+revision: str = '0141_gummy_life'
+down_revision: str | None = '0140_finance'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
