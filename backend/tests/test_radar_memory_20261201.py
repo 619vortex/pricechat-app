@@ -403,3 +403,25 @@ def test_the_api(client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatc
     cv = client.get("/api/terminal/radar/contradictions").json()
     assert set(cv) >= {"confirmed", "speculative", "pending", "dismissed"}
     assert client.post("/api/terminal/radar/contradictions/12345", json={"status": "confirmed"}).status_code == 404
+
+
+def test_the_real_pc_worker_answers_a_radar_job_end_to_end(client: TestClient, db: Session, on: Any) -> None:
+    """worker/pricechat_worker/intel.py against the real /api/intel-worker routes: a narrative's name, signed, validated and applied."""
+    from tests.test_intel_channel_api import TOKEN as WORKER_TOKEN
+    from tests.test_intel_worker_roundtrip import FakeOllama, make_worker
+
+    on.intel_worker_token_sha256 = hashlib.sha256(WORKER_TOKEN.encode()).hexdigest()
+    _etf_week(db)
+    run(db, on, NOW)
+    n = db.scalar(select(RdNarrative))
+    fake = FakeOllama(analysis={"title": "Bitcoin ETF exodus", "thesis": "Spot ETF holders keep redeeming."})
+    w = make_worker(client, fake)
+    w.beat()
+    narratives.name(db, utcnow(), on)
+    db.refresh(n)
+    assert n.name_job and w.step() == 1
+    path, body = fake.seen[0]
+    assert path == "/api/chat" and body["format"] == pc.NAME_SCHEMA and "Reuters" in body["messages"][1]["content"]
+    narratives.name(db, utcnow(), on)
+    db.refresh(n)
+    assert n.named_by == "pc" and n.title == "Bitcoin ETF exodus"
