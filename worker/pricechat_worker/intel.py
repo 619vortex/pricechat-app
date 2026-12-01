@@ -61,7 +61,7 @@ MAX_CLAIM = 4  # the server's cap (channel.MAX_CLAIM)
 LEASE_MARGIN_S = 8.0  # don't start a job with less lease than this left: hand it straight back
 MAX_ERROR = 480  # FailIn.error max_length is 500
 EMBED_PREFIX = {"document": "search_document: ", "query": "search_query: "}
-CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide")  # growth.write: Originals writer; editor.decide: the AI editor (JSON decision)
+CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide", "radar.think")  # radar.think: Intelligence Radar names/judgements (2026-12-01); growth.write: Originals writer; editor.decide: the AI editor (JSON decision)
 
 
 class JobError(Exception):

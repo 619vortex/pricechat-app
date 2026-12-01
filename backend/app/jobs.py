@@ -540,6 +540,17 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             raise JobSkipped("no approved retractions")
         return await corrections.run_approved(ctx.db, s.nd_approved_retractions, settings=s, x_runtime=runtime.x)
 
+    async def radar_pass(ctx: JobContext) -> dict[str, Any]:
+        """Terminal Intelligence Radar (app/radar, owner 2026-12-01): remember, thread, contradictions, narratives; AI on the PC only, after the
+        AI editor. Internal: never publishes, never writes the editor's tables."""
+        import asyncio
+
+        from app.radar import engine
+
+        if s.radar_mode == "off":
+            raise JobSkipped("RADAR_MODE is off")
+        return await asyncio.to_thread(engine.tick, ctx.db, ctx.now, s)
+
     async def findings_pass(ctx: JobContext) -> dict[str, Any]:
         """Terminal original findings (app/terminal/findings): collect, settle the originality score, the owner's daily digest."""
         import asyncio
@@ -791,6 +802,9 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 120, approved_retractions, initial_delay_seconds=45, timeout_seconds=120),
         JobSpec("newsdesk.findings", "Terminal: original findings", "Unexplained moves, records, anomalies, divergences, flow, narratives and Growth originals into one approval queue; Community Radar (internal)",
                 300, findings_pass, initial_delay_seconds=120, timeout_seconds=240),
+        # the Intelligence Radar (app/radar): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change; RADAR_MODE gates it
+        JobSpec("newsdesk.radar", "Terminal: Intelligence Radar", "Remembers what Terminal sees (180 days, compact metadata), threads developing stories, finds narratives and contradictions, compares with the benchmark desks; AI on the owner's PC only, after the AI editor. Never publishes",
+                300, radar_pass, initial_delay_seconds=150, timeout_seconds=240),
         JobSpec("newsdesk.x_conversion_report", "X: follower-conversion audit", "Impressions, profile visits and follows by content type, logged (read only)",
                 21600, x_conversion_report, initial_delay_seconds=150, timeout_seconds=180),
         JobSpec("newsdesk.x_engagement", "X: replies and engagement", "Replies to Price Chat's X posts (read only); drafted answers for approval during the engagement test",

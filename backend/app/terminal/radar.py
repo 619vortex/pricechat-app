@@ -192,7 +192,12 @@ def threads(items: list[dict[str, Any]], now: datetime, top: int = 8) -> list[di
 
 
 def view(db: Session, now: datetime | None = None) -> dict[str, Any]:
+    """From the radar's memory (app/radar, R1) once it holds the week; the on-the-fly preview until then."""
     now = _utc(now) or datetime.now(timezone.utc)
+    from app.radar import view as memory
+
+    if memory.has_memory(db, now, 24):
+        return memory.memory_view(db, now)
     items = collect(db, now)
     items.sort(key=lambda i: i["age_h"])
     th = threads(items, now)

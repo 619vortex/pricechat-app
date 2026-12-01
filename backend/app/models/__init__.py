@@ -116,3 +116,4 @@ from app.models.market_memory import GrDraft, MmSeries  # noqa: E402,F401  (Grow
 from app.models.predictions import PredQuestion, PredTgUser, PredVote  # noqa: E402,F401  (Price Chat Predictions, migration 0125)
 from app.models.benchmark import EdDecision, EdLesson, EdSignal, TbPost  # noqa: E402,F401  (Terminal benchmark 0127, AI editor 0128, editor intelligence 0129)
 from app.models.findings import TmFinding  # noqa: E402,F401  (Terminal original findings 0130)
+from app.models.radar import RdContradiction, RdEntity, RdItem, RdMention, RdNarrative, RdThread  # noqa: E402,F401  (Intelligence Radar 0131)

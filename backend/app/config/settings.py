@@ -303,6 +303,9 @@ class Settings(BaseSettings):
     # owner, 2026-11-30: Community Radar's embeddings: local (the configured embedding provider) or pc (the owner's PC AI worker over the
     # intel channel, after every other job: app/community/pc_embedder)
     community_embedder: str = Field("local", pattern="^(local|pc)$")
+    # owner, 2026-12-01: the Intelligence Radar (app/radar): off, or shadow = remember, thread, find narratives and contradictions (job
+    # newsdesk.radar; AI on the owner's PC only, after the AI editor). Internal: nothing it finds is ever published.
+    radar_mode: str = Field("off", pattern="^(off|shadow)$")
     # owner, 2026-11-30: "do not publish market data without confirmed redistribution rights". Only findings whose every source is listed
     # here can be approved for publication. Hyperliquid's terms don't address it, so it stays out until the owner confirms the rights.
     confirmed_data_sources: str = "SEC EDGAR,exchange announcements,alternative_me,eia,fred"

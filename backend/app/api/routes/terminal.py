@@ -247,6 +247,61 @@ def radar_view(db: DbSession) -> dict[str, Any]:
 
     return radar.view(db, utcnow())
 
+@router.get("/radar/contact")
+def radar_contact(db: DbSession, key: str = Query(..., max_length=80, pattern=r"^[a-z]+:[0-9a-f:]{1,60}$")) -> dict[str, Any]:
+    """One radar contact opened: the original story, its sources, the timeline of its developing story, related developments, contradictions
+    and its narrative."""
+    from app.radar import view
+
+    try:
+        return view.contact(db, key, utcnow())
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.get("/radar/narratives")
+def radar_narratives(db: DbSession) -> dict[str, Any]:
+    """Narratives with confidence, first discovery, latest development and evidence, and how often Terminal had them before the benchmark desks."""
+    from app.radar import view
+
+    return view.narratives_view(db, utcnow())
+
+
+@router.get("/radar/contradictions")
+def radar_contradictions(db: DbSession) -> dict[str, Any]:
+    """Contradictions inside developing stories: confirmed, speculative, waiting for the PC's check, dismissed."""
+    from app.radar import view
+
+    return view.contradictions_view(db, utcnow())
+
+
+class ContradictionInput(StrictInput):
+    status: Literal["confirmed", "speculative", "dismissed"]
+    note: str = Field("", max_length=300)
+
+
+@router.post("/radar/contradictions/{contradiction_id}")
+def radar_contradiction_decide(contradiction_id: int, payload: ContradictionInput, db: DbSession) -> dict[str, Any]:
+    """The owner's call on a contradiction: it always wins over the rules and the PC."""
+    from app.radar import contradictions, view
+
+    try:
+        c = contradictions.decide(db, contradiction_id, payload.status, payload.note, utcnow())
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    return view._contradiction(c, db)
+
+
+@router.post("/radar/run")
+def radar_run(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """One radar pass now (owner). Off unless RADAR_MODE is shadow."""
+    from app.radar import engine
+
+    if runtime.settings.radar_mode == "off":
+        raise HTTPException(409, "The Intelligence Radar is off (RADAR_MODE).")
+    return engine.tick(db, utcnow(), runtime.settings)
+
+
 
 @router.post("/editor/decisions/{decision_id}/label")
 def editor_label(decision_id: int, payload: EditorLabelInput, db: DbSession) -> dict[str, Any]:

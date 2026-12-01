@@ -1,0 +1,43 @@
+"""One pass of the Intelligence Radar (job newsdesk.radar, every 5 minutes, only with RADAR_MODE=shadow): remember, embed (PC), thread,
+check for contradictions, build narratives, name them (PC), compare with the benchmark desks; prune once a day. Each step on its own: one
+failing never stops the others. Nothing here publishes, and nothing here writes the AI editor's tables."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.radar import RdThread
+from app.radar import contradictions, memory, narratives
+
+
+def tick(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+
+    def step(name: str, fn: Any) -> None:
+        try:
+            out[name] = fn()
+        except Exception as e:  # noqa: BLE001 - one step failing never blanks the others
+            db.rollback()
+            out[name] = f"failed: {type(e).__name__}: {str(e)[:120]}"
+
+    step("ingest", lambda: memory.ingest(db, now))
+    step("embed", lambda: memory.embed(db, now, settings))
+    step("thread", lambda: memory.thread(db, now))
+    recent = [t for t in db.scalars(select(RdThread.id).where(RdThread.last_at >= now - timedelta(hours=6)))]
+    step("contradictions", lambda: contradictions.scan(db, recent, now))
+    step("judge", lambda: contradictions.judge(db, now, settings))
+    step("narratives", lambda: narratives.build(db, now, settings))
+    step("names", lambda: narratives.name(db, now, settings))
+    step("competitors", lambda: narratives.track_competitors(db, now))
+    st, s = memory._state(db, now)
+    if s.get("pruned") != now.strftime("%Y-%m-%d"):
+        step("prune", lambda: memory.prune(db, now))
+        st, s = memory._state(db, now)
+        s["pruned"] = now.strftime("%Y-%m-%d")
+        memory._save(st, s, now)
+        db.commit()
+    return out

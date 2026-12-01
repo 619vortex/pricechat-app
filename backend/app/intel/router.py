@@ -159,6 +159,9 @@ async def fallback(db: Session, job: IntelJob, now: datetime | None = None, *, s
         except (anthropic_client.CloudUnavailable, channel.ChannelError) as e:
             rules_fallback(job)
             reason = f"cloud: {getattr(e, 'reason', str(e))}" + (f"; {reason}" if reason else "")
+    elif job.kind == "radar.think":  # the Intelligence Radar runs on the owner's PC only: never the cloud
+        rules_fallback(job)
+        reason = "radar: PC only" + (f"; {reason}" if reason else "")
     else:
         rules_fallback(job)  # Phase 0 has no Railway embeddings yet (Phase 1: nomic on CPU)
         reason = "no cloud embeddings" + (f"; {reason}" if reason else "")

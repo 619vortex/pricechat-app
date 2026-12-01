@@ -1,0 +1,121 @@
+"""Terminal Intelligence Radar (owner, 2026-12-01, approved R1-R3; migration 0131, app/radar/). Terminal's persistent memory:
+
+- rd_items: one compact record per thing Terminal saw (headline, source, link, time, sector, entities). Permitted metadata only: never an
+  article's text or summary. Kept 180 days; the vector (nomic on the owner's PC, 256 dims, int8) is dropped after 30.
+- rd_entities / rd_mentions: the normalised assets, companies, countries, institutions and themes, and where each was mentioned.
+- rd_threads: one developing story across hours, days and weeks, with its state, timeline (its items) and a log of what changed.
+- rd_narratives: themes that run across threads and days, with a confidence level, first discovery, latest development, the supporting
+  evidence, and whether Terminal had it before the benchmark desks.
+- rd_contradictions: two items in one thread that can't both be right, kept as confirmed or speculative (or dismissed).
+
+Internal only: nothing in these tables is ever published.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, Float, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
+
+
+class RdItem(IdMixin, TimestampMixin, Base):
+    __tablename__ = "rd_items"
+    __table_args__ = (Index("ix_rd_items_at", "at"), Index("ix_rd_items_thread", "thread_id", "at"))
+
+    key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)  # story:<sha1 of link> | event:<id> | signal:<id> | finding:<id> | community:<id>
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)  # news | update | market | signal | finding | community
+    lane: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # filing, exchange, record, unexplained, rising ...
+    source: Mapped[str] = mapped_column(String(60), default="", nullable=False)  # outlet or data source
+    tier: Mapped[int] = mapped_column(Integer, default=2, nullable=False)  # 0 official / primary, 1 major outlet, 2 other, 3 unverified (X, community)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    url: Mapped[str | None] = mapped_column(String(500))
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    sector: Mapped[str] = mapped_column(String(12), default="other", nullable=False)
+    entities: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # entity keys, strongest first
+    facts: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # small: pct, direction, hedged, ref ids
+    vec: Mapped[str | None] = mapped_column(Text)  # int8 base64, 256 dims; dropped after 30 days
+    vec_job: Mapped[int | None] = mapped_column(Integer)
+    thread_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class RdEntity(IdMixin, TimestampMixin, Base):
+    __tablename__ = "rd_entities"
+
+    key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)  # type:canonical, e.g. asset:BTC, inst:Fed, country:Iran
+    type: Mapped[str] = mapped_column(String(12), nullable=False)  # asset | company | country | inst | theme
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    first_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    last_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    mentions: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class RdMention(IdMixin, Base):
+    __tablename__ = "rd_mentions"
+    __table_args__ = (UniqueConstraint("item_id", "entity_id", name="uq_rd_mentions_item_entity"), Index("ix_rd_mentions_entity", "entity_id", "at"))
+
+    item_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    entity_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+
+
+class RdThread(IdMixin, TimestampMixin, Base):
+    __tablename__ = "rd_threads"
+    __table_args__ = (Index("ix_rd_threads_last", "last_at"),)
+
+    title: Mapped[str] = mapped_column(String(300), nullable=False)  # the strongest source's headline so far
+    state: Mapped[str] = mapped_column(String(12), default="emerging", nullable=False)  # emerging | developing | established | dormant
+    sector: Mapped[str] = mapped_column(String(12), default="other", nullable=False)
+    entities: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # top entity keys
+    centroid: Mapped[str | None] = mapped_column(Text)  # mean of its item vectors (int8 base64)
+    first_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    last_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    items_n: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    sources_n: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # independent sources (outlets / data sources)
+    lead: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # {kind: first seen at} — which lane saw it first
+    changes: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # [{at, item, what}] what really changed, newest last
+    narrative_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class RdNarrative(IdMixin, TimestampMixin, Base):
+    __tablename__ = "rd_narratives"
+    __table_args__ = (Index("ix_rd_narratives_latest", "latest_at"),)
+
+    key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)  # the entities that hold it together
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    thesis: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    named_by: Mapped[str] = mapped_column(String(10), default="rules", nullable=False)  # rules | pc
+    state: Mapped[str] = mapped_column(String(12), default="emerging", nullable=False)  # emerging | active | fading
+    confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # 0..1
+    level: Mapped[str] = mapped_column(String(8), default="low", nullable=False)  # low | medium | high
+    entities: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    thread_ids: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    first_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)  # its earliest evidence
+    discovered_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)  # when Terminal first identified it as a narrative
+    latest_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    latest: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # the latest development {item, title, at, source, url}
+    evidence: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # [{item, title, source, tier, kind, at, url}]
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # momentum, sources, days, kinds, confidence parts
+    competitor: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # first benchmark post, ahead_min, outcome
+    name_job: Mapped[int | None] = mapped_column(Integer)
+
+
+class RdContradiction(IdMixin, TimestampMixin, Base):
+    __tablename__ = "rd_contradictions"
+    __table_args__ = (Index("ix_rd_contradictions_status", "status", "created_at"),)
+
+    key: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)  # <a item>:<b item>
+    thread_id: Mapped[int | None] = mapped_column(Integer)
+    a_item: Mapped[int] = mapped_column(Integer, nullable=False)
+    b_item: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)  # figure | denial | price | direction
+    # confirmed: both sides on the record (primary / major outlets, not hedged) and checked (measured data or the PC's judgement, or the owner)
+    # speculative: a side is hedged, anonymous, a rumour or an unverified source, or the check was unsure
+    # pending: waiting for the PC's check | dismissed: compatible after all
+    status: Mapped[str] = mapped_column(String(12), default="pending", nullable=False)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # what conflicts, both sides' words and figures, why the status
+    judge_job: Mapped[int | None] = mapped_column(Integer)
+    decided_by: Mapped[str] = mapped_column(String(12), default="", nullable=False)  # rules | pc | owner

@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import case, select, update
+from sqlalchemy import case, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -39,8 +39,8 @@ HEARTBEAT_FRESH = timedelta(seconds=60)
 LEASE = timedelta(seconds=120)
 MAX_CLAIM = 4
 WORKER_NAME = "Owner PC"
-KINDS = ("intel.analyze", "intel.embed", "growth.write", "editor.decide")  # editor.decide: the AI editor (app/terminal/editor.py), shadow  # growth.write: the Growth Engine's Originals writer (app/growth/writer.py)
-CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide")  # answered by the PC's chat model with a JSON schema
+KINDS = ("intel.analyze", "intel.embed", "growth.write", "editor.decide", "radar.think")  # radar.think: the Intelligence Radar (app/radar/pc.py), PC only, never cloud  # editor.decide: the AI editor (app/terminal/editor.py), shadow  # growth.write: the Growth Engine's Originals writer (app/growth/writer.py)
+CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide", "radar.think")  # answered by the PC's chat model with a JSON schema
 GROWTH_TEXT_MAX = 1000
 PRIORITIES = ("breaking", "slot", "bulk")
 
@@ -191,7 +191,7 @@ def offer(job: IntelJob, nonce: str, settings: Any = None) -> dict[str, Any]:
         out.update({"system": prompt.SYSTEM, "user": prompt.user_message(str(p.get("title") or ""), str(p.get("summary") or ""),
                                                                           [str(o) for o in p.get("outlets") or []]),
                     "schema": prompt.json_schema(), "prompt_version": prompt.PROMPT_VERSION})
-    elif job.kind in ("growth.write", "editor.decide"):  # prompt and schema built when the job was queued (growth.writer / terminal.editor)
+    elif job.kind in ("growth.write", "editor.decide", "radar.think"):  # prompt and schema built when the job was queued (growth.writer / terminal.editor)
         out.update({"system": str(p.get("system") or ""), "user": str(p.get("user") or ""), "schema": p.get("schema") or {},
                     "prompt_version": str(p.get("prompt_version") or "")})
     else:
@@ -209,9 +209,14 @@ def claim(db: Session, w: IntelWorker, n: int, now: datetime, settings: Any = No
     # the AI editor's decisions come before background work even when queued "bulk" (no claim deadline: there is no cloud to fall back to)
     # 2026-11-30: Community Radar's embeddings ("cm:" keys, app/community/pc_embedder) come after everything else
     rank = case((IntelJob.priority == "breaking", 0), (IntelJob.priority == "slot", 1), (IntelJob.kind == "editor.decide", 1),
-                (IntelJob.key.like("cm:%"), 3), (IntelJob.key.like("xr:%"), 3), else_=2)  # xr: X reply drafts, 2026-11-30
+                (IntelJob.key.like("cm:%"), 3), (IntelJob.key.like("xr:%"), 3), (IntelJob.key.like("rd:%"), 4), else_=2)  # xr: X reply drafts, 2026-11-30
+    # 2026-12-01: the Intelligence Radar ("rd:" keys) comes last of all, and gets nothing at all while an AI editor decision is waiting
+    editor_queued = db.scalar(select(IntelJob.id).where(IntelJob.kind == "editor.decide", IntelJob.status == "queued", IntelJob.route == "pc").limit(1))
+    q = select(IntelJob).where(IntelJob.status == "queued", IntelJob.route == "pc")
+    if editor_queued is not None:
+        q = q.where(or_(IntelJob.key.is_(None), ~IntelJob.key.like("rd:%")))
     candidates = list(db.scalars(
-        select(IntelJob).where(IntelJob.status == "queued", IntelJob.route == "pc")
+        q
         .where((IntelJob.offer_until.is_(None)) | (IntelJob.offer_until > now))
         .where((IntelJob.expires_at.is_(None)) | (IntelJob.expires_at > now))
         .order_by(rank, IntelJob.id).limit(n * 3)))
@@ -254,6 +259,13 @@ def validate_output(kind: str, output: Any, settings: Any = None) -> Any:
             return editor.validate(output)
         except ValueError as e:
             raise ChannelError(422, f"editor decision fails the schema ({e})") from e
+    if kind == "radar.think":  # the Intelligence Radar: a narrative's name or a contradiction's verdict (app.radar.pc.validate)
+        from app.radar import pc
+
+        try:
+            return pc.validate(output)
+        except ValueError as e:
+            raise ChannelError(422, f"radar answer fails the schema ({e})") from e
     dim = int(_settings(settings).intel_embed_dim)
     if not isinstance(output, list) or len(output) != dim:
         raise ChannelError(422, f"embedding must be a list of {dim} numbers")

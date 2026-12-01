@@ -1,18 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
+import { ContactPanel, ContradictionsTab, NarrativesTab } from "./RadarPanels";
 
 /** TERMINAL INTELLIGENCE RADAR (owner, 2026-12-01): the scanning radar at the bottom of the Terminal. Every contact is something Terminal
  *  already knows from the last week (a story, a follow-up, a primary signal, a finding, a community topic), placed by sector (the angle)
  *  and age (the distance from the centre: the last hour in the middle, a week at the rim). A blip lights up as the sweep passes it. The
- *  list beside it shows threads: subjects that keep coming back across hours and days. Read only: nothing here publishes. */
+ *  list beside it shows threads: subjects that keep coming back across hours and days. Every contact opens (the original story, its
+ *  sources, the timeline, related developments); the Narratives and Contradictions tabs show the radar's memory (app/radar). Read only:
+ *  nothing here publishes. */
 
 export type RadarBlip = { id: string; kind: string; title: string; at: string; age_h: number; sector: string; subjects: string[]; weight: number; r: number;
   angle: number; lane?: string; status?: string; thread?: boolean; url?: string | null };
 export type RadarThread = { subject: string; count: number; kinds: string[]; first_h: number; last_h: number; span_h: number; pace: string; state: string;
-  score: number; sector: string; latest: string; ids: string[] };
+  score: number; sector: string; latest: string; ids: string[]; id?: number };
 export type RadarData = { now: string; window_h: number; rings_h: number[]; sectors: { key: string; label: string }[]; kinds: Record<string, string>;
-  blips: RadarBlip[]; total: number; counts: Record<string, number>; threads: RadarThread[]; last_hour: number; mode: string };
+  blips: RadarBlip[]; total: number; counts: Record<string, number>; threads: RadarThread[]; last_hour: number; mode: string;
+  narratives?: { id: number; title: string; level: string; confidence: number; state: string; competitor: string }[];
+  contradictions?: { confirmed: number; speculative: number; pending: number } };
 
 const PERIOD = 6; // seconds for one full sweep
 const SIZE = 320;
@@ -43,8 +48,11 @@ export function IntelRadar() {
     }
     return d;
   };
-  const [focus, setFocus] = useState<string | null>(null); // a thread's subject
+  const [focus, setFocus] = useState<string | null>(null); // a thread (its id in memory mode, else its subject)
+  const tkey = (t: RadarThread) => String(t.id ?? t.subject);
   const [hover, setHover] = useState<RadarBlip | null>(null);
+  const [open, setOpen] = useState<string | null>(null); // a contact's key
+  const [tab, setTab] = useState<"radar" | "narratives" | "contradictions">("radar");
 
   const sectors = data?.sectors ?? [];
   const width = sectors.length ? 360 / sectors.length : 60;
@@ -53,7 +61,7 @@ export function IntelRadar() {
     for (const b of Array.isArray(data?.blips) ? data.blips : []) n[b.sector] = (n[b.sector] ?? 0) + 1;
     return n;
   }, [data]);
-  const focused = useMemo(() => new Set(data?.threads?.find((t) => t.subject === focus)?.ids ?? []), [data, focus]);
+  const focused = useMemo(() => new Set(data?.threads?.find((t) => tkey(t) === focus)?.ids ?? []), [data, focus]);
 
   if (!data) return failure ? null : <section className="rd" aria-label="Intelligence radar"><div className="rd-boot"><span className="t2-dot" /> Radar warming up…</div></section>;
   if (!Array.isArray(data.blips) || !Array.isArray(data.threads)) return null; // an older backend without the radar
@@ -63,11 +71,19 @@ export function IntelRadar() {
     <section className="rd" aria-label="Intelligence radar" data-testid="intel-radar">
       <header className="rd-head">
         <span className="rd-title"><span className="rd-pip" />Intelligence Radar</span>
-        <span className="rd-badge">PREVIEW · read only</span>
+        <span className="rd-badge">{data.mode === "memory" ? "MEMORY · shadow · read only" : "PREVIEW · read only"}</span>
+        <div className="t2-chips rd-tabs" role="tablist">
+          {([["radar", "Radar"], ["narratives", `Narratives${data.narratives?.length ? ` ${data.narratives.length}` : ""}`],
+            ["contradictions", `Contradictions${data.contradictions?.confirmed ? ` ${data.contradictions.confirmed}` : ""}`]] as const).map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={`t2-chip ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>))}
+        </div>
         <span className="t2-grow" />
         <Readout t0={t0.current} sectors={sectors} inSector={inSector} />
       </header>
-      <div className="rd-grid">
+      {open && <ContactPanel key={open} contactKey={open} onClose={() => setOpen(null)} onOpen={setOpen} />}
+      {tab === "narratives" && <NarrativesTab onOpen={setOpen} />}
+      {tab === "contradictions" && <ContradictionsTab />}
+      <div className="rd-grid" hidden={tab !== "radar"}>
         <div className="rd-scope-wrap">
           <div className="rd-scope" style={{ width: SIZE, height: SIZE }}>
             <svg viewBox={`0 0 ${SIZE} ${SIZE}`} width={SIZE} height={SIZE} role="img" aria-label={`${data.total} contacts in the last ${data.window_h / 24} days, ${data.last_hour} in the last hour`}>
@@ -105,7 +121,8 @@ export function IntelRadar() {
                   <g key={b.id} className={`rd-blip k-${b.kind} ${b.thread ? "thread" : ""} ${dim ? "dim" : ""} ${hover?.id === b.id ? "hot" : ""}`}
                     transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`} tabIndex={0} role="button"
                     aria-label={`${data.kinds[b.kind] ?? b.kind}: ${b.title}, ${hours(b.age_h)} ago`}
-                    onMouseEnter={() => setHover(b)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(b)} onBlur={() => setHover(null)}>
+                    onMouseEnter={() => setHover(b)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(b)} onBlur={() => setHover(null)}
+                    onClick={() => setOpen(b.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(b.id); } }}>
                     <circle r={2.2 + 3.2 * b.weight} fill={KIND_COLOR[b.kind] ?? "var(--t2-muted)"} className="rd-dot" style={{ animationDelay: `${delay.toFixed(2)}s` }} />
                     <circle r={2.2 + 3.2 * b.weight} className="rd-ping" stroke={KIND_COLOR[b.kind] ?? "var(--t2-muted)"} style={{ animationDelay: `${delay.toFixed(2)}s` }} />
                   </g>
@@ -126,8 +143,8 @@ export function IntelRadar() {
           <h3>Threads <span className="t2-meta">subjects that keep coming back</span></h3>
           {data.threads.length === 0 ? <p className="t2-meta">No subject has come back across hours yet.</p> : (
             <ol>{data.threads.map((t) => (
-              <li key={t.subject}>
-                <button className={`rd-thread ${focus === t.subject ? "on" : ""}`} aria-pressed={focus === t.subject} onClick={() => setFocus(focus === t.subject ? null : t.subject)}>
+              <li key={tkey(t)}>
+                <button className={`rd-thread ${focus === tkey(t) ? "on" : ""}`} aria-pressed={focus === tkey(t)} onClick={() => setFocus(focus === tkey(t) ? null : tkey(t))}>
                   <span className="rd-thread-top">
                     <strong>{t.subject}</strong>
                     <span className={`rd-state s-${t.state}`}>{STATE_TEXT[t.state] ?? t.state}</span>
@@ -136,11 +153,13 @@ export function IntelRadar() {
                     <span className="rd-kinds">{t.kinds.map((k) => <span key={k} className="rd-key" style={{ background: KIND_COLOR[k] }} title={data.kinds[k] ?? k} />)}</span>
                   </span>
                   <span className="rd-thread-line">{t.latest}</span>
+                  {t.ids[0] && <span className="rd-thread-open" role="link" tabIndex={0} onClick={(e) => { e.stopPropagation(); setOpen(t.ids[0]); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); setOpen(t.ids[0]); } }}>Open latest ›</span>}
                   <span className="t2-meta">{t.count} items over {hours(t.span_h)} · latest {hours(t.last_h)} ago</span>
                 </button>
               </li>))}</ol>
           )}
-          <p className="t2-fine">Preview: threads are worked out on the fly from stories, signals, findings and community topics. Nothing here publishes.</p>
+          <p className="t2-fine">{data.mode === "memory" ? "From the radar's memory: developing stories threaded across hours and days. Click any contact to open it." : "Preview: threads are worked out on the fly from stories, signals, findings and community topics. Click any contact to open it."} Nothing here publishes.</p>
         </div>
       </div>
     </section>
