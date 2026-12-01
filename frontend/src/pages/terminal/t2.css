@@ -565,3 +565,18 @@
 .rd-top-body { min-width: 0; overflow-wrap: anywhere; }
 .rd-top-q { grid-column: 1 / -1; margin-bottom: 12px; }
 .rd-ignored { margin-top: 6px; }
+
+/* Research Desk (2026-12-01) */
+.rd-rc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rd-rc { padding: 10px; border: 1px solid var(--t2-line); border-radius: 10px; background: var(--t2-card); min-width: 0; overflow-wrap: anywhere; }
+.rd-rc-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.rd-rc-q { font-weight: 600; }
+.rd-rc-a { margin: 6px 0; }
+.rd-verdict { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--t2-card-2); }
+.rd-verdict.v-supported { color: var(--t2-green); background: var(--t2-green-soft); }
+.rd-verdict.v-contradicted { color: var(--t2-red); background: var(--t2-red-soft); }
+.rd-verdict.v-mixed { color: var(--t2-amber); background: var(--t2-amber-soft); }
+.rd-role { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
+.rd-role.r-supports { color: var(--t2-green); }
+.rd-role.r-contradicts { color: var(--t2-red); }
+.rd-rc-more h5 { margin: 8px 0 4px; font-size: 12px; }

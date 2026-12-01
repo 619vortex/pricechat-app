@@ -7,6 +7,7 @@ import { ViralTab } from "./RadarViral";
 import { EntitiesTab, EntityPanel } from "./RadarGraph";
 import { CatalystsTab } from "./RadarCatalysts";
 import { BriefingView } from "./RadarBriefing";
+import { ResearchTab } from "./RadarResearch";
 import { LearningTab } from "./RadarLearning";
 import { ContactPanel, ContradictionsTab, NarrativesTab } from "./RadarPanels";
 
@@ -61,7 +62,7 @@ export function IntelRadar() {
   const [open, setOpen] = useState<string | null>(null); // a contact's key
   const [entity, setEntity] = useState<string | null>(null); // an entity's key (R7)
   // owner, 2026-12-01 overnight: one product, few views; the briefing (what to act on) first; entities open from anywhere
-  const [tab, setTab] = useState<"briefing" | "radar" | "stories" | "signals" | "viral" | "calendar" | "learning">("briefing");
+  const [tab, setTab] = useState<"briefing" | "research" | "radar" | "stories" | "signals" | "viral" | "calendar" | "learning">("briefing");
   const [entities, setEntities] = useState(false);
 
   const sectors = data?.sectors ?? [];
@@ -83,7 +84,7 @@ export function IntelRadar() {
         <span className="rd-title"><span className="rd-pip" />Intelligence</span>
         <span className="rd-badge">{data.mode === "memory" ? "SHADOW · read only" : "PREVIEW · read only"}</span>
         <div className="t2-chips rd-tabs" role="tablist">
-          {([["briefing", "Briefing"], ["radar", "Radar"], ["stories", `Stories${data.narratives?.length ? ` ${data.narratives.length}` : ""}`],
+          {([["briefing", "Briefing"], ["research", "Research"], ["radar", "Radar"], ["stories", `Stories${data.narratives?.length ? ` ${data.narratives.length}` : ""}`],
             ["signals", "Signals"], ["viral", "Viral Radar"], ["calendar", "Calendar & claims"], ["learning", "Learning"]] as const).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={`t2-chip ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>{label}</button>))}
         </div>
@@ -102,6 +103,7 @@ export function IntelRadar() {
         </div>
       )}
       {tab === "briefing" && <BriefingView onOpen={setOpen} onNarrative={() => setTab("stories")} />}
+      {tab === "research" && <ResearchTab onOpen={setOpen} />}
       {tab === "stories" && (
         <div className="rd-claims">
           <h3 className="rd-h">Narratives <span className="t2-meta">themes across stories and days</span></h3>

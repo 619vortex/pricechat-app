@@ -71,11 +71,11 @@ describe("Terminal › Intelligence Radar", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
     expect((container.querySelector(".rd-dot") as SVGElement).style.animationDelay).toBe(first);
   });
-  it("is one product: the briefing first, seven views, and entities from the header", async () => {
+  it("is one product: the briefing first, then research, eight views, and entities from the header", async () => {
     serve(data());
     render(<IntelRadar />);
     await settle();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Briefing", "Radar", "Stories", "Signals", "Viral Radar", "Calendar & claims", "Learning"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Briefing", "Research", "Radar", "Stories", "Signals", "Viral Radar", "Calendar & claims", "Learning"]);
     expect(screen.getByRole("tab", { name: "Briefing" }).getAttribute("aria-selected")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Explore entities" }));
     await settle();

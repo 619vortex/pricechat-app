@@ -430,3 +430,31 @@ Tests: `tests/test_radar_viral_20261201.py` (19); frontend `RadarViral.test.tsx`
 | EIA weekly petroleum report | not added | the page lists only holiday exceptions, not a calendar |
 
 **What we found about EDGAR:** the large companies the radar follows (Apple, Nvidia, Tesla, Microsoft, Coinbase) announce their results dates in press releases they do not file. On 2026-12-01 EDGAR returned none for them in the last 45 days. Smaller filers do announce dates in 8-Ks. So official earnings dates for the big names still need a licensed calendar or their IR pages, and both are owner decisions. Until then their dates come from news reports, marked "reported, not official". An official date always wins over a reported one and is never overwritten.
+
+## Research Desk (2026-12-01)
+
+It is built on the radar, not beside it. Questions come only from things the radar already holds, and every question has a value to traders. Opening rules: value 50+, at most 4 new a day, at most 8 open at once.
+
+| Question | Opened from | Answered when |
+|---|---|---|
+| Is it confirmed? | a valuable report with one source so far | an independent on-record outlet agrees (the original outlet never confirms itself); a primary source or 3 outlets gives high confidence |
+| Which is right? | a pending contradiction | the PC or the owner checks it |
+| Is it true? | an unverified viral news claim | on-record sources agree or deny it |
+| Will it happen? | a significant claim due within 14 days | the claim tracker settles it |
+| Real or noise? | an early signal | the early-signal tracker settles it |
+| Is there primary evidence? | a rising narrative with no primary source | a primary source appears; the narrative's own reports never count |
+
+- **Evidence** comes from Terminal's own memory: 180 days of compact metadata from the permitted feeds. Each report is read as supports, contradicts or context. A denial must deny the claim; a reaction ("denounces as baseless") is not a denial.
+- **History:** earlier events on the same subjects, 14–180 days back, and earlier research.
+- **Gaps:** whether any benchmark desk has covered it. This applies to questions of fact only.
+- **No decisive evidence in 7 days:** the question becomes unanswered, says what was found, and stays watched for 30 days. New evidence reopens it.
+- **Reports** are written by rules from the evidence. The PC may reword them after the AI editor's jobs, but any figure it writes must appear in the evidence, or the rules' wording stays.
+- **Publication:** a high-confidence answer worth 60+ becomes a Finding of kind research. It is pending if every source is cleared, internal otherwise. Nothing publishes by itself.
+- **What Terminal discovered today:** answers and decisive new evidence, in sentences. It never shows system statistics.
+- Research Findings are never fed back into the radar's memory, so an answer can never become its own evidence.
+
+**On the real out-of-sample week:**
+- 12 questions were opened in a week (quality over quantity).
+- 4 answered "real development" for early signals (BlackRock and ETF flows, BlackRock and stablecoins, Binance and hacks, Bitcoin and BlackRock).
+- 5 "is there primary evidence?" questions stayed open, honestly: those narratives had major-outlet coverage but no primary source.
+- 1 confirmation question (JPMorgan/HSBC digital gold settlement) was still investigating at the end.
