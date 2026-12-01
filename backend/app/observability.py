@@ -35,7 +35,9 @@ http_logger = logging.getLogger("pricechat.http")
 
 SLOW_REQUEST_MS = 1000.0
 # answers that wait on purpose (long-polls): never "slow"
-LONG_POLL_ROUTES = frozenset({"/api/vortex/claim"})
+# routes that wait on purpose (long polls): never "SLOW". The desktop Invite Manager's /pc/next holds ~25 s by design; it was 520 of the
+# 582 SLOW lines in 90 minutes of production logs (audit 2026-12-01), burying the real ones
+LONG_POLL_ROUTES = frozenset({"/api/vortex/claim", "/api/invite-manager/pc/next"})
 # not counted towards the error rate: the public uptime check answers 503 on purpose when something else is down
 UNCOUNTED_ROUTES = frozenset({"/api/health/public", "/api/health/live"})
 _RID = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
