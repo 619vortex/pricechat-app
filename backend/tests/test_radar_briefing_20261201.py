@@ -61,8 +61,10 @@ def test_the_briefing_answers_all_six_questions_with_evidence(db: Session, s: An
 
 def test_a_daily_copy_is_kept_once_after_six_utc(db: Session, s: Any) -> None:
     _day(db, s)
-    early = NOW.replace(hour=5, minute=0)
-    late = NOW.replace(hour=7, minute=0)
+    # the next day: setting up the day may already have kept today's copy when the suite runs after 06:00 UTC
+    nxt = NOW + timedelta(days=1)
+    early = nxt.replace(hour=5, minute=0)
+    late = nxt.replace(hour=7, minute=0)
     assert briefing.snapshot(db, early, s) is False
     assert briefing.snapshot(db, late, s) is True and briefing.snapshot(db, late + timedelta(hours=2), s) is False
     _, st = memory._state(db, late)
