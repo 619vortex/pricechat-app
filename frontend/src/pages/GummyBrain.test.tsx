@@ -11,7 +11,7 @@ const brain = (over: Partial<Brain> = {}): Brain => ({
   ambition: { text: "reach an IQ of a hundred" }, ambitions_done: [], memory: ["went to the gym"], diary: ["Dear diary: test."], shadow_log: ["07:00 📔 Dear diary: test."],
   proposals: [{ i: 0, text: "Feed GUMMY 35 snacks", status: "proposed" }], overrides: {}, overridable: { diary: "his next diary line", job: "his next job (key)" },
   jobs: ["dj", "chef"], adventures: ["gym"], friends: { "1": "Ann" }, ai: [{ id: 1, key: "gg:diary:1", kind: "diary", status: "done", by: "pc", raw: "x", accepted: null, refused: true, at: null }],
-  wallet: null, ...over,
+  wallet: null, tips: { mode: "off", config: { amount: 1000, per_day: 3, cooldown_days: 7, min_days: 2, max_share: 0.1 }, history: [], skipped: null }, ...over,
 });
 
 const calls: { url: string; body?: string }[] = [];

@@ -536,6 +536,11 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
             fav = story.favourites_line(db, ps_today, today) if story.mode(settings) == "live" else None
             if fav:
                 text += "\n" + html_escape(fav)
+            from app.gummy_game import tips
+
+            tip_line = await tips.run(db, settings, ps_today, today)  # real GUMMY for the top active members (GUMMY_TIPS_MODE)
+            if tip_line:
+                text += "\n\n" + tip_line
             extra = claim_row(db, settings, v, time.time())
             if story.mode(settings) == "live":  # befriending GUMMY needs a Passport: the natural invitation
                 from app.telegram.ingestion import get_bot_state

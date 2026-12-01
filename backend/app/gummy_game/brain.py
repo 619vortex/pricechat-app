@@ -52,7 +52,13 @@ def overview(db: Session, settings: Any) -> dict[str, Any]:
             "proposals": [{"i": i, **p} for i, p in enumerate(st.get("proposals", []))],
             "overrides": st.get("overrides", {}), "overridable": OVERRIDABLE,
             "jobs": [j["key"] for j in story.JOBS], "adventures": [a["key"] for a in story.ADVENTURES],
-            "friends": story.friends(db), "ai": _ai(db), "wallet": wallet.view(db, settings)}
+            "friends": story.friends(db), "ai": _ai(db), "wallet": wallet.view(db, settings), "tips": _tips(db, settings)}
+
+
+def _tips(db: Session, settings: Any) -> dict[str, Any]:
+    from app.gummy_game import tips
+
+    return tips.view(db, settings)
 
 
 def _edit(db: Session, fn: Any) -> None:

@@ -61,3 +61,22 @@ class PauseIn(StrictInput):
 def pause(payload: PauseIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
     brain.pause(db, payload.paused)
     return brain.overview(db, runtime.settings)
+
+
+class TipsIn(StrictInput):
+    amount: int | None = None
+    per_day: int | None = None
+    cooldown_days: int | None = None
+    min_days: int | None = None
+    max_share: float | None = None
+
+
+@router.post("/gummy-brain/tips")
+def tips_config(payload: TipsIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    from app.gummy_game import tips
+
+    try:
+        tips.update_config(db, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return brain.overview(db, runtime.settings)

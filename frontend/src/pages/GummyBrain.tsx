@@ -30,6 +30,12 @@ export interface Brain {
   friends: Record<string, string>;
   ai: AiRow[];
   wallet: { address: string; paper: { value_usd: number; pnl_usd: number; pnl_pct: number } | null } | null;
+  tips: {
+    mode: string;
+    config: { amount: number; per_day: number; cooldown_days: number; min_days: number; max_share: number };
+    history: { name: string; amount: number; at: string; status: string; sig: string | null; to: string }[];
+    skipped: { why: string } | null;
+  };
 }
 
 const BASE = "/gummy-brain";
@@ -84,6 +90,20 @@ export function GummyBrainPage() {
                     <button className="btn btn-sm" onClick={() => void act(() => post<Brain>(`${BASE}/proposal/${p.i}/approve`))}>Approve for tomorrow</button>
                     <button className="btn btn-sm" onClick={() => void act(() => post<Brain>(`${BASE}/proposal/${p.i}/reject`))}>Reject</button></span>}
                 </li>))}</ul>)}
+          </Card>
+
+          <Card title={<>Tips (real GUMMY) <Badge tone={MODE_TONE[d.tips.mode] ?? "neutral"}>{d.tips.mode}</Badge></>}>
+            <p className="muted small">Every night with the leaderboard: up to {d.tips.config.per_day} of the day's top caretakers with a Kiwi Passport and a
+              verified wallet get {d.tips.config.amount.toLocaleString()} GUMMY each (one per member every {d.tips.config.cooldown_days} days, never
+              more than {Math.round(d.tips.config.max_share * 100)}% of his balance a day). Earned, never random.</p>
+            {d.tips.skipped && <p className="small">Last skip: {d.tips.skipped.why}</p>}
+            {d.tips.history.length === 0 ? <Empty>No tips yet.</Empty> : (
+              <table className="table"><thead><tr><th>When</th><th>Who</th><th>Amount</th><th>Status</th></tr></thead>
+                <tbody>{d.tips.history.map((t, i) => (
+                  <tr key={i}><td className="small">{t.at.slice(0, 16).replace("T", " ")}</td><td>{t.name} <span className="muted small">{t.to}</span></td>
+                    <td>{t.amount.toLocaleString()}</td>
+                    <td>{t.sig ? <a href={`https://solscan.io/tx/${t.sig}`} target="_blank" rel="noreferrer">{t.status}</a> : t.status}</td></tr>
+                ))}</tbody></table>)}
           </Card>
 
           <Card title="What the PC wrote for him">
