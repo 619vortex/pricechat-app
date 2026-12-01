@@ -265,3 +265,37 @@ class RdCatalyst(IdMixin, TimestampMixin, Base):
     outcome: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     status: Mapped[str] = mapped_column(String(10), default="upcoming", nullable=False)  # upcoming | done
     claim_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class RdResearch(IdMixin, TimestampMixin, Base):
+    """Research Desk (owner, 2026-12-01): an important unanswered question, opened from what the radar already holds (a pending
+    contradiction, a valuable single-source report, an unverified viral claim, a claim near its deadline, an early signal, a narrative without
+    a primary source), investigated in Terminal's own memory and permitted sources, and kept under watch until answered.
+
+    status: investigating | answered (supported, contradicted or mixed, with a confidence) | unanswered (no decisive evidence in 7 days; still
+    watched for 30 days and reopened by new evidence) | dismissed (the owner's call). Nothing here publishes: a strong answer becomes a
+    pending Finding (kind research) for the owner to approve."""
+
+    __tablename__ = "rd_research"
+    __table_args__ = (Index("ix_rd_research_status", "status", "opened_at"),)
+
+    key: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)  # origin:<id>
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # confirm | resolve | verify | deadline | signal | evidence
+    question: Mapped[str] = mapped_column(String(300), nullable=False)
+    claim: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # the statement under test, as reported
+    subject: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # entity keys
+    origin: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    value: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # value to traders when opened (app/radar/value)
+    status: Mapped[str] = mapped_column(String(14), default="investigating", nullable=False)
+    verdict: Mapped[str] = mapped_column(String(14), default="", nullable=False)  # supported | contradicted | mixed | ""
+    confidence: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # low | medium | high
+    opened_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    answered_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    evidence: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # [{item, title, source, tier, at, url, role, why}]
+    history: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # earlier related events [{title, at, source, url, why}]
+    log: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)  # [{at, what}] discoveries, status changes
+    report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # {headline, answer, unknowns, written_by}
+    gap: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # benchmark coverage: {covered, by, at}
+    pc_job: Mapped[int | None] = mapped_column(Integer)
+    finding_id: Mapped[int | None] = mapped_column(Integer)
