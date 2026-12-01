@@ -27,6 +27,9 @@ Every post names the instrument for what it is (owner, 2026-11-29): outside cryp
 it tracks the market but isn't the official price (TRACKS). Moves of one class in the same direction found in the same pass are
 one post (US stocks with the S&P 500).
 
+Price levels (TERMINAL_LEVELS_FORMAT, owner 2026-12-01, app/newsdesk/pricelevels): "JUST IN: Bitcoin falls under $60,000", in the same pass,
+from the same two readings, behind the same pauses and previews.
+
 Pauses are independent: the owner can pause one class (crypto, metals, stocks, energy, fx) or the whole lane; a data problem holds only the
 asset it concerns. The News Desk's liquidation and market pauses don't touch this lane. The emergency stop holds everything.
 
@@ -169,7 +172,9 @@ class Reader:
         out = []
         for k in rows:
             try:
-                out.append({"t": int(k["t"]), "T": int(k["T"]), "c": float(k["c"]), "o": float(k["o"]), "n": int(k.get("n") or 0)})
+                c = float(k["c"])
+                out.append({"t": int(k["t"]), "T": int(k["T"]), "c": c, "o": float(k["o"]), "n": int(k.get("n") or 0),
+                            "h": float(k.get("h") or c), "l": float(k.get("l") or c)})
             except (KeyError, TypeError, ValueError):
                 continue
         return out
@@ -619,9 +624,12 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
     active = [k for k, i in INSTRUMENTS.items() if not paused(state, i, now)]
     budget = [3]  # calibrations per pass (each reads up to 3 candle series)
     first, problems = await asyncio.to_thread(measure, state, reader, prices, now, budget, active)
-    if first:
+    lvm, lv_keys, lv_first = _levels_first(settings, state, prices, active, now)
+    second: dict[str, dict[str, float]] = {}
+    if first or lv_first:
         await sleep(LANE_CONFIRM)
         second = await asyncio.to_thread(reader.ctxs)
+    if first:
         first, more = confirm(first, second)
         problems.update(more)
     holds = dict(state.get("hold") or {})
@@ -632,6 +640,10 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
     moves, dropped = screen(state, first, now)
     for mv, why in dropped:
         _log(state, now, "repeat", asset=mv.inst.key, pct=round(mv.pct, 2), why=why)
+    if lvm == "live":  # the levels format replaces percent posts on its markets; wild (major) moves keep their percentage
+        for mv in [x for x in moves if not x.major and x.inst.key in lv_keys]:
+            _log(state, now, "levels format", asset=mv.inst.key, pct=round(mv.pct, 2), why="announced as a price level instead")
+        moves = [x for x in moves if x.major or x.inst.key not in lv_keys]
     for g in group(moves):
         lead = g[0]
         major = any(x.major for x in g)
@@ -647,6 +659,11 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
             for x in g:
                 state.setdefault("last", {})[x.inst.key] = {"at": _ts(now), "pct": x.pct, "window": x.window}
                 state.setdefault("posted", {})[x.inst.key] = [t for t in state.get("posted", {}).get(x.inst.key, []) if t >= _ts(now - timedelta(days=1))] + [_ts(now)]
+    if lvm != "off":
+        try:
+            out["levels"] = await _levels(db, settings, client, state, reader, lv_first, second, now)
+        except Exception as e:  # noqa: BLE001 - the levels format never stops the lane
+            logger.warning("market lane: levels pass failed (%s)", type(e).__name__)
     try:
         out["stats"] = await asyncio.to_thread(draft_stats, db, state, reader, now)
     except Exception as e:  # noqa: BLE001 - statistics never stop alerts
@@ -679,10 +696,6 @@ def _event(db: Session, g: list[Move], now: datetime, htm: str, plain: str) -> N
 
 
 async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime) -> dict[str, Any] | None:
-    from app import alerts
-    from app.newsdesk import engine
-    from app.newsdesk import telegram as tgl
-
     htm, plain = caption(g, now)
     png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))))
     try:
@@ -691,16 +704,27 @@ async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any
     except IntegrityError:
         db.rollback()
         return None
+    return await _deliver(db, client, state, ev, htm, plain, png, now, channel=mode(settings) != "preview", writer="market-lane",
+                          log={"asset": g[0].inst.key, "pct": round(g[0].pct, 2)})
+
+
+async def _deliver(db: Session, client: Any, state: dict[str, Any], ev: NdEvent, htm: str, plain: str, png: bytes, now: datetime, *,
+                   channel: bool, writer: str, log: dict[str, Any]) -> dict[str, Any] | None:
+    """A lane event to the owner's chat (channel=False: preview) or to the channel."""
+    from app import alerts
+    from app.newsdesk import engine
+    from app.newsdesk import telegram as tgl
+
     if engine.emergency_stop(db):
         tgl_mark(ev, "held", "emergency stop")
         db.commit()
         return None
-    if mode(settings) == "preview":
+    if not channel:
         chat = alerts.owner_chat(db)
         if not chat or client is None:
             tgl_mark(ev, "preview", "no owner chat linked: logged only")
             db.commit()
-            _log(state, now, "preview (logged)", asset=g[0].inst.key, pct=round(g[0].pct, 2), text=plain)
+            _log(state, now, "preview (logged)", **log, text=plain)
             return {"event": ev.id, "preview": False}
         try:
             await client.send_photo(chat, png, caption="🔎 PREVIEW (not in the channel)\n" + htm, html=True, silent=True)
@@ -708,7 +732,7 @@ async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any
         except Exception as e:  # noqa: BLE001
             tgl_mark(ev, "preview", f"preview not delivered: {type(e).__name__}")
         db.commit()
-        _log(state, now, "preview", asset=g[0].inst.key, pct=round(g[0].pct, 2), event=ev.id)
+        _log(state, now, "preview", **log, event=ev.id)
         return {"event": ev.id, "preview": True}
     from app.members.telegram_missions import channel_handle
 
@@ -724,7 +748,7 @@ async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any
         return None
     s = tgl.settings_row(db)
     message = {"link": f"lane:{ev.id}", "title": ev.title, "headline": ev.headline, "plain": plain, "html": htm, "source": "Hyperliquid", "sources": ev.sources,
-               "fingerprint": f"lane:{ev.key}"[:64], "writer": "market-lane", "card": png, "label": ev.label, "evidence": ev.evidence}
+               "fingerprint": f"lane:{ev.key}"[:64], "writer": writer, "card": png, "label": ev.label, "evidence": ev.evidence}
     post = await tgl.send(db, s, client, message, handle, rights, now)
     if post is None:
         tgl_mark(ev, "held", (s.state or {}).get("problem") or "not delivered")
@@ -732,9 +756,93 @@ async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any
         return None
     ev.tg_status, ev.tg_post_id, ev.tg_message_id, ev.tg_note = "delivered", post.id, post.message_id, ""
     db.commit()
-    _log(state, now, "posted", asset=g[0].inst.key, pct=round(g[0].pct, 2), event=ev.id, message=post.message_id)
-    logger.info("market lane POSTED %s %s message %s", g[0].inst.key, pct_text(g[0].pct), post.message_id)
+    _log(state, now, "posted", **log, event=ev.id, message=post.message_id)
+    logger.info("market lane POSTED %s message %s", " ".join(f"{k}={v}" for k, v in log.items()), post.message_id)
     return {"event": ev.id, "message": post.message_id}
+
+
+# --- price levels (app/newsdesk/pricelevels: the Watcher Guru format, TERMINAL_LEVELS_FORMAT) ----------------------------------------------------
+
+
+def _levels_first(settings: Any, state: dict[str, Any], prices: dict[str, dict[str, float]], active: list[str],
+                  now: datetime) -> tuple[str, list[str], list[tuple[str, float, bool]]]:
+    """The first reading for the levels format: markets that are open, not paused and whose traded price agrees with the oracle."""
+    from app.newsdesk import pricelevels as pl
+
+    lvm = pl.mode(settings)
+    if lvm == "off":
+        return lvm, [], []
+    keys = [k for k in pl.keys_for(settings) if k in active and is_open(INSTRUMENTS[k], now)]
+    return lvm, keys, pl.first_reading(state.setdefault("lv", {}), _level_prices(prices, keys), keys)
+
+
+def _level_prices(prices: dict[str, dict[str, float]], keys: list[str]) -> dict[str, float]:
+    out = {}
+    for k in keys:
+        p = prices.get(INSTRUMENTS[k].coin)
+        if p and p["oracle"] > 0 and abs(p["mark"] / p["oracle"] - 1) <= MARK_TOLERANCE:
+            out[k] = p["oracle"]
+    return out
+
+
+def level_history(reader: Any, inst: Inst, now: datetime) -> tuple[list[tuple[float, float]], list[tuple[float, float, float]]]:
+    """What the wording may claim from: hourly closes for 8 days, daily highs and lows for 400 (Hyperliquid candles)."""
+    hourly = [((k["T"] + 1) / 1000, k["c"]) for k in reader.candles(inst.coin, "1h", now - timedelta(days=8), now) if k["T"] / 1000 <= _ts(now)]
+    daily = [(k["t"] / 1000, k.get("h", k["c"]), k.get("l", k["c"])) for k in reader.candles(inst.coin, "1d", now - timedelta(days=400), now)]
+    return hourly, daily
+
+
+async def _levels(db: Session, settings: Any, client: Any, state: dict[str, Any], reader: Any, cands: list[tuple[str, float, bool]],
+                  second: dict[str, dict[str, float]], now: datetime) -> dict[str, Any]:
+    from app.newsdesk import pricelevels as pl
+
+    lv = state.setdefault("lv", {})
+    out: dict[str, Any] = {"crossed": [], "sent": []}
+    held = pl.second_reading(lv, cands, _level_prices(second, [k for k, _, _ in cands])) if cands else []
+    for key, level, up, px in held:
+        inst = INSTRUMENTS[key]
+        why = pl.screen(lv, key, level, now)
+        if why:
+            _log(state, now, "level repeat", asset=key, level=level, up=up, why=why)
+            continue
+        ref, _ = await asyncio.to_thread(reference, state, reader, inst, "24h", now)
+        chg = (px / ref - 1) * 100 if ref else None
+        weak = pl.weak(inst, up, chg)
+        if weak:
+            _log(state, now, "level weak", asset=key, level=level, up=up, why=weak + " (only alongside another market)")
+        hourly, daily = await asyncio.to_thread(level_history, reader, inst, now)
+        it = pl.item(inst, level, up, px, chg, pl.context(key, level, up, px, now, hourly, daily), now, weak=bool(weak))
+        out["crossed"].append(it["phrase"])
+        _log(state, now, f"level {pl.enqueue(lv, it)}", asset=key, level=level, up=up, text=it["phrase"])
+    for g in pl.due(lv, now):
+        sent = await _publish_levels(db, settings, client, state, g, now)
+        if sent is not None:
+            pl.mark_posted(lv, g, now)
+            out["sent"].append(sent)
+    return out
+
+
+async def _publish_levels(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
+    from app.newsdesk import pricelevels as pl
+
+    htm, plain = pl.compose(g)
+    png = pl.card(g, now)
+    head = plain.split("\n")[0]
+    key = f"level:{'+'.join(x['key'] for x in g)}:{g[0]['level']:g}:{'up' if g[0]['up'] else 'down'}:{now:%Y%m%d%H%M}"[:200]
+    ev = NdEvent(key=key, kind="market", title=head[:300], headline=head[:300], summary=plain[:2000], topic="lane", label="", evidence="two readings",
+                 category=INSTRUMENTS[g[0]["key"]].cls, virality=0.0, sources=[{"name": "Hyperliquid", "url": "https://app.hyperliquid.xyz/"}],
+                 facts={"lane": True, "format": "levels", "major": False, "assets": [x["key"] for x in g], "levels": g,
+                        "data_source": "Hyperliquid oracle (two readings)", "html": htm},
+                 status="lane", first_seen=now, released_at=now, why="market lane: price level", x_status="tg_only", x_note="market lane: Telegram only",
+                 tg_status="sending")
+    try:
+        db.add(ev)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return None
+    return await _deliver(db, client, state, ev, htm, plain, png, now, channel=pl.channel(settings), writer="market-lane-levels",
+                          log={"asset": g[0]["key"], "level": g[0]["level"], "up": g[0]["up"]})
 
 
 def tgl_mark(ev: NdEvent, status: str, note: str) -> None:
@@ -930,7 +1038,16 @@ def overview(db: Session, settings: Any, now: datetime | None = None) -> dict[st
             "stats": [{"id": e.id, "headline": e.headline, "body": e.summary, "status": e.tg_status, "note": e.tg_note, "asset": (e.facts or {}).get("asset"),
                        "at": e.first_seen.isoformat() if e.first_seen else None} for e in stats],
             "rules": {"confirm_seconds": LANE_CONFIRM, "mark_tolerance": MARK_TOLERANCE, "cooldown_hours": COOLDOWN.total_seconds() / 3600, "growth": GROWTH,
-                      "major_multiple": MAJOR_MULTIPLE, "daily_target": DAILY_TARGET, "lane_gap_minutes": LANE_GAP.total_seconds() / 60, "per_asset_day": MAX_PER_ASSET_DAY}}
+                      "major_multiple": MAJOR_MULTIPLE, "daily_target": DAILY_TARGET, "lane_gap_minutes": LANE_GAP.total_seconds() / 60, "per_asset_day": MAX_PER_ASSET_DAY},
+            "levels": _levels_overview(settings, state)}
+
+
+def _levels_overview(settings: Any, state: dict[str, Any]) -> dict[str, Any]:
+    from app.newsdesk import pricelevels as pl
+
+    return {"mode": pl.mode(settings), "perps": pl.perps_on(settings), "channel": pl.channel(settings), "markets": pl.keys_for(settings),
+            "steps": {k: pl.STEPS[k] for k in pl.keys_for(settings)}, "buffer": pl.BUFFER, "quiet_hours": pl.QUIET.total_seconds() / 3600,
+            "hold_minutes": pl.HOLD.total_seconds() / 60, "queued": [x.get("phrase") for x in (state.get("lv") or {}).get("queue") or []]}
 
 
 def set_pause(db: Session, which: str, on: bool, reason: str = "") -> dict[str, Any]:
