@@ -9,6 +9,9 @@ calls are in app.vpn.service, not here. A device's config (with its private key)
 import json
 from typing import Any, Literal
 
+import anyio
+import anyio.from_thread
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from pydantic import Field, field_validator
 
@@ -19,7 +22,7 @@ from app.members.desktop_scope import DESKTOP_TOKEN_PREFIX
 from app.models.vpn import VpnAccount
 from app.security import admin_auth, client_ip, rate_limit
 from app.security.rate_limit import LIMITS
-from app.vpn import billing, service, support, trial_guard, unified
+from app.vpn import billing, community, service, support, trial_guard, unified
 from app.vpn.billing import BillingError
 from app.vpn.service import VpnError
 
@@ -65,12 +68,39 @@ def _payments_on(db: DbSession, request: Request, acct: VpnAccount | None = None
         raise HTTPException(403, "Payments aren't open yet.")
 
 
+def _community_due(db: DbSession, member_id: int) -> bool:
+    """Free for the community: this Passport's cached "in the group" answer is missing or old enough to ask Telegram again."""
+    return service.is_free(service.settings(db)) and service.community_only() and community.needs_check(db, member_id)
+
+
+def _community_now(db: DbSession, member_id: int) -> None:
+    """Adding a device: the member is waiting for this answer, so ask Telegram now (a few seconds at most) when it's due.
+    Telegram slow or down: the last answer stands and the refusal says so."""
+    if not _community_due(db, member_id):
+        return
+    db.commit()  # no open transaction while the check writes from its own session
+
+    async def bounded() -> None:
+        with anyio.move_on_after(6):
+            await community.refresh_member(member_id)
+
+    try:
+        anyio.from_thread.run(bounded)
+    except RuntimeError:  # not inside the server's worker thread (a direct call): the job and the page refresh it instead
+        pass
+
+
 # --- member -------------------------------------------------------------------------------------------------------
 
 
 @router.get("/members/vpn")
-def my_vpn(request: Request, db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
-    return service.overview(db, _require(db, pc_session), _preview(db, request))
+def my_vpn(request: Request, background: BackgroundTasks, db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
+    member = _require(db, pc_session)
+    out = service.overview(db, member, _preview(db, request))
+    if _community_due(db, member.id):  # after the response: the page shows "checking" and asks again in a few seconds
+        background.add_task(community.refresh_member, member.id)
+    db.commit()
+    return out
 
 
 @router.get("/members/vpn/stats", dependencies=[Depends(rate_limit.limit("earn"))])
@@ -111,6 +141,7 @@ def create_device(payload: DeviceInput, request: Request, db: DbSession, pc_sess
     key, server and name again (a retry whose answer was lost) returns that device; anything else with it is refused (409),
     free either way. Replacing a device the member just deleted is charged to its own small bucket (rate_limit.device_charge)."""
     member = _require(db, pc_session)
+    _community_now(db, member.id)
     if payload.public_key is not None:
         mine = service.own_device_with_key(db, member, payload.public_key)
         db.commit()
@@ -146,9 +177,14 @@ def device_peer(device_id: int, db: DbSession, pc_session: SessionToken = None) 
 
 
 @router.get("/members/vpn/v1/state", dependencies=[Depends(rate_limit.limit("earn"))])
-def unified_state(db: DbSession, runtime: Runtime, platform: str | None = Query(None, max_length=16), version: str | None = Query(None, max_length=40), pc_session: SessionToken = None) -> dict[str, Any]:
+def unified_state(background: BackgroundTasks, db: DbSession, runtime: Runtime, platform: str | None = Query(None, max_length=16), version: str | None = Query(None, max_length=40), pc_session: SessionToken = None) -> dict[str, Any]:
     """One account, the same on every client: see app.vpn.unified. Writes no XP and starts no trial."""
-    return unified.state(db, _require(db, pc_session), runtime.settings.members_public_url, platform, version)
+    member = _require(db, pc_session)
+    out = unified.state(db, member, runtime.settings.members_public_url, platform, version)
+    if _community_due(db, member.id):
+        background.add_task(community.refresh_member, member.id)
+    db.commit()
+    return out
 
 
 @router.get("/members/vpn/v1/capabilities", dependencies=[Depends(rate_limit.limit("earn"))])
@@ -281,7 +317,10 @@ def public_info(request: Request, db: DbSession) -> dict[str, Any]:
     db.commit()
     trial = (enabled or preview) and s.trial_enabled
     free = service.is_free(s)
-    return {"enabled": enabled or preview, "test_mode": preview and not enabled, "payments": payments, "trial": trial, "free": free, "billing": billing.options() if payments else None}
+    out = {"enabled": enabled or preview, "test_mode": preview and not enabled, "payments": payments, "trial": trial, "free": free, "billing": billing.options() if payments else None}
+    if free and service.community_only():  # free, but only for community members: the page says so before sign-in
+        out["community"] = {"join_url": community.join_url(), "cap_gb": s.monthly_cap_gb}
+    return out
 
 
 @router.post("/members/vpn/usdt", dependencies=[Depends(rate_limit.limit("vpn_pay"))])

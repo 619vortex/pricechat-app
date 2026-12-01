@@ -9,7 +9,8 @@ import "./VpnAdmin.css";
 /* Kiwi VPN (OWNER ONLY): who can use it, whether it costs anything, devices made here, the WireGuard servers, customers and payments.
    An anonymous customer is only a number here. Each server runs vpn-node's agent; the backend talks to it over HTTPS with a pinned certificate and a bearer token. */
 
-export type VpnSettings = { enabled: boolean; payments_enabled: boolean; /** false: payments' test mode, only the owner (signed in to Admin) and testers can pay (VPN_PAYMENTS_PUBLIC on the server) */ payments_public?: boolean; trial_enabled?: boolean; max_devices: number; /** per member per month, 0 = unlimited */ monthly_cap_gb: number } & Partial<TrialGuards>;
+export type VpnSettings = { enabled: boolean; payments_enabled: boolean; /** false: payments' test mode, only the owner (signed in to Admin) and testers can pay (VPN_PAYMENTS_PUBLIC on the server) */ payments_public?: boolean; trial_enabled?: boolean; max_devices: number; /** per member per month, 0 = unlimited */ monthly_cap_gb: number;
+  /** who gets it free while payments and the trial are off (VPN_FREE_SCOPE on the server): community = Passports whose linked Telegram is in the group */ free_scope?: "community" | "everyone" } & Partial<TrialGuards>;
 /** Free-trial abuse guards and the opt-in sync rules (backend app/vpn/trial_guard.py, docs/hardening/TRIAL-AND-LIMITS.md). Numbers: 0 = that check off. */
 export type TrialGuards = {
   trial_guard_mode: "off" | "monitor" | "enforce";
@@ -53,6 +54,7 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
     catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   }
   const free = !s.payments_enabled;
+  const community = s.free_scope === "community";  // free goes to community members only (app/vpn/community.py)
   const testPay = s.payments_public === false;  // payments' test mode until VPN_PAYMENTS_PUBLIC is set on the server
   return (
     <div className="stack">
@@ -62,10 +64,10 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
           <span className="vpna-control-state">{s.enabled ? "Open to members" : "Closed"}</span>
           <label className="toggle" title={s.enabled ? "Open" : "Closed"}>
             <input type="checkbox" aria-label="VPN open" checked={s.enabled} disabled={busy} onChange={(e) => void flip({ enabled: e.target.checked }, e.target.checked
-              ? `Open Kiwi VPN? ${free ? (s.trial_enabled ? "Anyone with a Passport gets one 30-day free trial when they sign in to the app, or start it at /vpn" : "Anyone with a Passport can use it for free") : "Anyone can buy it, with real money"}, and their traffic leaves through your servers' IP addresses.`
+              ? `Open Kiwi VPN? ${free ? (s.trial_enabled ? "Anyone with a Passport gets one 30-day free trial when they sign in to the app, or start it at /vpn" : (community ? "Price Chat community members (a Passport linked to a Telegram account in the group) can use it for free" : "Anyone with a Passport can use it for free")) : "Anyone can buy it, with real money"}, and their traffic leaves through your servers' IP addresses.`
               : "Close Kiwi VPN? Nobody new can join and members can't add devices. Devices already connected keep working.")} /><span />
           </label>
-          <p>{s.enabled ? (free && !s.trial_enabled ? "Anyone with a Passport can sign in at /vpn and connect." : s.trial_enabled ? "Members can start one free trial at /vpn." : "Anyone can pay and connect at /vpn.")
+          <p>{s.enabled ? (free && !s.trial_enabled ? (community ? "Community members can sign in at /vpn and connect." : "Anyone with a Passport can sign in at /vpn and connect.") : s.trial_enabled ? "Members can start one free trial at /vpn." : "Anyone can pay and connect at /vpn.")
             : "The public sees “coming soon”. You can still make devices here, and test /vpn in this browser."}</p>
         </section>
         <section className={`vpna-control${s.trial_enabled ? " is-on" : ""}`}>
@@ -74,7 +76,7 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
           <label className="toggle" title={s.trial_enabled ? "On" : "Off"}>
             <input type="checkbox" aria-label="Free trial on" checked={!!s.trial_enabled} disabled={busy} onChange={(e) => void flip({ trial_enabled: e.target.checked }, e.target.checked
               ? "Turn the 30-day free trial on? While Kiwi VPN is open, any signed-in member who hasn't had one can start it, and devices connect through your server."
-              : "Turn the free trial off? Nobody new can start one, and trials already running carry on. If payments are also off, Kiwi VPN becomes free for every member while it's open.")} /><span />
+              : `Turn the free trial off? Nobody new can start one, and trials already running carry on. If payments are also off, Kiwi VPN becomes free for ${community ? "community members" : "every member"} while it's open.`)} /><span />
           </label>
           <p>{s.trial_enabled ? (s.enabled ? "Members can start a trial at /vpn." : "Waiting: it only appears while Kiwi VPN is open.") : "The trial isn't offered to anyone."}</p>
         </section>

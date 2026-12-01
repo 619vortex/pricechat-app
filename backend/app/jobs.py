@@ -1076,6 +1076,27 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         # the owner hears once when a server goes offline / comes back / passes 90% of its capacity
         return {**out, **await alerts.check_vpn_servers(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)}
 
+    async def vpn_community(ctx: JobContext) -> dict[str, Any]:
+        """Kiwi VPN free for the community (app/vpn/community.py): refreshes the cached "is this Passport's Telegram in the group"
+        answer for members with devices, so the 5-minute sync never asks Telegram itself."""
+        from app.vpn import community
+        from app.vpn import service as vpn
+
+        if not vpn.community_only():
+            raise JobSkipped("VPN_FREE_SCOPE is everyone: no membership to check")
+        if not vpn.settings(ctx.db).enabled:
+            raise JobSkipped("Kiwi VPN is closed (Admin › Kiwi VPN)")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram is not configured")
+        pairs = community.due(ctx.db, ctx.now)
+        if not pairs:
+            return {"checked": 0, "in": 0, "out": 0, "errors": 0}
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return await community.check(ctx.db, client, pairs, ctx.now)
+        finally:
+            await client.aclose()
+
     async def vpn_reconcile(ctx: JobContext) -> dict[str, Any]:
         """Kiwi VPN: a lost webhook mustn't lose a payment (app/vpn/billing.py). Does nothing until there are keys and an unfinished payment."""
         import asyncio
@@ -1111,6 +1132,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 3600, vpn_reminders, initial_delay_seconds=400, timeout_seconds=240),
         JobSpec("vpn.sync", "Kiwi VPN: server sync", "Every 5 min: reads each VPN server's agent (online, handshakes, this month's bytes), re-adds members' missing peers, removes peers nobody owns and revokes devices of members who no longer qualify (rank dropped, banned). No traffic logs",
                 300, vpn_sync, initial_delay_seconds=100, timeout_seconds=240),
+        JobSpec("vpn.community", "Kiwi VPN: community check", "Every 10 min, while free access is for community members (VPN_FREE_SCOPE=community): asks Telegram whether each member with Kiwi VPN devices is still in the community group, once every 6 hours each (getChatMember on their own linked Telegram id only; no member list is read or kept). The sync uses the stored answer. Telegram down: the last answer stays",
+                600, vpn_community, initial_delay_seconds=80, timeout_seconds=240),
         JobSpec("system.alerts", "Owner alerts", "Every 10 min: tells the owner on Telegram (Settings › Background jobs › Owner alerts) when a Brand Manager TikTok account is expired or disconnected while AUTO is on, or Brand Manager stops publishing by itself (AUTO blocked or failing, videos past their posting time, failed sends); failing jobs are reported as they happen",
                 600, system_alerts, initial_delay_seconds=240, timeout_seconds=60),
         JobSpec("system.backup", "Nightly database backup", "Daily: a consistent copy of the whole database, integrity-checked, gzip-compressed into the private storage bucket (separate from the server's volume); the newest 14 are kept",
