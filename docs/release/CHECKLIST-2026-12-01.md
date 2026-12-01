@@ -44,11 +44,11 @@ Not included, on purpose: PR #12 (production already has its own round-up fix), 
 1. Fast-forward `production` to the final release commit and push.
 2. Fresh backup: Railway volume backup (GraphQL `volumeInstanceBackupCreate`, name "Before RC 2026-12-01"); the daily bucket backup also exists.
 3. `scripts/deploy-production.sh` from a worktree on `production` (checks PROD_COMMIT is contained, Railway backend, Vercel frontend, records PROD_COMMIT). Migrations 0131–0138 run on start.
-4. Railway variables: `RADAR_MODE=shadow`, `VIRAL_RADAR_READS=on` (mode targeted and $8 are the defaults), `KIWI_RECONNECT_MODE=shadow`. Nothing else.
+4. Railway variables: `RADAR_MODE=shadow`, `VIRAL_RADAR_READS=on` (mode targeted and $8 are the defaults), `KIWI_RECONNECT_MODE=shadow`, and add `community.reconnect` to `SCHEDULER_ONLY_JOBS`. Nothing else.
 5. PC worker: add `radar.think` to `CHAT_KINDS` (worker/pricechat_worker/intel.py) and restart the intel task. Until then those jobs use rules.
 6. PC worker: update World Monitor (worker/pricechat_worker/worldmonitor.py from this release) and restart its task.
 7. Checks: `/api/health/live` 200; site 200; `/api/terminal/radar/briefing` answers; Top intelligence under the featured story within ~10 min; Benchmark › Head to head loads; Admin › Community › Kiwi Reconnect shows "shadow"; first Viral search within the daily cap; next News Desk post has an X text ≤ 280.
-8. Merge `production` into `main` so the uptime workflow (scheduled jobs run only from the default branch) starts.
+8. Merge `production` into `main` (owner-approved PR #26) so the uptime workflow (scheduled jobs run only from the default branch) starts.
 
 ## 5. Rollback
 
@@ -63,3 +63,11 @@ Not included, on purpose: PR #12 (production already has its own round-up fix), 
 - Kiwi Reconnect: a week of shadow drafts in Admin; `live` only when the owner says so.
 - Viral Radar: spend shows in Admin; the $8 cap and the $10 reserve stop it on their own.
 - Vision check and an earnings-date source: owner decisions.
+
+## 7. Deploy record (2026-12-01)
+
+- Backup: Railway volume backup "Before RC 2026-12-01" (4e73cfa3, 07:51 UTC). To make room, the expired 16 Oct "Online resize" backup was deleted (owner approved).
+- Deployed `production` 095bb60 with `scripts/deploy-production.sh`: Railway 2fad329b (07:52 UTC), Vercel pricechat-qawaoigwn (pricechat.live). Migrations 0131–0138 ran on start. Previous: Railway f2425c8c, Vercel pricechat-fex0ysqte.
+- Switches set: `RADAR_MODE=shadow`, `VIRAL_RADAR_READS=on`, `KIWI_RECONNECT_MODE=shadow`; `community.reconnect` added to `SCHEDULER_ONLY_JOBS` (production runs only listed jobs, so Reconnect would otherwise never run). Railway cc33500f.
+- PC worker: `intel.py` with `radar.think` in D:/pc-wt/growth-int/worker, `worldmonitor.py` in C:/AI/price-chat/worker; both tasks restarted.
+- `main`: PR #26 (production → main) waits for the owner's approval; the uptime probe starts when it merges.
