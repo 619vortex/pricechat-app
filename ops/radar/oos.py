@@ -40,10 +40,14 @@ def run(period: str, out: str) -> None:
     d = json.loads(Path(period).read_text(encoding="utf-8"))
     events, posts = d["items"], d.get("benchmark_posts") or []
     missing: dict[int, str] = {}  # thread id -> first time listed as "competitors are missing"
+    values: dict[int, float] = {}  # thread id -> highest value score it reached while listed (exclusive or ignored)
 
     def observe(db, t):  # type: ignore[no-untyped-def]
-        for m in [m for m in briefing.competitors_missing(db, t) if m.get("class", "exclusive") == "exclusive"]:
-            missing.setdefault(m["thread"], t.isoformat())
+        for m in briefing.competitors_missing(db, t):
+            if "value" in m:
+                values[m["thread"]] = max(values.get(m["thread"], 0.0), float(m["value"]))
+            if m.get("class", "exclusive") == "exclusive":
+                missing.setdefault(m["thread"], t.isoformat())
 
     with SessionLocal() as db:
         r = replay.run(db, s, events, step=timedelta(minutes=30), posts=posts, observe=observe)
@@ -59,7 +63,8 @@ def run(period: str, out: str) -> None:
             ids = {i.id for i in its}
             tids = {i.thread_id for i in its if i.thread_id}
             per[e["id"]] = {"narrative_evidence": bool(ids & n_ev), "early_evidence": bool(ids & e_ev),
-                            "missing_at": min((missing[t] for t in tids if t in missing), default=None)}
+                            "missing_at": min((missing[t] for t in tids if t in missing), default=None),
+                            "value": max((values[t] for t in tids if t in values), default=None)}
         signals = [{"title": w.title, "kind": w.kind, "status": w.status, "why": w.why, "detected_at": w.detected_at.isoformat()} for w in db.scalars(select(RdEarly))]
         cx = [{"kind": c.kind, "status": c.status, "a": (c.detail or {}).get("a", {}).get("title"), "b": (c.detail or {}).get("b", {}).get("title")}
               for c in db.scalars(select(RdContradiction))]
@@ -114,6 +119,12 @@ def score(period: str, run_f: str, labels_f: str, out: str) -> None:
             excl["important_not_relevant"].append(e["title"])
     def pct(a, b):  # type: ignore[no-untyped-def]
         return round(100 * a / b, 1) if b else None
+    valued = [i for i in news if pe(i).get("value") is not None]
+    by_level = {}
+    for name, lo, hi in (("high", 60, 101), ("medium", 40, 60), ("low", 0, 40)):
+        v = [i for i in valued if lo <= pe(i)["value"] < hi]
+        by_level[name] = {"n": len(v), "important_pct": pct(sum(1 for i in v if lab[i]["tier"] in ("M", "S")), len(v)),
+                          "fin_pct": pct(sum(1 for i in v if lab[i]["fin"]), len(v))}
     by_route = {k: [i for i in news if pe(i).get(k)] for k in ("narrative_evidence", "early_evidence", "missing_at")}
     res = {
         "labelled_news": len(news), "tiers": dict(Counter(lab[i]["tier"] for i in news)), "fin": sum(1 for i in news if lab[i]["fin"]),
@@ -136,11 +147,12 @@ def score(period: str, run_f: str, labels_f: str, out: str) -> None:
                                                   sum(1 for i in news if news[i].get("status") == "released")),
                           "released_important_pct": pct(sum(1 for i in news if news[i].get("status") == "released" and i in imp),
                                                         sum(1 for i in news if news[i].get("status") == "released"))},
+        "value_levels": by_level,
         "median_latency_min": rr["evaluate"]["important"].get("median_minutes_first_report_to_flag"),
     }
     Path(out).write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps({k: res[k] for k in ("labelled_news", "tiers", "fin", "recall", "precision", "flagged_precision", "early_signals", "desk_releases", "look_ahead",
-                                          "baseline_desk")}, ensure_ascii=False, default=str)[:3000])
+                                          "baseline_desk", "value_levels") if k in res}, ensure_ascii=False, default=str)[:3000])
     print({k: v["n"] for k, v in res["exclusives"].items()})
     _ = statistics
 

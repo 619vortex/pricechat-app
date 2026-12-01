@@ -62,3 +62,29 @@ outside git because it holds third-party headlines and links.
 5. **Contradictions:** all 6 were two denials of the same Washington Post report ("SpaceX denies…" and "SpaceX says … patently false"), which agree with each other.
 
 Fixes are measured on the original week only. Any "after fixes" run on this period is reported below, next to this one.
+
+## After fixes (third look at this period: no longer a clean out-of-sample test)
+
+**What changed** (commits d809320 and the value re-tune):
+- the value score;
+- the exclusive/ignored split;
+- two denials of the same report no longer count as a contradiction.
+
+**How it was tuned.** The value score was first tuned on the editor's labels of the original week. On this period its "high" level then came out *worse* than "medium" (41.7 % relevant against 77.4 %), because those labels measure news-wire importance, not value to traders. So the original week was blind-labelled again for trader relevance by the same labeller (398 items), and the score was re-tuned **only on those labels**. The one principled change was to stop counting the ongoing Russia–Ukraine war as a market channel by itself. It was the largest source of false "high" scores in the original week. This period was then run once more.
+
+| Measure | First run | After fixes |
+|---|---|---|
+| Recall of important stories, flagged | 75.8 % | 75.8 % (unchanged: no recall work yet) |
+| Surfaced events that are financially relevant | 74.6 % | **84.0 %** |
+| "Competitors are missing": relevant | 65.8 % | **97.7 %** |
+| "Competitors are missing": important | 30.1 % | **45.5 %** |
+| "Competitors are missing": genuine exclusives / ignored by desks | 21 / 51 | **20 / 24** |
+| Value level of listed stories, relevant (high / medium / low) | n/a | 100 % / 97.6 % / 17.2 % |
+| Every news item scored, relevant (high / medium / low) | n/a | 88.9 % / 93.1 % / 61.4 % |
+| Contradictions | 6, all false | 0 |
+
+**Reading:**
+- Ranking works. Medium and high values are about 90 % relevant to traders, against 61 % for low.
+- The "missing" list is now almost entirely relevant.
+- "High" is not yet better than "medium" on importance. The ranking separates relevant from irrelevant better than it separates important from ordinary.
+- Recall is unchanged at 75.8 %. The misses are single-report company news and market moves, which a first report should already flag. That is next.

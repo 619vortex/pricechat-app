@@ -28,8 +28,10 @@ CONSEQUENCE = re.compile(r"\b(bankrupt\w*|insolven\w*|collapse\w*|halts?|suspend
 OPINION = re.compile(r"(\bsays? [A-Z][a-z]+ [A-Z][a-z]+\s*$|\b(analyst|strategist|investor|admiral|ceo|founder) says\b|\bopinion\b|\bcolumn\b|\binterview\b|"
                      r"\bpodcast\b|\bwhat (it|this) means\b|\bexplainer\b|\bhow to\b|\bshould you\b)", re.I)
 # conflict in places whose risk reaches markets (oil, shipping, defence, risk appetite): a channel even without the words
+# Not Russia/Ukraine: an ongoing war's daily strikes are already in prices (trader-relevance labels of 11-16..23: the biggest source of
+# false "high" values); it counts when the words name a channel (energy, shipping, sanctions, grain) like any other story
 RISK_PLACES = ("country:Iran", "country:SaudiArabia", "country:UAE", "country:Bahrain", "country:Qatar", "country:Kuwait", "country:Israel",
-               "country:Russia", "country:Ukraine", "country:China", "country:Taiwan", "country:Yemen", "country:Venezuela", "country:North Korea")
+               "country:China", "country:Taiwan", "country:Yemen", "country:Venezuela", "country:North Korea")
 CONFLICT = re.compile(r"\b(attack\w*|strikes?|struck|missiles?|drones?|war|troops|invasion|blockade|mines?|seiz\w*|alert|escalat\w*|ceasefire|"
                       r"retaliat\w*|bomb\w*|navy|naval|warship)\b", re.I)
 PCT = re.compile(r"(\d+(?:\.\d+)?)\s?%")
