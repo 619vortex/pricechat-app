@@ -27,6 +27,8 @@ KEY = "gummy_trades"
 WSOL = "So11111111111111111111111111111111111111112"
 USDC = "EPjFWdd5AufqSSqeM2qNoxqHUSm3ewcPS1d6eRbTZS6g"
 MAX_POSTS = 6
+# the owners of DEX pool vaults (their GUMMY moving in or out is a swap, whoever paid the fee): Raydium AMM v4's authority
+POOL_OWNERS = {"5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"}
 RENT = 0.00203928  # a token account's rent-exempt minimum, in SOL
 MIN_SOL = 0.005  # below this a "trade" is fees and rent, not a swap
 FETCH = 25
@@ -37,9 +39,13 @@ def _bal(rows: list[dict[str, Any]], owner: str, mint: str) -> float:
 
 
 def parse(tx: dict[str, Any]) -> dict[str, Any] | None:
-    """{side, gummy, sol, usdc, wallet, sig} for a swap by the fee payer, else None."""
+    """{side, gummy, sol, usdc, wallet, sig} for a swap: by the fee payer, or through a known pool's vaults (bots and aggregators sign
+    for the trader), else None."""
     if not tx or (tx.get("meta") or {}).get("err") is not None:
         return None
+    via_pool = _pool_swap(tx)
+    if via_pool is not None:
+        return via_pool
     meta, msg = tx["meta"], tx["transaction"]["message"]
     keys = [k["pubkey"] if isinstance(k, dict) else k for k in msg["accountKeys"]]
     payer = keys[0]
@@ -61,6 +67,80 @@ def parse(tx: dict[str, Any]) -> dict[str, Any] | None:
         return None
     return {"side": "buy" if gummy > 0 else "sell", "gummy": abs(gummy), "sol": abs(sol) if abs(sol) >= MIN_SOL else None,
             "usdc": abs(usdc) if abs(usdc) >= 1 else None, "wallet": payer, "sig": tx["transaction"]["signatures"][0]}
+
+
+def _pool_swap(tx: dict[str, Any]) -> dict[str, Any] | None:
+    """A swap seen from the pool's side: the pool's vault lost GUMMY (a buy) or gained it (a sell); the trader is the other side of the
+    GUMMY movement; the SOL is the pool's own wrapped-SOL change."""
+    meta = tx["meta"]
+    pre, post = meta.get("preTokenBalances") or [], meta.get("postTokenBalances") or []
+    for pool in POOL_OWNERS:
+        d = _bal(post, pool, MINT) - _bal(pre, pool, MINT)
+        if abs(d) < 1e-6:
+            continue
+        sol = _bal(post, pool, WSOL) - _bal(pre, pool, WSOL)
+        moves = {o: x for o, x in _owners(pre, post).items() if o != pool}
+        if not moves or abs(sol) < MIN_SOL:
+            return None  # GUMMY in or out of the pool without SOL the other way: liquidity, not a swap (activity() names it)
+        trader = max(moves.items(), key=lambda kv: abs(kv[1]))[0]
+        return {"side": "buy" if d < 0 else "sell", "gummy": abs(d), "sol": abs(sol), "usdc": None, "wallet": trader,
+                "sig": tx["transaction"]["signatures"][0]}
+    return None
+
+
+def _owners(pre: list[dict[str, Any]], post: list[dict[str, Any]]) -> dict[str, float]:
+    """GUMMY change per owner in one transaction."""
+    out: dict[str, float] = {}
+    for o in {r.get("owner") for r in pre + post if r.get("mint") == MINT and r.get("owner")}:
+        d = _bal(post, o, MINT) - _bal(pre, o, MINT)
+        if abs(d) >= 1e-6:
+            out[o] = d
+    return out
+
+
+def activity(tx: dict[str, Any]) -> dict[str, Any] | None:
+    """Every other sign of life of the GUMMY token (owner, 2026-12-02: "everything happening on chain ... shown in chat live"): liquidity
+    added or removed by the fee payer, a transfer between wallets, or any other GUMMY movement (claims, staking, programs). None when
+    nothing moved. Swaps are parse()'s job."""
+    if not tx or (tx.get("meta") or {}).get("err") is not None or parse(tx) is not None:
+        return None
+    meta, msg = tx["meta"], tx["transaction"]["message"]
+    keys = [k["pubkey"] if isinstance(k, dict) else k for k in msg["accountKeys"]]
+    payer = keys[0]
+    pre, post = meta.get("preTokenBalances") or [], meta.get("postTokenBalances") or []
+    moves = _owners(pre, post)
+    if not moves:
+        return None
+    sig = tx["transaction"]["signatures"][0]
+    mine = moves.get(payer, 0.0)
+    sol = (meta["postBalances"][0] - meta["preBalances"][0] + int(meta.get("fee") or 0)) / 1e9 + _bal(post, payer, WSOL) - _bal(pre, payer, WSOL)
+    if mine < 0 and sol <= -MIN_SOL - RENT:
+        return {"kind": "add_liquidity", "gummy": -mine, "sol": -sol, "wallet": payer, "sig": sig}
+    if mine > 0 and sol >= MIN_SOL:
+        return {"kind": "remove_liquidity", "gummy": mine, "sol": sol, "wallet": payer, "sig": sig}
+    senders = sorted(((o, d) for o, d in moves.items() if d < 0), key=lambda x: x[1])
+    takers = sorted(((o, d) for o, d in moves.items() if d > 0), key=lambda x: -x[1])
+    if senders and takers:
+        return {"kind": "transfer", "gummy": min(-senders[0][1], takers[0][1]), "from": senders[0][0], "to": takers[0][0], "sig": sig}
+    o, d = max(moves.items(), key=lambda x: abs(x[1]))
+    return {"kind": "received" if d > 0 else "sent", "gummy": abs(d), "wallet": o, "sig": sig}
+
+
+def _short(w: str) -> str:
+    return f'<a href="https://solscan.io/account/{w}">{w[:4]}…{w[-4:]}</a>'
+
+
+def activity_line(a: dict[str, Any], price: float | None) -> str:
+    usd = f" (${a['gummy'] * price:,.2f})" if price else ""
+    tx = f' · <a href="https://solscan.io/tx/{html.escape(a["sig"])}">tx</a>'
+    if a["kind"] == "add_liquidity":
+        return f"💧 Liquidity added: {_num(a['gummy'])} GUMMY{usd} + {a['sol']:.3f} SOL by {_short(a['wallet'])}{tx}"
+    if a["kind"] == "remove_liquidity":
+        return f"🚰 Liquidity removed: {_num(a['gummy'])} GUMMY{usd} + {a['sol']:.3f} SOL by {_short(a['wallet'])}{tx}"
+    if a["kind"] == "transfer":
+        return f"🔁 {_num(a['gummy'])} GUMMY{usd} moved {_short(a['from'])} → {_short(a['to'])}{tx}"
+    verb = "received" if a["kind"] == "received" else "sent"
+    return f"🔄 {_short(a['wallet'])} {verb} {_num(a['gummy'])} GUMMY{usd}{tx}"
 
 
 def _num(v: float) -> str:
@@ -137,12 +217,16 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
         return {"started": True}
     if not sigs:
         return {"new": 0}
-    trades = []
+    trades, other = [], []
     for s in reversed(sigs):  # oldest first
         tx = await asyncio.to_thread(rpc.call, "getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1}])
         t = parse(tx) if tx else None
         if t:
             trades.append(t)
+        elif tx:
+            a = activity(tx)
+            if a:
+                other.append(a)
         await asyncio.sleep(0.2)
     if market is None:
         from app.earn import gummy_market
@@ -183,7 +267,18 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
             await client.send_message(chat, f"🍬 …and {len(rest)} more GUMMY trades this minute ({buys} buys, {len(rest) - buys} sells).", html=True)
         except Exception:  # noqa: BLE001
             pass
+    if other:  # everything else that moved GUMMY on-chain this minute: ONE compact message (bot dust counted, not listed)
+        big = [a for a in other if not price or a["gummy"] * price >= 1]
+        lines = [activity_line(a, price) for a in big[:8]]
+        rest = len(other) - len(lines)
+        more = f"\n…and {rest} small move{'s' if rest != 1 else ''} under $1" if rest else ""
+        try:
+            if lines:  # only bot dust this minute: not worth a message on its own
+                await client.send_message(chat, "⛓️ <b>GUMMY on-chain</b>\n" + "\n".join(lines) + more, html=True)
+                posted += 1
+        except Exception as exc:  # noqa: BLE001
+            log.warning("GUMMY activity not announced (%s)", type(exc).__name__)
     row.value = {"last": sigs[0]["signature"], "posted": int(st.get("posted") or 0) + posted, "at": time.time()}
     row.updated_at = utcnow()
     db.commit()
-    return {"new": len(sigs), "trades": len(trades), "posted": posted}
+    return {"new": len(sigs), "trades": len(trades), "other": len(other), "posted": posted}

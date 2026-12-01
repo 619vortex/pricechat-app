@@ -97,3 +97,43 @@ def test_trades_go_out_as_picture_cards_and_whales_are_called_out(db: Session) -
     rpc.sigs = ["trade1", "none"]
     asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
     assert getattr(bot, "photos", 0) == 1 and "GUMMY" in bot.sent[0][1]
+
+
+ACT: dict[str, Any] = json.loads((Path(__file__).with_name("data_gummy_activity_mainnet.json")).read_text(encoding="utf-8"))
+
+
+def test_swaps_signed_by_bots_are_seen_through_the_pool_and_everything_else_is_named() -> None:
+    """Owner, 2026-12-02: everything on-chain shown live. Real mainnet: a bot-signed sell (seen from Raydium's vault side), a buy, a no-op."""
+    sell = g.parse(ACT["transfer"])
+    assert sell and sell["side"] == "sell" and round(sell["gummy"]) == 133578 and 1.5e-6 < sell["sol"] / sell["gummy"] < 4e-6
+    assert g.activity(ACT["transfer"]) is None  # a swap is never also "activity"
+    assert g.parse(ACT["buy"])["side"] == "buy"
+    assert g.parse(ACT["nothing"]) is None and g.activity(ACT["nothing"]) is None
+
+
+def test_activity_lines_read_well() -> None:
+    w1, w2 = "3DwALL5H9QS4Yv2suVWHTS733YEK2LipSCvfomUBgKxh", "Bu8YA4gcRznFsrG32FAH9V57xyJzodvCLXfY7pp47aEY"
+    assert "🔁 133.58K GUMMY ($25.11) moved" in g.activity_line({"kind": "transfer", "gummy": 133578, "from": w1, "to": w2, "sig": "s"}, 0.000188)
+    assert "💧 Liquidity added" in g.activity_line({"kind": "add_liquidity", "gummy": 1e6, "sol": 2.5, "wallet": w1, "sig": "s"}, None)
+    assert "🚰 Liquidity removed" in g.activity_line({"kind": "remove_liquidity", "gummy": 1e6, "sol": 2.5, "wallet": w1, "sig": "s"}, None)
+    assert "received" in g.activity_line({"kind": "received", "gummy": 5e5, "wallet": w1, "sig": "s"}, None)
+
+
+def test_other_on_chain_activity_goes_out_as_one_message_and_dust_alone_stays_quiet(db: Session, monkeypatch: Any) -> None:
+    big = {"kind": "transfer", "gummy": 1_000_000.0, "from": "A" * 44, "to": "B" * 44, "sig": "s1"}
+    dust = {"kind": "transfer", "gummy": 100.0, "from": "C" * 44, "to": "D" * 44, "sig": "s2"}
+    plan = {"x1": big, "x2": dust, "x3": dust}
+    monkeypatch.setattr(g, "parse", lambda tx: None)
+    monkeypatch.setattr(g, "activity", lambda tx: plan.get(tx))
+    rpc, bot = Rpc(["none"]), Bot()
+    rpc.call = lambda m, p: ([{"signature": s, "err": None} for s in rpc.sigs[:rpc.sigs.index(p[1]["until"])]]
+                             if m == "getSignaturesForAddress" and p[1].get("until") else
+                             [{"signature": s, "err": None} for s in rpc.sigs] if m == "getSignaturesForAddress" else p[0])
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
+    rpc.sigs = ["x3", "x2", "x1", "none"]
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
+    assert len(bot.sent) == 1 and "GUMMY on-chain" in bot.sent[0][1] and "…and 2 small moves under $1" in bot.sent[0][1]
+    rpc.sigs = ["x5", "x3", "x2", "x1", "none"]
+    plan["x5"] = dust
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
+    assert len(bot.sent) == 1  # dust alone: no message
