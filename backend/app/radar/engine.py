@@ -4,6 +4,8 @@ failing never stops the others. Nothing here publishes, and nothing here writes 
 
 from __future__ import annotations
 
+import logging
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -17,12 +19,16 @@ from app.radar import briefing, catalysts, claims, contradictions, early, graph,
 def tick(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
 
+    timing: dict[str, float] = {}
+
     def step(name: str, fn: Any) -> None:
+        t0 = time.perf_counter()
         try:
             out[name] = fn()
         except Exception as e:  # noqa: BLE001 - one step failing never blanks the others
             db.rollback()
             out[name] = f"failed: {type(e).__name__}: {str(e)[:120]}"
+        timing[name] = round(time.perf_counter() - t0, 3)
 
     step("ingest", lambda: memory.ingest(db, now))
     step("embed", lambda: memory.embed(db, now, settings))
@@ -47,9 +53,13 @@ def tick(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
     step("briefing", lambda: briefing.snapshot(db, now, settings))
     st, s = memory._state(db, now)
     if s.get("pruned") != now.strftime("%Y-%m-%d"):
-        step("prune", lambda: {**memory.prune(db, now), "claims": claims.prune(db, now, settings), "early": early.prune(db, now), "viral": viral.prune(db, now), "catalysts": catalysts.prune(db, now)})
+        step("prune", lambda: {**memory.prune(db, now), "claims": claims.prune(db, now, settings), "early": early.prune(db, now), "viral": viral.prune(db, now), "catalysts": catalysts.prune(db, now), "edges": graph.prune(db, now)})
         st, s = memory._state(db, now)
         s["pruned"] = now.strftime("%Y-%m-%d")
         memory._save(st, s, now)
         db.commit()
+    out["_seconds"] = timing
+    total = sum(timing.values())
+    if total > 120:  # the job runs every 300 s with a 240 s timeout: say which step is slow long before it matters
+        logging.getLogger(__name__).warning("radar pass took %.0f s; slowest: %s", total, max(timing, key=timing.__getitem__))
     return out

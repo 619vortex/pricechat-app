@@ -217,7 +217,8 @@ def momentum(db: Session, items: list[RdItem], now: datetime) -> int:
                     if _add(db, "momentum", subject, why, now, its, {"narrative": n.id, "was": prev["m"], "calm_hours": round(calm_for.total_seconds() / 3600)},
                             cov, 0.6, narrative_id=n.id):
                         made += 1
-    s["momentum"] = seen
+    alive = {str(i) for i in db.scalars(select(RdNarrative.id))}
+    s["momentum"] = {k: v for k, v in seen.items() if k in alive}  # audit 2026-12-01: never grows past the narratives that exist
     memory._save(st, s, now)
     return made
 

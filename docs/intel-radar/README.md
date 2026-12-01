@@ -296,6 +296,70 @@ Even "Light" needs more than the $30 month on its own. The default per-day cap (
 
 Tests: `tests/test_radar_viral_20261201.py` (19); frontend `RadarViral.test.tsx`.
 
+## Historical replay (2026-12-01 overnight)
+
+**Data.** `backend/tests/fixtures/nd_replay_7d.json`: the News Desk's real stories of 2026-11-16 .. 11-23.
+- 666 desk events and 1,157 timed reports: each outlet's report at its own time, plus market events.
+- The editor's labels on 77 events: 46 news stories labelled important (publish, went out or covered), 12 labelled stay out.
+- The desk's own decisions: 26 news stories released, with their release times.
+
+**Method** (`app/radar/replay.py`, `ops/radar/replay.py`):
+- The clock advances in 30-minute steps. At each step only the reports timed at or before it enter, and the whole radar runs with `now` = that step: memory, threads, contradictions, narratives, claims, early signals, graph, catalysts, briefing.
+- The PC and the cloud are off, so this is rules only.
+- A story is never credited before its own first report, even when it joins a developing story the radar was already following. That case is counted separately as "story known before".
+- **Look-ahead check:** every early signal's evidence and every narrative's first evidence is compared with the moment it was found. **Violations: 0.**
+
+**Results, full week** (`docs/intel-radar/replay-2026-11-16.json`):
+
+| Measure | First run | After the fixes below |
+|---|---|---|
+| Important stories flagged (thread with 2+ sources, a narrative or an early signal) | 40 / 46 | **43 / 46** |
+| … of which in a narrative | 39 | 40 |
+| … with an early signal | 12 | 13 |
+| Desk releases the radar flagged before the desk released them | 20 / 26 | **22 / 26**, median lead **413 min (6.9 h)** |
+| Contradictions found | 8,170 (8,029 pending) | **24** (18 pending, 6 speculative) |
+| Full-week replay time | 303 s | **98 s** |
+| Narratives / early signals / threads | 19 / 18 / 194 | 21 / 21 / 216 |
+
+**What the replay found, and what was fixed:**
+1. **False contradictions.** Hourly market-data readings (for example "BTC longs liquidated: $7M in an hour", then "$16M in an hour") were flagged as conflicting figures. Fix: only two news reports can contradict each other, and they must tell the same story in similar words. Market data contradicts a headline only through the measured-price check. This took the count from 8,170 to 24.
+2. **Narratives too broad.** A "Russia" narrative covered 23 sources over 8 days, because every story naming Russia counted. Fix: a one-entity narrative needs stories that are about that entity (their main subject) and at least 6 supporting reports.
+3. **Bad narrative titles.** Titles were taken from round-ups ("The week's winners and losers"). Fix: the title is the latest on-record headline naming all of the narrative's subjects, never a round-up, and round-ups are not evidence.
+4. **Missed stories with unknown subjects.** Bank and airline outages, Anthropic's IPO and an FTX story were missed because no entity named them. Fix: entities added for outages, IPOs, Anthropic, FTX, Kraken and United Airlines.
+
+**Still missed (3 of 46):**
+- "FAA signed off on repairs before nationwide ground stop": a single report with no follow-up.
+- "Nasdaq sinks more than -4.5%": a market-data post that matched no story.
+- "Chainflip confirms $12M hack": an entity that is still unknown.
+
+**Known limitation.** 11 of the 12 stories the editor labelled stay out are attached to narratives, for example "Anthropic IPO is creating luxury home buyers" sits in the Anthropic IPO narrative. The radar groups by subject, not newsworthiness. That is intended: the editorial gates still decide what is news, and nothing on the radar publishes. It does mean narrative evidence can include soft stories; the evidence list ranks primary sources and major outlets first.
+
+## Infrastructure audit (2026-12-01 overnight)
+
+`ops/radar/audit.py` replays the first 72 hours on a throwaway database. Results are in `docs/intel-radar/audit-2026-12-01.json`.
+
+- **Job scheduling:** the radar pass (`newsdesk.radar`, every 300 s, 240 s timeout) takes a median of **0.29 s**, p95 0.74 s, max 0.92 s.
+  - Slowest steps: contradictions 0.61 s max, ingest 0.46 s, thread 0.43 s.
+  - Each pass now reports its per-step seconds (`_seconds`) and logs a warning above 120 s.
+  - New jobs: `newsdesk.radar_catalysts` (6 h; two small public pages) and `newsdesk.viral_discovery` (hourly, off).
+- **Memory:** peak Python memory **37.5 MB** during the replay.
+- **Database growth at the replay's volume** (about 165 reports a day): **about 110 KB of row data a day** across the radar tables.
+  - Largest: items 42 KB/day, edges 24 KB/day, narratives 16 KB/day.
+  - Production keeps only market-relevant feed items. At 10× the replay's volume that would be about 1 MB/day.
+  - Retention caps it: items 180 days, vectors 30 days, viral posts 30 days, claims, early signals and catalysts 5 years, weak edges 1 year.
+- **API costs:**
+  - No new paid reads. Viral discovery is off, and its plans and costs are shown in the tab.
+  - The official calendars are free public pages, read every 6 hours.
+  - PC work is bounded: at most 60 embeddings and 2 `radar.think` jobs in flight, only while no AI editor job waits, never the cloud.
+- **Fixed in the audit:**
+  - `rd_edges` had no retention. Weak edges unseen for a year are now pruned.
+  - The momentum map in `radar.state` grew without bound. It now keeps only narratives that exist.
+  - Thread matching re-read each candidate's recent items for every new item. Now cached per pass, which halved the full-week replay time with the other fixes.
+  - The contradiction scan was unbounded in a story's size. Now the latest 60 items per story.
+- **Reuse:**
+  - The radar reuses the News Desk's `nd_stories` and `nd_events`, the editor's `ed_signals` (read only), Findings (`tm_findings`) for publication, the X Intelligence data (`tt_signals`), the intel channel for the PC, the benchmark (`tb_posts`), and Hyperliquid daily closes (`terminal.signal.closes`).
+  - It adds no new client, worker or scheduler.
+
 ## Rewards: the midnight loophole (owner, 2026-12-01: "Fix the rewards midnight loophole using a rolling time window")
 - **The change:** `verified.spam_days` now judges repeated messages over a rolling 24 hours (`REPEAT_WINDOW`) instead of the UTC calendar day.
 - **Effect:** 5 copies of the same text inside any 24 hours flag the member, and every day those copies touch earns nothing, in both `telegram_participation` and `telegram_message_xp`. Splitting repeats across midnight no longer helps.

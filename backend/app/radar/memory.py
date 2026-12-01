@@ -252,8 +252,14 @@ def text_similarity(a_title: str, a_vec: str | None, b_title: str, b_vec: str | 
     return round(min(1.0, 1.4 * lexical(ent.without_names(a_title), ent.without_names(b_title))), 3)
 
 
+_RECENT: dict[tuple[int, int], list[RdItem]] = {}  # per pass: a thread's latest items (cleared when the thread changes, and each pass)
+
+
 def _recent_titles(db: Session, th: RdThread, k: int = 6) -> list[RdItem]:
-    return list(db.scalars(select(RdItem).where(RdItem.thread_id == th.id).order_by(RdItem.at.desc()).limit(k)))
+    key = (th.id, k)
+    if key not in _RECENT:
+        _RECENT[key] = list(db.scalars(select(RdItem).where(RdItem.thread_id == th.id).order_by(RdItem.at.desc()).limit(k)))
+    return _RECENT[key]
 
 
 def match(db: Session, it: RdItem, candidates: list[RdThread]) -> tuple[RdThread | None, float]:
@@ -369,6 +375,7 @@ def _refresh(db: Session, th: RdThread, now: datetime) -> None:
 def thread(db: Session, now: datetime) -> dict[str, int]:
     """Join new items to threads (oldest first). An item waits up to 20 minutes for its vector, then goes on words alone."""
     joined = started = 0
+    _RECENT.clear()
     waiting = list(db.scalars(select(RdItem).where(RdItem.thread_id.is_(None)).order_by(RdItem.at).limit(400)))
     touched: set[int] = set()
     for it in waiting:
@@ -394,6 +401,8 @@ def thread(db: Session, now: datetime) -> dict[str, int]:
             th.centroid = _centroid(th.centroid, th.items_n, it.vec)
         it.thread_id = th.id
         it.facts = {**(it.facts or {}), "match": score}
+        for key in [k for k in _RECENT if k[0] == th.id]:
+            del _RECENT[key]  # the thread just changed
         db.flush()
         _refresh(db, th, now)
         touched.add(th.id)

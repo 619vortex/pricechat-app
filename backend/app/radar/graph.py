@@ -96,6 +96,16 @@ def build(db: Session, now: datetime) -> dict[str, int]:
 
 # ------------------------------------------------------------------ reading the graph
 
+def prune(db: Session, now: datetime) -> int:
+    """Relationships not seen for a year that were only ever weak (under STRONG_EDGE) go; strong ones stay as history (audit 2026-12-01:
+    the edge table had no retention)."""
+    old = list(db.scalars(select(RdEdge).where(RdEdge.last_at < now - timedelta(days=365), RdEdge.count < STRONG_EDGE)))
+    for e in old:
+        db.delete(e)
+    db.commit()
+    return len(old)
+
+
 def neighbours(db: Session, key: str, limit: int = 12) -> list[dict[str, Any]]:
     rows = db.scalars(select(RdEdge).where(or_(RdEdge.a == key, RdEdge.b == key)).order_by(RdEdge.weight.desc()).limit(limit))
     out = []
