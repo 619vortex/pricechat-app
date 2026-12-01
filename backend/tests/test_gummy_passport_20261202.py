@@ -295,8 +295,9 @@ def test_a_new_passport_from_the_game_attaches_progress_at_once(db: Session, mod
 # --- GUMMY's profile ----------------------------------------------------------------------------------------------------------------
 
 
-def test_character_profile_reads_the_stored_json_defensively(db: Session, mode: Any) -> None:
+def test_character_profile_reads_the_stored_json_defensively(db: Session, mode: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = mode("live")
+    monkeypatch.setattr(settings, "gummy_wallet_mode", "off")
     from app.members import insights
 
     # nothing stored yet: still a page
@@ -313,7 +314,9 @@ def test_character_profile_reads_the_stored_json_defensively(db: Session, mode: 
         "daily": {str(day): {"actions": {"feed": 4}, "players": ["1", "2"], "new": 1, "members": [], "moments": {"deaths": 1, "revives": 1}},
                   str(day - 1): {"actions": {}, "players": ["1"], "new": 0, "members": [], "moments": {"bosses_beaten": 1, "group_hugs": 2}}},
         "story": {"diary": ["Dear diary: one.", "Dear diary: two."], "memory": ["went to the casino", "met a pigeon"],
-                  "adventure": {"title": "to the moon"}, "ambition": {"key": "a", "text": "reach Gigabrain"}, "friends": {"1": "Ann"}}}))
+                  "adventure": {"title": "to the moon"}, "ambition": {"key": "a", "text": "reach Gigabrain"}, "ambitions_done": ["x"],
+                  "job": {"key": "dj", "title": "a DJ", "outfit": "headphones", "quip": "His only track is the heart monitor."},
+                  "goals": ["Reach 300 game XP"], "card": "https://example.test/card.png"}}))
     db.add(ExSetting(key="gummy_wallet", updated_at=utcnow(), value={"state": {
         "address": "GuMMyWa11et1111111111111111111111111111111", "wallet_enc": "SECRET", "balances": {"sol": 0.5, "gummy": 10.0, "at": now},
         "paper": {"opened_at": now - 86400, "notional_usd": 1000.0, "fee_rate": 0.0025, "entry_price": 0.01, "fees_usd": 1.5,
@@ -322,18 +325,27 @@ def test_character_profile_reads_the_stored_json_defensively(db: Session, mode: 
     ann = human(db, tg=1, name="AnnCare")
     ann.public_profile = True
     shy = human(db, tg=2, name="Shy")  # private profile: never listed
-    db.add_all([GgPlayer(tg_user_id=1, name="Ann", member_id=ann.id, points=50, data={"days": [day - 1, day], "counts": {"feed": 4},
-                                                                                     "achievements": ["first_feed"]}),
-                GgPlayer(tg_user_id=2, name="Shy", member_id=shy.id, points=90, data={"days": [day], "counts": {"slap": 1}})])
+    db.add_all([GgPlayer(tg_user_id=1, name="🥝 Ann", member_id=ann.id, points=50, data={"days": [day - 1, day], "counts": {"feed": 4},
+                                                                                     "achievements": ["first_feed"], "friend": True}),
+                GgPlayer(tg_user_id=2, name="Shy Person", member_id=shy.id, points=90, data={"days": [day], "counts": {"slap": 1}, "friend": True}),
+                GgPlayer(tg_user_id=3, name="Nope", points=500, data={"days": [day]})])  # not a friend: never named
     db.commit()
     ch = insights.public_profile(db, "GUMMY")["character"]
     assert ch["companion"]["stage_name"] == "Degen GUMMY" and ch["companion"]["rank"]["key"] == gp.STAGE_KIWI[2]
     assert ch["state"]["revives"] == 2 and ch["state"]["age_days"] == 10
     assert ch["history"][0]["items"][0]["kind"] == "deaths" and {m["key"] for m in ch["milestones"] if m["done"]} >= {"back", "boss", "hugged", "week_old"}
     assert ch["story"]["diary"][0] == "Dear diary: two." and ch["story"]["adventures"] == ["to the casino"] and ch["story"]["ambition"] == "reach Gigabrain"
-    w = ch["wallet"]
-    assert w["address"].startswith("GuMMy") and "SECRET" not in str(ch) and w["paper"]["fees_usd"] == 1.5 and w["report"]
-    assert ch["caretakers"]["players"] == 2 and ch["caretakers"]["returning"] == 1 and [t["username"] for t in ch["caretakers"]["top"]] == ["AnnCare"]
+    assert ch["wallet"] is None  # GUMMY_WALLET_MODE off: no wallet on the page
+    assert ch["story"]["job"]["title"] == "a DJ" and ch["story"]["ambitions_achieved"] == 1 and ch["goals"] == ["Reach 300 game XP"]
+    assert ch["card_url"] == "https://example.test/card.png" and ch["state"]["condition"]
+    assert ch["friends"] == [{"name": "Shy", "username": None, "points": 90}, {"name": "AnnCare", "username": "AnnCare", "points": 50}]
+    assert ch["community"]["deaths"] == 3 and ch["community"]["bosses_beaten"] == 1 and ch["community"]["group_hugs"] == 2
+    assert ch["community"]["caretakers"] == 3
+    monkeypatch.setattr(settings, "gummy_wallet_mode", "paper")
+    w = insights.public_profile(db, "GUMMY")["character"]["wallet"]
+    assert w["address"].startswith("GuMMy") and "SECRET" not in str(w) and w["paper"]["fees_usd"] == 1.5 and w["report"]
+    assert len(w["paper"]["history"]) == 1 or len(w["paper"]["history"]) == 2
+    assert ch["caretakers"]["players"] == 3 and ch["caretakers"]["returning"] == 1 and [t["username"] for t in ch["caretakers"]["top"]] == ["AnnCare"]
     assert ch["welcome"] is None  # the GUMMY Welcome card shows only while the campaign is visible AND activated
     settings.gummy_welcome_mode = "live"
     st = gw.state(db)

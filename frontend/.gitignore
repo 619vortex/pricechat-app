@@ -1,3 +1,4 @@
 .vercel
 .env*
 dist-gummy-preview/
+dist-gummy-passport-preview/

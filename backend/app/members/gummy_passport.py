@@ -561,7 +561,12 @@ def _history(v: dict[str, Any], days: int = 14) -> tuple[list[dict[str, Any]], d
     return out, totals
 
 
+PERSONALITY = ("A dramatic, sarcastic, hypochondriac gummy bear on life support who is completely sure he's a financial genius. He isn't. "
+               "He never gives advice and never tells anyone to buy or sell.")
+
+
 def _story(v: dict[str, Any]) -> dict[str, Any]:
+    """His story from app/gummy_game/story.py's stored JSON (value["story"]): job, adventure, ambition, diary, memory. Missing = empty."""
     st = v.get("story") or {}
     if not isinstance(st, dict):
         st = {}
@@ -570,49 +575,73 @@ def _story(v: dict[str, Any]) -> dict[str, Any]:
     adv = st.get("adventure") if isinstance(st.get("adventure"), dict) else None
     amb = st.get("ambition") if isinstance(st.get("ambition"), dict) else None
     job = st.get("job") if isinstance(st.get("job"), dict) else None
-    return {"diary": list(reversed(diary))[:7], "adventure_today": (adv or {}).get("title"), "ambition": (amb or {}).get("text"),
-            "job_today": (job or {}).get("title"), "adventures": list(reversed([m[5:] for m in memory if m.startswith("went ")]))[:10],
-            "memories": list(reversed([m for m in memory if not m.startswith("went ")]))[:10], "_raw": st}
+    card = st.get("card")
+    return {"personality": PERSONALITY, "diary": list(reversed(diary))[:7],
+            "job": {"title": job.get("title"), "quip": job.get("quip")} if job and job.get("title") else None,
+            "job_today": (job or {}).get("title"), "adventure_today": (adv or {}).get("title"), "ambition": (amb or {}).get("text"),
+            "ambitions_achieved": len([x for x in (st.get("ambitions_done") or []) if isinstance(x, str)]),
+            "adventures": list(reversed([m[5:] for m in memory if m.startswith("went ")]))[:10],
+            "memories": list(reversed([m for m in memory if not m.startswith("went ")]))[:10],
+            "goals": [str(x)[:200] for x in (st.get("goals") or []) if isinstance(x, str)][:5],  # filled by story.py later
+            "card_url": card if isinstance(card, str) and (card.startswith("https://") or card.startswith("/")) else None,
+            "_raw": st}
 
 
 def _wallet(db: Session, settings: Any) -> dict[str, Any] | None:
-    """GUMMY's public wallet and PAPER liquidity summary from app/gummy_game/wallet.py's stored state (never the sealed key)."""
-    if str(getattr(settings, "gummy_wallet_mode", "paper") or "off") == "off":
-        return None
-    from app.models.exchange import ExSetting
-
-    row = db.get(ExSetting, "gummy_wallet")
-    st = ((row.value or {}).get("state") if row is not None and isinstance(row.value, dict) else None) or {}
-    addr = st.get("address") if isinstance(st, dict) else None
-    if not isinstance(addr, str) or not addr:
-        return None
-    b = st.get("balances") if isinstance(st.get("balances"), dict) else {}
-    p = st.get("paper") if isinstance(st.get("paper"), dict) else {}
-    paper = None
+    """GUMMY's public wallet and PAPER portfolio from app/gummy_game/wallet.view (None while GUMMY_WALLET_MODE is off). Never the key.
+    The hourly history is cut to one point a day for the page."""
     try:
-        hist = [h for h in (p.get("history") or []) if isinstance(h, (list, tuple)) and len(h) >= 3]
-        if hist and _num(p.get("notional_usd")) > 0 and _num(p.get("entry_price")) > 0:
-            v0, p0 = _num(p["notional_usd"]), _num(p["entry_price"])
-            price = _num((p.get("pool") or {}).get("price_usd"), p0) or p0
-            r = price / p0
-            value, hodl = v0 * r ** 0.5, v0 * (1 + r) / 2
-            fees = _num(p.get("fees_usd"))
-            pnl = value + fees - v0
-            daily: dict[str, list[Any]] = {}
-            for h in hist:  # one point a day (the last reading of each UTC day), for the history chart
+        from app.gummy_game import wallet
+
+        w = wallet.view(db, settings)
+    except Exception as exc:  # noqa: BLE001 - the page works without it
+        log.info("GUMMY wallet not shown (%s)", type(exc).__name__)
+        return None
+    if not w:
+        return None
+    paper = dict(w.get("paper") or {}) or None
+    if paper:
+        daily: dict[str, list[Any]] = {}
+        for h in paper.get("history") or []:
+            if isinstance(h, (list, tuple)) and len(h) >= 3:
                 daily[datetime.fromtimestamp(_num(h[0]), timezone.utc).date().isoformat()] = [int(_num(h[0])), round(_num(h[1]), 2), round(_num(h[2]), 2)]
-            paper = {"notional_usd": v0, "value_usd": round(value, 2), "hodl_usd": round(hodl, 2), "fees_usd": round(fees, 2),
-                     "pnl_usd": round(pnl, 2), "pnl_pct": round(pnl / v0 * 100, 2), "il_pct": round((value / hodl - 1) * 100, 2) if hodl else 0.0,
-                     "opened_at": datetime.fromtimestamp(_num(p.get("opened_at")), timezone.utc).isoformat() if p.get("opened_at") else None,
-                     "history": [daily[k] for k in sorted(daily)][-30:]}
-    except Exception:  # noqa: BLE001 - a malformed record: the address still shows
-        paper = None
-    checked = b.get("at")
-    return {"address": addr, "explorer": f"https://solscan.io/account/{addr}", "mode": "paper",
-            "balances": {"sol": b.get("sol"), "gummy": b.get("gummy"),
-                         "checked_at": datetime.fromtimestamp(_num(checked), timezone.utc).isoformat() if checked else None},
-            "paper": paper, "report": st.get("report") if isinstance(st.get("report"), str) else None,
-            "note": "Paper mode: his liquidity position is simulated from the real pool. Nothing is traded; no transaction is sent."}
+        paper["history"] = [daily[k] for k in sorted(daily)][-30:]
+    return {"address": w.get("address"), "explorer": w.get("explorer"), "mode": w.get("mode") or "paper", "balances": w.get("balances") or {},
+            "pool": w.get("pool"), "paper": paper, "report": w.get("report"), "note": w.get("note") or ""}
+
+
+def _first_name(name: str) -> str:
+    from app.gummy_game import engine
+
+    badge = str(engine.RULES.get("member_badge") or "")
+    n = (name or "").replace(badge, "").strip() if badge else (name or "").strip()
+    return (n.split() or ["A friend"])[0][:24]
+
+
+def friends_out(db: Session, top: int = 10) -> list[dict[str, Any]]:
+    """His friends and favourite caretakers: ONLY caretakers who said yes to being his friend (story.friends / GgPlayer.data["friend"]).
+    A friend with a linked Passport and a public profile is a link to it; anyone else is shown by first name only."""
+    from app.models.gummy_life import GgPlayer
+    from app.models.members import Member
+
+    try:
+        from app.gummy_game import story
+
+        consenting = story.friends(db)
+    except Exception:  # noqa: BLE001
+        consenting = {}
+    if not consenting:
+        return []
+    rows = [r for r in db.scalars(select(GgPlayer).where(GgPlayer.tg_user_id.in_([int(u) for u in consenting if str(u).lstrip("-").isdigit()])))
+            if (r.data or {}).get("friend")]
+    rows.sort(key=lambda r: (-int(r.points or 0), r.id))
+    out = []
+    for r in rows[:top]:
+        m = db.get(Member, r.member_id) if r.member_id else None
+        public = m is not None and m.public_profile and m.status == "active" and not is_official(db, m)
+        out.append({"name": m.username if public else _first_name(r.name), "username": m.username if public else None,
+                    "points": int(r.points or 0)})
+    return out
 
 
 def caretaker_stats(db: Session, top: int = 5) -> dict[str, Any]:
@@ -640,6 +669,19 @@ def caretaker_stats(db: Session, top: int = 5) -> dict[str, Any]:
             "top": [{"username": m.username, "points": int(r.points), "title": title(r)} for r, m in people]}
 
 
+def community_milestones(db: Session, g: dict[str, Any], totals: dict[str, int]) -> dict[str, Any]:
+    """What the community has been through with him: deaths, revives, bosses beaten, evolutions, group hugs (the game's daily record, kept
+    30 days, so these are recent counts except deaths/revives, which are all time), and how many caretakers he has (as service.stats counts them)."""
+    from sqlalchemy import func
+
+    from app.models.gummy_life import GgPlayer
+
+    players = int(db.scalar(select(func.count()).select_from(GgPlayer)) or 0)  # = service.stats()["players"], without its write
+    return {"deaths": int(_num(g.get("deaths"), 0)), "revives": int(_num(g.get("revives"), 0)),
+            "bosses_beaten": totals.get("bosses_beaten", 0), "evolutions": max(int(_num(g.get("stage"), 0)), totals.get("evolutions", 0)),
+            "group_hugs": totals.get("group_hugs", 0), "caretakers": players}
+
+
 def character(db: Session, settings: Any, admin_view: bool = False) -> dict[str, Any]:
     """The official-character part of GUMMY's public profile (insights.public_profile adds it when the member is him)."""
     from app.gummy_game import engine
@@ -663,6 +705,7 @@ def character(db: Session, settings: Any, admin_view: bool = False) -> dict[str,
     stats = g.get("stats") if isinstance(g.get("stats"), dict) else {}
     return {
         "official": True, "label": OFFICIAL_LABEL, "name": "GUMMY",
+        "tagline": "The first official autonomous character inside Price Chat.",
         "about": ("GUMMY is Price Chat's official autonomous character: a gummy bear on life support, kept alive by the community in the "
                   "Telegram game. He isn't a person, so he's never on a leaderboard, never counted as a member and never takes a reward."),
         "companion": {"rank": _companion(db, info["stage"]), **info},
@@ -674,8 +717,11 @@ def character(db: Session, settings: Any, admin_view: bool = False) -> dict[str,
         "milestones": _milestones(g, raw, totals, age),
         "history": history,
         "story": story,
+        "goals": story["goals"], "card_url": story["card_url"],  # filled by app/gummy_game/story.py when it has them
         "wallet": _wallet(db, settings),
         "caretakers": caretaker_stats(db),
+        "community": community_milestones(db, g, totals),
+        "friends": friends_out(db),
         "cosmetics": {"frame": ACCENT, "name": "Gummy glass frame", "note": "Only GUMMY has this frame."},
         "welcome": welcome,
         "excluded": ["Leaderboards", "Member counts", "XP and rank rewards", "GUMMY Welcome claims", "Referrals"],

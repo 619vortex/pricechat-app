@@ -13,6 +13,7 @@ export interface GummyCharacter {
   official: true;
   label: string;
   name: string;
+  tagline?: string;
   about: string;
   companion: {
     rank: Rank; stage: number; stage_name: string; evo_xp: number; next_stage_name: string | null; next_at: number | null;
@@ -24,7 +25,12 @@ export interface GummyCharacter {
   };
   milestones: { key: string; name: string; description: string; done: boolean }[];
   history: { day: string; caretakers: number; actions: number; items: { kind: string; emoji: string; label: string; count: number }[] }[];
-  story: { diary: string[]; adventure_today: string | null; ambition: string | null; job_today: string | null; adventures: string[]; memories: string[] };
+  story: { personality?: string; diary: string[]; adventure_today: string | null; ambition: string | null; job_today: string | null;
+    job?: { title: string; quip: string | null } | null; ambitions_achieved?: number; adventures: string[]; memories: string[] };
+  goals?: string[];
+  card_url?: string | null;
+  friends?: { name: string; username: string | null; points: number }[];
+  community?: { deaths: number; revives: number; bosses_beaten: number; evolutions: number; group_hugs: number; caretakers: number | null };
   wallet: {
     address: string; explorer: string; mode: string; note: string; report: string | null;
     balances: { sol: number | null; gummy: number | null; checked_at: string | null };
@@ -50,6 +56,11 @@ const usd = (v: number) => `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString("
 const pct = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}%`;
 const shortAddr = (a: string) => (a.length > 12 ? `${a.slice(0, 5)}…${a.slice(-5)}` : a);
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const MOOD: Record<string, string> = {
+  dead: "💀 Dead", sleeping: "😴 Asleep", boss: "⚔️ Fighting a boss", sick: "🤒 Feeling sick", hungry: "🍬 Hungry", sad: "😢 Sad",
+  happy: "😄 Happy", ok: "🙂 Fine", thriving: "🤩 Thriving",
+};
+const mood = (c: string | null) => (c ? MOOD[c] ?? c[0].toUpperCase() + c.slice(1) : "Unknown");
 const STAT_LABEL: Record<string, string> = { health: "Health", food: "Food", happy: "Happy", iq: "IQ" };
 const STAT_TOP: Record<string, number> = { health: 100, food: 100, happy: 100, iq: 250 };
 
@@ -83,14 +94,16 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
         <div className="gp-body">
           <p className="gp-official"><span aria-hidden>🤖</span> {c.label}</p>
           <h1 className="gp-name">{c.name}<small>@{p.username}</small></h1>
-          <p className="gp-about">{c.about}</p>
+          {c.tagline && <p className="gp-tagline">{c.tagline}</p>}
+          <p className="gp-about">{c.story.personality ?? c.about}</p>
           <dl className="gp-facts">
+            <div><dt>Mood</dt><dd>{mood(c.state.condition)}</dd></div>
             <div><dt>Stage</dt><dd>{comp.stage_name}</dd></div>
             <div><dt>Game XP</dt><dd>{comp.evo_xp.toLocaleString("en-US")}</dd></div>
             <div><dt>Kiwi companion</dt><dd>{comp.rank.name}</dd></div>
             <div><dt>Day</dt><dd>{c.state.age_days}</dd></div>
-            <div><dt>Revived</dt><dd>{c.state.revives}×</dd></div>
           </dl>
+          {c.story.job && <p className="gp-job">💼 Today he works as {c.story.job.title}.{c.story.job.quip ? ` ${c.story.job.quip}` : ""}</p>}
           <div className="gp-evo" aria-label="Evolution">
             <div className="gp-bar"><i style={{ width: `${Math.round(comp.progress * 100)}%` }} /></div>
             <small>{comp.next_stage_name ? `${(comp.next_at! - comp.evo_xp).toLocaleString("en-US")} game XP to ${comp.next_stage_name}` : "Fully evolved"}</small>
@@ -99,6 +112,7 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
             <a className="gp-btn" href={c.state.play_url} target="_blank" rel="noopener noreferrer">Look after GUMMY</a>
             {onShare && <button type="button" className="gp-btn gp-btn-quiet" onClick={onShare}>{shared ? "Link copied ✓" : "Share"}</button>}
           </div>
+          {c.card_url && <p><a className="gp-textlink" href={c.card_url} target="_blank" rel="noopener noreferrer">His card of the day →</a></p>}
           <p className="gp-excluded">Not a person: never on leaderboards or member counts, never in rewards. ({c.excluded.join(" · ")})</p>
         </div>
       </section>
@@ -128,7 +142,25 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
           <ul className="gp-ach">
             {c.milestones.map((m) => <li key={m.key} className={m.done ? "is-done" : ""} title={m.description}>{m.done ? "🏅" : "🔒"} {m.name}</li>)}
           </ul>
+          {c.community && (
+            <ul className="gp-community" aria-label="Community milestones">
+              <li><b>{c.community.deaths}</b> deaths</li>
+              <li><b>{c.community.revives}</b> revives</li>
+              <li><b>{c.community.bosses_beaten}</b> bosses beaten</li>
+              <li><b>{c.community.evolutions}</b> evolutions</li>
+              <li><b>{c.community.group_hugs}</b> group hugs</li>
+              {c.community.caretakers != null && <li><b>{c.community.caretakers}</b> caretakers</li>}
+            </ul>
+          )}
         </section>
+
+        {((c.goals ?? []).length > 0 || c.story.ambition) && (
+          <section className="gp-panel gp-wide" aria-labelledby="gp-goals">
+            <h2 id="gp-goals">Ambitions & goals{c.story.ambitions_achieved ? <small>{c.story.ambitions_achieved} achieved</small> : null}</h2>
+            {c.story.ambition && <p>🌟 {c.story.ambition}</p>}
+            {(c.goals ?? []).length > 0 && <ul className="gp-feed">{c.goals!.map((g, i) => <li key={i}>{g}</li>)}</ul>}
+          </section>
+        )}
 
         <section className="gp-panel gp-wide" aria-labelledby="gp-diary">
           <h2 id="gp-diary">Diary & adventures</h2>
@@ -136,7 +168,6 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
             <p className="gp-today">
               {c.story.job_today && <>💼 Working as {c.story.job_today}. </>}
               {c.story.adventure_today && <>🎒 Today: {c.story.adventure_today}. </>}
-              {c.story.ambition && <>🌟 Ambition: {c.story.ambition}.</>}
             </p>
           )}
           {c.story.diary.length ? <ol className="gp-diary">{c.story.diary.map((d, i) => <li key={i}>{d}</li>)}</ol>
@@ -181,6 +212,18 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
           </section>
         )}
 
+        {(c.friends ?? []).length > 0 && (
+          <section className="gp-panel gp-wide" aria-labelledby="gp-friends">
+            <h2 id="gp-friends">Friends & favourite caretakers</h2>
+            <ul className="gp-friends">
+              {c.friends!.map((f, i) => (
+                <li key={`${f.name}-${i}`}>{f.username ? <a href={`/u/${encodeURIComponent(f.username)}`}>{f.username}</a> : <span>{f.name}</span>}<small>{f.points} pts</small></li>
+              ))}
+            </ul>
+            <p className="gp-muted">Only caretakers who said yes to being his friend.</p>
+          </section>
+        )}
+
         <section className="gp-panel gp-wide" aria-labelledby="gp-care">
           <h2 id="gp-care">His caretakers</h2>
           <dl className="gp-facts">
@@ -219,11 +262,12 @@ export interface GummyPanel {
 
 /** The member's GUMMY section on their Passport. Hidden unless the server says it's visible to them. */
 export function GummyPassportPanel({ data }: { data?: GummyPanel }) {
-  const [d, setD] = useState<GummyPanel | null>(data ?? null);
+  const [loaded, setLoaded] = useState<GummyPanel | null>(null);
   useEffect(() => {
     if (data) return;
-    void memberApi<GummyPanel>("/members/gummy-passport").then(setD).catch(() => setD(null));
+    void memberApi<GummyPanel>("/members/gummy-passport").then(setLoaded).catch(() => setLoaded(null));
   }, [data]);
+  const d = data ?? loaded;
   if (!d?.visible) return null;
   const earned = (d.badges ?? []).filter((b) => b.earned);
   const rec = d.caretaker;
