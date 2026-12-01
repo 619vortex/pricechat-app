@@ -222,3 +222,22 @@ class RdViral(IdMixin, TimestampMixin, Base):
     draft: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     pc_job: Mapped[int | None] = mapped_column(Integer)
     read_by: Mapped[str | None] = mapped_column(String(8))  # pc, once the PC has read it
+
+
+
+class RdEdge(IdMixin, TimestampMixin, Base):
+    """R7 (owner, 2026-12-01): a relationship in the financial knowledge graph between two entities (a < b): how many times and in what way
+    they were connected (named together in a report, in one story, in one narrative, one making a claim about the other), since when, and
+    a few examples to show the evidence."""
+
+    __tablename__ = "rd_edges"
+    __table_args__ = (UniqueConstraint("a", "b", name="uq_rd_edges_pair"), Index("ix_rd_edges_a", "a", "weight"), Index("ix_rd_edges_b", "b", "weight"))
+
+    a: Mapped[str] = mapped_column(String(80), nullable=False)
+    b: Mapped[str] = mapped_column(String(80), nullable=False)
+    weight: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    kinds: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)  # comention | thread | narrative | claim: count
+    first_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    last_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    examples: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
