@@ -1,0 +1,186 @@
+<title>GUMMY Life Support · preview</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a ridiculous community game, shown as the owner will see it
+   IDEA the actual Telegram chat with the one game message, plus a control desk to play as several people and skip time
+   PICTURE the live pixel GUMMY (real frames from the bot) inside the message
+   COLOUR Telegram night blue ground, gummy pink, candy yellow accent
+   TYPE Press Start 2P for the title, Inter for everything else
+   LAYOUT laptop: chat left, desk + website/Passport mirrors right; phone: chat, then desk, then mirrors */
+:root{color-scheme:dark;--bg:#0e1621;--panel:#17212b;--bubble:#182533;--ink:#e9eef3;--muted:#8a9bad;--pink:#ff4f7e;--yellow:#ffd93b;--blue:#6ab3f3;--btn:#22303f}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding-block:22px 48px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+h1{font:16px/1.4 "Press Start 2P",monospace;color:var(--pink);margin:0 0 6px}
+.sub{color:var(--muted);margin:0 0 18px;max-width:62em}
+.grid{display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.chat{background:#0b1218;border-radius:16px;padding:14px;border:1px solid #1f2b37}
+.chathead{display:flex;justify-content:space-between;color:var(--muted);font-size:13px;margin-bottom:10px}
+.msg{background:var(--bubble);border-radius:12px;overflow:hidden}
+.msg canvas{display:block;width:100%;height:auto;image-rendering:pixelated;background:#e9fbff}
+.cap{padding:10px 12px;white-space:pre-wrap;font-size:14px}
+.cap b{color:#fff}
+.btns{display:grid;gap:5px;margin-top:6px}
+.row{display:grid;gap:5px}
+.btns button{background:var(--btn);color:var(--ink);border:0;border-radius:9px;padding:10px 6px;font:600 14px Inter,sans-serif;cursor:pointer;min-height:42px}
+.btns button:hover{background:#2b3c4e}.btns button:active{transform:translateY(1px)}
+.toast{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:#000c;color:#fff;padding:10px 16px;border-radius:10px;max-width:min(92vw,460px);font-size:14px;z-index:9;pointer-events:none;opacity:0;transition:opacity .2s}
+.toast.on{opacity:1}
+.modal{position:fixed;inset:0;background:#0009;display:grid;place-items:center;z-index:10;padding:16px}
+.modal>div{background:#fff;color:#111;border-radius:14px;padding:18px 20px;max-width:380px;white-space:pre-wrap;font-size:14px}
+.modal button{margin-top:12px;background:var(--blue);color:#fff;border:0;border-radius:8px;padding:8px 18px;font-weight:700;cursor:pointer}
+.panel{background:var(--panel);border-radius:16px;padding:16px;margin-bottom:16px}
+.panel h2{margin:0 0 10px;font-size:15px;color:var(--yellow)}
+.who{display:flex;flex-wrap:wrap;gap:6px}
+.who button,.desk button{background:var(--btn);color:var(--ink);border:1px solid #2d3f52;border-radius:999px;padding:7px 12px;font:600 13px Inter,sans-serif;cursor:pointer}
+.who button[aria-pressed=true]{background:var(--pink);border-color:var(--pink);color:#fff}
+.desk{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.note{color:var(--muted);font-size:13px;margin:8px 0 0}
+.mirror{display:grid;grid-template-columns:120px 1fr;gap:14px;align-items:center}
+.mirror canvas{width:120px;height:120px;image-rendering:pixelated;border-radius:10px;background:#e9fbff}
+.stat{display:grid;grid-template-columns:70px 1fr 34px;gap:8px;align-items:center;font-size:13px;margin:3px 0}
+.stat i{display:block;height:9px;border-radius:9px;background:#0b1218;overflow:hidden}.stat i b{display:block;height:100%;background:var(--pink)}
+.ach{display:flex;flex-wrap:wrap;gap:6px}.ach span{font-size:12px;padding:4px 9px;border-radius:999px;background:#0b1218;color:var(--muted)}.ach span.on{background:var(--yellow);color:#111;font-weight:700}
+.log{font-size:12.5px;color:var(--muted);max-height:180px;overflow:auto;margin:0;padding-left:18px}
+.clock{font-variant-numeric:tabular-nums}
+</style>
+
+<div class="wrap">
+  <h1>GUMMY LIFE SUPPORT</h1>
+  <p class="sub">Interactive preview. It runs the bot's own rules and game engine (the same file, tested step by step against the server's) and the bot's own pixel frames.
+    Tap the buttons as different people, skip time, and watch the website and Passport follow. Nothing here is live.</p>
+  <div class="grid">
+    <section class="chat" aria-label="Price Chat group (mock)">
+      <div class="chathead"><span>Price Chat · group</span><span class="clock" id="clock"></span></div>
+      <div class="msg"><canvas id="cv" width="336" height="336" aria-label="GUMMY"></canvas><div class="cap" id="cap"></div></div>
+      <div class="btns" id="btns"></div>
+      <p class="note">One message for the whole group: it is edited, never re-posted. Answers to your taps are pop-ups only you see.</p>
+    </section>
+    <div>
+      <section class="panel">
+        <h2>You are tapping as</h2>
+        <div class="who" id="who"></div>
+        <div class="desk">
+          <button id="ff1">+1 hour</button><button id="ff6">+6 hours</button><button id="ffn">Skip to night</button>
+          <button id="ffb">Summon today's boss</button><button id="crowd">10 random caretakers tap</button><button id="reset">Start over</button>
+        </div>
+        <p class="note">Revive needs three different people: switch person between taps. At night (00:00-07:00 Dubai) GUMMY sleeps and nothing decays.</p>
+      </section>
+      <section class="panel">
+        <h2>pricechat.live/earn/gummy shows the same GUMMY</h2>
+        <div class="mirror"><canvas id="cv2" width="48" height="48"></canvas><div id="stats"></div></div>
+      </section>
+      <section class="panel">
+        <h2 id="pph">Kiwi Passport: caretaker record</h2>
+        <div id="pp"></div>
+        <p class="note" id="nudge"></p>
+      </section>
+      <section class="panel"><h2>What happened</h2><ol class="log" id="log" reversed></ol></section>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+{
+const RULES = __RULES__;
+const SPRITES = __SPRITES__;
+__ENGINE__
+const E = makeEngine(RULES);
+const PEOPLE = [["1","You"],["2","Ann"],["3","Bob"],["4","Cy"],["5","Dee"]];
+let me = "1", rnd, s, players, now, logs = [];
+const $ = (id) => document.getElementById(id);
+function start() {
+  now = 1796302800; // a morning in Dubai
+  while (E.isNight(now)) now += 3600;
+  rnd = new E.Rnd(20261202); s = E.newState(now, rnd); players = {}; logs = [];
+  E.tick(s, now, rnd); render();
+}
+const look = () => `${s.stage}:${E.condition(s, now)}`;
+const pal = SPRITES.palette;
+function draw(cv, f) {
+  const fr = SPRITES.looks[look()][f], n = SPRITES.n, ctx = cv.getContext("2d"), k = cv.width / n;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { ctx.fillStyle = pal[parseInt(fr[y][x], 16)]; ctx.fillRect(x * k, y * k, k, k); }
+}
+let frame = 0;
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+setInterval(() => { if (!reduce) frame ^= 1; draw($("cv"), frame); draw($("cv2"), frame); }, 600);
+function fmtTime(t) { const d = new Date((t + 4 * 3600) * 1000); return d.toUTCString().slice(0, 22).replace(" GMT", "") + " Dubai"; }
+function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove("on"), 2600); }
+function alertBox(t) {
+  const m = document.createElement("div"); m.className = "modal";
+  const box = document.createElement("div"); box.textContent = t;
+  const ok = document.createElement("button"); ok.textContent = "OK"; ok.onclick = () => m.remove();
+  box.append(document.createElement("br"), ok); m.append(box); document.body.append(m); ok.focus();
+}
+function note(lines) { for (const l of lines) logs.unshift(l); logs = logs.slice(0, 40); }
+function press(data) {
+  const action = data.slice(3), name = PEOPLE.find((p) => p[0] === me)[1];
+  if (action === "top") return alertBox(E.leaderboard(players, now, me));
+  if (action === "help") return alertBox(E.HELP);
+  const out = E.act(s, players, me, name, action, now, rnd);
+  let t = out.toast;
+  for (const k of out.new_achievements) t += `\n🏅 Achievement: ${RULES.achievements[k].name} (title: ${RULES.achievements[k].title})`;
+  const p = players[me];
+  if (out.ok && me !== "1" && p.nudged !== E.dayKey(now)) { p.nudged = E.dayKey(now); t += "\n\n" + RULES.passport_nudge; }
+  (out.new_achievements.length || t.includes("/kiwi")) ? alertBox(t) : toast(t);
+  if (out.ok) note([out.toast]); note(out.announce);
+  now += 20; render();
+}
+function render() {
+  $("clock").textContent = fmtTime(now);
+  $("cap").innerHTML = E.caption(s, now);
+  const b = $("btns"); b.innerHTML = "";
+  for (const r of E.buttons(s)) {
+    const row = document.createElement("div"); row.className = "row"; row.style.gridTemplateColumns = `repeat(${r.length},minmax(0,1fr))`;
+    for (const k of r) { const bt = document.createElement("button"); bt.textContent = k.text; bt.onclick = () => press(k.callback_data); row.append(bt); }
+    b.append(row);
+  }
+  const w = $("who"); w.innerHTML = "";
+  for (const [id, n] of PEOPLE) { const bt = document.createElement("button"); bt.textContent = n; bt.setAttribute("aria-pressed", String(id === me)); bt.onclick = () => { me = id; render(); }; w.append(bt); }
+  const st = s.stats, rows = [["Health", st.health, 100], ["Food", st.food, 100], ["Mood", st.happy, 100], ["IQ", st.iq, 250]];
+  $("stats").innerHTML = `<div style="font-weight:700;margin-bottom:6px">${RULES.evolutions[s.stage].name} · ${E.condition(s, now)}${s.dead ? " 💀" : ""}</div>` +
+    rows.map(([k, v, top]) => `<div class="stat"><span>${k}</span><i><b style="width:${Math.max(0, Math.min(100, v / top * 100))}%"></b></i><span>${Math.round(v)}</span></div>`).join("") +
+    `<div class="note">Died ${s.deaths}x · revived ${s.revives}x · <a href="#" style="color:var(--blue)">Play in Telegram ↗</a></div>`;
+  const p = players[me], name = PEOPLE.find((x) => x[0] === me)[1];
+  $("pph").textContent = me === "1" ? "Kiwi Passport: your caretaker record" : `Kiwi Passport: ${name}'s caretaker record`;
+  if (me === "1") {
+    const lv = p ? E.levelOf(p.points) : 0;
+    $("pp").innerHTML = `<div style="margin-bottom:8px">Level ${lv} · ${p ? p.points : 0} points${p && E.titleOf(p) ? ` · title <b>${E.titleOf(p)}</b>` : ""}</div><div class="ach">` +
+      Object.entries(RULES.achievements).map(([k, a]) => `<span class="${p && p.achievements.includes(k) ? "on" : ""}">${a.name}</span>`).join("") + "</div>";
+    $("nudge").textContent = "“You” have a Passport (linked Telegram): achievements land here. People without one get the 100 GUMMY welcome nudge once a day.";
+  } else {
+    $("pp").innerHTML = `<div class="note">${name} has no Kiwi Passport yet: their points still count on the leaderboard.</div>`;
+    $("nudge").textContent = "Their first tap of the day ends with: " + RULES.passport_nudge;
+  }
+  $("log").innerHTML = logs.map((l) => `<li>${l.replace(/</g, "&lt;")}</li>`).join("");
+  draw($("cv"), frame); draw($("cv2"), frame);
+}
+function skip(sec) { const said = E.tick(s, now + sec, rnd); now += sec; note(said); render(); }
+$("ff1").onclick = () => skip(3600);
+$("ff6").onclick = () => skip(6 * 3600);
+$("ffn").onclick = () => { let t = now; while (!E.isNight(t)) t += 600; skip(t - now + 60); };
+$("ffb").onclick = () => {
+  if (s.boss) return toast("A boss is already here. Slap it!");
+  let t = now; const plan = s.boss_plan;
+  if (plan && !plan.spawned && plan.at > now) t = plan.at + 1; else { // today's boss already came: wait for tomorrow's
+    while (!s.boss_plan || s.boss_plan.spawned || s.boss_plan.day === E.dayKey(now)) { t += 3600; E.tick(s, t, rnd); if (t - now > 3 * 86400) break; }
+    t = Math.max(t, s.boss_plan.at + 1);
+  }
+  skip(t - now);
+};
+$("crowd").onclick = () => {
+  const acts = ["feed", "slap", "heal", "educate", "exercise"];
+  for (let i = 0; i < 10; i++) {
+    const uid = String(100 + Math.floor(Math.random() * 40)), a = s.dead ? "revive" : acts[Math.floor(Math.random() * acts.length)];
+    const out = E.act(s, players, uid, "Member" + uid, a, now, rnd); if (out.ok) note([out.toast]); note(out.announce); now += 30;
+  }
+  render(); toast("10 caretakers tapped. The message was edited, not re-posted.");
+};
+$("reset").onclick = start;
+start();
+}
+</script>
