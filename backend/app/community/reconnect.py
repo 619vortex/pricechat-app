@@ -67,7 +67,7 @@ TEMPLATES: dict[str, list[tuple[str, str]]] = {
         ("coin_read", "{name}, you've talked about {topic} here before. What's your read on it right now?"),
         ("coin_watch", "Hey {name} 👋 Curious what you think: is {topic} still on your watchlist, or have you moved on to something else?"),
         ("coin_months", "{name}, quick one for you: where do you see {topic} heading over the next few months?"),
-        ("coin_lately", "{name}, you know {topic} better than most of us. Anything you're paying attention to with it lately?"),
+        ("coin_lately", "{name}, you've brought up {topic} here a few times. Anything you're paying attention to with it lately?"),
     ],
     "topic": [
         ("topic_approach", "{name}, you've shared thoughts on {topic} here before. How are you approaching it these days?"),
@@ -211,9 +211,26 @@ def interests(texts: list[str]) -> tuple[str, str]:
     return "general", ""
 
 
+# a first word that is not a name ("Crypto King", "Mr Bean", "Ex Trader"): use the whole display name instead
+NOT_A_NAME = {"crypto", "mr", "mr.", "mrs", "ms", "dr", "dr.", "sir", "the", "ex", "its", "it's", "im", "i'm", "official", "real", "just",
+              "king", "queen", "big", "lil", "btc", "eth", "sol", "trader", "whale", "degen"}
+
+
+def display_name(name: str) -> str:
+    """What the tag shows: their first name when it looks like one (2+ letters, not a generic word; ALL CAPS softened), else their
+    whole display name as they wrote it (symbols, fancy letters), else "there"."""
+    full = " ".join((name or "").split())
+    if not full:
+        return "there"
+    first = full.split()[0]
+    letters = sum(ch.isalpha() for ch in first)
+    if letters >= 2 and letters >= len(first) - 2 and first.lower() not in NOT_A_NAME:
+        return first.capitalize() if first.isupper() and len(first) > 3 else first
+    return full[:32]
+
+
 def mention(user_id: int, name: str) -> str:
-    first = (name or "").strip().split()[0] if (name or "").strip() else "there"
-    return f'<a href="tg://user?id={int(user_id)}">{html.escape(first[:32])}</a>'
+    return f'<a href="tg://user?id={int(user_id)}">{html.escape(display_name(name)[:32])}</a>'
 
 
 def compose(db: Session, user_id: int, name: str, chat_ids: set[int], rng: random.Random) -> dict[str, Any]:
