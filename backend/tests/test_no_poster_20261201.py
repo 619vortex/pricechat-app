@@ -8,11 +8,13 @@ from __future__ import annotations
 import importlib
 import pathlib
 from datetime import datetime, timezone
+from typing import Any
 
 import pytest
 
 from app.models.newsdesk import NdEvent
 from app.newsdesk import tgformat
+from tests.test_newsdesk_breaking_e2e import live  # noqa: F401 - the fixture
 
 APP = pathlib.Path(__file__).resolve().parents[1] / "app"
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -60,3 +62,42 @@ def test_place_names_and_non_financial_uses_are_not_market_links(summary: str) -
 ])
 def test_real_market_links_still_count(headline: str) -> None:
     assert tgformat.market_link(_ev(headline, "")) != ""
+
+
+async def test_no_photo_and_no_article_preview_goes_out_as_text_only_never_held(client: Any, db: Any, live: dict[str, Any],  # noqa: F811
+                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """The visual format with market-first not live (production today): no licensed photo and no working article preview used to hold
+    the post for the owner (2026-11-23). Owner, 2026-12-01: text only."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.config.settings import get_settings
+    from app.newsdesk import events, network, photos, preview
+    from app.newsdesk import telegram as lane
+    from tests.test_newsdesk_breaking_e2e import BETWEEN, _both_report, _desk_tick
+    from tests.test_newsdesk_wire_e2e import TextTg
+
+    monkeypatch.setattr(network, "DEFAULT_STYLE", "wire")
+    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
+    monkeypatch.setattr(lane, "FORMAT", "visual")
+    events._alerted.clear()
+
+    async def nothing(*a: Any, **k: Any) -> Any:
+        return []
+
+    async def no_preview(*a: Any, **k: Any) -> Any:
+        return None, []
+
+    monkeypatch.setattr(photos, "discover", nothing)
+    monkeypatch.setattr(preview, "first_working", no_preview)
+    _both_report(live)
+    await _desk_tick(db)
+    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
+    tg = TextTg()
+    out = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
+    assert out.get("sent"), out
+    assert tg.sent[0]["image"] is None and not tg.sent[0].get("preview_url")
+    db.expire_all()
+    ev = db.get(NdEvent, ev.id)
+    assert ev.tg_status == "delivered" and ev.facts["visual"]["kind"] == "text"

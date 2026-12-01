@@ -291,12 +291,15 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
         links += [str(x.get("url") or "") for x in ev.sources or []]
         got, looks = await preview.first_working(links, transport, story=str(getattr(ev, "title", "") or getattr(ev, "headline", "") or ""))
         if got is None:
+            # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph and no article preview -> TEXT ONLY, never held, never
+            # a drawn card (replaces 2026-11-23 "never a text-only post on its own")
             why = "; ".join(f"{p.url and preview.site_of(p.url)}: {p.why}" for p in looks) or "the story has no source article link"
-            ev.facts = {**(ev.facts or {}), "visual": {**meta, "kind": "held", "layout": "held", "previews": [p.out() for p in looks], "why": meta.get("why", "")}}
-            logger.info("tgnews: event %s held for review: no licensed picture and no working article preview (%s)", ev.id, why[:300])
-            return None, f"{HOLD} no licensed picture passed the Visual Editor and no article preview shows a picture ({why})"
-        meta = preview.meta_for(got, meta)
-        preview_url = got.url
+            meta = {**meta, "kind": "text", "layout": "text", "previews": [p.out() for p in looks]}
+            text_ok = True
+            logger.info("tgnews: event %s goes as text only: no licensed picture and no working article preview (%s)", ev.id, why[:300])
+        else:
+            meta = preview.meta_for(got, meta)
+            preview_url = got.url
     ev.facts = f = {**(ev.facts or {}), "visual": meta}  # the picture's own record (number_check) is kept, not the facts from before it
     if s is not None:  # what the picture looked like, so the next ones look different
         seen = {k: meta.get(k) for k in ("kind", "motif", "palette", "layout", "tone", "design")}
