@@ -94,7 +94,8 @@ async def flush_ticker(client: Any, v: dict[str, Any], now: float | None = None)
         return False
 
 
-async def announce(client: Any, v: dict[str, Any], lines: list[str], now: float | None = None) -> int:
+async def announce(client: Any, v: dict[str, Any], lines: list[str], now: float | None = None,
+                   extra: list[dict[str, str]] | None = None) -> int:
     """Big moments: one message each, kept in the chat, at most BIG_PER_HOUR an hour. Mutates v."""
     chat = (v.get("msg") or {}).get("chat")
     big = [x for x in lines if is_big(x)]
@@ -109,8 +110,9 @@ async def announce(client: Any, v: dict[str, Any], lines: list[str], now: float 
         from app.tradingos import autodelete
 
         try:
+            buttons = (_play(v) or []) + ([extra] if extra and n == 0 else [])  # the claim button, on the first one only
             with autodelete.keep():  # big moments stay in the chat
-                await client.send_message(chat, f"<b>{html.escape(line)}</b>", _play(v), html=True)
+                await client.send_message(chat, f"<b>{html.escape(line)}</b>", buttons or None, html=True)
             sent_at.append(now)
             n += 1
         except Exception as exc:  # noqa: BLE001

@@ -228,3 +228,11 @@ async def gummy_life_post(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     finally:
         await client.aclose()
     return {"chat": chat, "message_id": mid}
+
+
+@router.get("/gummy-life-admin/stats")
+def gummy_life_stats(db: DbSession) -> dict[str, Any]:
+    """Real participation in GUMMY Life Support: players, returning players, actions by type, Passport conversions (stored data only)."""
+    from app.gummy_game import service as gummy_life
+
+    return gummy_life.stats(db)

@@ -31,7 +31,6 @@ async def gummy(db: DbSession) -> dict[str, Any]:
 @router.get("/earn/gummy/life.gif")
 def life_gif(db: DbSession) -> Response:
     """GUMMY as he looks right now in the Telegram game (animated pixel art). Cached a minute."""
-    from app.gummy_game import service as gummy_life, sprite
+    from app.gummy_game import service as gummy_life
 
-    stage, cond = gummy_life.life_view(db)["look"].split(":")
-    return Response(sprite.gif(int(stage), cond), media_type="image/gif", headers={"Cache-Control": "public, max-age=60"})
+    return Response(gummy_life._gif(gummy_life.life_view(db)["look"]), media_type="image/gif", headers={"Cache-Control": "public, max-age=60"})

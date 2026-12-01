@@ -65,8 +65,8 @@ def _pixels(g: list[list[int]], ox: int, oy: int, rows: list[str], colors: dict[
                 _put(g, ox + dx, oy + dy, colors[ch])
 
 
-def frame(stage: int, cond: str, f: int) -> list[list[int]]:
-    """One 48 x 48 frame as palette indices."""
+def frame(stage: int, cond: str, f: int, kiwi: bool = False) -> list[list[int]]:
+    """One 48 x 48 frame as palette indices. kiwi: a Passport member's kiwi sticker in the corner (a cosmetic, 30 minutes)."""
     night = cond == "sleeping"
     g = _blank(night)
     # the IV pole (he's still on life support)
@@ -113,6 +113,9 @@ def frame(stage: int, cond: str, f: int) -> list[list[int]]:
     _face(g, cx, 16 + dy, cond, f, stage)
     _outfit(g, cx, dy, stage, cond, f)
     _overlay(g, cx, dy, cond, f)
+    if kiwi:  # a little kiwi bird (Kiwi Passport) on the floor, bottom left
+        _pixels(g, 1, 38 - f, ["...xx.....", "..xxxx....", ".xxxxxxx..", "xxxxwxxxxx", ".xxxxxxx.x", "..x..x....", "..x..x...."],
+                {"x": INK, "w": GREEN})
     return g
 
 
@@ -208,18 +211,18 @@ STAGES = range(5)
 CONDITIONS = ("dead", "sleeping", "boss", "sick", "hungry", "sad", "happy", "ok")
 
 
-def frames(stage: int, cond: str) -> list[list[list[int]]]:
-    return [frame(stage, cond, 0), frame(stage, cond, 1)]
+def frames(stage: int, cond: str, kiwi: bool = False) -> list[list[list[int]]]:
+    return [frame(stage, cond, 0, kiwi), frame(stage, cond, 1, kiwi)]
 
 
-@lru_cache(maxsize=64)
-def gif(stage: int, cond: str) -> bytes:
+@lru_cache(maxsize=128)
+def gif(stage: int, cond: str, kiwi: bool = False) -> bytes:
     """The animated GIF for one look: two frames, 600 ms each, looping."""
     from PIL import Image
 
     flat = [v for rgb in PALETTE for v in rgb] + [0] * (768 - 3 * len(PALETTE))
     imgs = []
-    for fr in frames(stage, cond):
+    for fr in frames(stage, cond, kiwi):
         im = Image.new("P", (N, N))
         im.putpalette(flat)
         im.putdata([v for row in fr for v in row])

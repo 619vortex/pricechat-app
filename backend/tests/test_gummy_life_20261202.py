@@ -289,7 +289,7 @@ def test_passport_members_see_their_caretaker_record(db: Session, community: Non
     asyncio.run(svc.post(db, bot, CHAT))
     press(db, bot, 31, "feed")
     v = svc.member_view(db, m.id)
-    assert v["points"] == 1 and v["achievements"][0]["key"] == "first_feed" and v["title"] == "Snack Dealer"
+    assert v["points"] == 1 and v["achievements"][0]["key"] == "first_feed" and v["title"] == "Kiwi Caretaker"  # members also earn the Passport-only badge
     assert db.scalar(select(GgPlayer.member_id).where(GgPlayer.tg_user_id == 31)) == m.id
 
 
@@ -361,31 +361,21 @@ def test_yesterdays_head_caretaker_is_crowned_once() -> None:
 # --- on-chain purchases feed GUMMY (owner, 2026-12-02) ---------------------------------------------------------------------------
 
 
-def test_a_buy_feeds_him_in_proportion_with_an_hourly_cap_and_no_points() -> None:
+def test_a_buy_is_shown_but_changes_nothing_in_the_game() -> None:
+    """Owner, 2026-12-02: market activity is kept apart from game progression; nobody needs to buy to keep GUMMY alive."""
     s, ps, rnd = fresh()
-    s["stats"]["food"] = 10
+    e.tick(s, NOON, rnd)
+    before = dict(s["stats"])
     line = e.chain_buy(s, 120.0, NOON, rnd)
-    assert "$120" in line and s["stats"]["food"] == 10 + 12 and ps == {}
-    e.chain_buy(s, 5000.0, NOON + 60, rnd)  # a whale: at most max_food
-    assert s["chain_food"] == 12 + 15
-    e.chain_buy(s, 5000.0, NOON + 120, rnd)  # 30 food an hour from buys: the cap
-    assert s["chain_food"] == 30 and abs(s["stats"]["food"] - (10 + 30)) < 0.5  # (minus two minutes of normal hunger)
-    assert "enough snacks" in e.chain_buy(s, 50.0, NOON + 180, rnd)
-    assert e.chain_buy(s, 3.0, NOON + 3600, rnd) and s["chain_food"] == 2  # a new hour; tiny buys still get min_food
-
-
-def test_a_buy_never_revives_and_he_sleeps_through_buys() -> None:
-    s, ps, rnd = fresh()
+    assert "$120" in line and s["stats"] == before and ps == {} and s["evo_xp"] == 0
+    for i in range(10):
+        e.chain_buy(s, 50.0, NOON + i, rnd)
+    assert s["chain_lines"] == R["chain_buy"]["hour_cap"]  # at most 6 lines an hour
     s["dead"] = True
-    assert e.chain_buy(s, 500.0, NOON, rnd) is None and s["dead"]
-    s2, _, rnd2 = fresh()
-    night = NOON
-    while not e.is_night(night):
-        night += 1800
-    assert e.chain_buy(s2, 500.0, night, rnd2) is None
+    assert e.chain_buy(s, 5000.0, NOON + 4000, rnd) is None and s["dead"]  # never a revive
 
 
-def test_the_trade_feed_feeds_the_game(db: Session, community: None) -> None:
+def test_the_trade_feed_shows_buys_in_the_game_feed_only(db: Session, community: None) -> None:
     from app.earn import gummy_trades
     from tests.test_gummy_trades_20261202 import Bot as TradeBot, Rpc
 
@@ -394,11 +384,85 @@ def test_the_trade_feed_feeds_the_game(db: Session, community: None) -> None:
     asyncio.run(gummy_trades.run(db, TradeBot(), settings, rpc, {"price_usd": 0.000375}))
     rpc.sigs = ["trade1", "none"]
     _, v0, _ = svc.load(db)
-    food0 = v0["game"]["stats"]["food"]
     asyncio.run(gummy_trades.run(db, TradeBot(), settings, rpc, {"price_usd": 0.000375}))
     _, v1, _ = svc.load(db)
-    assert v1["game"]["stats"]["food"] > food0 or e.is_night(NOON)
-    assert any(x.startswith("🛒") for x in v1["game"]["feed"])
+    assert v1["game"]["stats"]["food"] <= v0["game"]["stats"]["food"]
+    assert any(x.startswith("🛒") for x in v1["game"]["feed"]) or e.is_night(NOON)
+
+
+# --- organic growth (owner, 2026-12-02) ----------------------------------------------------------------------------------------------
+
+
+def _member(db: Session, tg: int) -> Any:
+    from app.members import service
+
+    m = service.create_member(db)
+    service.link_identity(db, m, "telegram", str(tg), "ann", "Ann")
+    db.commit()
+    return m
+
+
+def test_passport_members_wear_the_badge_put_a_sticker_on_gummy_and_earn_kiwi_badges(db: Session, community: None) -> None:
+    _member(db, 61)
+    bot = Bot()
+    asyncio.run(svc.post(db, bot, CHAT))
+    press(db, bot, 61, "feed")
+    _, v, _ = svc.load(db)
+    assert v["game"]["feed"][0].startswith("🥝 P61") and svc.look(v["game"], NOON).endswith(":k")
+    row = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == 61))
+    assert "kiwi" in row.data["achievements"] and row.data["first_member"] is True
+    press(db, bot, 62, "feed")  # not a member: no badge, no Kiwi achievements
+    r2 = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == 62))
+    assert "kiwi" not in r2.data["achievements"] and r2.data["first_member"] is False
+    assert sprite.gif(0, "ok", True) != sprite.gif(0, "ok", False)
+
+
+def test_stats_count_players_returning_and_conversion(db: Session, community: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    bot = Bot()
+    asyncio.run(svc.post(db, bot, CHAT))
+    clock = [NOON]
+    monkeypatch.setattr(svc.time, "time", lambda: clock[0])
+    press(db, bot, 71, "feed")
+    press(db, bot, 72, "slap")
+    clock[0] += 86400  # the next day: 71 comes back
+    press(db, bot, 71, "educate")
+    _member(db, 72)  # 72 made a Passport after playing
+    press(db, bot, 72, "exercise")
+    st = svc.stats(db, clock[0])
+    assert st["players"] == 2 and st["returning_players"] == 2 and st["made_a_passport_after_playing"] == 1
+    assert st["conversion_pct"] == 50.0 and st["actions_all_time"]["feed"] == 1
+    assert st["days"][0]["players"] == 2 and st["days"][0]["new"] == 0 and st["days"][1]["new"] == 2
+
+
+def test_the_claim_button_needs_the_approved_campaign_and_comes_rarely(db: Session) -> None:
+    from app.members import gummy_welcome
+
+    v: dict[str, Any] = {}
+    live = SimpleNamespace(gummy_welcome_mode="live")
+    assert svc.claim_row(db, live, v, NOON) is None  # distribution not activated
+    st = gummy_welcome.state(db)
+    st["activated"] = True
+    gummy_welcome._save(db, st=st)
+    assert svc.claim_row(db, SimpleNamespace(gummy_welcome_mode="preview"), v, NOON) is None  # campaign not live
+    row = svc.claim_row(db, live, v, NOON)
+    assert row and row[0]["text"] == "🥝 Claim your Kiwi +100 GUMMY" and "/api/members/gw/go?src=game" in row[0]["url"]
+    v["claim_btn_at"] = NOON
+    assert svc.claim_row(db, live, v, NOON + 3600) is None and svc.claim_row(db, live, v, NOON + 6 * 3600 + 1)
+
+
+def test_the_daily_leaderboard_is_posted_once_at_22(db: Session, community: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    bot = Bot()
+    asyncio.run(svc.post(db, bot, CHAT))
+    clock = [NOON]
+    monkeypatch.setattr(svc.time, "time", lambda: clock[0])
+    press(db, bot, 81, "feed")
+    press(db, bot, 82, "educate")
+    while e.hour_of(clock[0]) < 22:
+        clock[0] += 1800
+    asyncio.run(svc.tick_job(db, bot, LIVE))
+    asyncio.run(svc.tick_job(db, bot, LIVE))
+    boards = [c for c in bot.calls if c[0] == "send_message" and "Today's GUMMY caretakers" in c[2]]
+    assert len(boards) == 1 and "1. P82: 2" in boards[0][2] and "2. P81: 1" in boards[0][2]
 
 
 # --- taps show up in the chat (owner, 2026-12-02) -------------------------------------------------------------------------------

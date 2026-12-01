@@ -65,7 +65,7 @@ h1{font:16px/1.4 "Press Start 2P",monospace;color:var(--pink);margin:0 0 6px}
         <div class="who" id="who"></div>
         <div class="desk">
           <button id="ff1">+1 hour</button><button id="ff6">+6 hours</button><button id="ffn">Skip to night</button>
-          <button id="ffb">Summon today's boss</button><button id="crowd">10 random caretakers tap (group hug)</button><button id="buy">On-chain buy: $120 of GUMMY</button><button id="reset">Start over</button>
+          <button id="ffb">Summon today's boss</button><button id="crowd">10 random caretakers tap (group hug)</button><button id="buy">On-chain buy: $120 (shown, never counted)</button><button id="reset">Start over</button>
         </div>
         <p class="note">Revive needs three different people: switch person between taps. At night (00:00-07:00 Dubai) GUMMY sleeps and nothing decays.</p>
       </section>
@@ -185,7 +185,7 @@ $("crowd").onclick = () => {
   }
   render(); toast("10 caretakers tapped. The message was edited, not re-posted.");
 };
-$("buy").onclick = () => { const l = E.chainBuy(s, 120, now, rnd); if (l) { note([l]); toast(l); } else toast("He's asleep or dead: buys don't feed him then."); render(); };
+$("buy").onclick = () => { const l = E.chainBuy(s, 120, now, rnd); if (l) { note([l]); toast(l); } else toast("Not shown: he's asleep or dead, or 6 buys were already shown this hour."); render(); };
 $("reset").onclick = start;
 start();
 }

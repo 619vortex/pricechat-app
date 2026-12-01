@@ -11,8 +11,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
+from html import escape as html_escape
 from typing import Any
 
 from sqlalchemy import select
@@ -85,12 +87,14 @@ def _store_players(db: Session, ps: dict[str, dict[str, Any]], rows: dict[str, G
 
 
 def look(game: dict[str, Any], now: float) -> str:
-    return f"{game['stage']}:{engine.condition(game, now)}"
+    """stage:condition, plus ":k" while a Passport member's kiwi sticker is on the picture."""
+    kiwi = ":k" if now < float(game.get("kiwi_until") or 0) and not game["dead"] else ""
+    return f"{game['stage']}:{engine.condition(game, now)}{kiwi}"
 
 
 def _gif(lk: str) -> bytes:
-    stage, cond = lk.split(":")
-    return sprite.gif(int(stage), cond)
+    parts = lk.split(":")
+    return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k")
 
 
 async def _market_mood() -> str | None:
@@ -213,7 +217,8 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
 
 
 def _nudge(db: Session, settings: Any, uid: int, p: dict[str, Any], now: float) -> str | None:
-    """Once a day, for caretakers without a Passport, while the GUMMY welcome campaign is visible."""
+    """Once a day, for caretakers without a Passport, while the GUMMY welcome campaign is visible. Counted as a GUMMY Welcome touch, so a
+    Passport made afterwards is attributed to the game."""
     from app.members import gummy_welcome
 
     if gummy_welcome.member_of_tg(db, uid) is not None or p.get("nudged") == engine.day_key(now):
@@ -221,6 +226,7 @@ def _nudge(db: Session, settings: Any, uid: int, p: dict[str, Any], now: float) 
     if not gummy_welcome.visible(settings, gummy_welcome.is_owner_tg(db, uid)):
         return None
     p["nudged"] = engine.day_key(now)
+    gummy_welcome.event(db, "card", tg_user_id=uid, source="game")
     return engine.RULES["passport_nudge"]
 
 
@@ -242,7 +248,19 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await client.answer_callback(cq.get("id"), engine.leaderboard(ps, now, str(uid)), alert=True)
         return
     row, v, rnd = load(db)
+    from app.members.gummy_welcome import member_of_tg
+
+    member = member_of_tg(db, uid) is not None
+    p0 = ps.setdefault(str(uid), engine.new_player(name))
+    p0["member"] = member
+    p0.setdefault("first_member", member)  # had a Passport when they first played? (conversion tracking)
+    if member:  # Passport members wear the badge everywhere in the game (owner, 2026-12-02)
+        name = f"{engine.RULES['member_badge']} {name}"
     out = engine.act(v["game"], ps, str(uid), name, action, now, rnd)
+    if out["ok"]:
+        if member:  # the cosmetic ability: a kiwi sticker on GUMMY's picture for everyone to see
+            v["game"]["kiwi_until"] = now + engine.RULES["kiwi_sticker_minutes"] * 60
+        _count(v, now, str(uid), action, ps[str(uid)], out)
     touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)}
     nudge = _nudge(db, settings, uid, ps[str(uid)], now) if out["ok"] else None
     _store_players(db, ps, rows, touched)
@@ -256,11 +274,76 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         text += "\n\n" + nudge
     await client.answer_callback(cq.get("id"), text[:200], alert=bool(out["new_achievements"] or nudge))
     if out["ok"]:
-        await _to_chat(db, client, [out["toast"]], out["announce"])
+        await _to_chat(db, client, [out["toast"]], out["announce"], settings)
         await flush(db, client)
 
 
-async def _to_chat(db: Session, client: Any, actions: list[str], moments: list[str]) -> None:
+MOMENT_KINDS = {"💀": "deaths", "⚡": "revives", "🤗": "group_hugs", "🏆": "bosses_beaten", "😵": "bosses_escaped", "🎯": "missions",
+                "✨": "evolutions"}
+
+
+def _count(v: dict[str, Any], now: float, uid: str, action: str, p: dict[str, Any], out: dict[str, Any]) -> None:
+    """Daily participation (kept 30 days): what people do, who plays, who is new, who has a Passport, the moments they caused."""
+    day = str(engine.day_key(now))
+    daily = v.setdefault("daily", {})
+    d = daily.setdefault(day, {"actions": {}, "players": [], "new": 0, "members": [], "moments": {}})
+    d["actions"][action] = d["actions"].get(action, 0) + 1
+    if uid not in d["players"]:
+        d["players"].append(uid)
+        if len(p.get("days") or []) <= 1:
+            d["new"] += 1
+    if p.get("member") and uid not in d["members"]:
+        d["members"].append(uid)
+    for line in out.get("announce") or []:
+        for pre, key in MOMENT_KINDS.items():
+            if line.startswith(pre):
+                d["moments"][key] = d["moments"].get(key, 0) + 1
+    for k in sorted(daily)[:-30]:
+        daily.pop(k, None)
+
+
+def stats(db: Session, now: float | None = None) -> dict[str, Any]:
+    """Real participation for the owner (2026-12-02: "monitor real participation for 48 hours"): unique and returning players, daily
+    actions by type, Passport members, Passports made after playing and the conversion rate. Stored data only."""
+    now = now or time.time()
+    _, v, _ = load(db)
+    rows = list(db.scalars(select(GgPlayer)))
+    ps = [{**engine.new_player(r.name), **(r.data or {}), "_member_id": r.member_id} for r in rows]
+    started_without = [p for p in ps if p.get("first_member") is False]
+    converted = [p for p in started_without if p["_member_id"]]
+    days = []
+    for k in sorted((v.get("daily") or {}), reverse=True)[:7]:
+        d = v["daily"][k]
+        days.append({"day": int(k), "players": len(d["players"]), "new": d["new"], "returning": len(d["players"]) - d["new"],
+                     "members": len(d["members"]), "actions": d["actions"], "total_actions": sum(d["actions"].values()),
+                     "moments": d.get("moments", {})})
+    return {"players": len(ps), "returning_players": sum(1 for p in ps if len(p.get("days") or []) >= 2),
+            "passport_players": sum(1 for p in ps if p["_member_id"]), "started_without_passport": len(started_without),
+            "made_a_passport_after_playing": len(converted),
+            "conversion_pct": round(100 * len(converted) / len(started_without), 1) if started_without else None,
+            "actions_all_time": {a: sum(p["counts"].get(a, 0) for p in ps) for a in engine.RULES["actions"]},
+            "days": days, "deaths": v["game"]["deaths"], "revives": v["game"]["revives"], "stage": v["game"]["stage"]}
+
+
+def board(ps: dict[str, dict[str, Any]], day: int, n: int = 10) -> list[tuple[int, str]]:
+    best = sorted(((p["day_points"], p["name"]) for p in ps.values() if p.get("day") == day and p["day_points"] > 0), reverse=True)
+    return best[:n]
+
+
+def claim_row(db: Session, settings: Any, v: dict[str, Any], now: float) -> list[dict[str, str]] | None:
+    """The "Claim your Kiwi +100 GUMMY" button, occasionally (once every 6 h at most) under a milestone, and only once the funded
+    GUMMY Welcome campaign is approved: distribution activated and GUMMY_WELCOME_MODE live."""
+    from app.members import gummy_welcome
+
+    if gummy_welcome.mode(settings) != "live" or not gummy_welcome.activated(db):
+        return None
+    if now - float(v.get("claim_btn_at") or 0) < 6 * 3600:
+        return None
+    amount = int(gummy_welcome.config(db)["amount"])
+    return [{"text": f"🥝 Claim your Kiwi +{amount} GUMMY", "url": gummy_welcome.join_url("game")}]
+
+
+async def _to_chat(db: Session, client: Any, actions: list[str], moments: list[str], settings: Any = None) -> None:
     """The ticker and the big moments in the chat (app/gummy_game/chat.py). Never raises."""
     from app.gummy_game import chat
 
@@ -268,7 +351,9 @@ async def _to_chat(db: Session, client: Any, actions: list[str], moments: list[s
         row, v, rnd = load(db)
         for line in actions:
             await chat.on_action(db, client, v, line)
-        await chat.announce(client, v, moments)
+        extra = claim_row(db, settings, v, time.time()) if settings is not None and any(chat.is_big(x) for x in moments) else None
+        if await chat.announce(client, v, moments, extra=extra) and extra:
+            v["claim_btn_at"] = time.time()
         save(db, row, v, rnd)
         db.commit()
     except Exception as exc:  # noqa: BLE001
@@ -315,6 +400,27 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                 log.warning("GUMMY Life message not posted in %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
                 return {"post_failed": type(exc).__name__}
     said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
+    if client is not None and engine.hour_of(time.time()) >= 22 and v.get("board_day") != today and (v.get("msg") or {}).get("chat"):
+        v["board_day"] = today  # the daily caretaker leaderboard, once, before he sleeps
+        top = board(players(db)[0], today)
+        if top:
+            from app.gummy_game import chat as gchat
+
+            text = "🏆 <b>Today's GUMMY caretakers</b>\n" + "\n".join(f"{i + 1}. {html_escape(nm)}: {pts}" for i, (pts, nm) in enumerate(top))
+            text += "\n\n🥝 = Kiwi Passport member"
+            extra = claim_row(db, settings, v, time.time())
+            try:
+                from app.tradingos import autodelete
+
+                with autodelete.keep():
+                    await client.send_message(v["msg"]["chat"], text, (gchat._play(v) or []) + ([extra] if extra else []) or None, html=True)
+                if extra:
+                    v["claim_btn_at"] = time.time()
+            except Exception as exc:  # noqa: BLE001
+                log.info("GUMMY leaderboard not posted (%s)", type(exc).__name__)
+    if crowned is not None or (v["game"].get("crowned") == today - 1 and v.get("stats_day") != today):
+        v["stats_day"] = today  # once a day, with the crown: the numbers, in the logs (and Admin)
+        log.warning("gummy life stats: %s", json.dumps(stats(db), default=str))
     if client is not None:  # big moments in the chat (boss, death, crown...) and any ticker edit still waiting
         from app.gummy_game import chat
 

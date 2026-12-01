@@ -238,6 +238,10 @@ def _roll_player(p: dict[str, Any], now: float) -> None:
 
 def _award(p: dict[str, Any], points: int, now: float) -> int:
     _roll_player(p, now)
+    days = p.setdefault("days", [])
+    if day_key(now) not in days:
+        days.append(day_key(now))  # the days they played (returning players), last 60 kept
+        del days[:-60]
     room = max(0, RULES["daily_point_cap"] - p["day_points"])
     got = min(points, room)
     p["points"] += got
@@ -246,12 +250,24 @@ def _award(p: dict[str, Any], points: int, now: float) -> int:
     return got
 
 
+def _need(p: dict[str, Any], k: str) -> int:
+    if k == "points":
+        return p["points"]
+    if k == "boss_wins":
+        return p["boss_wins"]
+    if k == "member":  # a linked Kiwi Passport (set by the service on every tap): the Passport-only badges
+        return 1 if p.get("member") else 0
+    if k == "days":
+        return len(p.get("days") or [])
+    return p["counts"].get(k, 0)
+
+
 def achievements_due(p: dict[str, Any]) -> list[str]:
     have = []
     for key, a in RULES["achievements"].items():
         if key in p["achievements"]:
             continue
-        ok = all((p["points"] if k == "points" else p["boss_wins"] if k == "boss_wins" else p["counts"].get(k, 0)) >= n for k, n in a["need"].items())
+        ok = all(_need(p, k) >= n for k, n in a["need"].items())
         if ok:
             have.append(key)
     return have
@@ -385,24 +401,19 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
 
 
 def chain_buy(s: dict[str, Any], usd: float, now: float, rnd: Rnd) -> str | None:
-    """An on-chain GUMMY purchase feeds him (owner, 2026-12-02). Capped per hour; no points; never while dead or asleep. Returns the line."""
+    """An on-chain GUMMY purchase is shown in the feed and changes nothing in the game (owner, 2026-12-02: market activity is kept
+    apart from game progression). At most hour_cap lines an hour; nothing while he's dead or asleep. Returns the line."""
     tick(s, now, rnd)
     if s["dead"] or is_night(now) or usd <= 0:
         return None
     c = RULES["chain_buy"]
     hour = math.floor(now / HOUR)
     if s.get("chain_hour") != hour:
-        s["chain_hour"], s["chain_food"] = hour, 0
-    room = c["hour_cap"] - s["chain_food"]
-    shown = f"{usd:,.0f}"
-    if room <= 0:
-        line = c["full_line"].format(usd=shown)
-        _say(s, line)
-        return line
-    food = min(room, max(c["min_food"], min(c["max_food"], math.floor(usd * c["food_per_usd"]))))
-    s["chain_food"] += food
-    _apply(s, {"food": food, "happy": c["happy"]})
-    line = rnd.pick(c["lines"]).format(usd=shown, food=food)
+        s["chain_hour"], s["chain_lines"] = hour, 0
+    if s.get("chain_lines", 0) >= c["hour_cap"]:
+        return None
+    s["chain_lines"] = s.get("chain_lines", 0) + 1
+    line = rnd.pick(c["lines"]).format(usd=f"{math.floor(usd + 0.5):,}")  # half-up, as in the JavaScript copy
     _say(s, line)
     return line
 

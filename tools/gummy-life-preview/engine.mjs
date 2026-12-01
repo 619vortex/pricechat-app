@@ -117,15 +117,24 @@ export function makeEngine(RULES) {
   }
   function award(p, points, now) {
     rollPlayer(p, now);
+    if (!p.days) p.days = [];
+    if (!p.days.includes(dayKey(now))) { p.days.push(dayKey(now)); p.days.splice(0, Math.max(0, p.days.length - 60)); }
     const got = Math.min(points, Math.max(0, RULES.daily_point_cap - p.day_points));
     p.points += got; p.day_points += got; p.week_points += got;
     return got;
+  }
+  function need(p, k) {
+    if (k === "points") return p.points;
+    if (k === "boss_wins") return p.boss_wins;
+    if (k === "member") return p.member ? 1 : 0;
+    if (k === "days") return (p.days || []).length;
+    return p.counts[k] || 0;
   }
   function achievementsDue(p) {
     const have = [];
     for (const [key, a] of Object.entries(RULES.achievements)) {
       if (p.achievements.includes(key)) continue;
-      if (Object.entries(a.need).every(([k, n]) => (k === "points" ? p.points : k === "boss_wins" ? p.boss_wins : (p.counts[k] || 0)) >= n)) have.push(key);
+      if (Object.entries(a.need).every(([k, n]) => need(p, k) >= n)) have.push(key);
     }
     return have;
   }
@@ -228,14 +237,10 @@ export function makeEngine(RULES) {
     tick(s, now, rnd);
     if (s.dead || isNight(now) || usd <= 0) return null;
     const c = RULES.chain_buy, hour = Math.floor(now / HOUR);
-    if (s.chain_hour !== hour) { s.chain_hour = hour; s.chain_food = 0; }
-    const room = c.hour_cap - s.chain_food;
-    const shown = Math.round(usd).toLocaleString("en-US");
-    if (room <= 0) { const l = fmt(c.full_line, { usd: shown }); say(s, l); return l; }
-    const food = Math.min(room, Math.max(c.min_food, Math.min(c.max_food, Math.floor(usd * c.food_per_usd))));
-    s.chain_food += food;
-    apply(s, { food, happy: c.happy });
-    const line = fmt(rnd.pick(c.lines), { usd: shown, food });
+    if (s.chain_hour !== hour) { s.chain_hour = hour; s.chain_lines = 0; }
+    if ((s.chain_lines || 0) >= c.hour_cap) return null;
+    s.chain_lines = (s.chain_lines || 0) + 1;
+    const line = fmt(rnd.pick(c.lines), { usd: Math.round(usd).toLocaleString("en-US") });
     say(s, line);
     return line;
   }
