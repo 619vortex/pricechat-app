@@ -40,8 +40,13 @@ BATCH = 200
 SEALING_MODULES = {
     "app/security/secrets.py", "app/invites/service.py", "app/members/auth.py", "app/members/rewards.py",
     "app/members/x_actions.py", "app/tradingbot/service.py", "app/tradingos/exchange.py",
-    "app/vpn/service.py",
+    "app/vpn/service.py", "app/members/gummy_welcome.py",
 }
+
+# Sealed values inside JSON documents (not a column of their own): (ex_settings key, path inside the JSON value).
+JSON_SITES = [
+    ("gummy_welcome", ("state", "wallet_enc")),  # the GUMMY welcome campaign wallet's key (members/gummy_welcome.py): its GUMMY depends on it
+]
 
 # how each site wraps protect()'s bytes into a text column
 _B64: tuple[Callable[[str], bytes], Callable[[bytes], str]] = (base64.b64decode, lambda b: base64.b64encode(b).decode())
@@ -109,6 +114,39 @@ def _column(db: Session, model: Any, attr: str, wrap: Any, batch: int) -> dict[s
         db.commit()
 
 
+def _json_site(db: Session, key: str, path: tuple[str, ...]) -> dict[str, int]:
+    """One sealed value (base64 text) inside an ex_settings JSON document."""
+    from app.models.exchange import ExSetting
+
+    out = _counts()
+    row = db.get(ExSetting, key)
+    holder: Any = row.value if row is not None else None
+    for p in path[:-1]:
+        holder = holder.get(p) if isinstance(holder, dict) else None
+    value = holder.get(path[-1]) if isinstance(holder, dict) else None
+    if not value:
+        return out
+    raw = base64.b64decode(value)
+    try:
+        new = reseal(raw)
+    except SecretStoreError:
+        out["failed"] += 1
+        return out
+    if new is None:
+        out["current" if raw.startswith(b"fernet:") else "other"] += 1
+        return out
+    doc = dict(row.value)  # a new dict, so the JSON column is saved
+    h = doc
+    for p in path[:-1]:
+        h[p] = dict(h[p])
+        h = h[p]
+    h[path[-1]] = base64.b64encode(new).decode()
+    row.value = doc
+    db.commit()
+    out["rotated"] += 1
+    return out
+
+
 def run(db: Session, settings: Settings | None = None, batch: int = BATCH) -> dict[str, Any]:
     """Re-seal every stored value under the current key. Idempotent; returns counts per place."""
     from app.security import credentials
@@ -121,6 +159,14 @@ def run(db: Session, settings: Settings | None = None, batch: int = BATCH) -> di
         try:
             sites[name] = _column(db, model, attr, wrap, batch)
         except Exception as exc:  # noqa: BLE001 - one broken table doesn't stop the others
+            db.rollback()
+            logger.warning("Rekey: %s failed (%s)", name, type(exc).__name__)
+            sites[name] = {**_counts(), "error": 1}
+    for key, path in JSON_SITES:
+        name = f"ex_settings[{key}].{'.'.join(path)}"
+        try:
+            sites[name] = _json_site(db, key, path)
+        except Exception as exc:  # noqa: BLE001
             db.rollback()
             logger.warning("Rekey: %s failed (%s)", name, type(exc).__name__)
             sites[name] = {**_counts(), "error": 1}

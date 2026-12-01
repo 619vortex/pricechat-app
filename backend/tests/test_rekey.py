@@ -244,3 +244,18 @@ def test_startup_runs_the_pass_in_the_background_and_never_raises(keys, monkeypa
 
     keys(NEW, "not-a-key")  # a broken setting is logged, not raised
     rekey.run_at_startup(SessionLocal)
+
+
+def test_the_gummy_welcome_campaign_wallet_survives_a_key_rotation(keys, db: Session) -> None:  # type: ignore[no-untyped-def]
+    """Its GUMMY depends on the key: after a rotation (and with the old key removed) the server must still sign as the same wallet."""
+    from app.members import gummy_welcome, solana_tx
+
+    keys(OLD)
+    addr = gummy_welcome.create_wallet(db, "test")
+    keys(NEW, OLD)
+    out = rekey.run(db)
+    assert out["sites"]["ex_settings[gummy_welcome].state.wallet_enc"]["rotated"] == 1
+    keys(NEW)
+    db.expire_all()
+    assert solana_tx.address_of(gummy_welcome._seed(db)) == addr
+    assert rekey.run(db)["sites"]["ex_settings[gummy_welcome].state.wallet_enc"] == {"rotated": 0, "current": 1, "failed": 0, "other": 0}
