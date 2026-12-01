@@ -273,7 +273,11 @@ class Settings(BaseSettings):
     gummy_welcome_mode: str = Field("off", pattern="^(off|preview|live)$")
     # GUMMY Life Support (app/gummy_game): off = nothing; preview = only in the owner's private chat; live = the community group.
     gummy_life_mode: str = Field("off", pattern="^(off|preview|live)$")
-    gummy_life_chat: str = ""  # where the game message lives (e.g. @thegummyonsolana); empty = the Price Chat community group
+    gummy_life_chat: str = ""
+    # GUMMY's story (app/gummy_game/story.py): off | shadow (decided + written + logged, nothing posted or changed) | live
+    gummy_story_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    # GUMMY's own wallet + PAPER liquidity (app/gummy_game/wallet.py): off | paper (no transaction can be sent in this mode)
+    gummy_wallet_mode: str = Field("off", pattern="^(off|paper)$")  # where the game message lives (e.g. @thegummyonsolana); empty = the Price Chat community group
     # GUMMY buys and sells announced in a Telegram chat (app/earn/gummy_trades.py): empty = off
     gummy_trades_chat: str = ""
     gummy_trades_min_usd: float = 10.0

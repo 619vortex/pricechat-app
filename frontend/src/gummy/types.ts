@@ -53,3 +53,19 @@ export function moodOf(trades1h: number | null | undefined): Mood {
   const n = trades1h ?? 0;
   return n >= 40 ? "partying" : n >= 12 ? "awake" : n >= 3 ? "stirring" : "asleep";
 }
+
+/** GET /api/earn/gummy/wallet: GUMMY's own public Solana wallet and his PAPER (simulated) liquidity position. */
+export interface GummyWalletState {
+  mode: "paper" | string;
+  address: string;
+  explorer: string; // Solscan account link
+  balances: { sol: number | null; gummy: number | null; checked_at: string | null; error: string | null };
+  pool: { dex: string; pair: string; url: string; price_usd: number | null; liquidity_usd: number | null; volume_24h_usd: number | null } | null;
+  paper: {
+    opened_at: string; notional_usd: number; entry_price: number; price: number; value_usd: number; hodl_usd: number;
+    il_pct: number; fees_usd: number; pnl_usd: number; pnl_pct: number; pool_share_pct: number; fee_rate: number;
+    history: [number, number, number, number][]; // [unix seconds, value_usd, hodl_usd, fees_usd], hourly
+  } | null;
+  report: string | null; // GUMMY's latest 18:00 money report
+  note: string;
+}

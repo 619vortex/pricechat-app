@@ -228,3 +228,28 @@
 .gm-lifebar meter { width: 100%; }
 .gm-lifenote { font-size: 13px; }
 @media (max-width: 520px) { .gm-lifewin { grid-template-columns: 1fr; } }
+
+/* GUMMY_WALLET.EXE: his public wallet and PAPER liquidity position (transparency only) */
+.gw-lede { margin: 0 0 8px !important; font-size: 14px; }
+.gw-addr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 8px; }
+.gw-addr__label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--gm-muted); }
+.gw-addr__value { font-family: var(--gm-mono); font-weight: 700; font-size: 15px; background: #fff; padding: 2px 6px; overflow-wrap: anywhere;
+  border: 2px solid; border-color: var(--gm-dark) var(--gm-hi) var(--gm-hi) var(--gm-dark); }
+.gw-copy { font-size: 12px; padding: 2px 10px; }
+.gw-addr__link { font-size: 13px; font-weight: 700; }
+.gw-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.gw-checked { margin-top: 4px !important; }
+.gw-err { color: var(--gm-down); font-weight: 700; }
+.gw-paper { margin-top: 10px; padding: 8px; background: var(--gm-face-2); border: 2px solid; border-color: var(--gm-dark) var(--gm-hi) var(--gm-hi) var(--gm-dark); }
+.gw-paper__head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px !important; font-size: 14px !important; }
+.gw-badge { font-family: var(--gm-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.1em; color: #6a5300; background: var(--gm-paper);
+  border: 2px dashed #b9a75a; padding: 0 6px; transform: rotate(-3deg); }
+.gw-pool { margin: 0 0 6px !important; font-size: 13px; overflow-wrap: anywhere; }
+.gw-sub { font-size: 13px; }
+.gw-chart { margin-top: 8px; }
+.gw-legend { display: inline-flex; flex-wrap: wrap; gap: 10px; }
+.gw-key { display: inline-block; width: 16px; height: 0; vertical-align: middle; border-top: 3px solid var(--gm-phos); }
+.gw-key--hodl { border-top: 3px dashed var(--gm-candy-1); }
+.gw-line--hodl { fill: none; stroke: var(--gm-candy-1); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.gw-report { margin-top: 10px !important; margin-left: 12px !important; }
+.gw-report p { margin: 0; }

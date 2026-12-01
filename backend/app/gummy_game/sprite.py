@@ -65,7 +65,7 @@ def _pixels(g: list[list[int]], ox: int, oy: int, rows: list[str], colors: dict[
                 _put(g, ox + dx, oy + dy, colors[ch])
 
 
-def frame(stage: int, cond: str, f: int, kiwi: bool = False) -> list[list[int]]:
+def frame(stage: int, cond: str, f: int, kiwi: bool = False, outfit: str = "") -> list[list[int]]:
     """One 48 x 48 frame as palette indices. kiwi: a Passport member's kiwi sticker in the corner (a cosmetic, 30 minutes)."""
     night = cond == "sleeping"
     g = _blank(night)
@@ -113,6 +113,8 @@ def frame(stage: int, cond: str, f: int, kiwi: bool = False) -> list[list[int]]:
     _face(g, cx, 16 + dy, cond, f, stage)
     _outfit(g, cx, dy, stage, cond, f)
     _overlay(g, cx, dy, cond, f)
+    if outfit and cond != "dead":
+        _job_outfit(g, cx, dy, outfit, f)
     if kiwi:  # a little kiwi bird (Kiwi Passport) on the floor, bottom left
         _pixels(g, 1, 38 - f, ["...xx.....", "..xxxx....", ".xxxxxxx..", "xxxxwxxxxx", ".xxxxxxx.x", "..x..x....", "..x..x...."],
                 {"x": INK, "w": GREEN})
@@ -207,22 +209,39 @@ def _overlay(g: list[list[int]], cx: int, dy: int, cond: str, f: int) -> None:
             _put(g, x, y, YELLOW)
 
 
+def _job_outfit(g: list[list[int]], cx: int, dy: int, outfit: str, f: int) -> None:
+    """GUMMY's work clothes for the day's job (app/gummy_game/story.py JOBS)."""
+    c = {"w": WHITE, "x": INK, "y": YELLOW, "r": RED, "t": TEAL, "m": METAL, "p": PURPLE, "g": GREEN}
+    if outfit == "apron":
+        _pixels(g, cx - 6, 25 + dy, ["w..........w", ".w........w.", "..wwwwwwww..", "..wwwwwwww..", "..wwwttwww..", "..wwwwwwww.."], c)
+    elif outfit == "headphones":
+        _pixels(g, cx - 11, 8 + dy, [".xxxxxxxxxxxxxxxxxxxx.", "x....................x"], c)
+        for ox in (cx - 12, cx + 10):
+            _pixels(g, ox, 13 + dy, ["pp", "pp", "pp"], c)
+    elif outfit == "tie":
+        _pixels(g, cx - 1, 22 + dy, ["rr", "rr", ".r", "rr", "rr"], c)
+    elif outfit == "whistle":
+        _pixels(g, cx - 4, 21 + dy, ["y.......", ".y......", "..mmm...", "..mmm..."], c)
+    elif outfit == "chefhat":
+        _pixels(g, cx - 5, 1 + dy - f, [".wwwwwwww.", "wwwwwwwwww", "wwwwwwwwww", ".wwwwwwww.", ".xxxxxxxx."], c)
+
+
 STAGES = range(5)
 CONDITIONS = ("dead", "sleeping", "boss", "sick", "hungry", "sad", "happy", "ok")
 
 
-def frames(stage: int, cond: str, kiwi: bool = False) -> list[list[list[int]]]:
-    return [frame(stage, cond, 0, kiwi), frame(stage, cond, 1, kiwi)]
+def frames(stage: int, cond: str, kiwi: bool = False, outfit: str = "") -> list[list[list[int]]]:
+    return [frame(stage, cond, 0, kiwi, outfit), frame(stage, cond, 1, kiwi, outfit)]
 
 
-@lru_cache(maxsize=128)
-def gif(stage: int, cond: str, kiwi: bool = False) -> bytes:
+@lru_cache(maxsize=256)
+def gif(stage: int, cond: str, kiwi: bool = False, outfit: str = "") -> bytes:
     """The animated GIF for one look: two frames, 600 ms each, looping."""
     from PIL import Image
 
     flat = [v for rgb in PALETTE for v in rgb] + [0] * (768 - 3 * len(PALETTE))
     imgs = []
-    for fr in frames(stage, cond, kiwi):
+    for fr in frames(stage, cond, kiwi, outfit):
         im = Image.new("P", (N, N))
         im.putpalette(flat)
         im.putdata([v for row in fr for v in row])
