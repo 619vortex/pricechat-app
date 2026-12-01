@@ -12,7 +12,7 @@ unless asked for one named variable.
   python scripts/railway_api.py preflight                the service settings a deploy depends on, checked (exit 1 if wrong)
   python scripts/railway_api.py last-good                the newest SUCCESS deployment (the rollback target)
   python scripts/railway_api.py up <commit>              upload backend/ of <commit> (git archive) = `railway up backend --path-as-root`
-  python scripts/railway_api.py wait <deployment id>     follow it until SUCCESS / FAILED, then check startup, migrations and health
+  python scripts/railway_api.py wait <id> [--migrations] follow it until SUCCESS / FAILED, then check startup, migrations and health
   python scripts/railway_api.py rollback <deployment id> redeploy an earlier deployment (Railway's own rollback)
 
 2026-12-01 incident: the service's Custom Start Command and Pre-Deploy Command had been set to "github-actions-deploy" in the Railway
@@ -125,8 +125,15 @@ def up(commit: str) -> str:
     return json.load(urllib.request.urlopen(req, timeout=600))["deploymentId"]
 
 
-def wait(dep: str, timeout_s: int = 1500) -> tuple[bool, str]:
-    """(ok, why): the deployment reached SUCCESS, the app logged startup and the migration check, and the health URL answers 200."""
+def _found(dep: str, text: str) -> list[str]:
+    q = "query($d:String!,$f:String){deploymentLogs(deploymentId:$d,limit:50,filter:$f){message}}"
+    return [r["message"] for r in gql(q, {"d": dep, "f": text})["deploymentLogs"]]
+
+
+def wait(dep: str, timeout_s: int = 1500, migrations: bool = False) -> tuple[bool, str]:
+    """(ok, why): the deployment reached SUCCESS, the app logged "Application startup complete" with no traceback, the migration check
+    ran when this release adds migrations (the app logs "Database schema is up to date" only after an upgrade), and health answers 200.
+    Logs are searched with Railway's filter, not read from a window of the latest lines (startup is busy: 400 lines last ~30 s)."""
     start = time.time()
     status = "?"
     while time.time() - start < timeout_s:
@@ -138,17 +145,17 @@ def wait(dep: str, timeout_s: int = 1500) -> tuple[bool, str]:
         q = "query($d:String!){deploymentLogs(deploymentId:$d,limit:40){message}}"
         tail = [r["message"] for r in gql(q, {"d": dep})["deploymentLogs"]][-8:]
         return False, f"deployment {dep} ended {status}; last log lines: {tail}"
-    q = "query($d:String!){deploymentLogs(deploymentId:$d,limit:400){message}}"
-    lines = [r["message"] for r in gql(q, {"d": dep})["deploymentLogs"]]
-    if not any("Application startup complete" in x for x in lines):
+    if not _found(dep, "Application startup complete"):
         return False, "no 'Application startup complete' in the logs"
-    if not any("Database schema is up to date" in x for x in lines):
-        return False, "no 'Database schema is up to date' (migration check) in the logs"
+    if _found(dep, "Traceback"):
+        return False, "a Traceback in the startup logs: python scripts/railway_api.py logs 400 Traceback"
+    if migrations and not _found(dep, "Database schema is up to date"):
+        return False, "this release adds migrations but the logs have no 'Database schema is up to date'"
     try:
         code = urllib.request.urlopen(urllib.request.Request(HEALTH, headers={"User-Agent": "pricechat-ops"}), timeout=20).status
     except Exception as e:  # noqa: BLE001
         return False, f"health check failed: {e}"
-    return (code == 200), f"health {code}"
+    return (code == 200), f"health {code}" + (", migrations applied" if migrations else ", no new migrations")
 
 
 def rollback(dep: str) -> None:
@@ -180,7 +187,7 @@ def main(argv: list[str]) -> None:
     elif cmd == "up":
         print(up(argv[1]))
     elif cmd == "wait":
-        ok, why = wait(argv[1])
+        ok, why = wait(argv[1], migrations="--migrations" in argv)
         print(("ok: " if ok else "FAILED: ") + why)
         raise SystemExit(0 if ok else 1)
     elif cmd == "rollback":

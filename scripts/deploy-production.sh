@@ -49,7 +49,9 @@ if [ "$part" != "--frontend-only" ]; then
     echo "Rollback target (last good deployment): ${good:-none}"
     dep="$(python "$root/scripts/railway_api.py" up "$head" | tr -d '\r')"
     echo "Backend: Railway deployment $dep (uploaded backend/ of $head)"
-    python "$root/scripts/railway_api.py" wait "$dep" || {
+    migr=""  # the release adds migrations: the migration check must show in the logs
+    if [ -n "$prev" ] && [ -n "$(git diff --name-only --diff-filter=A "$prev" HEAD -- backend/migrations/versions)" ]; then migr="--migrations"; fi
+    python "$root/scripts/railway_api.py" wait "$dep" $migr || {
       echo "Backend deploy NOT healthy. The previous deployment keeps serving if this one never became active." >&2
       echo "If production is broken: python scripts/railway_api.py rollback $good" >&2
       exit 1; }
