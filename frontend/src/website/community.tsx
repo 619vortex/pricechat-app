@@ -13,6 +13,7 @@ import { RankKiwi } from "./RankKiwi";
 import { InviteModal, useReferrals } from "./invite";
 import { rememberVpnReturn, vpnReturnPage } from "./vpnConfig";
 import { LoginPanel } from "./emailLogin";
+import { GummyJoinBanner } from "./gummyWelcome";
 import { ConnectButton, PIcon, TelegramButton } from "./socialButtons";
 
 export { ConnectButton, PIcon, TelegramButton };
@@ -50,6 +51,7 @@ export function JoinPage() {
   const [providers, setProviders] = useState<Providers | null>(null);
   const [invited, setInvited] = useState<{ welcome_xp: number } | null>(null);
   const error = param("error");
+  const gummyOffer = param("offer") === "gummy";  // the Telegram bot's GUMMY Welcome link: /join?via=telegram&offer=gummy&src=...
   const [next] = useState(() => vpnReturnPage(param("next")));  // /join?next=/vpn: signing in from Kiwi VPN comes back to it (vpnConfig.ts)
   useEffect(() => {
     if (next) rememberVpnReturn(next);
@@ -65,8 +67,8 @@ export function JoinPage() {
     }).then((r) => r.valid && !r.signed_in && setInvited({ welcome_xp: r.welcome_xp ?? 0 })).catch(() => undefined);
   }, [code]);
   useEffect(() => {
-    if (member) location.replace(next ?? "/passport");  // already signed in: straight back to Kiwi VPN when that's where they came from
-  }, [member, next]);
+    if (member) location.replace(next ?? (gummyOffer ? "/earn#gummy-welcome" : "/passport"));  // already signed in: straight back to Kiwi VPN when that's where they came from
+  }, [member, next, gummyOffer]);
   const emailOn = providers ? !!providers.email?.available : null;
   // /tg (the link pinned in the Price Chat Telegram) lands here: for people already chatting there, one point only
   const fromTelegram = param("via") === "telegram";
@@ -109,6 +111,7 @@ export function JoinPage() {
                 <strong> +{invited.welcome_xp} XP</strong> welcome bonus.</> : null}
             </p>
           )}
+          {gummyOffer && <GummyJoinBanner />}
           {error && <p className="site-error" role="alert">{error}</p>}
           <LoginPanel available={emailOn} onDone={({ created }) => location.assign(`/passport?welcome=${created ? "new" : "back"}`)} />
 

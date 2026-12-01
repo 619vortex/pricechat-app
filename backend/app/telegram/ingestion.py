@@ -100,6 +100,8 @@ class TelegramIngestor:
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
+        self._gw_starts: list[tuple[int, int]] = []  # GUMMY Welcome: (private chat, user) who opened t.me/<bot>?start=gw
+        self._gw_msgs: list[tuple[int, int, int, str]] = []  # GUMMY Welcome: (group chat, user, message id, text) stored this batch
         self.runtime = runtime
 
     async def verify(self) -> TelegramBotState:
@@ -171,6 +173,7 @@ class TelegramIngestor:
             await self._link_owner()
             await self._workers()
             await self._welcomes()
+            await self._gummy_welcome()
             await self._predictions_pin_lines()
             await self._poll_answers([u["poll_answer"] for u in access_updates if "poll_answer" in u])
             await self._private_group([u for u in access_updates if "callback_query" not in u and "poll_answer" not in u])
@@ -375,6 +378,9 @@ class TelegramIngestor:
             return
 
         self._store(source, parsed, report)
+        if (isinstance(parsed, ParsedMessage) and parsed.chat.chat_type in ("group", "supergroup") and parsed.author_id and not parsed.author_is_bot
+                and not parsed.automatic_forward and not parsed.channel_post and not parsed.as_group and not parsed.as_channel and not parsed.edited):
+            self._gw_msgs.append((parsed.chat.chat_id, parsed.author_id, parsed.message_id, parsed.text))  # GUMMY Welcome (after the commit)
 
     def _member_sign_in(self, parsed: object) -> bool:
         """'/start pc_<code>' sent privately to the bot from a Price Chat website sign-in link. Only who pressed Start
@@ -400,6 +406,11 @@ class TelegramIngestor:
         if len(parts) == 2 and parts[0] == "/start" and parts[1].startswith(WK_PREFIX):
             self._wk_starts.append((parsed.chat.chat_id, parsed.author_id, parts[1][len(WK_PREFIX):][:24], parsed.chat.username, parsed.author_is_bot))
             return True  # a Worker's invite link (answered after the commit); never stored as a message
+        from app.members.gummy_welcome import START as GW_START
+
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] == GW_START:
+            self._gw_starts.append((parsed.chat.chat_id, parsed.author_id))
+            return True  # the GUMMY welcome card (answered after the commit); never stored as a message
         if len(parts) != 2 or parts[0] != "/start" or not parts[1].startswith(TELEGRAM_CODE_PREFIX):
             return False
         question = telegram_seen_start(self.db, parts[1][len(TELEGRAM_CODE_PREFIX):], parsed.author_id, parsed.chat.username, parsed.author_name)
@@ -629,6 +640,26 @@ class TelegramIngestor:
                 self.db.rollback()
                 logger.warning("Owner alert link not handled (%s)", type(exc).__name__)
 
+    async def _gummy_welcome(self) -> None:
+        """GUMMY Welcome (app/members/gummy_welcome.py): the card for t.me/<bot>?start=gw, and the chance of an invite after a
+        meaningful group message (every limit is checked there). Inert while GUMMY_WELCOME_MODE is off."""
+        from app.config.settings import get_settings
+        from app.members import gummy_welcome
+
+        starts, self._gw_starts = self._gw_starts, []
+        msgs, self._gw_msgs = self._gw_msgs, []
+        settings = get_settings()
+        for chat_id, user_id in starts:
+            try:
+                await gummy_welcome.send_kiwi(self.db, self.client, settings, chat_id, user_id, "start")
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("GUMMY welcome card not sent (%s)", type(exc).__name__)
+        if gummy_welcome.mode(settings) == "off":
+            return
+        for chat_id, user_id, message_id, text in msgs:
+            await gummy_welcome.on_group_message(self.db, self.client, settings, chat_id, user_id, message_id, text)
+
     async def _crew_starts(self) -> None:
         """Invite your crew: record who invited this Telegram account and answer privately with the community link (only
         to the person who just pressed Start). A failure never affects the rest of the sync."""
@@ -678,6 +709,11 @@ class TelegramIngestor:
                 # TelegramError messages are written by our client and never carry the token (see client._call)
                 logger.warning("Bot command not answered in chat %s (%s%s)", chat_id if group else "-", type(exc).__name__,
                                f": {str(exc)[:200]}" if isinstance(exc, TelegramError) else "")
+                continue
+            from app.members import gummy_welcome
+
+            # after a command they sent: the only moment a GUMMY welcome invite may follow (strict limits; never raises)
+            await gummy_welcome.after_command(self.db, self.client, psettings, chat_id, user_id, group, msg_id, text.split()[0].split("@")[0].lower())
         followups, self._followups = self._followups, []
         if followups:
             from app.tradingos import assist
@@ -689,6 +725,15 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("Trade check follow-up not handled (%s)", type(exc).__name__)
         for cq in callbacks:
+            from app.members import gummy_welcome
+
+            if str(cq.get("data") or "").startswith(gummy_welcome.CALLBACK):  # GUMMY Welcome: "Not interested"
+                try:
+                    await gummy_welcome.handle_callback(self.db, self.client, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY welcome button not handled (%s)", type(exc).__name__)
+                continue
             if str(cq.get("data") or "").startswith(reconnect.PREFIX):  # Kiwi Reconnect: "Don't tag me"
                 try:
                     await reconnect.handle_callback(self.db, self.client, cq)

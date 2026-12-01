@@ -14,6 +14,7 @@ import { ConnectDialog, TradingTerminal, type Connection } from "./terminal";
 import { PnlCard, type Pnl } from "./pnl";
 import { EarnLeaderboard } from "./earnboard";
 import { EarnTabs } from "./arbitrage";
+import { GummyWelcomeCard } from "./gummyWelcome";
 import type { Tiers } from "./tiers";
 import "./tradingbot.css";
 import { SIGNALS_URL } from "../telegram";
@@ -275,6 +276,7 @@ export function TradingBotPage() {
       <SitePage {...pageHead("earn")}>
         <div className="tb">
           <EarnTabs current="bot" />
+          <GummyWelcomeCard />
           <TradingTerminal conn={conn} />
           <EarnLeaderboard />
           {/* the two Kiwis, animation only: tap one to find out what it is */}
@@ -289,6 +291,7 @@ export function TradingBotPage() {
     <SitePage {...pageHead("earn")}>
       <div className="tb">
         <EarnTabs current="bot" />
+        <GummyWelcomeCard />
         {!waiting && !s?.access?.bot && <section className="tb-hero">
           <Particles />
           <div className="tb-hero-copy">

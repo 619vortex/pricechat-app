@@ -416,6 +416,8 @@ TRANSITIONS = {
                "reopen": ({"REJECTED"}, "PENDING")},
     "royal": {"approve": ({"PENDING"}, "APPROVED"), "reject": ({"PENDING"}, "REJECTED"), "revoke": ({"APPROVED"}, "REVOKED"),
               "restore": ({"REVOKED"}, "APPROVED"), "reopen": ({"REJECTED"}, "PENDING")},
+    # GUMMY Welcome (app/members/gummy_welcome.py): approve re-checks the campaign; fulfil = paid by hand, reference = the Solana tx signature
+    "gummy_welcome": {"approve": ({"PENDING"}, "APPROVED"), "fulfill": ({"APPROVED"}, "FULFILLED"), "reject": ({"PENDING", "APPROVED"}, "REJECTED")},
 }
 
 
@@ -433,7 +435,11 @@ def decide(db: Session, public_id: str, action: str, actor: str, note: str = "",
     member = db.get(Member, c.member_id)
     if member is None:
         raise RewardError("The member no longer exists.", 409)
-    if to == "APPROVED":
+    if c.reward_key == "gummy_welcome":
+        from app.members import gummy_welcome
+
+        gummy_welcome.check_decision(db, member, c, to, reference)  # raises RewardError
+    elif to == "APPROVED":
         if not unlocked(db, member, c.reward_key):
             raise RewardError("The member no longer holds the rank for this reward.", 409)
         if c.reward_key == "knight":
@@ -456,9 +462,14 @@ def decide(db: Session, public_id: str, action: str, actor: str, note: str = "",
     if reference:
         c.fulfillment_ref = reference.strip()[:200]
     audit(db, actor, f"{c.reward_key}_{action}", c.member_id, c, before=before, after=to, note=note.strip()[:500], reference=reference)
+    if c.reward_key == "gummy_welcome":
+        from app.members import gummy_welcome
+
+        gummy_welcome.event(db, {"APPROVED": "approved", "FULFILLED": "sent", "REJECTED": "rejected"}[to], member_id=c.member_id,
+                            source="admin", claim=c.public_id)
     from app.members.notify import notify
 
-    label = {"knight": "Knight trading reward", "royal": "WhatsApp VIP access"}[c.reward_key]
+    label = {"knight": "Knight trading reward", "royal": "WhatsApp VIP access", "gummy_welcome": "100 GUMMY welcome reward"}[c.reward_key]
     notify(db, c.member_id, "reward", f"{label}: {to.lower()}", "", {"claim": c.public_id})
     db.commit()
     return c

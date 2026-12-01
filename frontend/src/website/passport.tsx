@@ -28,6 +28,7 @@ const VpnStatus = lazy(() => import("./vpn").then((m) => ({ default: m.VpnStatus
 import { desktopSignInToResume } from "./vpnDesktop";
 import { vpnReturnToResume } from "./vpnConfig";
 import { RankRewards, useRewards } from "./rewards";
+import { GummyWelcomeChip } from "./gummyWelcome";
 import "./rewards.css";
 import { SIGNALS_URL } from "../telegram";
 
@@ -203,6 +204,9 @@ function Passport() {
 
         {/* 0b. Start here: name, Telegram, first message in the chat (gone once all three are done) */}
         <FirstSteps p={p} rules={rules} />
+
+        {/* 0c. GUMMY Welcome: one line to the 100 GUMMY card on /earn (only while the campaign shows; gone once sent or rejected) */}
+        <GummyWelcomeChip />
 
         {/* 1. The game: who you are, your rank and XP, the bar (labelled), your next mission, "2 / 5 today" */}
         {(() => {

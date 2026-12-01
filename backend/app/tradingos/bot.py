@@ -51,7 +51,7 @@ fc btc · chart + timeframe buttons
 <b>Trading bot</b> · /help trading
 
 Coins: BTC · $BTC · BTCUSDT · 0x… (+ bybit, okx, spot, dex)
-/rules · /vpn · Not financial advice."""
+/kiwi · /rules · /vpn · Not financial advice."""
 HELP_TRADING = """🤖 <b>Trading bot</b> (paper first: nothing trades without your Confirm)
 
 <b>Account</b>
@@ -116,7 +116,7 @@ def usd(x: float) -> str:
 
 # ---------------------------------------------------------------- commands (private chats and groups)
 PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
-          "/committee", "/debate", "/research", "/rules", "/market"}  # groups too ("/risk <coin>" as well: the committee's risk review)
+          "/committee", "/debate", "/research", "/rules", "/market", "/kiwi", "/passport"}  # groups too ("/risk <coin>" as well: the committee's risk review)
 MARKET_ARGS = {"/fc", "/chart", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research"}
 COMMITTEE = {"/committee", "/debate", "/research"}  # committeecmd.py (Kiwi AI Investment Committee)
 INDICATOR_WORDS = {"indicator", "indicators", "rsi"}  # "SUI indicator" / "sui rsi" -> /indicator SUI
@@ -679,6 +679,12 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         return await _indicator(md, args)
     if cmd == "/chart":
         return await _chart(db, client, chat_id, md, args, reply_to, brief=brief)
+    if cmd in ("/kiwi", "/passport"):  # the member's Kiwi Passport; with GUMMY Welcome on, the welcome reward card or its status
+        from app.config.settings import get_settings
+        from app.members import gummy_welcome
+
+        await gummy_welcome.send_kiwi(db, client, get_settings(), chat_id, user_id, cmd.lstrip("/"), reply_to)
+        return None
     if cmd == "/scan":
         return await _scan(db, md, args)
     if cmd == "/signals":
@@ -1708,7 +1714,7 @@ async def announce(db: Session, client: Any, sig: TsSignal, before: str) -> bool
     return True
 
 
-MENU_PRIVATE = [("rules", "The group rules"), ("market", "One perp: price, funding, OI, e.g. /market BTC"), ("open", "Trade: /open BTC long 100 5x (preview first)"),
+MENU_PRIVATE = [("rules", "The group rules"), ("kiwi", "Your Kiwi Passport and rewards"), ("market", "One perp: price, funding, OI, e.g. /market BTC"), ("open", "Trade: /open BTC long 100 5x (preview first)"),
                 ("preview", "Mainnet order preview (read-only), e.g. /preview BTC long 50 3x"), ("mainnet", "Your mainnet readiness"),
                 ("balance", "Your balance"), ("orders", "Open orders"), ("settings", "Your trading limits and mode"),
                 ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
@@ -1720,7 +1726,7 @@ MENU_PRIVATE = [("rules", "The group rules"), ("market", "One perp: price, fundi
                 ("positions", "Your bot and Hyperliquid positions"), ("pnl", "Your Hyperliquid P&L"), ("trades", "Your bot trades and results"),
                 ("risk", "Your limits · /risk BTC: committee risk review"), ("pause", "STOP NEW TRADES"), ("close", "Close a bot position"), ("connect", "Connect Hyperliquid"),
                 ("vpn", "Kiwi VPN: your devices and configs"), ("help", "All commands")]
-MENU_GROUP = [("rules", "The group rules"), ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
+MENU_GROUP = [("rules", "The group rules"), ("kiwi", "Your Kiwi Passport and rewards"), ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
               ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
               ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
               ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),
