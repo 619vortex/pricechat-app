@@ -76,6 +76,8 @@ _E: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
     "theme:Hormuz": ("theme", "Strait of Hormuz", "geo", ("hormuz",)),
     "theme:Shutdown": ("theme", "Government shutdown", "macro", ("shutdown",)),
     "theme:Earnings": ("theme", "Earnings", "stocks", ("earnings", "guidance", "quarterly results")),
+    "theme:GDP": ("theme", "GDP", "macro", ("gdp", "economic growth", "recession")),
+    "theme:Trade": ("theme", "Trade balance", "macro", ("trade deficit", "trade balance", "trade surplus", "exports", "imports")),
     "theme:Listings": ("theme", "Exchange listings", "crypto", ("listing", "lists", "delisting", "delist")),
 }
 NAME: dict[str, str] = {k: v[1] for k, v in _E.items()}

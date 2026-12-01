@@ -385,6 +385,14 @@ def radar_entity(db: DbSession, key: str = Query(..., min_length=3, max_length=8
         raise HTTPException(404, str(e)) from e
 
 
+@router.get("/radar/catalysts")
+def radar_catalysts(db: DbSession, days: int = Query(30, ge=1, le=400)) -> dict[str, Any]:
+    """R8: upcoming financial events (official first), linked narratives, expectations, and what followed the recent ones."""
+    from app.radar import catalysts
+
+    return catalysts.view(db, utcnow(), days)
+
+
 @router.post("/radar/run")
 def radar_run(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """One radar pass now (owner). Off unless RADAR_MODE is shadow."""

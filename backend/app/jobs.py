@@ -551,6 +551,18 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             raise JobSkipped("RADAR_MODE is off")
         return await asyncio.to_thread(engine.tick, ctx.db, ctx.now, s)
 
+    async def radar_catalysts(ctx: JobContext) -> dict[str, Any]:
+        """The Catalyst Radar's official calendars (app/radar/catalysts.refresh): the Fed's FOMC calendar and the BEA's release dates, free
+        public pages, every 6 hours; only with RADAR_MODE=shadow."""
+        import httpx
+
+        from app.radar import catalysts
+
+        if s.radar_mode == "off":
+            raise JobSkipped("RADAR_MODE is off")
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            return await catalysts.refresh(ctx.db, ctx.now, client)
+
     async def viral_discovery(ctx: JobContext) -> dict[str, Any]:
         """The Viral Radar's discovery reads (app/radar/viral.discover): only with RADAR_MODE=shadow and VIRAL_RADAR_READS=on, inside its own
         daily cap, the account's X budget and the posting reserve."""
@@ -815,6 +827,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         # the Intelligence Radar (app/radar): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change; RADAR_MODE gates it
         JobSpec("newsdesk.radar", "Terminal: Intelligence Radar", "Remembers what Terminal sees (180 days, compact metadata), threads developing stories, finds narratives and contradictions, compares with the benchmark desks; AI on the owner's PC only, after the AI editor. Never publishes",
                 300, radar_pass, initial_delay_seconds=150, timeout_seconds=240),
+        JobSpec("newsdesk.radar_catalysts", "Terminal: Catalyst Radar calendars", "The Federal Reserve's FOMC calendar and the BEA's release dates (free official pages), every 6 hours; only with RADAR_MODE=shadow",
+                21600, radar_catalysts, initial_delay_seconds=240, timeout_seconds=90),
         JobSpec("newsdesk.viral_discovery", "Terminal: Viral Radar discovery", "Topical X searches across crypto, stocks, commodities and macro, with author follower counts, and a same-day re-read of the leading post: off until the owner turns on VIRAL_RADAR_READS; own daily cap, the account's X budget and the posting reserve",
                 3600, viral_discovery, initial_delay_seconds=300, timeout_seconds=120),
         JobSpec("newsdesk.x_conversion_report", "X: follower-conversion audit", "Impressions, profile visits and follows by content type, logged (read only)",

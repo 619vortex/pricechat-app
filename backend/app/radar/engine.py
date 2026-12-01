@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.radar import RdThread
-from app.radar import claims, contradictions, early, graph, memory, narratives, viral
+from app.radar import catalysts, claims, contradictions, early, graph, memory, narratives, viral
 
 
 def tick(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
@@ -43,9 +43,10 @@ def tick(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
     step("viral_pc", lambda: viral.think(db, now, settings))
     step("viral_finish", lambda: viral.finish(db, now))
     step("graph", lambda: graph.build(db, now))
+    step("catalysts", lambda: catalysts.tick(db, now))
     st, s = memory._state(db, now)
     if s.get("pruned") != now.strftime("%Y-%m-%d"):
-        step("prune", lambda: {**memory.prune(db, now), "claims": claims.prune(db, now, settings), "early": early.prune(db, now), "viral": viral.prune(db, now)})
+        step("prune", lambda: {**memory.prune(db, now), "claims": claims.prune(db, now, settings), "early": early.prune(db, now), "viral": viral.prune(db, now), "catalysts": catalysts.prune(db, now)})
         st, s = memory._state(db, now)
         s["pruned"] = now.strftime("%Y-%m-%d")
         memory._save(st, s, now)
