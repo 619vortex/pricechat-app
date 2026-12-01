@@ -67,6 +67,8 @@ export const AREAS: NavArea[] = [
       // owner, 2026-11-29: named "Growth"; /invite-manager and /invite-bot open it
       { to: "/growth", label: "Growth", about: "Your Price Chat Invite Manager from the PC: Telegram accounts, groups, members, invitations and conversations.",
         match: ["/growth/", "/invite-manager", "/invite-bot"], kind: "tool", sidebar: true },
+      // owner, 2026-12-02: "an admin panel called GUMMY Brain": GUMMY's memories, decisions, upcoming actions, AI drafts, overrides
+      { to: "/gummy-brain", label: "GUMMY Brain", about: "GUMMY's memory, today's decisions, what he does next, what the PC wrote for him, and your overrides. Nothing here posts.", kind: "tool", sidebar: true },
     ],
   },
   {

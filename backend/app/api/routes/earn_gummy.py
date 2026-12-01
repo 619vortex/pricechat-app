@@ -41,6 +41,19 @@ def gummy_wallet(db: DbSession) -> dict[str, Any]:
     return out
 
 
+@router.get("/earn/gummy/card.png")
+def gummy_card(db: DbSession) -> Response:
+    """Today's adventure as a shareable picture (GUMMY's story; 404 while GUMMY_STORY_MODE is off)."""
+    from fastapi import HTTPException
+
+    from app.gummy_game import abilities, service as gummy_life, story
+
+    if story.mode() == "off":
+        raise HTTPException(404, "Not available.")
+    _, v, _ = gummy_life.load(db)
+    return Response(abilities.card_png(v.get("story") or {}, v["game"]), media_type="image/png", headers={"Cache-Control": "public, max-age=600"})
+
+
 @router.get("/earn/gummy/life.gif")
 def life_gif(db: DbSession) -> Response:
     """GUMMY as he looks right now in the Telegram game (animated pixel art). Cached a minute."""

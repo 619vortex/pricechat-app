@@ -182,9 +182,12 @@ def _ask(db: Session, st: dict[str, Any], kind: str, facts: dict[str, Any], numb
 
 
 def _answer(db: Session, st: dict[str, Any], kind: str, rnd: engine.Rnd) -> tuple[str, str]:
-    """(line, who wrote it): the PC's accepted line, else a template."""
+    """(line, who wrote it): an admin's override (GUMMY Brain), else the PC's accepted line, else a template."""
     from app.models.intel import IntelJob
 
+    over = (st.get("overrides") or {}).pop(kind, None)
+    if over:
+        return str(over)[:220], "admin"
     jid = (st.get("pc") or {}).get(kind)
     if jid and jid > 0:
         job = db.get(IntelJob, jid)
@@ -252,6 +255,8 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
     now = now or time.time()
     g = v["game"]
     st = _st(v)
+    if st.get("paused"):  # GUMMY Brain's off switch for his story (the game itself carries on)
+        return out
     _new_day(st, engine.day_key(now))
     h = engine.hour_of(now)
     done = st["done"]
@@ -277,10 +282,19 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
         amb = _ambition(st, g, len(friends(db)), rnd)
         if amb:
             say(amb)
+        from app.gummy_game import abilities
+
+        if live:
+            used = abilities.apply_approved_mission(st, g)
+            if used:
+                say(used)
+        say(abilities.set_goals(st, g, rnd))
+        say(abilities.propose_mission(st, rnd))
     if h >= 9 and "work" not in done:
         done.append("work")
         recent = st.get("jobs", [])[-3:]
-        job = rnd.pick([j for j in JOBS if j["key"] not in recent] or JOBS)
+        forced = (st.get("overrides") or {}).pop("job", None)
+        job = next((j for j in JOBS if j["key"] == forced), None) or rnd.pick([j for j in JOBS if j["key"] not in recent] or JOBS)
         st["job"] = job
         st["jobs"] = (recent + [job["key"]])[-6:]
         if live and job["outfit"]:
@@ -291,6 +305,9 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
             if a not in options:
                 options.append(a)
         say(f"💼 GUMMY started work as {job['title']}. {job['quip']}")
+        from app.gummy_game import abilities
+
+        say(abilities.challenge(st, rnd))
         msg = v.get("msg") or {}
         if live and client is not None and msg.get("chat"):
             try:
@@ -314,7 +331,8 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
                 log.info("GUMMY's vote not closed (%s)", type(exc).__name__)
         best = max(counts) if counts else 0
         winners = [k for k, c in zip(vote["options"], counts) if c == best]
-        key = rnd.pick(winners)
+        forced = (st.get("overrides") or {}).pop("adventure", None)
+        key = forced if any(a["key"] == forced for a in ADVENTURES) else rnd.pick(winners)
         adv = next(a for a in ADVENTURES if a["key"] == key)
         st["adventure"] = adv
         total = sum(counts)
@@ -347,6 +365,20 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
                 ws = wallet.state(db)
                 ws["report"] = line
                 wallet._save(db, ws)
+    hour_tag = f"cheer{int(h)}"
+    if 8 <= h < 23 and hour_tag not in done:
+        done.append(hour_tag)
+        from app.gummy_game import abilities
+
+        for line in abilities.celebrate_evolutions(db, st):
+            say(line)
+    if h >= 21 and "goals" not in done:
+        done.append("goals")
+        from app.gummy_game import abilities
+
+        verdict = abilities.judge_goals(st, g)
+        if verdict:
+            say(verdict)
     if h >= 23 and "bed" not in done:
         done.append("bed")
         if live:

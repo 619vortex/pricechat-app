@@ -31,6 +31,7 @@ const IntelShadowPage = lazy(() => import("./pages/IntelShadowPage").then((m) =>
 const VortexPage = lazy(() => import("./pages/VortexPage").then((m) => ({ default: m.VortexPage })));
 const OriginalsPage = lazy(() => import("./pages/x/OriginalsPage").then((m) => ({ default: m.OriginalsPage })));
 const FinanceAdminPage = lazy(() => import("./pages/FinanceAdmin").then((m) => ({ default: m.FinanceAdminPage })));
+const GummyBrainPage = lazy(() => import("./pages/GummyBrain").then((m) => ({ default: m.GummyBrainPage })));
 const TradingOSPage = lazy(() => import("./pages/TradingOS").then((m) => ({ default: m.TradingOSPage })));
 /** The internal dashboard, under /admin, behind the owner login (the server protects every admin API either way). */
 export function AdminApp() {
@@ -69,6 +70,7 @@ export function AdminApp() {
             <Route path="intelligence" element={<IntelShadowPage />} />
             <Route path="vortex" element={<VortexPage />} />
             <Route path="finance" element={<FinanceAdminPage />} />
+            <Route path="gummy-brain" element={<GummyBrainPage />} />
             <Route path="kalshi" element={<SystemHub />} />
             <Route path="arena" element={<Navigate to="/realm" replace />} />
             <Route path="trading-os" element={<TradingOSPage />} />
