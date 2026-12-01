@@ -358,7 +358,8 @@ def kiwi_take(c: TsSignalCard) -> str:
     if need and str(need[0]).startswith("plan check:"):  # every condition met, yet the plan itself failed (a level in the way, R/R)
         return f"No trade. The {side.lower()} setup fails its plan check: {esc(_plain(str(need[0])[len('plan check:'):].strip()))}."
     first = esc(_plain(need[0])) if need else "every condition to line up"
-    return f"No trade. {side.capitalize()} needs {first[0].lower() + first[1:]}."
+    lead_ = first[0].lower() + first[1:] if len(first) > 1 and first[1].islower() else first  # "price back..." but "MACD", "RSI", "EMA20"
+    return f"No trade. {side.capitalize()} needs {lead_}."
 
 
 def text(db: Session | None, c: TsSignalCard, lead: str = "") -> str:

@@ -73,7 +73,7 @@ def test_the_kiwi_take_on_a_trade_never_contradicts_it(c: TsSignalCard) -> None:
 
 
 @pytest.mark.parametrize("data, start", [
-    ({"met": {"LONG": [10, 11], "SHORT": [6, 11]}, "triggers": {"LONG": ["RSI above 50"], "SHORT": []}}, "No trade. Long needs rSI above 50"),
+    ({"met": {"LONG": [10, 11], "SHORT": [6, 11]}, "triggers": {"LONG": ["RSI above 50"], "SHORT": []}}, "No trade. Long needs RSI above 50"),
     ({"blockers": ["24h volume $500M (needs $1B)"]}, "No trade either way: 24h volume $500M."),
     ({"note": "the setup rules don't run on this market"}, "No trade: chart read only"),
     ({"met": {"LONG": [11, 12], "SHORT": [3, 12]}, "triggers": {"LONG": ["plan check: resistance at 100.50 within 0.5 ATR"]}},
@@ -81,7 +81,7 @@ def test_the_kiwi_take_on_a_trade_never_contradicts_it(c: TsSignalCard) -> None:
 ])
 def test_the_kiwi_take_on_a_wait_is_always_no_trade(data: dict, start: str) -> None:
     take = sc.kiwi_take(card("WAIT", 100.0, None, **data))
-    assert take.startswith(start.split(" needs ")[0]) and not re.search(r"\b(enter|buy|sell|go long|go short)\b", take, re.I)
+    assert take.startswith(start) and "mACD" not in take and not re.search(r"\b(enter|buy|sell|go long|go short)\b", take, re.I)
 
 
 def test_full_analysis_has_everything_the_card_dropped() -> None:
