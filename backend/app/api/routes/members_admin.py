@@ -68,14 +68,16 @@ def overview(db: DbSession) -> dict[str, Any]:
     ensure_catalog(db)
     now = utcnow()
     week, month = now - timedelta(days=7), now - timedelta(days=30)
-    count = lambda *w: int(db.scalar(select(func.count()).select_from(Member).where(*w)) or 0)  # noqa: E731
+    from app.members.gummy_passport import human
+
+    count = lambda *w: int(db.scalar(select(func.count()).select_from(Member).where(human(db), *w)) or 0)  # noqa: E731  people only
     today = ledger.day_of(now)
     ranks = ledger.ranks(db)
-    dist = dict(db.execute(select(Member.rank_level, func.count()).group_by(Member.rank_level)).all())
+    dist = dict(db.execute(select(Member.rank_level, func.count()).where(human(db)).group_by(Member.rank_level)).all())
     linked = dict(db.execute(select(LinkedIdentity.platform, func.count()).group_by(LinkedIdentity.platform)).all())
     days = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(29, -1, -1)]
     joined: dict[str, int] = {}
-    for created in db.scalars(select(Member.created_at).where(Member.created_at >= month)):
+    for created in db.scalars(select(Member.created_at).where(Member.created_at >= month, human(db))):
         joined[ledger.day_of(created)] = joined.get(ledger.day_of(created), 0) + 1
     over_time, running = [], count(Member.created_at < month)
     for d in days:

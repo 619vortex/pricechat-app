@@ -43,8 +43,12 @@ def pages(db: Session) -> list[Entry]:
 def profiles(db: Session) -> list[Entry]:
     from app.models.members import Member
 
+    from app.members import gummy_passport
+
     q = (select(Member.username, Member.updated_at).where(Member.public_profile.is_(True), Member.status == "active", Member.username.is_not(None))
          .order_by(Member.id))
+    if gummy_passport.mode() != "live":  # GUMMY's official profile is listed only once it's public
+        q = q.where(gummy_passport.human(db))
     return [(f"u/{heads.encode_component(u)}", _day(up)) for u, up in db.execute(q) if u]
 
 

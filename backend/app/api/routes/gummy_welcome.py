@@ -210,6 +210,38 @@ def member_gummy_life(db: DbSession, pc_session: SessionToken = None) -> dict[st
     return {"caretaker": gummy_life.member_view(db, member.id)}
 
 
+@router.get("/members/gummy-passport")
+def member_gummy_passport(db: DbSession, runtime: Runtime, pc_session: SessionToken = None, pc_admin: AdminToken = None) -> dict[str, Any]:
+    """The signed-in member's GUMMY section on the Passport (app/members/gummy_passport.py): caretaker record, GUMMY badges, today's
+    game XP, GUMMY's profile link, the welcome card when it's on. {"visible": false} while GUMMY_PASSPORT_MODE hides it."""
+    from app.members import gummy_passport
+
+    member = _current(db, pc_session)
+    if member is None:
+        return {"visible": False}
+    return gummy_passport.member_panel(db, runtime.settings, member, _admin_view(db, pc_admin))
+
+
+@router.get("/gummy-passport-admin/status")
+def gummy_passport_status(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """GUMMY on the Passport: mode, his official account, game XP paid so far, caretaker numbers."""
+    from app.members import gummy_passport
+
+    return gummy_passport.admin_status(db, runtime.settings)
+
+
+@router.post("/gummy-passport-admin/ensure")
+def gummy_passport_ensure(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Create GUMMY's official account, the XP rule, the badges and the missions now (idempotent). 409 while the mode is off."""
+    from app.members import gummy_passport
+
+    if gummy_passport.mode(runtime.settings) == "off":
+        raise HTTPException(409, "GUMMY_PASSPORT_MODE is off.")
+    gummy_passport.ensure(db, runtime.settings)
+    db.commit()
+    return gummy_passport.admin_status(db, runtime.settings)
+
+
 @router.post("/gummy-life-admin/post")
 async def gummy_life_post(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """Post the game message again in the community chat (the old one says where it went)."""

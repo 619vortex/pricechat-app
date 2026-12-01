@@ -83,7 +83,9 @@ def owner_of(db: Session, code: str | None) -> Member | None:
     if row is None:
         return None
     member = db.get(Member, row.member_id)
-    return member if member is not None and member.status == "active" else None
+    from app.members.gummy_passport import is_official
+
+    return member if member is not None and member.status == "active" and not is_official(db, member) else None
 
 
 def record_visit(db: Session, code: str | None) -> bool:

@@ -225,9 +225,12 @@ def read_notifications(payload: ReadNotifications, db: DbSession, pc_session: Se
 
 
 @router.get("/members/public/{username}")
-def public_profile(username: str, db: DbSession) -> dict[str, Any]:
-    """A member's public page, only if they switched it on. Unknown and private look the same (404)."""
-    out = insights.public_profile(db, username)
+def public_profile(username: str, db: DbSession, pc_admin: Annotated[str | None, Cookie()] = None) -> dict[str, Any]:
+    """A member's public page, only if they switched it on. Unknown and private look the same (404). GUMMY's official character page
+    shows only while GUMMY_PASSPORT_MODE allows (preview: a browser holding the admin cookie)."""
+    from app.security import admin_auth
+
+    out = insights.public_profile(db, username, admin_view=bool(pc_admin) and admin_auth.current(db, pc_admin) is not None)
     if out is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No public profile")
     return out

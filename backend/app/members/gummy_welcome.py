@@ -230,6 +230,11 @@ def eligibility(db: Session, member: Member, now: datetime | None = None) -> dic
     level = current_level(db, member)
     progress: dict[str, Any] = {"messages": 0, "messages_needed": int(cfg["min_messages"]), "days": 0, "days_needed": int(cfg["min_days"]),
                                 "linked_telegram": tg is not None}
+    from app.members.gummy_passport import is_official
+
+    if is_official(db, member):  # GUMMY himself: an official character never takes a reward meant for people
+        return {"ok": False, "path": None, "reasons": ["Official characters can't claim rewards."], "progress": progress, "existing": existing,
+                "history": None}
     if member.status != "active":
         return {"ok": False, "path": None, "reasons": ["This Passport is suspended."], "progress": progress, "existing": existing, "history": None}
     if member.xp_suspended:
@@ -384,7 +389,9 @@ def _flags(db: Session, member: Member, el: dict[str, Any], w: SolWallet, now: d
 def claim(db: Session, settings: Any, member: Member, admin_view: bool = False) -> RewardClaim:
     from app.members.rewards import _new_claim, audit
 
-    if not visible(settings, admin_view):
+    from app.members.gummy_passport import is_official
+
+    if not visible(settings, admin_view) or is_official(db, member):
         raise RewardError("This reward isn't available.", 404)
     if not activated(db):
         raise RewardError("Your 100 GUMMY is reserved. Claims open soon.", 409)

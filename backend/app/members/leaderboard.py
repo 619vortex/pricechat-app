@@ -25,8 +25,10 @@ def _since(period: str) -> datetime | None:
     return utcnow() - span if span else None
 
 
-def _visible():  # type: ignore[no-untyped-def]
-    return and_(Member.leaderboard_opt_out.is_(False), Member.status == "active")
+def _visible(db: Session):  # type: ignore[no-untyped-def]
+    from app.members.gummy_passport import human  # official characters (GUMMY) are never on a board
+
+    return and_(Member.leaderboard_opt_out.is_(False), Member.status == "active", human(db))
 
 
 def _referral_values(period: str):  # type: ignore[no-untyped-def]
@@ -63,7 +65,9 @@ def _value_source(period: str, metric: str):  # type: ignore[no-untyped-def]
 
 def position(db: Session, member: Member, period: str, metric: str) -> dict[str, Any] | None:
     """The member's place on this board (1-based), or None when they're hidden / not on it yet (a value of 0)."""
-    if member.leaderboard_opt_out or member.status != "active":
+    from app.members.gummy_passport import is_official
+
+    if member.leaderboard_opt_out or member.status != "active" or is_official(db, member):
         return None
     sub = _value_source(period, metric)
     if sub is None:
@@ -72,13 +76,13 @@ def position(db: Session, member: Member, period: str, metric: str) -> dict[str,
         if mine <= 0:
             return None
         ahead = db.scalar(select(func.count()).select_from(Member).where(
-            _visible(), or_(col > mine, and_(col == mine, Member.created_at < member.created_at)))) or 0
+            _visible(db), or_(col > mine, and_(col == mine, Member.created_at < member.created_at)))) or 0
     else:
         mine = int(db.scalar(select(sub.c.v).where(sub.c.mid == member.id)) or 0)
         if mine <= 0:
             return None
         ahead = db.scalar(select(func.count()).select_from(Member).join(sub, sub.c.mid == Member.id).where(
-            _visible(), or_(sub.c.v > mine, and_(sub.c.v == mine, Member.created_at < member.created_at)))) or 0
+            _visible(db), or_(sub.c.v > mine, and_(sub.c.v == mine, Member.created_at < member.created_at)))) or 0
     return {"position": int(ahead) + 1, "value": mine}
 
 
@@ -86,7 +90,7 @@ def board(db: Session, period: str, metric: str, limit: int, me: Member | None) 
     ensure_catalog(db)
     if metric == "referrals":
         sub = _referral_values(period)
-        rows = db.execute(select(Member, sub.c.v).join(sub, sub.c.mid == Member.id).where(_visible())
+        rows = db.execute(select(Member, sub.c.v).join(sub, sub.c.mid == Member.id).where(_visible(db))
                           .order_by(sub.c.v.desc(), Member.created_at).limit(limit)).all()
         all_ranks = ledger.ranks(db)
         out = {"note": "", "rows": [{"position": i + 1, "username": m.username, "value": int(v), "rank_score": m.rank_score,

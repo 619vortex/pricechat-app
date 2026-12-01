@@ -29,6 +29,7 @@ import { desktopSignInToResume } from "./vpnDesktop";
 import { vpnReturnToResume } from "./vpnConfig";
 import { RankRewards, useRewards } from "./rewards";
 import { GummyWelcomeChip } from "./gummyWelcome";
+import { GummyPassportPanel, GummyProfile, type GummyCharacter, type GummyPublicProfile } from "./gummyPassport";
 import "./rewards.css";
 import { SIGNALS_URL } from "../telegram";
 
@@ -228,6 +229,9 @@ function Passport() {
 
         {/* 2b. Read & Earn: Price Chat's latest X posts, one at a time (reading here earns; actions on X never do) */}
         <XFeedSection reload={load} rewardFrom={rewardFrom} />
+
+        {/* 2c. GUMMY Life Support: the member's caretaker record, GUMMY badges, today's game XP (hidden unless GUMMY_PASSPORT_MODE shows it) */}
+        <GummyPassportPanel />
 
         {/* 4. Rank rewards: every rank a milestone (the server decides what's unlocked); the plain ladder if that can't load */}
         <section className="pp-section site-reveal pp-ranks" aria-labelledby="ranks-title">
@@ -660,6 +664,8 @@ interface PublicProfile {
   joined_at: string;
   rank: Rank;
   badges: { key: string; name: string; description: string }[];
+  official?: boolean;  // GUMMY, the official autonomous character (his page: gummyPassport.tsx)
+  character?: GummyCharacter;
 }
 
 export function PublicProfilePage() {
@@ -693,6 +699,8 @@ export function PublicProfilePage() {
           <p className="site-empty">This member's profile is private, or doesn't exist.</p>
           <a className="site-button" href="/leaderboard">See the leaderboard</a>
         </div>
+      ) : p.official && p.character ? (
+        <GummyProfile p={p as GummyPublicProfile} onShare={() => void share()} shared={shared} />
       ) : (
         <>
           <section className={`site-passport pub-card rkd-tint-${p.rank.key} site-reveal`} aria-label={`${p.username}'s Kiwi Passport`}>

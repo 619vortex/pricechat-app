@@ -283,6 +283,10 @@ def award(
         raise ValueError("only staff rules and missions accept a custom XP amount")
     if member.status != "active":
         return AwardResult(False, 0, "banned")
+    from app.members.gummy_passport import is_official
+
+    if is_official(db, member):  # GUMMY, the official character: no award of any kind (staff ones included); his XP is the game's
+        return AwardResult(False, 0, "official")
     if member.xp_suspended and not staff:
         return AwardResult(False, 0, "suspended")
     if rule.min_member_age_hours and utcnow() - member.created_at < timedelta(hours=rule.min_member_age_hours):

@@ -273,6 +273,9 @@ class Settings(BaseSettings):
     gummy_welcome_mode: str = Field("off", pattern="^(off|preview|live)$")
     # GUMMY Life Support (app/gummy_game): off = nothing; preview = only in the owner's private chat; live = the community group.
     gummy_life_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # GUMMY on the Kiwi Passport (app/members/gummy_passport.py): off = nothing (the game runs as before); preview = only the owner/admins
+    # see GUMMY's official profile and the new Passport pieces (game XP, badges, missions only for the owner's linked Telegram); live = everyone.
+    gummy_passport_mode: str = Field("off", pattern="^(off|preview|live)$")
     gummy_life_chat: str = ""  # where the game message lives (e.g. @thegummyonsolana); empty = the Price Chat community group
     # GUMMY buys and sells announced in a Telegram chat (app/earn/gummy_trades.py): empty = off
     gummy_trades_chat: str = ""

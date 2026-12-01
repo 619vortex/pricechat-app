@@ -385,6 +385,10 @@ def request_vip(db: Session, member: Member, note: str = "") -> RewardClaim:
 
 
 def _new_claim(db: Session, member: Member, key: str, wallet: str | None = None, note: str = "") -> RewardClaim:
+    from app.members.gummy_passport import is_official
+
+    if is_official(db, member):  # GUMMY, the official character: never in a reward pool or a budget meant for people
+        raise RewardError("Official characters can't claim rewards.", 403)
     if _claim(db, member, key) is not None:
         raise RewardError("You've already claimed this reward." if key == "knight" else "You've already requested access.", 409)
     c = RewardClaim(public_id=str(uuid.uuid4()), member_id=member.id, reward_key=key, status="PENDING",

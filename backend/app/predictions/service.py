@@ -498,6 +498,9 @@ def leaderboard(db: Session, period: str, now: datetime | None = None, limit: in
                 a["points"] += rules.POINTS["contrarian"]
     need = rules.MIN_CALLS.get(period, rules.MIN_CALLS["all"])
     members = {m.id: m for m in db.scalars(select(Member).where(Member.id.in_([a["member_id"] for a in agg.values() if a["member_id"]])))}
+    from app.members.gummy_passport import official_ids
+
+    official = official_ids(db)  # GUMMY, the official character: never on a competitive board
     tg_names = {t.tg_user_id: t for t in db.scalars(select(PredTgUser).where(PredTgUser.tg_user_id.in_(
         [a["tg_user_id"] for a in agg.values() if a["tg_user_id"] and not a["member_id"]])))}
     rows = []
@@ -505,7 +508,7 @@ def leaderboard(db: Session, period: str, now: datetime | None = None, limit: in
         if a["calls"] < need:
             continue
         m = members.get(a["member_id"]) if a["member_id"] else None
-        if m is not None and (m.status != "active" or m.leaderboard_opt_out):
+        if m is not None and (m.status != "active" or m.leaderboard_opt_out or m.id in official):
             continue
         if m is None and linked_only:
             continue

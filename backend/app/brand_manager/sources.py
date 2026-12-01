@@ -349,8 +349,10 @@ def community_week(db: Session, now: datetime) -> list[Any]:
 
     since = now - timedelta(days=7)
     try:
-        new = int(db.scalar(select(func.count()).select_from(Member).where(Member.created_at >= since)) or 0)
-        total = int(db.scalar(select(func.count()).select_from(Member)) or 0)
+        from app.members.gummy_passport import human  # people only: GUMMY's official account isn't a member who joined
+
+        new = int(db.scalar(select(func.count()).select_from(Member).where(Member.created_at >= since, human(db))) or 0)
+        total = int(db.scalar(select(func.count()).select_from(Member).where(human(db))) or 0)
         actions = int(db.scalar(select(func.count()).select_from(ReputationEvent).where(ReputationEvent.created_at >= since)) or 0)
     except Exception:  # noqa: BLE001
         return []
