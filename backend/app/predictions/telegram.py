@@ -950,11 +950,17 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         else:  # the member opened the bot themselves (More markets, /predict): every open call, each with its own buttons, no website
             lines = ["🎯 <b>Open calls</b> · tap ▲ or ▼, change until the 🔒"]
             buttons = []
-            for q in open_qs[:12]:
+            daily = [q for q in open_qs if q.kind == "daily" and q.qtype == "direction"]
+            for q in daily[:12]:
                 mine = service.my_vote(db, q, voter)
                 lines.append(f"{e(mark(q))} {px(q, q.ref_price)} 🔒{when(q.locks_at)}" + (f" · yours {_arrow(q, mine.option)}" if mine else ""))
                 buttons.append([{"text": f"▲ {mark(q)} higher", "callback_data": f"{PREFIX}v:{q.id}:up"},
                                 {"text": f"▼ {mark(q)} lower", "callback_data": f"{PREFIX}v:{q.id}:down"}])
+            for q in [q for q in open_qs if q not in daily][:2]:  # the weekly call: its own options (price ranges), not higher/lower
+                mine = service.my_vote(db, q, voter)
+                lines.append(f"{e(mark(q))} Sunday close (from {px(q, q.ref_price)}) 🔒{when(q.locks_at, 'wt')}"
+                             + (f" · yours {e(service.label_of(q, mine.option))}" if mine else ""))
+                buttons += vote_buttons(q)[:-1]
             buttons.append([{"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}, {"text": "📊 My stats", "callback_data": f"{PREFIX}s"}])
             body = "\n".join(lines)
     elif word == "/players":

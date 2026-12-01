@@ -111,7 +111,10 @@ def test_more_markets_in_the_bot_lists_every_open_call_with_buttons(db: Session,
     msg = bot.sent[n]
     rows = [r for r in msg["buttons"] if ":v:" in str(r[0].get("callback_data"))]
     assert msg["chat"] == 555 and len(rows) >= 3 and "pricechat.live" not in msg["text"]
-    assert msg["text"].count("\n") == len(rows)  # one line per open market under the heading
+    ups = [r for r in rows if r[0]["callback_data"].endswith(":up")]
+    lines = msg["text"].splitlines()[1:]
+    assert len(ups) == sum(1 for ln in lines if "Sunday" not in ln)  # one line per daily market, with its Higher/Lower row
+    assert "Sunday close" in msg["text"]  # the weekly call, with its own options (not higher/lower)
 
 
 def test_no_private_message_unless_the_member_asked(db: Session, s: Any, monkeypatch: pytest.MonkeyPatch) -> None:
