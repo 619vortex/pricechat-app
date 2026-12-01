@@ -122,6 +122,16 @@ def test_the_question_follows_their_own_public_messages_and_never_mentions_being
             assert len(line) <= 160, key
 
 
+def test_the_tag_shows_a_real_first_name_or_the_whole_display_name() -> None:
+    assert kr.display_name("Alice Smith") == "Alice"
+    assert kr.display_name("SIDDHARTH") == "Siddharth" and kr.display_name("TOM") == "TOM"
+    assert kr.display_name("Crypto King") == "Crypto King" and kr.display_name("Ex Trader") == "Ex Trader"
+    assert kr.display_name("🅷🅴🅻") == "🅷🅴🅻"  # fancy letters: shown as written
+    assert kr.display_name("£&€$") == "£&€$"
+    assert kr.display_name("Rex💣") == "Rex💣" and kr.display_name("  ") == "there"
+    assert all("better than most" not in w for items in kr.TEMPLATES.values() for _, w in items)  # no flattery a 3-message member can't earn
+
+
 def test_two_random_slots_a_day_inside_the_windows_kept_for_the_day(db: Session) -> None:
     s = kr.settings_row(db)
     st = kr.plan(db, s, NOW, random.Random(3))
