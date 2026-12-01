@@ -124,14 +124,48 @@ async def post(db: Session, client: Any, chat_id: int) -> int | None:
     uname = chat_obj.get("username") or (str(chat_id)[1:] if str(chat_id).startswith("@") else None)
     link = f"https://t.me/{uname}/{mid}" if uname and mid else None
     v["msg"] = {"chat": real, "id": mid, "look": lk, "edited": now, "rev": v["game"]["rev"], "dirty": False, "link": link}
+    if engine.hour_of(now) >= engine.RULES["night"]["to_hour"]:
+        v["wake_day"] = engine.day_key(now)  # a message posted after 07:00 is already today's fresh one
     save(db, row, v, rnd)
     db.commit()
     if old and old.get("id"):
+        if old.get("pinned"):
+            try:
+                await client.unpin_message(old["chat"], old["id"])
+            except Exception:  # noqa: BLE001
+                pass
         try:
-            await client.edit_caption(old["chat"], old["id"], "🍬 GUMMY moved: the game is in the newest message.", [], html=True)
-        except Exception:  # noqa: BLE001
-            pass
+            await client.delete_message(old["chat"], old["id"])  # one game message in the chat, always
+        except Exception:  # noqa: BLE001 - too old or no right to delete: it says where GUMMY went instead
+            try:
+                await client.edit_caption(old["chat"], old["id"], "🍬 GUMMY moved: the game is in the newest message.", [], html=True)
+            except Exception:  # noqa: BLE001
+                pass
+    await pin(db, client)
     return mid
+
+
+async def pin(db: Session, client: Any) -> bool:
+    """Pin the game message silently (owner, 2026-12-02: "approve the pinned game"). Needs the bot's "pin messages" right in the group;
+    without it the refusal is noted once a day in the logs and the game carries on unpinned."""
+    row, v, rnd = load(db)
+    msg = v.get("msg") or {}
+    if not msg.get("id") or msg.get("pinned"):
+        return bool(msg.get("pinned"))
+    today = engine.day_key(time.time())
+    if msg.get("pin_tried") == today:
+        return False
+    msg["pin_tried"] = today
+    try:
+        await client.pin_message(msg["chat"], msg["id"], silent=True)
+        msg["pinned"] = True
+        log.info("GUMMY Life message pinned in %s", msg["chat"])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("GUMMY Life message not pinned (%s: %s): give the bot the 'Pin messages' right in the group", type(exc).__name__, str(exc)[:120])
+    v["msg"] = msg
+    save(db, row, v, rnd)
+    db.commit()
+    return bool(msg.get("pinned"))
 
 
 async def flush(db: Session, client: Any, force: bool = False) -> bool:
@@ -400,6 +434,19 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                 log.warning("GUMMY Life message not posted in %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
                 return {"post_failed": type(exc).__name__}
     said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
+    hour = engine.hour_of(time.time())
+    morning = engine.RULES["night"]["to_hour"]
+    if (client is not None and mode(settings) == "live" and morning <= hour < morning + 3 and v.get("wake_day") != today
+            and (v.get("msg") or {}).get("id")):
+        v["wake_day"] = today  # GUMMY wakes up at the bottom of the chat, where people are reading (owner, 2026-12-02)
+        save(db, row, v, rnd)
+        db.commit()
+        try:
+            await post(db, client, (v.get("msg") or {}).get("chat") or target_chat(db, settings))
+            return {"said": len(said), "reposted": True}
+        except Exception as exc:  # noqa: BLE001
+            log.warning("GUMMY morning message not posted (%s)", type(exc).__name__)
+        row, v, rnd = load(db)
     if client is not None and engine.hour_of(time.time()) >= 22 and v.get("board_day") != today and (v.get("msg") or {}).get("chat"):
         v["board_day"] = today  # the daily caretaker leaderboard, once, before he sleeps
         top = board(players(db)[0], today)
@@ -432,6 +479,8 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     save(db, row, v, rnd)
     db.commit()
     edited = await flush(db, client) if client is not None else False
+    if client is not None and mode(settings) == "live":
+        await pin(db, client)  # the current message, once it can be (a no-op once pinned or tried today)
     return {"said": len(said), "edited": edited}
 
 

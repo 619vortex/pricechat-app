@@ -205,7 +205,8 @@ class Bot:
     async def send_animation(self, chat: Any, gif: bytes, caption: str, buttons: Any = None, html: bool = False, silent: bool = False) -> dict[str, Any]:
         assert gif[:6] == b"GIF89a"
         self.calls.append(("send_animation", chat, caption, buttons))
-        return {"message_id": 77}
+        self.n = getattr(self, "n", 76) + 1
+        return {"message_id": self.n}
 
     async def edit_animation(self, chat: Any, mid: int, gif: bytes, caption: str, buttons: Any = None, html: bool = False) -> None:
         self.calls.append(("edit_animation", mid, caption))
@@ -219,6 +220,17 @@ class Bot:
     async def edit_message_text(self, chat: Any, mid: int, text: str, html: bool = False, buttons: Any = None) -> dict[str, Any]:
         self.calls.append(("ticker_edit", mid, text))
         return {}
+
+    async def pin_message(self, chat: Any, mid: int, silent: bool = True) -> None:
+        if getattr(self, "no_pin", False):
+            raise RuntimeError("not enough rights to manage pinned messages")
+        self.calls.append(("pin", mid, silent))
+
+    async def unpin_message(self, chat: Any, mid: int) -> None:
+        self.calls.append(("unpin", mid))
+
+    async def delete_message(self, chat: Any, mid: int) -> None:
+        self.calls.append(("delete", mid))
 
     async def send_message(self, chat: Any, text: str, buttons: Any = None, html: bool = False, reply_to: Any = None, **_: Any) -> dict[str, Any]:
         self.calls.append(("send_message", chat, text, reply_to))
@@ -276,7 +288,7 @@ def test_top_and_help_are_popups_and_never_edit(db: Session, community: None) ->
     asyncio.run(svc.post(db, bot, CHAT))
     press(db, bot, 1, "top")
     press(db, bot, 1, "help")
-    assert [c[0] for c in bot.calls[1:]] == ["answer", "answer"] and bot.calls[-1][2] is True
+    assert [c[0] for c in bot.calls[1:] if c[0] != "pin"] == ["answer", "answer"] and bot.calls[-1][2] is True
 
 
 def test_passport_members_see_their_caretaker_record(db: Session, community: None) -> None:
@@ -502,3 +514,43 @@ def test_big_moments_get_their_own_message_capped_per_hour() -> None:
         asyncio.run(chat.announce(bot, v, [f"✨ GUMMY evolved {i}"], NOON + i))
     assert sum(1 for c in bot.calls if c[0] == "send_message") == chat.BIG_PER_HOUR
     assert chat.is_big("👻 BOSS: FUD Phantom! ...") and not chat.is_big("📰 GUMMY melted")
+
+
+# --- visibility (owner approved 2026-12-02): pinned, and a fresh message when he wakes -----------------------------------------------
+
+
+def test_the_game_message_is_pinned_and_a_new_one_replaces_the_old(db: Session, community: None) -> None:
+    bot = Bot()
+    asyncio.run(svc.post(db, bot, CHAT))
+    assert ("pin", 77, True) in bot.calls
+    asyncio.run(svc.post(db, bot, CHAT))
+    assert ("unpin", 77) in bot.calls and ("delete", 77) in bot.calls and ("pin", 78, True) in bot.calls
+    _, v, _ = svc.load(db)
+    assert v["msg"]["id"] == 78 and v["msg"]["pinned"] is True
+
+
+def test_without_pin_rights_it_tries_once_a_day_and_carries_on(db: Session, community: None) -> None:
+    bot = Bot()
+    bot.no_pin = True
+    asyncio.run(svc.post(db, bot, CHAT))
+    asyncio.run(svc.pin(db, bot))
+    _, v, _ = svc.load(db)
+    assert not v["msg"].get("pinned") and v["msg"]["pin_tried"] == e.day_key(NOON)
+    assert not any(c[0] == "pin" for c in bot.calls)
+
+
+def test_he_wakes_up_at_the_bottom_of_the_chat_once_a_morning(db: Session, community: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    bot = Bot()
+    clock = [NOON]
+    monkeypatch.setattr(svc.time, "time", lambda: clock[0])
+    asyncio.run(svc.post(db, bot, CHAT))
+    while not e.is_night(clock[0]):
+        clock[0] += 1800
+    while e.is_night(clock[0]):
+        clock[0] += 600
+    clock[0] += 300  # 07:05 Dubai
+    out = asyncio.run(svc.tick_job(db, bot, LIVE))
+    assert out.get("reposted") and sum(1 for c in bot.calls if c[0] == "send_animation") == 2
+    clock[0] += 600
+    asyncio.run(svc.tick_job(db, bot, LIVE))
+    assert sum(1 for c in bot.calls if c[0] == "send_animation") == 2  # once a morning
