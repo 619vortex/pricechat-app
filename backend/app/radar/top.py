@@ -9,6 +9,7 @@ each on why it matters, and a link to open it. Nothing here publishes.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -103,6 +104,18 @@ def rank(db: Session, now: datetime, briefing_missing: list[dict[str, Any]] | No
         sc = round(max(v["score"], min(100.0, f.score)), 1)
         out.append({"kind": "finding", "title": f.headline, "value": sc, "level": "high" if sc >= 60 else "medium" if sc >= 40 else "low",
                     "why": [f"{f.kind} finding, waiting for your approval"] + v["reasons"][:2], "at": _iso(f.found_at), "open": {"finding": f.id}})
+    # the same finding recomputed on a later day (production 2026-12-01: "best HYPE +159%, worst APT −77.3%" and "+167%, −76.7%" both in the
+    # top ten): only the newest of findings that differ only in their numbers
+    seen: set[str] = set()
+    kept = []
+    for r in sorted(out, key=lambda r: r.get("at") or "", reverse=True):
+        if r["kind"] == "finding":
+            shape = re.sub(r"[−+\-]?\d[\d.,]*%?", "#", r["title"])
+            if shape in seen:
+                continue
+            seen.add(shape)
+        kept.append(r)
+    out = kept
     for r in out:
         r["label"] = KIND_LABEL[r["kind"]]
     out = [r for r in out if r["value"] >= TOP_MIN]  # a quiet day shows fewer items, never filler

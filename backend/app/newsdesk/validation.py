@@ -133,7 +133,9 @@ def audit_image(headline: str, image: bytes | None, meta: dict[str, Any], platfo
 
             img = Image.open(io.BytesIO(image))
             want = FRAMES["x" if platform == "x" else "telegram"]
-            if img.size != want:
+            if kind == "photo" and img.size != want:
+                # only our own photo renderer crops to the platform frame: a publisher's link preview and the data cards and templates have
+                # their own sizes (production 2026-12-01: every link preview and the weekly card were flagged as "stretched")
                 problems.append(f"frame {img.size[0]}x{img.size[1]}, expected {want[0]}x{want[1]} (stretched or mis-cropped)")
             if kind == "photo":
                 bad = editor.pixel_problem(img.convert("RGB"), ui=False, sharp_min=photography.LIBRARY_SHARP_MIN)

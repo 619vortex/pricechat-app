@@ -70,7 +70,8 @@ def _viral(db: Session, now: datetime, settings: Any) -> list[str]:
             hours = max((datetime.fromisoformat(t1) - datetime.fromisoformat(t0)).total_seconds() / 3600, 0.1)
             vel = f", +{round((sum(b2[:3]) - sum(a[:3])) / hours)}/h"
         status = (v.verification or {}).get("status", "pending")
-        L.append(f"• @{v.handle} ({v.kind}, {status}{vel}): {_cut(v.text, 120)}")
+        who = f"@{v.handle}" if v.handle else "an account not looked up"
+        L.append(f"• {who} ({v.kind}, {status}{vel}): {_cut(v.text, 120)}")
     if rows:
         L.append("• kinds: " + ", ".join(f"{k} {n}" for k, n in kinds.most_common(4)))
     elif reads != "on":

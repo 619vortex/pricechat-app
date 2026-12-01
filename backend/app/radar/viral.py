@@ -74,6 +74,10 @@ def _snap(v: RdViral, at: datetime, m: dict[str, Any]) -> bool:
     snaps = list(v.snapshots or [])
     if snaps and snaps[-1][1:5] == row[1:5]:
         return False
+    if snaps and sum(row[1:5]) < sum(snaps[-1][1:5]):
+        # a stale copy (the watchlist signal keeps the counts from when it was first read; production 2026-12-01: CENTCOM 167 -> 9,462 -> 167
+        # likes made the post look dead). Engagement only grows, so a lower reading is never newer
+        return False
     v.snapshots = (snaps + [row])[-MAX_SNAPSHOTS:]
     return True
 
