@@ -119,3 +119,33 @@ def test_the_api(client: TestClient, db: Session) -> None:
                           "official": True, "entities": ["inst:Fed"]}], NOW)
     r = client.get("/api/terminal/radar/catalysts").json()
     assert r["upcoming"][0]["title"] == "FOMC decision" and r["next_48h"] and r["upcoming"][0]["entities"][0]["name"] == "Federal Reserve"
+
+
+# ------------------------------------------------------------------ quality pass (owner, 2026-12-01): more permitted official sources
+
+TREASURY = json.loads((FIX / "official_treasury_upcoming_20261201.json").read_text(encoding="utf-8"))  # TreasuryDirect, saved 2026-12-01
+
+
+def test_treasury_coupon_auctions_only_with_their_official_close_time() -> None:
+    t = catalysts.parse_treasury(TREASURY)
+    titles = [c["title"] for c in t]
+    assert titles == ["US Treasury 3-year note auction", "US Treasury 10-year note auction (reopening)", "US Treasury 30-year bond auction (reopening)"]
+    ten = t[1]
+    assert ten["at"] == datetime(2026, 12, 8, 18, 0, tzinfo=D) and ten["official"] and ten["source"] == "US Treasury"  # 1:00 PM New York
+
+
+def test_a_results_date_is_read_from_the_companys_own_filing() -> None:
+    # TEST FIXTURE: made-up press release text in a company's 8-K exhibit
+    html = ("<p>SANTA CLARA, Calif.&nbsp;-- NVIDIA will report its financial results for the fourth quarter and fiscal 2027 on "
+            "<b>Wednesday, February 24, 2027</b>, after the market closes.</p>")
+    assert catalysts.parse_announcement(html) == datetime(2027, 2, 24, 21, tzinfo=D)
+    assert catalysts.parse_announcement("<p>NVIDIA reported record revenue for the third quarter.</p>") is None
+
+
+def test_an_official_date_is_never_overwritten_by_a_news_report(db: Session) -> None:
+    official = {"key": "earn:company:Nvidia:2027-02-24", "kind": "earnings", "title": "Nvidia results (date from its own SEC filing)",
+                "at": datetime(2027, 2, 24, 21, tzinfo=D), "source": "SEC EDGAR (company filing)", "official": True, "entities": ["company:Nvidia"]}
+    catalysts.store(db, [official], NOW)
+    catalysts.store(db, [{**official, "title": "Nvidia earnings (reported by Reuters)", "source": "Reuters (reported, not official)", "official": False}], NOW)
+    c = db.scalar(select(RdCatalyst).where(RdCatalyst.key == official["key"]))
+    assert c.official and c.source == "SEC EDGAR (company filing)"

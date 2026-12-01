@@ -3,10 +3,12 @@
 An upcoming financial events calendar, from official sources first:
 - central banks:       the Federal Reserve's FOMC meeting calendar (federalreserve.gov, parsed from its official page);
 - economic releases:   the BEA's release dates (GDP, personal income and outlays with the PCE price index, trade; apps.bea.gov JSON);
+                       US Treasury note and bond auctions (TreasuryDirect's official JSON; bills left out);
 - regulatory deadlines and promised dates: open claims with a deadline from the claim tracker (an SEC decision, a launch date);
 - crypto events:       dated exchange notices (listings, delistings, maintenance) from the AI editor's primary signals (read only);
-- earnings:            dated earnings announcements reported in the news (marked "reported, not official": no free official earnings
-                       calendar exists; the BLS and the ECB block or script their calendars, see docs).
+- earnings:            official: the results date a company states in its own 8-K on SEC EDGAR (full-text search, then the filing);
+                       otherwise dated announcements reported in the news (marked "reported, not official"). Company IR calendars
+                       answer automated reads with bot challenges; the BLS and the ECB block or script theirs (see docs).
 Each catalyst is connected to the narratives about its subjects, carries what was expected (the claims and narrative about it, never a
 licensed consensus number) and, once it has happened, what actually followed (on-record reports within a day, and the measured move of
 the related instruments). Read and compare only: nothing is published.
@@ -87,10 +89,123 @@ def parse_bea(body: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-async def fetch_official(client: Any) -> dict[str, Any]:
+# Company earnings dates, official: the company's own 8-K filing on SEC EDGAR (a confirmed source; the plain User-Agent the News Desk already
+# uses for sec.gov). Investor-relations calendars were tried first (2026-12-01): Nvidia, Apple, Amazon, Coinbase and Alphabet answer automated
+# reads with a bot challenge (403) and Tesla/Microsoft have no feed; we do not get around a challenge.
+EFTS_URL = "https://efts.sec.gov/LATEST/search-index"
+TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+SEC_UA = "PriceChatNewsDesk/1.0 (+https://pricechat.live)"
+SEC_DOC = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
+EDGAR_MAX_DOCS = 20  # filings read per refresh (every 6 hours): well inside sec.gov's fair-access limits
+ANNOUNCE = re.compile(r"(will|to|plans to|expects to|intends to)\s+(report|release|announce|publish)[^.]{0,160}?results[^.]{0,200}?"
+                      r"(?:on|for)\s+(?:\w+day,\s+)?(?P<d>(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+20\d\d)", re.I | re.S)
+
+
+TREASURY_URL = "https://www.treasurydirect.gov/TA_WS/securities/upcoming?format=json"
+
+
+def parse_treasury(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Upcoming US Treasury coupon auctions (notes and bonds: the ones that move yields; bills are left out), from TreasuryDirect's official
+    JSON. A reopened "9-Year 11-Month" note is the 10-year."""
+    from zoneinfo import ZoneInfo
+
+    out = []
+    for r in rows or []:
+        if r.get("securityType") not in ("Note", "Bond") or not r.get("competitiveAuctionCloseDate"):
+            continue
+        term = str(r.get("securityTerm") or "")
+        m = re.match(r"(\d+)-Year(?:\s+(\d+)-Month)?", term)
+        if not m:
+            continue
+        years = int(m.group(1)) + (1 if m.group(2) else 0)
+        try:
+            day = datetime.fromisoformat(str(r["competitiveAuctionCloseDate"])[:10])
+            hh, mm, ap = re.match(r"(\d{1,2}):(\d\d)\s*([AP]M)", str(r.get("competitiveAuctionCloseTime") or "1:00 PM")).groups()  # type: ignore[union-attr]
+        except (ValueError, AttributeError):
+            continue
+        local = day.replace(hour=int(hh) % 12 + (12 if ap == "PM" else 0), minute=int(mm), tzinfo=ZoneInfo("America/New_York"))
+        reo = " (reopening)" if str(r.get("reopening")) == "Yes" else ""
+        out.append({"key": f"ust:{years}y:{day:%Y-%m-%d}", "kind": "economic", "title": f"US Treasury {years}-year {r['securityType'].lower()} auction{reo}",
+                    "at": local.astimezone(timezone.utc), "source": "US Treasury", "source_url": "https://www.treasurydirect.gov/auctions/upcoming/",
+                    "official": True, "entities": ["theme:Rates"]})
+    return out
+
+
+def parse_announcement(text: str) -> datetime | None:
+    """The results date a company states in its own filing ("…will report fourth quarter results on Wednesday, February 25, 2027…")."""
+    plain = re.sub(r"<[^>]+>", " ", text or "")
+    plain = re.sub(r"&nbsp;|&#160;", " ", plain)
+    m = ANNOUNCE.search(re.sub(r"\s+", " ", plain))
+    if not m:
+        return None
+    parts = re.match(r"([a-z]+)\.?\s+(\d{1,2}),?\s+(20\d\d)", m.group("d"), re.I)
+    if not parts:
+        return None
+    try:
+        mo = next(i for i, n in enumerate(MONTHS, 1) if n.startswith(parts.group(1).lower()[:3]))
+        return datetime(int(parts.group(3)), mo, int(parts.group(2)), 21, tzinfo=timezone.utc)  # most report after the US close
+    except (StopIteration, ValueError):
+        return None
+
+
+async def fetch_edgar_earnings(client: Any, now: datetime) -> list[dict[str, Any]]:
+    """Recent 8-K filings that announce a results date, from companies the radar knows (an entity of type company), read from the filing."""
+    # only companies the radar follows: their CIKs from SEC's own ticker file, matched on the company's name
+    t = await client.get(TICKERS_URL, headers={"User-Agent": SEC_UA}, timeout=20)
+    t.raise_for_status()
+    first: dict[str, str] = {}  # SEC's file is ordered by size: the first filer named for a company is the company (not a fund of the same name)
+    for v in (t.json() or {}).values():
+        for k in ent.entities_of(str(v.get("title") or "")):
+            if ent.type_of(k) == "company":
+                first.setdefault(k, str(v.get("cik_str")).zfill(10))
+    ciks = sorted(set(first.values()))
+    hits: list[dict[str, Any]] = []
+    for phrase in ('"will report"', '"will release"', '"will announce"', '"to report"'):
+        for i in range(0, len(ciks), 50):
+            q = {"q": phrase, "forms": "8-K", "ciks": ",".join(ciks[i:i + 50]), "dateRange": "custom",
+                 "startdt": (now - timedelta(days=45)).strftime("%Y-%m-%d"), "enddt": now.strftime("%Y-%m-%d")}
+            r = await client.get(EFTS_URL, params=q, headers={"User-Agent": SEC_UA}, timeout=20)
+            r.raise_for_status()
+            hits += (r.json().get("hits") or {}).get("hits") or []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for h in hits[:80]:
+        src = h.get("_source") or {}
+        names = " ".join(src.get("display_names") or [])
+        cos = [k for k in ent.entities_of(re.sub(r"\(CIK \d+\)", "", names)) if ent.type_of(k) == "company"]
+        if not cos or cos[0] in seen or len(seen) >= EDGAR_MAX_DOCS:
+            continue
+        acc, _, doc = str(h.get("_id") or "").partition(":")
+        cik = str((src.get("ciks") or [""])[0]).lstrip("0")
+        if not (acc and doc and cik):
+            continue
+        url = SEC_DOC.format(cik=cik, acc=acc.replace("-", ""), doc=doc)
+        try:
+            d = await client.get(url, headers={"User-Agent": SEC_UA}, timeout=20)
+            d.raise_for_status()
+        except Exception:  # noqa: BLE001 - one filing unreadable: skip it
+            continue
+        at = parse_announcement(d.text)
+        if at is None or not (now - timedelta(days=2) <= at <= now + timedelta(days=120)):
+            continue
+        seen.add(cos[0])
+        out.append({"key": f"earn:{cos[0]}:{at:%Y-%m-%d}", "kind": "earnings", "title": f"{ent.name_of(cos[0])} results (date from its own SEC filing)",
+                    "at": at, "source": "SEC EDGAR (company filing)", "source_url": url, "official": True, "entities": [cos[0]]})
+    return out
+
+
+async def fetch_official(client: Any, now: datetime | None = None) -> dict[str, Any]:
     """Read the official calendars (free public pages). Each source on its own: one failing never stops the others."""
     got: dict[str, Any] = {"events": [], "sources": {}}
-    for name, url, parse in (("Federal Reserve", FOMC_URL, lambda r: parse_fomc(r.text)), ("BEA", BEA_URL, lambda r: parse_bea(r.json()))):
+    if now is not None:
+        try:
+            ev = await fetch_edgar_earnings(client, now)
+            got["events"] += ev
+            got["sources"]["SEC EDGAR"] = {"ok": True, "events": len(ev)}
+        except Exception as e:  # noqa: BLE001
+            got["sources"]["SEC EDGAR"] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+    for name, url, parse in (("Federal Reserve", FOMC_URL, lambda r: parse_fomc(r.text)), ("BEA", BEA_URL, lambda r: parse_bea(r.json())),
+                             ("US Treasury", TREASURY_URL, lambda r: parse_treasury(r.json()))):
         try:
             r = await client.get(url, headers={"User-Agent": UA}, timeout=20)
             r.raise_for_status()
@@ -157,6 +272,8 @@ def store(db: Session, events: list[dict[str, Any]], now: datetime) -> int:
             c = RdCatalyst(key=e["key"][:160], status="upcoming", narrative_ids=[], expectation={}, outcome={})
             db.add(c)
             made += 1
+        elif c.official and not e.get("official"):
+            continue  # a news report never overwrites the date from the company's own filing
         c.kind, c.title, c.at, c.source, c.source_url = e["kind"], e["title"][:240], e["at"], e["source"][:80], (e.get("source_url") or None)
         c.official, c.entities, c.claim_id = bool(e.get("official")), e.get("entities") or [], e.get("claim_id")
     db.commit()
@@ -226,8 +343,14 @@ def tick(db: Session, now: datetime) -> dict[str, int]:
 
 
 async def refresh(db: Session, now: datetime, client: Any) -> dict[str, Any]:
-    got = await fetch_official(client)
+    got = await fetch_official(client, now)
     events = [e for e in got["events"] if now - timedelta(days=30) <= e["at"] <= now + timedelta(days=400)]
+    official = {e["key"] for e in events if e["kind"] == "earnings"}
+    # an official date replaces the news-reported one for the same company and day
+    for c in db.scalars(select(RdCatalyst).where(RdCatalyst.kind == "earnings", RdCatalyst.official.is_(False))):
+        if c.key in official:
+            db.delete(c)
+    db.commit()
     return {"stored": store(db, events, now), "sources": got["sources"]}
 
 

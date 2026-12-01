@@ -415,3 +415,18 @@ Tests: `tests/test_radar_viral_20261201.py` (19); frontend `RadarViral.test.tsx`
 **Why this is worth more than broad scanning.** A sector search finds whatever is loud. A targeted search asks X about a story the radar already ranks as valuable, which brings back early, original accounts and evidence for the verification step. Virality still never counts as evidence.
 
 **Still off:** `VIRAL_RADAR_READS=off` until you turn it on. No spending starts without that switch.
+
+## Catalyst Radar: more official sources (2026-12-01)
+
+| Source | Status | What it adds |
+|---|---|---|
+| Federal Reserve FOMC calendar | live in shadow (unchanged) | rate decisions |
+| BEA release dates | live in shadow (unchanged) | GDP, PCE inflation, trade |
+| **US Treasury auctions** (TreasuryDirect official JSON) | **added** | 2/3/5/7/10/20/30-year note and bond auctions with their official close time; bills left out |
+| **SEC EDGAR company filings** (full-text search, then the filing) | **added** | official results dates a followed company states in its own 8-K |
+| Company investor-relations calendars | **blocked** | Nvidia, Apple, Amazon, Coinbase and Alphabet answer automated reads with a bot challenge (403); Tesla and Microsoft have no feed. We do not get around a challenge. |
+| BLS (CPI, jobs) | blocked (unchanged) | 403 to automated reads |
+| ECB | blocked (unchanged) | calendar built in the browser by JavaScript |
+| EIA weekly petroleum report | not added | the page lists only holiday exceptions, not a calendar |
+
+**What we found about EDGAR:** the large companies the radar follows (Apple, Nvidia, Tesla, Microsoft, Coinbase) announce their results dates in press releases they do not file. On 2026-12-01 EDGAR returned none for them in the last 45 days. Smaller filers do announce dates in 8-Ks. So official earnings dates for the big names still need a licensed calendar or their IR pages, and both are owner decisions. Until then their dates come from news reports, marked "reported, not official". An official date always wins over a reported one and is never overwritten.
