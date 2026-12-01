@@ -135,6 +135,15 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
 
         market = await gummy_market.market() or {}
     price, mcap = market.get("price_usd"), market.get("market_cap_usd")
+    buys = [t["gummy"] * price for t in trades if t["side"] == "buy" and price]
+    if buys:  # every purchase feeds the game's GUMMY (owner, 2026-12-02), whatever its size
+        try:
+            from app.gummy_game import service as gummy_life
+
+            await gummy_life.on_buys(db, client, settings, buys)
+        except Exception as exc:  # noqa: BLE001 - the feed never stops for the game
+            db.rollback()
+            log.warning("GUMMY Life chain feed skipped (%s)", type(exc).__name__)
     floor = float(getattr(settings, "gummy_trades_min_usd", 10) or 0)
     worth = [t for t in trades if price is None or t["gummy"] * price >= floor]
     posted = 0

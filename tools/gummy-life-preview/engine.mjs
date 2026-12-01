@@ -224,6 +224,22 @@ export function makeEngine(RULES) {
     return { ok: true, toast, points: got, announce, new_achievements: fresh };
   }
 
+  function chainBuy(s, usd, now, rnd) {
+    tick(s, now, rnd);
+    if (s.dead || isNight(now) || usd <= 0) return null;
+    const c = RULES.chain_buy, hour = Math.floor(now / HOUR);
+    if (s.chain_hour !== hour) { s.chain_hour = hour; s.chain_food = 0; }
+    const room = c.hour_cap - s.chain_food;
+    const shown = Math.round(usd).toLocaleString("en-US");
+    if (room <= 0) { const l = fmt(c.full_line, { usd: shown }); say(s, l); return l; }
+    const food = Math.min(room, Math.max(c.min_food, Math.min(c.max_food, Math.floor(usd * c.food_per_usd))));
+    s.chain_food += food;
+    apply(s, { food, happy: c.happy });
+    const line = fmt(rnd.pick(c.lines), { usd: shown, food });
+    say(s, line);
+    return line;
+  }
+
   function crown(s, players, day) {
     if (s.crowned === day) return null;
     s.crowned = day;
@@ -292,5 +308,5 @@ export function makeEngine(RULES) {
   const HELP = ("Keep GUMMY alive together. Tap a button: 🍬 food, 💉 health, 🏋️ health (costs food), 📚 IQ (he hates it), 👋 mood (risky). " +
     "Dead? 3 people tap Revive. He sleeps 00-07 Dubai.").slice(0, 200);
 
-  return { Rnd, STATS, crown, newState, newPlayer, tick, act, condition, caption, buttons, leaderboard, levelOf, titleOf, isNight, dayKey, HELP };
+  return { Rnd, STATS, crown, chainBuy, newState, newPlayer, tick, act, condition, caption, buttons, leaderboard, levelOf, titleOf, isNight, dayKey, HELP };
 }

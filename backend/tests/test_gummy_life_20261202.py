@@ -142,6 +142,8 @@ def _script(seed: int = 11) -> dict[str, Any]:
         t += g.choice([5, 40, 300, 900, 2400, 7200])
         if g.random() < 0.15:
             steps.append({"kind": "tick", "t": t, "market": g.choice([None, "partying", "asleep", "awake"])})
+        elif g.random() < 0.1:
+            steps.append({"kind": "buy", "t": t, "usd": g.choice([3, 40, 120, 2500])})
         else:
             uid = str(g.randint(1, 25))
             steps.append({"kind": "act", "t": t, "uid": uid, "name": f"P{uid}",
@@ -155,7 +157,12 @@ def _python(script: dict[str, Any]) -> dict[str, Any]:
     ps: dict[str, Any] = {}
     out = []
     for st in script["steps"]:
-        r = {"announce": e.tick(s, st["t"], rnd, st.get("market"))} if st["kind"] == "tick" else e.act(s, ps, st["uid"], st["name"], st["action"], st["t"], rnd)
+        if st["kind"] == "tick":
+            r = {"announce": e.tick(s, st["t"], rnd, st.get("market"))}
+        elif st["kind"] == "buy":
+            r = {"line": e.chain_buy(s, st["usd"], st["t"], rnd)}
+        else:
+            r = e.act(s, ps, st["uid"], st["name"], st["action"], st["t"], rnd)
         out.append({"r": r, "caption": e.caption(s, st["t"]), "buttons": e.buttons(s), "condition": e.condition(s, st["t"]),
                     "top": e.leaderboard(ps, st["t"], st.get("uid"))})
     return {"steps": out, "state": s, "players": ps}
@@ -343,3 +350,46 @@ def test_yesterdays_head_caretaker_is_crowned_once() -> None:
     assert e.crown(s, ps, day) == R["crown_line"].format(name="Bob", points=2)
     assert e.crown(s, ps, day) is None
     assert e.crown(s, {}, day + 1) is None  # nobody played: nothing said
+
+
+# --- on-chain purchases feed GUMMY (owner, 2026-12-02) ---------------------------------------------------------------------------
+
+
+def test_a_buy_feeds_him_in_proportion_with_an_hourly_cap_and_no_points() -> None:
+    s, ps, rnd = fresh()
+    s["stats"]["food"] = 10
+    line = e.chain_buy(s, 120.0, NOON, rnd)
+    assert "$120" in line and s["stats"]["food"] == 10 + 12 and ps == {}
+    e.chain_buy(s, 5000.0, NOON + 60, rnd)  # a whale: at most max_food
+    assert s["chain_food"] == 12 + 15
+    e.chain_buy(s, 5000.0, NOON + 120, rnd)  # 30 food an hour from buys: the cap
+    assert s["chain_food"] == 30 and abs(s["stats"]["food"] - (10 + 30)) < 0.5  # (minus two minutes of normal hunger)
+    assert "enough snacks" in e.chain_buy(s, 50.0, NOON + 180, rnd)
+    assert e.chain_buy(s, 3.0, NOON + 3600, rnd) and s["chain_food"] == 2  # a new hour; tiny buys still get min_food
+
+
+def test_a_buy_never_revives_and_he_sleeps_through_buys() -> None:
+    s, ps, rnd = fresh()
+    s["dead"] = True
+    assert e.chain_buy(s, 500.0, NOON, rnd) is None and s["dead"]
+    s2, _, rnd2 = fresh()
+    night = NOON
+    while not e.is_night(night):
+        night += 1800
+    assert e.chain_buy(s2, 500.0, night, rnd2) is None
+
+
+def test_the_trade_feed_feeds_the_game(db: Session, community: None) -> None:
+    from app.earn import gummy_trades
+    from tests.test_gummy_trades_20261202 import Bot as TradeBot, Rpc
+
+    settings = SimpleNamespace(gummy_trades_chat="@thegummyonsolana", gummy_trades_min_usd=10, gummy_life_mode="live")
+    rpc = Rpc(["none"])
+    asyncio.run(gummy_trades.run(db, TradeBot(), settings, rpc, {"price_usd": 0.000375}))
+    rpc.sigs = ["trade1", "none"]
+    _, v0, _ = svc.load(db)
+    food0 = v0["game"]["stats"]["food"]
+    asyncio.run(gummy_trades.run(db, TradeBot(), settings, rpc, {"price_usd": 0.000375}))
+    _, v1, _ = svc.load(db)
+    assert v1["game"]["stats"]["food"] > food0 or e.is_night(NOON)
+    assert any(x.startswith("🛒") for x in v1["game"]["feed"])

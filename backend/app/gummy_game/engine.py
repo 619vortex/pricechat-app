@@ -384,6 +384,29 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
 # --- what people see ------------------------------------------------------------------------------------------------------------
 
 
+def chain_buy(s: dict[str, Any], usd: float, now: float, rnd: Rnd) -> str | None:
+    """An on-chain GUMMY purchase feeds him (owner, 2026-12-02). Capped per hour; no points; never while dead or asleep. Returns the line."""
+    tick(s, now, rnd)
+    if s["dead"] or is_night(now) or usd <= 0:
+        return None
+    c = RULES["chain_buy"]
+    hour = math.floor(now / HOUR)
+    if s.get("chain_hour") != hour:
+        s["chain_hour"], s["chain_food"] = hour, 0
+    room = c["hour_cap"] - s["chain_food"]
+    shown = f"{usd:,.0f}"
+    if room <= 0:
+        line = c["full_line"].format(usd=shown)
+        _say(s, line)
+        return line
+    food = min(room, max(c["min_food"], min(c["max_food"], math.floor(usd * c["food_per_usd"]))))
+    s["chain_food"] += food
+    _apply(s, {"food": food, "happy": c["happy"]})
+    line = rnd.pick(c["lines"]).format(usd=shown, food=food)
+    _say(s, line)
+    return line
+
+
 def crown(s: dict[str, Any], players: dict[str, dict[str, Any]], day: int) -> str | None:
     """Yesterday's head caretaker (most points that day), announced once in the message. None when nobody played."""
     if s.get("crowned") == day:

@@ -66,3 +66,8 @@ def test_learning_needs_samples_and_never_rewards_clickbait() -> None:
 def test_report_reads_stored_data_only(db) -> None:  # type: ignore[no-untyped-def]
     out = xl.report(db)
     assert out["posts"] == 0 and out["model"]["n"] == 0
+
+
+def test_bottomed_counts_as_a_contested_claim() -> None:
+    f = xl.features("JUST IN: Coinbase CEO says Bitcoin $BTC has 'probably' bottomed as it heads for worst month since 2022")
+    assert f["contested"] and f["record_or_history"] and f["discussion"] == "high"

@@ -553,5 +553,19 @@
     "☀️ GUMMY is awake and already asking what he missed.",
     "☀️ GUMMY woke up from a dream where he was a stablecoin. He's shaken."
   ],
-  "crown_line": "👑 Yesterday's head caretaker: {name} ({points} points). GUMMY drew you a picture. It's bad. It's on the fridge."
+  "crown_line": "👑 Yesterday's head caretaker: {name} ({points} points). GUMMY drew you a picture. It's bad. It's on the fridge.",
+  "chain_buy": {
+    "food_per_usd": 0.1,
+    "min_food": 2,
+    "max_food": 15,
+    "hour_cap": 30,
+    "happy": 2,
+    "_doc": "Every GUMMY purchase on Solana (app/earn/gummy_trades) feeds him: food in proportion to the dollars, at most hour_cap food an hour from buys. No points, no leaderboard, never a revive, nothing at night.",
+    "lines": [
+      "🛒 Someone bought ${usd} of GUMMY. He smelled it from the ward and had a snack (+{food} food).",
+      "🛒 A ${usd} GUMMY buy just landed. GUMMY ate the receipt (+{food} food).",
+      "🛒 ${usd} of GUMMY bought on-chain. The nurse brought him a tray (+{food} food)."
+    ],
+    "full_line": "🛒 Another GUMMY buy (${usd}). He's had enough snacks from the chain this hour."
+  }
 }

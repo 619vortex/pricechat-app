@@ -13,6 +13,7 @@ const out = [];
 for (const st of script.steps) {
   let r;
   if (st.kind === "tick") r = { announce: E.tick(s, st.t, rnd, st.market ?? null) };
+  else if (st.kind === "buy") r = { line: E.chainBuy(s, st.usd, st.t, rnd) };
   else r = E.act(s, players, st.uid, st.name, st.action, st.t, rnd);
   out.push({ r, caption: E.caption(s, st.t), buttons: E.buttons(s), condition: E.condition(s, st.t), top: E.leaderboard(players, st.t, st.uid ?? null) });
 }

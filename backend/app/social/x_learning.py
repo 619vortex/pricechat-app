@@ -68,7 +68,7 @@ COMPANIES = r"\b(coinbase|binance|blackrock|microstrategy|strategy inc|metaplane
             r"tether|circle|ripple|kraken|robinhood|bybit|okx|hyperliquid|openai|google|meta|amazon|microsoft|sec|fed|imf|opec)\b"
 TITLE = r"\b(ceo|founder|chairman|president|minister|governor|billionaire|chief)\b"
 CLAIM = r"\b(says?|said|predicts?|warns?|calls?|claims?|believes?|expects?|thinks?|bets?|forecasts?|according to)\b"
-CONTEST = r"\b(bottom|top|bubble|crash|ponzi|scam|dead|over|wrong|slams?|blasts?|denies|vs\.?|versus|disagree|bear|bull)\b"
+CONTEST = r"\b(bottom(ed|s|ing)?|top(ped|s)?|bubble|crash(ed|es)?|ponzi|scam|dead|over|wrong|slams?|blasts?|denies|vs\.?|versus|disagree|bear(ish)?|bull(ish)?)\b"
 RECORD = r"\b(record|all-time|ath|highest|lowest|first time|since (19|20)\d\d|in \d+ (years|months|weeks)|biggest|largest|never before)\b"
 BIGNUM = r"\$\s?\d[\d,.]*\s?(b|bn|billion|t|tn|trillion)\b|\b\d[\d,.]*\s?(billion|trillion)\b"
 HYPE = r"\b(insane|crazy|huge|massive|shocking|you won't believe|must see|explodes?|skyrocket\w*|moon(ing)?|wow)\b"

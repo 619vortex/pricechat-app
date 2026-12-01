@@ -259,6 +259,19 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await flush(db, client)
 
 
+async def on_buys(db: Session, client: Any, settings: Any, usds: list[float]) -> int:
+    """GUMMY purchases seen on Solana this minute (app/earn/gummy_trades): each feeds him (engine.chain_buy). Returns lines said."""
+    if mode(settings) == "off" or not usds:
+        return 0
+    row, v, rnd = load(db)
+    said = sum(1 for u in usds if engine.chain_buy(v["game"], u, time.time(), rnd))
+    save(db, row, v, rnd)
+    db.commit()
+    if said and client is not None:
+        await flush(db, client)
+    return said
+
+
 async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     """Every minute: time passes for GUMMY (decay, events, the boss, the mission), then the message is brought up to date."""
     if mode(settings) == "off":
