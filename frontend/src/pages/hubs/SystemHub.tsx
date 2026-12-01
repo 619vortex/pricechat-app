@@ -65,6 +65,9 @@ export function SystemHub() {
             </ul>
           ) : <p className="muted small">{vpn.failure ? "Couldn't load Kiwi VPN." : "Loading…"}</p>}
         </HubCard>
+        <HubCard title="Finance" to="/finance">
+          <p className="muted small">Every running cost, the monthly run-rate, renewals and the project's wallets. Nothing here moves money.</p>
+        </HubCard>
         <HubCard title="Vortex" to="/vortex">
           <p className="muted small">Your home AI: whether it's connected, ask it something, what it answered, its settings and token.</p>
         </HubCard>

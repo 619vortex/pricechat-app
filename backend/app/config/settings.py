@@ -378,6 +378,13 @@ class Settings(BaseSettings):
     reddit_client_secret: SecretStr | None = None
     x_daily_budget_usd: float = Field(1.0, ge=0)
     x_monthly_budget_usd: float = Field(20.0, ge=0)
+    # Admin › Finance (app/finance, owner 2026-12-02): optional READ-ONLY provider tokens for the automatic cost readings. Absent =
+    # that reading says what to connect and the manual cost item counts instead. Never returned by any API.
+    hcloud_token: SecretStr | None = None  # HCLOUD_TOKEN: a Hetzner Cloud project token (a Read-only one is enough)
+    railway_api_token: SecretStr | None = None  # RAILWAY_API_TOKEN: an account or workspace token (railway.com/account/tokens)
+    railway_project_id: str = ""  # RAILWAY_PROJECT_ID: Railway sets it inside its own containers
+    vercel_token: SecretStr | None = None  # VERCEL_TOKEN: a token with access to the team's billing
+    vercel_team_id: str = ""  # VERCEL_TEAM_ID: the team the frontend belongs to (empty = the token's own account)
 
     # More background jobs
     job_x_ingest_seconds: int = Field(900, ge=60)

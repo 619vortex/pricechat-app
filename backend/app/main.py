@@ -51,6 +51,7 @@ from app.api.routes import (
     reconnect,
     earn_gummy,
     gummy_welcome,
+    finance,
     short_market,
     tradingbot,
     tradingos,
@@ -357,7 +358,7 @@ def create_app(
     for module in (
         health, overview, agent, brand, model, knowledge, content, connectors, activity, settings, api_keys,
         telegram, telegram_account, community, opportunities, jobs, x, social, growth, analytics, youtube, website,
-        members, members_admin, admin, brand_manager, newsdesk, newsdesk_worker, intel, intel_worker, originals, trending, terminal, desktop, short_market, invites, invite_manager, system, tradingbot, tradingos, trading, kiwibrain, arbitrage, burner, workers, rewards, home, seo, vpn, vortex, committee, webhooks, kalshi, predictions, reconnect, earn_gummy, gummy_welcome,
+        members, members_admin, admin, brand_manager, newsdesk, newsdesk_worker, intel, intel_worker, originals, trending, terminal, desktop, short_market, invites, invite_manager, system, tradingbot, tradingos, trading, kiwibrain, arbitrage, burner, workers, rewards, home, seo, vpn, vortex, committee, webhooks, kalshi, predictions, reconnect, earn_gummy, gummy_welcome, finance,
     ):
         app.include_router(module.router, prefix="/api")
 
