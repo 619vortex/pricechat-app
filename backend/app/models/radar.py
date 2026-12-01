@@ -241,3 +241,27 @@ class RdEdge(IdMixin, TimestampMixin, Base):
     first_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     last_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     examples: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+
+
+
+class RdCatalyst(IdMixin, TimestampMixin, Base):
+    """R8 (owner, 2026-12-01): an upcoming financial event (an FOMC decision, a BEA release, a regulatory or promised deadline, a dated
+    exchange event, a reported earnings date), where it came from (official or not), the narratives it touches, what was expected and,
+    once it has happened, what followed."""
+
+    __tablename__ = "rd_catalysts"
+    __table_args__ = (Index("ix_rd_catalysts_at", "at"),)
+
+    key: Mapped[str] = mapped_column(String(160), unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), default="economic", nullable=False)  # central_bank | economic | regulatory | deadline | crypto | earnings
+    title: Mapped[str] = mapped_column(String(240), default="", nullable=False)
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    source: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(500))
+    official: Mapped[bool] = mapped_column(default=False, nullable=False)
+    entities: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    narrative_ids: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    expectation: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    outcome: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    status: Mapped[str] = mapped_column(String(10), default="upcoming", nullable=False)  # upcoming | done
+    claim_id: Mapped[int | None] = mapped_column(Integer)
