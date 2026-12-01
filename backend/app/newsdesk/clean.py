@@ -653,7 +653,9 @@ def person_subject(ev: Any) -> str | None:
     violence or death."""
     from app.newsdesk import photos
 
-    text = f"{getattr(ev, 'headline', '')} {getattr(ev, 'title', '')}"
+    # " | " between them: a name is never read across the seam (2026-12-01: "...RETURN AS NVIDIA CEO" + "Nasdaq rises 7%..." made
+    # "CEO Nasdaq" a person, and the Nasdaq story searched for a portrait of "Nasdaq")
+    text = f"{getattr(ev, 'headline', '')} | {getattr(ev, 'title', '')}"
     name = _named_person(text)
     if not name:
         return None

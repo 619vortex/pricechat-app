@@ -187,3 +187,10 @@ def test_x_adds_a_second_sentence_only_for_the_missing_number() -> None:
     c = Copy(headline="First day of Ukraine peace talks constructive, Zelensky says", short="",
              context="Delegations from Kyiv, Washington and Moscow are in the United Arab Emirates for the first trilateral talks.", stakes="", question="")
     assert "Delegations" not in clean.x_caption(c, LINK)
+
+
+def test_a_name_is_never_read_across_the_headline_and_the_title() -> None:
+    # production 2026-11-29: the capitals headline ended "AS NVIDIA CEO" and the title began "Nasdaq rises": "CEO Nasdaq" was a person
+    e = ev("Nasdaq rises 7% on Thanksgiving week, bolstered by Jensen Huang's return as Nvidia CEO")
+    e.headline = e.title.upper()
+    assert clean.person_subject(e) == "Jensen Huang"
