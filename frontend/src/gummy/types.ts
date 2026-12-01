@@ -1,0 +1,44 @@
+/** GET /api/earn/gummy (backend/app/earn/gummy_market.py state()). Every figure may be null: the page hides it. */
+
+export type Mood = "asleep" | "stirring" | "awake" | "partying";
+export const MOODS: Mood[] = ["asleep", "stirring", "awake", "partying"];
+
+export interface GummyMarket {
+  price_usd: number | null;
+  market_cap_usd: number | null;
+  liquidity_usd: number | null;
+  volume_24h_usd: number | null;
+  volume_1h_usd: number | null;
+  change_24h_pct: number | null;
+  buys_24h: number | null;
+  sells_24h: number | null;
+  buys_1h: number | null;
+  sells_1h: number | null;
+  trades_1h: number | null;
+  pairs: number;
+  main_pair: string;
+  dex: string;
+  holders: number | null;
+  updated_at: string;
+  stale: boolean;
+}
+
+export interface EarnGummyState {
+  token: {
+    symbol: string;
+    name: string;
+    chain: string;
+    mint: string;
+    links: { website?: string; x?: string; telegram?: string; dexscreener?: string };
+  };
+  market: GummyMarket | null;
+  mood: Mood | null;
+  chart: [number, number][]; // [unix seconds, price usd], our own samples, one a minute
+  source: { name: string; url: string };
+}
+
+/** The backend's thresholds (gummy_market.MOODS): real DEX trades (buys + sells) in the last hour. */
+export function moodOf(trades1h: number | null | undefined): Mood {
+  const n = trades1h ?? 0;
+  return n >= 40 ? "partying" : n >= 12 ? "awake" : n >= 3 ? "stirring" : "asleep";
+}
