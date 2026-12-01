@@ -1,6 +1,7 @@
 """Raw messages → classified, embedded, clustered messages."""
 
 import logging
+import time as _time
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -19,6 +20,8 @@ from app.providers.base import EmbeddingProvider
 from app.providers.errors import ProviderError
 
 logger = logging.getLogger(__name__)
+FALLBACK_WARN_EVERY = 1800.0  # seconds between "fell back to rules" warnings
+_LAST_FALLBACK_WARNING = -FALLBACK_WARN_EVERY
 
 
 @dataclass(slots=True)
@@ -69,7 +72,12 @@ async def process_pending(
         labels = await HeuristicClassifier().classify(messages)
         report.classifier = "rules"
         report.notes.append(f"Model classification unavailable, used rules: {exc}")
-        logger.warning("Classification fell back to rules: %s", exc)
+        global _LAST_FALLBACK_WARNING
+        if _time.monotonic() - _LAST_FALLBACK_WARNING >= FALLBACK_WARN_EVERY:  # once in a while, not once per batch (audit 2026-12-01)
+            _LAST_FALLBACK_WARNING = _time.monotonic()
+            logger.warning("Classification fell back to rules: %s", exc)
+        else:
+            logger.debug("Classification fell back to rules: %s", exc)
 
     for m in messages:
         label = labels[m.id]
