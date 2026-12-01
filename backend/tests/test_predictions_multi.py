@@ -82,11 +82,16 @@ class Bot:
         return {"message_id": self.n}
 
     async def send_message(self, chat: Any, text: str, buttons: Any = None, **kw: Any) -> dict[str, Any]:
-        self.sent.append({"chat": chat, "text": text, "buttons": buttons})
-        return {"message_id": 1}
+        self.n += 1  # the consolidated post is a text message since 2026-12-01 ("caption" kept so the checks read the same)
+        self.sent.append({"chat": chat, "text": text, "caption": text, "buttons": buttons})
+        return {"message_id": self.n}
 
     async def edit_caption(self, chat: Any, mid: int, caption: str, buttons: Any = None, **kw: Any) -> None:
         self.edits.append(caption)
+
+    async def edit_message_text(self, chat: Any, mid: int, text: str, html: bool = False, buttons: Any = None) -> dict[str, Any]:
+        self.edits.append(text)
+        return {}
 
     async def answer_callback(self, cid: str, text: str, alert: bool = False) -> None:
         self.answers.append(text)
@@ -183,7 +188,9 @@ def test_preview_schedules_every_market_but_the_public_sees_only_bitcoin(db: Ses
     digest = [m for m in bot.sent if m["chat"] == "6001"]
     assert len(digest) == 1  # the consolidated post goes only to the preview chat
     cap = digest[0]["caption"]
-    assert "Today's calls" in cap and "Bitcoin" in cap and "more calls today on pricechat.live/predictions" in cap
+    # owner, 2026-12-01: compact, no website; More markets opens the bot (the member's own tap)
+    assert "Higher or lower at the close?" in cap and "BTC $" in cap and "pricechat.live" not in cap
+    assert digest[0]["buttons"][-1][0]["text"] == "➕ More markets" and digest[0]["buttons"][-1][0]["url"].endswith("?start=pd")
     vote_rows = [r for r in digest[0]["buttons"] if r and "callback_data" in r[0] and ":v:" in r[0]["callback_data"]]
     assert len(vote_rows) == 3 and vote_rows[0][0]["text"] == "▲ BTC higher"
     feat = [db.get(PredQuestion, int(r[0]["callback_data"].split(":")[2])) for r in vote_rows[1:]]
@@ -222,8 +229,8 @@ def test_live_replaces_the_bitcoin_post_with_one_consolidated_post(db: Session, 
     asyncio.run(engine.tick(db, s, bot, NOW + timedelta(minutes=1), _daily_reader, reader, _no_oracle))
     caps = [m["caption"] for m in bot.sent if m["chat"] == "@testgroup"]
     assert len(caps) == 2  # Monday: the weekly Bitcoin call (as before) + the ONE consolidated daily post; no per-market posts
-    assert sum("Today's calls" in c for c in caps) == 1 and sum("Where does Bitcoin close Sunday" in c for c in caps) == 1
-    assert "Crypto settles on the Hyperliquid daily close" in tg.rules_text(s)
+    assert sum("Higher or lower at the close?" in c for c in caps) == 1 and sum("Where does Bitcoin close Sunday" in c for c in caps) == 1
+    assert "Each market settles at its own close" in tg.rules_text(s) and len(tg.rules_text(s)) <= 200
 
 
 def test_the_groups_consolidated_post_is_pinned_while_bitcoin_is_open_and_only_it_is_unpinned(db: Session, s: Any,
@@ -233,7 +240,7 @@ def test_the_groups_consolidated_post_is_pinned_while_bitcoin_is_open_and_only_i
     reader = _at_reader()
     asyncio.run(engine.tick(db, s, bot, NOW, _daily_reader, reader, _no_oracle))
     asyncio.run(engine.tick(db, s, bot, NOW + timedelta(minutes=1), _daily_reader, reader, _no_oracle))
-    digest_mid = next(i for i, m in enumerate(bot.sent, start=101) if m["chat"] == "@testgroup" and "Today's calls" in m["caption"])
+    digest_mid = next(i for i, m in enumerate(bot.sent, start=101) if m["chat"] == "@testgroup" and "Higher or lower at the close?" in m["caption"])
     assert bot.pins == [("@testgroup", digest_mid, True)]  # the consolidated post, silently; the weekly post isn't pinned
     asyncio.run(engine.tick(db, s, bot, NOW + timedelta(minutes=30), _daily_reader, reader, _no_oracle))
     assert len(bot.pins) == 1

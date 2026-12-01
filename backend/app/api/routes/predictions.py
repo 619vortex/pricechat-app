@@ -352,7 +352,7 @@ def admin_digest_preview(db: DbSession) -> dict[str, Any]:
         state["featured"] = [q.id for q in tg.featured_for(db, now.date(), tg.allowed_for_chat(s))]
     items = tg._digest_items(db, anchor, state)
     return {"anchor": anchor.id, "featured": [q.asset for q in items[1:]], "caption_html": tg.digest_caption(db, s, anchor, state, now),
-            "buttons": tg.digest_buttons(s, items), "chat": tg.digest_chat(s), "posted": state.get("message_id")}
+            "buttons": tg.digest_buttons(db, s, items), "chat": tg.digest_chat(s), "posted": state.get("message_id")}
 
 
 @admin.get("/preview/digest.png")

@@ -107,9 +107,10 @@ def posts_alone(settings: Any, q: PredQuestion) -> bool:
 
 
 def rules_text(settings: Any) -> str:
+    """The Rules pop-up (at most 200 characters): everything the compact post leaves out (owner, 2026-12-01)."""
     if markets.mode(settings) == "live":
-        return ("Free game, XP only. Tap Higher or Lower before a call locks. Crypto settles on the Hyperliquid daily close, other "
-                "markets on their Hyperliquid perpetual at that market's close. Tie: no winner.")
+        return ("Tap ▲ or ▼ before the 🔒 lock; change it until then. Each market settles at its own close (Hyperliquid) vs the price "
+                "shown. Tie: no winner. Free XP game, not advice. /anonymous hides your name.")
     return RULES_TEXT
 
 
@@ -533,28 +534,87 @@ def _digest_line(db: Session, q: PredQuestion) -> str:
     return f"{nm} ✅ {e(service.label_of(q, q.outcome).lower())}: {px(q, q.settle_price)} vs {px(q, q.ref_price)}{share}"
 
 
+def when(t: datetime | None, fmt: str = "t") -> str:
+    """A time Telegram shows in each reader's own time zone (a date-time entity); older apps show the UTC text inside it."""
+    t = service._aware(t)  # type: ignore[assignment]
+    if t is None:
+        return ""
+    return f'<tg-time unix="{int(t.timestamp())}" format="{fmt}">{t:%H:%M} UTC</tg-time>'
+
+
+def plain_times(text: str) -> str:
+    """The same text without date-time entities (for a Telegram that refuses them): "20:00 UTC"."""
+    import re
+
+    return re.sub(r"<tg-time[^>]*>(.*?)</tg-time>", r"\1", text)
+
+
+def mark(q: PredQuestion) -> str:
+    inst = markets.get(q.asset)
+    return inst.mark if inst is not None else q.asset
+
+
+def _arrow(q: PredQuestion, key: str | None) -> str:
+    return "▲" if key == "up" else "▼" if key == "down" else "＝" if key == "tie" else e(service.label_of(q, key)) if key else ""
+
+
+def _yesterday(db: Session, done: list[PredQuestion]) -> str:
+    """One line: "Yesterday: BTC ▲ · XAG ▼ · NVDA ▲ · 60% called it" (the share is of every call on those markets)."""
+    parts, right, total = [], 0, 0
+    for q in done:
+        if q.status == "void":
+            parts.append(f"{e(mark(q))} cancelled")
+            continue
+        parts.append(f"{e(mark(q))} {_arrow(q, q.outcome)}")
+        t = service.tallies(db, q)
+        total += sum(t.values())
+        right += t.get(str(q.outcome), 0) if q.outcome != "tie" else 0
+    return "Yesterday: " + " · ".join(parts) + (f" · {right / total:.0%} called it" if total else "")
+
+
+def _split(db: Session, q: PredQuestion) -> str:
+    t = service.tallies(db, q)
+    total = sum(t.values())
+    if not total:
+        return f"{e(mark(q))} no calls"
+    up = t.get("up", 0) / total
+    return f"{e(mark(q))} ▲{up:.0%}"
+
+
 def digest_caption(db: Session, settings: Any, anchor: PredQuestion, state: dict[str, Any], now: datetime) -> str:
+    """The group's one daily post, compact (owner, 2026-12-01: at least 60% shorter; yesterday in one line; today's markets with
+    their reference prices; the rules and settlement behind the Rules button; lock times in each reader's own time zone):
+
+        🎯 Higher or lower at the close? · Mon 30 Nov
+        Yesterday: BTC ▲ · XAG ▼ · NVDA ▲ · 60% called it
+        BTC $60,001 🔒20:00 · XAG $40.408 🔒16:25 · NVDA $150.79 🔒19:00
+        👥 6 playing · free XP game
+    """
     items = _digest_items(db, anchor, state)
-    lines = []
+    lines = [f"🎯 <b>Higher or lower at the close?</b> · {cards.day_label(anchor.settle_day)}"]
+    is_open = [q for q in items if q.status == "open"]
     prev = _anchor(db, anchor.settle_day - timedelta(days=1))
-    if prev is not None and anchor.status == "open":
+    if prev is not None and is_open:
         pstate = ((prev.evidence or {}).get("digest") or {}).get(str(digest_chat(settings))) or {}
         done = [q for q in _digest_items(db, prev, pstate) if q.status in ("settled", "void")]
         if done:
-            lines.append("Yesterday: " + " · ".join(_digest_line(db, q) for q in done))
-    lines.append(f"🎯 <b>Today's calls · {cards.day_label(anchor.settle_day)}</b>")
-    lines += [_digest_line(db, q) for q in items]
-    more = len([q for q in service.current(db, now, assets=allowed_for_chat(settings)) if q.kind == "daily"]) - sum(1 for q in items if q.status == "open")
-    site = settings.predictions_site_url.rstrip("/").removeprefix("https://")
-    if more > 0 and anchor.status == "open":
-        lines.append(f"➕ {more} more call{'s' if more != 1 else ''} today on {site}/predictions")
-    if anchor.status == "open":
+            lines.append(_yesterday(db, done))
+    if is_open:
+        locks = {service._aware(q.locks_at) for q in is_open}
+        same = len(locks) == 1
+        lines.append(" · ".join(f"{e(mark(q))} {px(q, q.ref_price)}" + ("" if same else f" 🔒{when(q.locks_at)}") for q in is_open))
         from app.predictions import community
 
-        lines.append(community.players_line(db, items))
-        lines.append(f"<i>{community.PRIVACY_NOTE} Each split shows at its lock. Free XP game, not advice.</i>")
+        n = community.players(db, items)["total"]
+        lock = f"🔒 Locks {when(next(iter(locks)))} · " if same else ""
+        lines.append(f"{lock}👥 {n} playing · free XP game" if n else f"{lock}👥 be the first · free XP game")
+        rest = [q for q in items if q.status != "open"]
+        if rest:  # a market that already locked today, while the others are still open
+            lines.append("🔒 " + " · ".join(_split(db, q) for q in rest))
+    elif all(q.status in ("settled", "void") for q in items):
+        lines.append("Result: " + _yesterday(db, items).removeprefix("Yesterday: "))
     else:
-        lines.append("<i>Free game for XP. Not financial advice.</i>")
+        lines.append("🔒 Locked · " + " · ".join(_split(db, q) for q in items) + " · results at each close")
     return "\n".join(lines)
 
 
@@ -562,17 +622,32 @@ def allowed_for_chat(settings: Any) -> tuple[str, ...]:
     return markets.active_keys(settings) if markets.mode(settings) != "off" else ("BTC",)
 
 
-def digest_buttons(settings: Any, items: list[PredQuestion]) -> list[list[dict[str, str]]]:
+def bot_link(db: Session | None) -> str:
+    """The bot's private chat, opened by the member's own tap (never a message the bot starts)."""
+    name = ""
+    if db is not None:
+        try:
+            from app.telegram.service import get_bot_state
+
+            name = str(get_bot_state(db).bot_username or "")
+        except Exception:  # noqa: BLE001 - the default bot
+            name = ""
+    return f"https://t.me/{(name or 'cryptopricechatbot').lstrip('@')}?start=pd"
+
+
+def digest_buttons(db: Session | None, settings: Any, items: list[PredQuestion]) -> list[list[dict[str, str]]]:
+    """Higher / Lower for each open market, then More markets (the member opens the bot: every open call with its buttons, no
+    website), Rules and My stats. Nothing to visit."""
     rows: list[list[dict[str, str]]] = []
     for q in items:
         if q.status != "open":
             continue
-        mark = (markets.get(q.asset).mark if markets.get(q.asset) else q.asset)  # type: ignore[union-attr]
-        rows.append([{"text": f"▲ {mark} higher", "callback_data": f"{PREFIX}v:{q.id}:up"},
-                     {"text": f"▼ {mark} lower", "callback_data": f"{PREFIX}v:{q.id}:down"}])
-    site = settings.predictions_site_url.rstrip("/")
-    rows.append([{"text": "🌐 Every market's call", "url": f"{site}/predictions"}])
-    return rows + info_buttons()
+        rows.append([{"text": f"▲ {mark(q)} higher", "callback_data": f"{PREFIX}v:{q.id}:up"},
+                     {"text": f"▼ {mark(q)} lower", "callback_data": f"{PREFIX}v:{q.id}:down"}])
+    if not rows:
+        return [[{"text": "📊 My stats", "callback_data": f"{PREFIX}s"}, {"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}]]
+    return rows + [[{"text": "➕ More markets", "url": bot_link(db)}, {"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"},
+                    {"text": "📊 My stats", "callback_data": f"{PREFIX}s"}]]
 
 
 def digest_card(db: Session, anchor: PredQuestion, items: list[PredQuestion]) -> bytes:
@@ -624,9 +699,8 @@ async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
             from app.tradingos import autodelete  # the main-chat tidy-up must never delete this post
 
             with autodelete.keep():
-                sent = await client.send_photo(chat, digest_card(db, anchor, items), digest_caption(db, settings, anchor, state, now),
-                                               buttons=digest_buttons(settings, items), html=True)
-            state.update(message_id=int(sent.get("message_id") or 0) or None, edited_at=now.isoformat(), sig=_sig(items),
+                sent = await _send_text(client, chat, digest_caption(db, settings, anchor, state, now), digest_buttons(db, settings, items))
+            state.update(message_id=int(sent.get("message_id") or 0) or None, edited_at=now.isoformat(), sig=_sig(items), text=True,
                          shown=sum(sum(service.tallies(db, q).values()) for q in items))
             log.info("predictions: consolidated post for %s sent to %s as message %s", day, chat, state["message_id"])
             out = "posted"
@@ -641,8 +715,8 @@ async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
             if not changed and (age < rules.TALLY_EDIT_SECONDS or (total == state.get("shown") and age < rules.POST_CHECK_SECONDS)):
                 continue
             try:
-                await client.edit_caption(chat, int(state["message_id"]), digest_caption(db, settings, anchor, state, now),
-                                          buttons=digest_buttons(settings, items), html=True)
+                await _edit(client, chat, int(state["message_id"]), digest_caption(db, settings, anchor, state, now),
+                            digest_buttons(db, settings, items), text=bool(state.get("text")))
             except Exception as exc:  # noqa: BLE001
                 if _gone(exc):
                     log.warning("predictions: consolidated post %s is gone; it is posted again while today's calls are open", state["message_id"])
@@ -658,18 +732,59 @@ async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
                 state["final"] = True
             out = "edited"
         if state.get("message_id") and str(chat) == str(group_chat(settings) or ""):  # the group's consolidated post: pinned while open
-            await _digest_pin(client, chat, state, anchor, now)
+            await _digest_pin(client, chat, state, anchor, now, still_open=any(q.status == "open" for q in _digest_items(db, anchor, state)))
         states[str(chat)] = state
         anchor.evidence = {**ev, "digest": states}
         db.commit()
     return out
 
 
-async def _digest_pin(client: Any, chat: Any, state: dict[str, Any], anchor: PredQuestion, now: datetime) -> None:
-    """The consolidated post is pinned silently while today's Bitcoin call is open and unpinned (that message only) once it locks."""
+_TIME_ENTITIES = [True]  # False once Telegram refused a date-time entity: then the UTC text alone
+
+
+def _refused_entities(exc: Exception) -> bool:
+    s = str(exc).lower()
+    return "entit" in s or "tg-time" in s or "unsupported start tag" in s
+
+
+async def _send_text(client: Any, chat: Any, text: str, buttons: list[list[dict[str, str]]]) -> dict[str, Any]:
+    if _TIME_ENTITIES[0]:
+        try:
+            return await client.send_message(chat, text, buttons=buttons, html=True, silent=True)
+        except Exception as exc:  # noqa: BLE001
+            if not _refused_entities(exc):
+                raise
+            _TIME_ENTITIES[0] = False
+            log.warning("predictions: Telegram refused the local-time entity; times go as UTC text (%s)", str(exc)[:160])
+    return await client.send_message(chat, plain_times(text), buttons=buttons, html=True, silent=True)
+
+
+async def _edit(client: Any, chat: Any, message_id: int, body: str, buttons: list[list[dict[str, str]]], *, text: bool) -> None:
+    """text: the post is a text message (from 2026-12-01); else an older photo post, whose caption is edited."""
+    async def go(b: str) -> None:
+        if text:
+            await client.edit_message_text(chat, message_id, b, html=True, buttons=buttons)
+        else:
+            await client.edit_caption(chat, message_id, b, buttons=buttons, html=True)
+
+    if _TIME_ENTITIES[0]:
+        try:
+            await go(body)
+            return
+        except Exception as exc:  # noqa: BLE001
+            if not _refused_entities(exc):
+                raise
+            _TIME_ENTITIES[0] = False
+            log.warning("predictions: Telegram refused the local-time entity; times go as UTC text (%s)", str(exc)[:160])
+    await go(plain_times(body))
+
+
+async def _digest_pin(client: Any, chat: Any, state: dict[str, Any], anchor: PredQuestion, now: datetime, still_open: bool | None = None) -> None:
+    """The consolidated post is pinned silently while any of its markets is still open for calls, and unpinned (that message only)
+    once the last one locks (owner, 2026-12-01: "Keep the group post pinned until voting closes"; before: at Bitcoin's lock)."""
     p = dict(state.get("pin") or {})
     mid = int(state["message_id"])
-    if anchor.status == "open":
+    if anchor.status == "open" if still_open is None else still_open:
         if p.get("pinned_at") and p.get("message_id") == mid and not p.get("unpinned_at"):
             return
         if p.get("failed_at") and p.get("message_id") == mid and (now - datetime.fromisoformat(p["failed_at"])).total_seconds() < rules.POST_CHECK_SECONDS:
@@ -832,14 +947,16 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         elif group:
             body = ("Today's polls are pinned in this group: vote there. /score for your record." if _polls_live(settings) else
                     "Today's call is the latest Predictions post in this group: tap Higher or Lower on it. /stats for your record.")
-        else:
-            q = open_qs[0]
-            mine = service.my_vote(db, q, voter)
-            body = f"<b>{e(q.title)}</b>\nReference {px(q, q.ref_price or 0)} · locks {lock_label(q)}" + (
-                f"\nYour call: <b>{e(service.label_of(q, mine.option))}</b> (tap to change)" if mine else "")
-            if len(open_qs) > 1:
-                body += f"\n➕ {len(open_qs) - 1} more open call{'s' if len(open_qs) > 2 else ''}: {site}/predictions"
-            buttons = vote_buttons(q)
+        else:  # the member opened the bot themselves (More markets, /predict): every open call, each with its own buttons, no website
+            lines = ["🎯 <b>Open calls</b> · tap ▲ or ▼, change until the 🔒"]
+            buttons = []
+            for q in open_qs[:12]:
+                mine = service.my_vote(db, q, voter)
+                lines.append(f"{e(mark(q))} {px(q, q.ref_price)} 🔒{when(q.locks_at)}" + (f" · yours {_arrow(q, mine.option)}" if mine else ""))
+                buttons.append([{"text": f"▲ {mark(q)} higher", "callback_data": f"{PREFIX}v:{q.id}:up"},
+                                {"text": f"▼ {mark(q)} lower", "callback_data": f"{PREFIX}v:{q.id}:down"}])
+            buttons.append([{"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}, {"text": "📊 My stats", "callback_data": f"{PREFIX}s"}])
+            body = "\n".join(lines)
     elif word == "/players":
         from app.predictions import community
 
@@ -894,7 +1011,13 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
             tu.reminders = arg != "off"
             db.commit()
             body = f"🔔 Reminders {'on' if tu.reminders else 'off'}: 30 minutes before a call locks, if you haven't called it."
-    sent = await client.send_message(chat_id, body, buttons=buttons, html=True, reply_to=reply_to if group else None, silent=group)
+    try:
+        sent = await client.send_message(chat_id, body, buttons=buttons, html=True, reply_to=reply_to if group else None, silent=group)
+    except Exception as exc:  # noqa: BLE001
+        if "<tg-time" not in body or not _refused_entities(exc):
+            raise
+        _TIME_ENTITIES[0] = False
+        sent = await client.send_message(chat_id, plain_times(body), buttons=buttons, html=True, reply_to=reply_to if group else None, silent=group)
     if group and sent.get("message_id"):
         asyncio.get_running_loop().call_later(rules.GROUP_REPLY_TTL, lambda: asyncio.ensure_future(_delete(client, chat_id, int(sent["message_id"]))))
     return True
