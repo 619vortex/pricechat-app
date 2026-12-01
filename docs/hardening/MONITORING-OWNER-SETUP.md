@@ -36,7 +36,7 @@ No other Admin setting changes. Leave payments as they are.
 ## C. External uptime monitor on GitHub (outside Railway)
 
 It now lives in this repository: `.github/workflows/uptime.yml` (pricechat-app). It starts running by itself once its PR is merged into
-`main` (scheduled workflows run only from the default branch). Every 15 minutes it checks the website, `/api/health/live`,
+`main` (scheduled workflows run only from the default branch). Every 30 minutes it checks the website, `/api/health/live`,
 `/api/health/public` (database, scheduler, jobs failing, backup age), the Kiwi VPN public endpoints and servers' online flags, each
 browser proxy's 407, and the TLS certificates (21 days or more left).
 

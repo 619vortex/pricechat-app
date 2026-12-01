@@ -21,7 +21,7 @@ name: Uptime
 
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"  # every 15 min, off the top of the hour (GitHub delays busy slots); runs only from the default branch
+    - cron: "7,37 * * * *"  # every 30 min (about 1,450 of the 3,000 Pro Actions minutes a month), off the top of the hour; runs only from the default branch
   workflow_dispatch: {}
 
 permissions: {}  # nothing by default; the job below asks only for issues: write
