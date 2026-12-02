@@ -56,7 +56,7 @@ function Launch() {
 
 function FreshTest({ d, set }: { d: AdsReport["test"]; set: (on: boolean) => void }) {
   return (
-    <Card title="Fresh-user test" actions={<><button className="btn btn-sm" onClick={() => set(true)}>{d.link ? "New link" : "Make a test link"}</button> {d.link && <button className="btn btn-sm btn-ghost" onClick={() => set(false)}>Close it</button>}</>}>
+    <Card title="Fresh-user test" actions={<span className="rwa-actions"><button className="btn btn-sm" onClick={() => set(true)}>{d.link ? "New link" : "Make a test link"}</button> {d.link && <button className="btn btn-sm btn-ghost" onClick={() => set(false)}>Close it</button>}</span>}>
       <p className="small">Open the link in a Telegram account that never played, has no Passport and isn't in either group. It works while the ads are owner-only, for up to {d.max} accounts. Those accounts are left out of every number on this page, but what they do in the game is real.</p>
       {d.link && <p><code className="small" style={{ overflowWrap: "anywhere" }}>{d.link}</code></p>}
       {d.runs.length === 0 ? <Empty>No test yet.</Empty> : (
@@ -104,7 +104,7 @@ export function TelegramAdsPage() {
           <FreshTest d={d.test} set={(on) => void setTest(on)} />
           <Card title="Day by day">
             <div style={{ overflowX: "auto" }}><table className="table"><thead><tr><th>Dubai day</th><th>New players</th><th>First care</th><th>GUMMY / BAKED</th><th>Joined</th><th>Active that day</th><th>GUMMY / BAKED</th></tr></thead>
-              <tbody>{d.days.map((x) => <tr key={x.date}><td>{x.date}</td><td>{x.new}</td><td>{x.cared}</td><td>{x.gummy} / {x.baked}</td><td>{x.joined}</td><td><b>{x.active}</b></td><td>{x.active_gummy} / {x.active_baked}</td></tr>)}</tbody></table></div>
+              <tbody>{d.days.map((x) => <tr key={x.date}><td style={{ whiteSpace: "nowrap" }}>{x.date}</td><td>{x.new}</td><td>{x.cared}</td><td>{x.gummy} / {x.baked}</td><td>{x.joined}</td><td><b>{x.active}</b></td><td>{x.active_gummy} / {x.active_baked}</td></tr>)}</tbody></table></div>
             <p className="muted small">Active: somebody the ads brought who looked after a bear that day, in the bot or the group.</p>
           </Card>
           <Card title="Team GUMMY and Team BAKED">
