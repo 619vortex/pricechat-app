@@ -61,14 +61,14 @@ CONTROLS = {"paused": "the whole game", "trades": "buy and sell posts", "duo": "
 
 def _extras(db: Session, settings: Any) -> dict[str, Any]:
     """The character's own switches and analytics, the launch check, the two bears and the comedy desk."""
-    from app.gummy_game import comedy, duo, goals, preflight
+    from app.gummy_game import comedy, duo, goals, league, preflight
     from app.members import gummy_passport
     from app.models.exchange import ExSetting
 
     c = characters.current()
     tr = db.get(ExSetting, c.trades_key)
     return {"character": {"key": c.key, "name": c.name, "page": c.site_path, "mint": c.mint}, "controls": service.controls(db), "stats": service.stats(db),
-            "launch_check": preflight.last(db) or None, "duo": duo.view(db), "comedy": comedy.view(db, settings), "goals": goals.view(db, settings),
+            "launch_check": preflight.last(db) or None, "duo": duo.view(db), "comedy": comedy.view(db, settings), "goals": goals.view(db, settings), "league": league.view(db),
             "trades_posted": int(((tr.value or {}) if tr is not None else {}).get("posted") or 0), "passport": gummy_passport.admin_status(db, settings)}
 
 

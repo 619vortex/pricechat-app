@@ -127,8 +127,13 @@ def _buttons(game: dict[str, Any], now: float) -> list[list[dict[str, str]]]:
     rows = pet.buttons(game, now, prefix) if pet.on(game) else engine.buttons(game, prefix)
     from app.gummy_game import goals
 
-    if goals.mode() != "off" and not game["dead"]:
-        rows = rows[:-1] + [[{"text": "🎯 My goals", "callback_data": prefix + "goals"}] + rows[-1]]
+    from app.gummy_game import league
+
+    top = [{"text": "🎯 My goals", "callback_data": prefix + "goals"}] if goals.mode() != "off" and not game["dead"] else []
+    if league.mode() == "live":
+        rows = rows[:-1] + [[*top, {"text": "⚔️ League", "callback_data": prefix + "league"}], rows[-1]]
+    elif top:
+        rows = rows[:-1] + [top + rows[-1]]
     return rows
 
 
@@ -344,6 +349,11 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     if action in ("me", "dress", "egg"):
         await _pet_button(db, client, settings, cq, action, uid, name, ps, rows, now)
         return
+    if action == "league":
+        from app.gummy_game import league
+
+        await client.answer_callback(cq.get("id"), league.popup(db, characters.current().key, now) if league.mode(settings) == "live" else "Not yet.", alert=True)
+        return
     if action == "top":
         await client.answer_callback(cq.get("id"), engine.leaderboard(ps, now, str(uid)), alert=True)
         return
@@ -359,7 +369,17 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     duo.mark_player(db, uid, p0, now)  # plays both games? (the shared achievements)
     if member:  # Passport members wear the badge everywhere in the game (owner, 2026-12-02)
         name = f"{engine.RULES['member_badge']} {name}"
+    from app.gummy_game import league
+
+    playing = league.mode(settings) == "live"
+    ticked = engine.tick(v["game"], now, rnd) if playing else []  # first, so only what the tap itself gives is softened
+    before, times = dict(v["game"]["stats"]), league.done_today(v, str(uid), action, now) if playing else 0
     out = engine.act(v["game"], ps, str(uid), name, action, now, rnd)
+    out["announce"] = ticked + out["announce"]
+    if out["ok"] and playing and action in league.CARE and not v["game"]["dead"]:
+        if not any(x.startswith("🤗") for x in out["announce"]):  # a group hug is everybody's
+            league.soften(v["game"], before, times, action)
+        out["announce"] += league.on_care(v, str(uid), action, now)
     if out["ok"]:
         if member:  # the cosmetic ability: a kiwi sticker on GUMMY's picture for everyone to see
             v["game"]["kiwi_until"] = now + engine.RULES["kiwi_sticker_minutes"] * 60
@@ -698,7 +718,10 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         said += met["big"]
         from app.gummy_game import versus
 
-        derby = versus.tick(db, settings, v)  # GUMMY vs BAKED, the daily match (VERSUS_MODE)
+        from app.gummy_game import league
+
+        # GUMMY vs BAKED: the League (LEAGUE_MODE), else the simple daily match (VERSUS_MODE)
+        derby = league.tick(db, settings, v) if league.mode(settings) == "live" else versus.tick(db, settings, v)
         for line in derby["feed"]:
             engine._say(v["game"], line)
         story_out["feed"] += derby["feed"]

@@ -202,9 +202,12 @@ def tick(db: Session, settings: Any, v: dict[str, Any], now: float | None = None
         st["weeks"] = (st.get("weeks") or [])[-25:] + [{"week": last, "winner": winner}]
         st["week"] = week
     lw = st.get("last_week")
+    from app.gummy_game import league
+
     if lw and me not in lw["said"] and h >= 10:
         lw["said"].append(me)
-        out["big"].append(_result_line(lw))
+        if league.mode(settings) != "live":  # the League has its own champion: one weekly result, not two
+            out["big"].append(_result_line(lw))
     if h >= HOUR_OF_EVENT and h < 23:
         _plan(st, day)
         ev = st["event"]

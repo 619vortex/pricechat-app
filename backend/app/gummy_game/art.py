@@ -152,7 +152,7 @@ def _front(im: Image.Image, who: str, f: int, dead: bool) -> None:
 
 
 def _bear(who: str, stage: int, branch: str, eyes: str, mouth: str, arms: str, f: int, colors: tuple[RGB, RGB, RGB], outfit: str = "",
-          dead: bool = False, breath: float = 1.0) -> Image.Image:
+          dead: bool = False, breath: float = 1.0, king: bool = False) -> Image.Image:
     """One bear on a transparent layer."""
     body, deep, light = colors
     b = math.sin(2 * math.pi * f / FRAMES) * breath
@@ -207,6 +207,10 @@ def _bear(who: str, stage: int, branch: str, eyes: str, mouth: str, arms: str, f
         _branch(im, cx, hy, by, brx, bry, stage, branch, f)
     if outfit:
         _outfit(im, cx, hy, by, outfit, f)
+    if king:  # the League's day winner
+        lay = _layer()
+        _crown(Pen(lay), cx, hy - 74, f)
+        im.alpha_composite(lay)
     return im
 
 
@@ -394,6 +398,33 @@ def _outfit(im: Image.Image, cx: float, hy: float, by: float, outfit: str, f: in
             p.p([(cx + s * 46, by - 62), (cx + s * 66, by - 58), (cx + s * (124 + sw), by + 66), (cx + s * 84, by + 54)], RED, (160, 24, 46), 3)
         p.r(cx - 50, by - 68, cx + 50, by - 54, 7, RED, (160, 24, 46), 3)
         p.e(cx, by - 60, 9, 9, YEL, (206, 146, 20), 3)
+    elif outfit == "champ_belt":
+        p.r(cx - 78, by + 4, cx + 78, by + 30, 10, (44, 36, 60), (20, 16, 30), 3)
+        p.e(cx, by + 17, 31, 25, YEL, (206, 146, 20), 4)
+        p.star(cx, by + 17, 17, (255, 250, 214))
+        for s in (-1, 1):
+            p.e(cx + s * 52, by + 17, 12, 11, YEL, (206, 146, 20), 3)
+    elif outfit == "champ_laurel":
+        for s in (-1, 1):
+            for i in range(7):
+                t = math.radians(-90 + s * (24 + i * 19))
+                x, y = cx + 94 * math.cos(t), hy - 2 + 70 * math.sin(t)
+                p.e(x, y, 11, 6.5, (246, 196, 60), (190, 136, 20), 2.4)
+                p.e(x + 5 * s, y + 7, 7, 4.5, (255, 226, 130))
+        p.star(cx, hy - 76, 11 + 1.5 * math.sin(2 * math.pi * f / FRAMES), (255, 250, 214))
+    elif outfit == "champ_medal":
+        p.p([(cx - 42, by - 64), (cx - 20, by - 64), (cx + 8, by - 10), (cx - 8, by - 10)], RED)
+        p.p([(cx + 42, by - 64), (cx + 20, by - 64), (cx - 8, by - 10), (cx + 8, by - 10)], (60, 110, 220))
+        p.e(cx, by + 20, 38, 38, YEL, (206, 146, 20), 5)
+        p.e(cx, by + 20, 28, 28, (255, 226, 130))
+        p.star(cx, by + 20, 19, (206, 146, 20))
+    elif outfit == "champ_robe":
+        for s in (-1, 1):
+            p.p([(cx + s * 22, by - 66), (cx + s * 62, by - 60), (cx + s * (100 + sw), by + 70), (cx + s * 42, by + 74)], (122, 40, 140), (78, 20, 96), 3)
+            p.p([(cx + s * 16, by - 68), (cx + s * 32, by - 66), (cx + s * 50, by + 74), (cx + s * 34, by + 74)], WHITE)
+            for i in range(4):
+                p.e(cx + s * (26 + i * 5), by - 42 + i * 32, 3, 5, INK)
+        p.e(cx, by - 58, 10, 10, YEL, (206, 146, 20), 3)
     elif outfit == "party":
         p.p([(cx - 36, hy - 54), (cx, hy - 126), (cx + 36, hy - 54)], TEA, (30, 130, 150), 3)
         for x, y, c in ((-12, -70, PNK), (10, -64, YEL), (2, -92, WHITE)):
@@ -618,7 +649,7 @@ def bear_layer(who: str, stage: int, cond: str, f: int, outfit: str = "", branch
         eyes = BAKED_EYES.get(eyes, eyes)
     dead = cond == "dead"
     calm = cond in ("sleeping", "napping", "dead") or react == "nap"
-    b = _bear(who, stage, branch, eyes, mouth, arms, f, colors_of(who, branch, dead), outfit, dead, 0.6 if calm else 1.4)
+    b = _bear(who, stage, branch, eyes, mouth, arms, f, colors_of(who, branch, dead), outfit, dead, 0.6 if calm else 1.4, "K" in marks)
     if react == "faint":
         b = b.rotate([0, 12, 40, 70, 78, 78, 60, 20][f], resample=Image.BICUBIC, center=(192 * S, 300 * S))
     elif react == "play" or cond == "happy" and not react:

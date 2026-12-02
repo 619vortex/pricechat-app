@@ -58,6 +58,20 @@ class GgReward(IdMixin, Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
 
+class GgLeague(IdMixin, Base):
+    """The Tamagotchi League's results, kept for good (app/gummy_game/league.py): kind day (ref = the Dubai day) or season (ref = the week).
+    Rows are only ever added."""
+
+    __tablename__ = "gg_league"
+    __table_args__ = (Index("ux_gg_league", "kind", "ref", unique=True),)
+
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    ref: Mapped[int] = mapped_column(Integer, nullable=False)
+    winner: Mapped[str | None] = mapped_column(String(12))  # gummy | baked | none: a draw
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+
 class TgAdUser(IdMixin, Base):
     """Telegram Ads onboarding (app/gummy_game/ads.py): one row per Telegram account that pressed Start from a campaign link (the first one
     counts). Times only; never message text."""

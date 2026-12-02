@@ -99,6 +99,9 @@ OUTFITS: dict[str, dict[str, Any]] = {
     "headphones": {"name": "big headphones", "need": {"slap": 60}}, "whistle": {"name": "a coach's whistle", "need": {"exercise": 40}},
     "apron": {"name": "a tiny apron", "need": {"feed": 80}}, "shades": {"name": "sunglasses", "need": {"cures": 5}}, "cape": {"name": "a cape", "need": {"bosses": 3}},
     "chefhat": {"name": "a chef's hat"}, "party": {"name": "a party hat"}, "wizard": {"name": "a wizard hat"}, "crown": {"name": "the family crown"},
+    # only a League champion has these (league.py)
+    "champ_belt": {"name": "the champion's belt"}, "champ_laurel": {"name": "the golden laurel"}, "champ_medal": {"name": "the giant medal"},
+    "champ_robe": {"name": "the champion's robe"},
 }
 # from the bear, when somebody finishes their daily goals (about what they do most)
 CONGRATS: dict[str, dict[str, list[str]]] = {

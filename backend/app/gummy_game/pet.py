@@ -574,6 +574,8 @@ def look(g: dict[str, Any], now: float) -> str:
             marks += "d"
         if birthday(g, now) and not night:
             marks += "c"
+        if now < float(g.get("league_crown") or 0):
+            marks += "K"  # won yesterday's League day
         if p.get("dream") and (night or napping(g, now)) and not react:
             marks += W.DREAMS[p["dream"]["key"]]["mark"]
     kiwi = "k" if now < float(g.get("kiwi_until") or 0) and not g["dead"] else ""

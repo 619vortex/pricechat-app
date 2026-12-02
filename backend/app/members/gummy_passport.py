@@ -579,6 +579,14 @@ def _companion(db: Session, stage: int) -> dict[str, Any]:
     return rank_out(r) if r is not None else {"level": stage + 1, "key": key, "name": key.title(), "min_xp": 0, "description": "", "art": {}}
 
 
+def _trophies(db: Session) -> list[dict[str, Any]]:
+    """The League championships he has won (app/gummy_game/league.py), one trophy each, for good."""
+    from app.gummy_game import league
+
+    return [{"key": f"league_{t['n']}", "name": f"🏆 League Champion, season {t['n']}", "description": f"{t['wins']} days won, {t['points']:g} points.", "done": True}
+            for t in reversed(league.trophies(db, characters.current().key))]
+
+
 def _milestones(g: dict[str, Any], st: dict[str, Any], totals: dict[str, int], age: int) -> list[dict[str, Any]]:
     from app.gummy_game import engine
 
@@ -797,7 +805,7 @@ def character(db: Session, settings: Any, admin_view: bool = False) -> dict[str,
                   "stats": {k: round(_num(stats.get(k), 0)) for k in ("health", "food", "happy", "iq") if k in stats},
                   "feed": [str(x)[:200] for x in (g.get("feed") or []) if isinstance(x, str)][:3],
                   "picture": f"/api{c.site_path}/life.gif?{info['stage']}%3A{cond or 'ok'}", "play_url": _play_url(db)},
-        "milestones": _milestones(g, raw, totals, age),
+        "milestones": _trophies(db) + _milestones(g, raw, totals, age),
         "history": history,
         "story": story,
         "goals": story["goals"], "card_url": story["card_url"],  # filled by app/gummy_game/story.py when it has them

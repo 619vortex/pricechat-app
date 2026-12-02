@@ -156,6 +156,13 @@ def meet(db: Session, who: str) -> tuple[bytes, str, list[list[dict[str, str]]]]
         return service._gif(service.look(g, now)), HELLO[who].format(thought=thought), [r for r in kb if r]
 
 
+def _pick(db: Session, settings: Any) -> str:
+    """Choose your side, with the League's live score when it's on."""
+    from app.gummy_game import league
+
+    return PICK + (f"\n\n{league.short(db)}" if league.mode(settings) == "live" else "")
+
+
 async def start(db: Session, client: Any, settings: Any, chat_id: int, uid: int, payload: str) -> None:
     """/start ad_g_code (a private chat; the person pressed Start)."""
     m = START.match(payload)
@@ -164,7 +171,7 @@ async def start(db: Session, client: Any, settings: Any, chat_id: int, uid: int,
     who, code = WHO[m[1]], m[2]
     record_start(db, uid, who, code)
     db.commit()
-    await client.send_animation(chat_id, welcome_gif(), PICK, _kb_pick(who), html=True)  # the advertised bear's button first
+    await client.send_animation(chat_id, welcome_gif(), _pick(db, settings), _kb_pick(who), html=True)  # the advertised bear's button first
 
 
 async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str, Any]) -> None:
@@ -178,7 +185,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     who = parts[1]
     if parts[0] == "sides":
         await client.answer_callback(cq.get("id"), "")
-        await client.edit_animation(chat["id"], msg["message_id"], welcome_gif(), PICK, _kb_pick(who), html=True)
+        await client.edit_animation(chat["id"], msg["message_id"], welcome_gif(), _pick(db, settings), _kb_pick(who), html=True)
         return
     if parts[0] == "pick":
         r = _row(db, uid)
@@ -188,6 +195,12 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         gif, text, kb = meet(db, who)
         await client.answer_callback(cq.get("id"), "")
         await client.edit_animation(chat["id"], msg["message_id"], gif, text, kb, html=True)
+        return
+    if parts[0] == "league":  # the shared scoreboard, as its own message
+        from app.gummy_game import league
+
+        await client.answer_callback(cq.get("id"), "")
+        await league.command(db, client, settings, chat["id"], False)
         return
     if parts[0] != "act" or len(parts) != 3:
         await client.answer_callback(cq.get("id"), "")
@@ -209,7 +222,11 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         from app.gummy_game import versus
 
         text = f"<b>{line}</b>"
-        if versus.mode(settings) == "live":
+        from app.gummy_game import league
+
+        if league.mode(settings) == "live":
+            text += f"\n\n{league.compact(db)}"
+        elif versus.mode(settings) == "live":
             text += f"\n\n{versus.board(db)}"
         kb: list[list[dict[str, str]]] = [[{"text": f"{c.emoji} Join TEAM {c.name}", "url": _group(v)}]]
         if goals.mode(settings) != "off":
@@ -221,6 +238,8 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             kb.append([{"text": "🎯 My goals", "callback_data": c.prefix + "goalsnew"}])
         else:
             text += "\n\nWhat you just did counts in his group too."
+        if league.mode(settings) == "live":
+            kb.append([{"text": "⚔️ The League", "callback_data": f"{PREFIX}league:{who}"}])
         await client.edit_animation(chat["id"], msg["message_id"], service._gif(service.look(g, now)), text[:1000], kb, html=True)
 
 

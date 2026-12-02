@@ -324,7 +324,7 @@ class TelegramIngestor:
             # groups: only the allow-listed ones and the bot's own (signal group, VIP group); anywhere else the message is
             # discarded below like any other from a chat that isn't on the allow-list (TG-6)
             if ((fc or not group or is_ours(parsed.text, get_bot_state(self.db).bot_username)) and (not anonymous or word in PUBLIC)
-                    and (not group or self._answers_in(parsed.chat, sources) or (word == "/baked" and self._bakeds_group(parsed.chat)))):
+                    and (not group or self._answers_in(parsed.chat, sources) or (word in ("/baked", "/league") and self._bakeds_group(parsed.chat)))):
                 logger.info("Bot command received: %s in %s chat %s%s (update %s)", "fc" if fc else word, "a group" if group else "a private",
                             parsed.chat.chat_id if group else "-", " from an anonymous admin / the group" if anonymous else "", parsed.update_id)
                 said = (fc or parsed.text.strip())[:400]
@@ -426,7 +426,7 @@ class TelegramIngestor:
         if len(parts) == 2 and parts[0] == "/start" and ads.START.match(parts[1]) and ads.mode() != "off":
             self._gw_starts.append((parsed.chat.chat_id, parsed.author_id, parts[1]))
             return True  # a Telegram Ads campaign link (answered after the commit); never stored as a message
-        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget", "gggoals", "bkgoals"):
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget", "gggoals", "bkgoals", "league"):
             self._gw_starts.append((parsed.chat.chat_id, -parsed.author_id if parts[1].endswith("forget") else parsed.author_id, parts[1]))
             return True  # the GUMMY welcome card (answered after the commit); never stored as a message
         if len(parts) != 2 or parts[0] != "/start" or not parts[1].startswith(TELEGRAM_CODE_PREFIX):
@@ -716,6 +716,11 @@ class TelegramIngestor:
 
                     await ads.start(self.db, self.client, settings, chat_id, user_id, item[2])
                     continue
+                if len(item) > 2 and item[2] == "league":  # the GUMMY VS BAKED scoreboard
+                    from app.gummy_game import league
+
+                    await league.command(self.db, self.client, settings, chat_id, False)
+                    continue
                 if len(item) > 2:  # GUMMY's friendship: t.me/<bot>?start=ggfriend / ggforget
                     from app.gummy_game import characters, story
 
@@ -778,6 +783,16 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("GUMMY Life command not answered (%s)", type(exc).__name__)
                     continue
+            from app.gummy_game import league
+
+            if league.is_ours(text):  # the GUMMY VS BAKED League: /league (inert while LEAGUE_MODE is off)
+                try:
+                    if await league.command(self.db, self.client, psettings, chat_id, group, msg_id):
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("League command not answered (%s)", type(exc).__name__)
+                    continue
             if reconnect.is_ours(text):  # Kiwi Reconnect: /reconnect_off, /reconnect_on (always answered: opting out never depends on a mode)
                 try:
                     await reconnect.handle_command(self.db, self.client, chat_id, user_id, text, group, msg_id, author)
@@ -839,6 +854,15 @@ class TelegramIngestor:
                 except Exception as exc:  # noqa: BLE001
                     self.db.rollback()
                     logger.warning("Ads onboarding button not handled (%s: %s)", type(exc).__name__, str(exc)[:160])
+                continue
+            from app.gummy_game import league
+
+            if str(cq.get("data") or "").startswith(league.PREFIX):  # the GUMMY VS BAKED League scoreboard
+                try:
+                    await league.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("League button not handled (%s)", type(exc).__name__)
                 continue
             if str(cq.get("data") or "").startswith(gummy_welcome.CALLBACK):  # GUMMY Welcome: "Not interested"
                 try:
