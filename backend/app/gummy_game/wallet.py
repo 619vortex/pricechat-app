@@ -34,11 +34,11 @@ BALANCE_TTL = 600
 
 
 def mode(settings: Any = None) -> str:
-    if settings is None:
-        from app.config.settings import get_settings
+    from app.gummy_game import characters
 
-        settings = get_settings()
-    return str(getattr(settings, "gummy_wallet_mode", "off") or "off")
+    if characters.current().key != "gummy":
+        return "off"  # only GUMMY has a wallet
+    return str(characters.setting(settings, "wallet_mode", "off"))
 
 
 def _row(db: Session) -> Any:

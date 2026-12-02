@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GummyBrainPage, type Brain } from "./GummyBrain";
+import { BakedBrainPage, GummyBrainPage, type Brain } from "./GummyBrain";
 
 /** TEST FIXTURES: a made-up GUMMY Brain answer. */
 const brain = (over: Partial<Brain> = {}): Brain => ({
@@ -57,5 +57,24 @@ describe("Admin › GUMMY Brain", () => {
     await act(async () => { fireEvent.click(screen.getByText("Set")); });
     await flush();
     expect(calls.some((c) => c.url.endsWith("/gummy-brain/override") && c.body === JSON.stringify({ kind: "job", value: "chef" }))).toBe(true);
+  });
+
+  it("BAKED Brain works on BAKED only: his switches, launch check and comedy results", async () => {
+    serve(brain({
+      controls: { paused: false, trades: true, duo: true, comedy: true },
+      stats: { players: 3, returning_players: 1, passport_players: 1, made_a_passport_after_playing: 1, conversion_pct: 50, days: [] },
+      launch_check: { ok: false, contract: { ok: true }, market: { ok: true }, telegram: { ok: false, why: "bot is not in the group" } },
+      comedy: { mode: "shadow", slots_dubai: ["13:00", "20:00"], best: "poll", memory: [], waiting: null, posts: [],
+        formats: [{ fmt: "poll", title: "Very serious poll", n: 2, score: 9, repliers: 1, voters: 6, players: 0, returning: 0, passports: 0 }] },
+    }));
+    render(<BakedBrainPage />);
+    await flush();
+    expect(screen.getByText("BAKED Brain")).toBeTruthy();
+    expect(screen.getByText(/bot is not in the group/)).toBeTruthy();
+    expect(screen.getByText(/Very serious poll/)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByText("Comedy: on")); });
+    await flush();
+    expect(calls.some((c) => c.url.endsWith("/baked-brain/control") && c.body === JSON.stringify({ name: "comedy", on: false }))).toBe(true);
+    expect(calls.every((c) => !c.url.includes("gummy-brain"))).toBe(true);
   });
 });

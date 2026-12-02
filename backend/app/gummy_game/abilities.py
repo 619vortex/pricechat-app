@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.gummy_game import engine
+from app.gummy_game import characters, engine
 
 log = logging.getLogger(__name__)
 
@@ -46,10 +46,14 @@ CHALLENGES = [
 ]
 
 
+def _words(name: str) -> Any:
+    return getattr(characters.abilities_words(), name)
+
+
 def set_goals(st: dict[str, Any], g: dict[str, Any], rnd: engine.Rnd) -> str:
     picks: list[dict[str, Any]] = []
     while len(picks) < 3:
-        x = rnd.pick(GOALS)
+        x = rnd.pick(_words("GOALS"))
         if x not in picks:
             picks.append(x)
     st["goals"] = {"keys": [x["key"] for x in picks], "deaths_at_start": g["deaths"], "iq_at_start": g["stats"]["iq"], "result": None}
@@ -60,7 +64,7 @@ def judge_goals(st: dict[str, Any], g: dict[str, Any]) -> str | None:
     gl = st.get("goals") or {}
     if not gl.get("keys") or gl.get("result") is not None:
         return None
-    done = [k for k in gl["keys"] if next(x for x in GOALS if x["key"] == k)["check"](g, gl)]
+    done = [k for k in gl["keys"] if next(x for x in _words("GOALS") if x["key"] == k)["check"](g, gl)]
     gl["result"] = len(done)
     verdict = {3: "Flawless. Unbearable about it.", 2: "Two out of three. He's calling it a win.", 1: "One goal. He blames the nurses.",
                0: "Zero goals. He's 'pivoting'."}[len(done)]
@@ -68,10 +72,10 @@ def judge_goals(st: dict[str, Any], g: dict[str, Any]) -> str | None:
 
 
 def propose_mission(st: dict[str, Any], rnd: engine.Rnd) -> str:
-    m = rnd.pick(MISSIONS)
+    m = rnd.pick(_words("MISSIONS"))
     prop = {"text": m["text"].format(goal=m["goal"]), "action": m["action"], "goal": m["goal"], "status": "proposed", "at": time.time()}
     st["proposals"] = (st.get("proposals", []) + [prop])[-20:]
-    return f"📜 GUMMY proposes a mission for tomorrow: \"{prop['text']}\" (the nurses have to approve it)."
+    return f"📜 {characters.current().name} proposes a mission for tomorrow: \"{prop['text']}\" (the nurses have to approve it)."
 
 
 def apply_approved_mission(st: dict[str, Any], g: dict[str, Any]) -> str | None:
@@ -81,13 +85,13 @@ def apply_approved_mission(st: dict[str, Any], g: dict[str, Any]) -> str | None:
         return None
     p = ok[0]
     p["status"] = "used"
-    g["mission"] = {"day": engine.day_key(time.time()), "key": "gummy", "action": p["action"], "goal": p["goal"], "text": p["text"],
+    g["mission"] = {"day": engine.day_key(time.time()), "key": characters.current().key, "action": p["action"], "goal": p["goal"], "text": p["text"],
                     "progress": 0, "people": [], "done": False}
-    return f"📜 Today's mission was GUMMY's idea: {p['text']}."
+    return f"📜 Today's mission was {characters.current().name}'s idea: {p['text']}."
 
 
 def challenge(st: dict[str, Any], rnd: engine.Rnd) -> str:
-    line = rnd.pick(CHALLENGES).format(dir=rnd.pick(["up", "down"]))
+    line = rnd.pick(_words("CHALLENGES")).format(dir=rnd.pick(["up", "down"]))
     st["challenge"] = {"text": line, "at": time.time()}
     return line
 
@@ -95,8 +99,9 @@ def challenge(st: dict[str, Any], rnd: engine.Rnd) -> str:
 def celebrate_evolutions(db: Session, st: dict[str, Any]) -> list[str]:
     """Friends whose Kiwi ranked up since the last look (consenting friends only)."""
     from app.members.xp import rank_for
-    from app.models.gummy_life import GgPlayer
     from app.models.members import Member
+
+    GgPlayer = characters.player_model()
 
     seen = st.setdefault("friend_ranks", {})
     out = []
@@ -110,7 +115,7 @@ def celebrate_evolutions(db: Session, st: dict[str, Any]) -> list[str]:
         before = seen.get(key)
         seen[key] = lvl
         if before is not None and lvl > before:
-            out.append(f"🎉 GUMMY celebrates: {r.name}'s Kiwi evolved into {rank_for(db, m.rank_score).name}! He's pretending he isn't jealous.")
+            out.append(f"🎉 {characters.current().name} celebrates: {r.name}'s Kiwi evolved into {rank_for(db, m.rank_score).name}! He's pretending he isn't jealous.")
     return out
 
 
@@ -125,24 +130,27 @@ def card_png(st: dict[str, Any], g: dict[str, Any]) -> bytes:
 
     s = 2
     w, h = 960 * s, 540 * s
-    img = Image.new("RGB", (w, h), (255, 236, 244))
+    c = characters.current()
+    baked = c.key == "baked"
+    img = Image.new("RGB", (w, h), (236, 250, 232) if baked else (255, 236, 244))
     d = ImageDraw.Draw(img)
     for y in range(h):
         k = y / h
-        d.line([(0, y), (w, y)], fill=(255, int(236 - 40 * k), int(244 - 30 * k)))
+        d.line([(0, y), (w, y)], fill=(int(236 - 50 * k), int(250 - 15 * k), int(232 - 50 * k)) if baked else (255, int(236 - 40 * k), int(244 - 30 * k)))
 
     def f(size: int) -> Any:
         return ImageFont.load_default(size=size * s)
 
-    flat = [v for rgb in sprite.PALETTE for v in rgb] + [0] * (768 - 3 * len(sprite.PALETTE))
+    pal = sprite.palette(c.key)
+    flat = [v for rgb in pal for v in rgb] + [0] * (768 - 3 * len(pal))
     im = Image.new("P", (sprite.N, sprite.N))
     im.putpalette(flat)
-    fr = sprite.frame(g["stage"], "happy", 0, False, str(g.get("outfit") or (st.get("job") or {}).get("outfit") or ""))
+    fr = sprite.frame(g["stage"], "happy", 0, False, str(g.get("outfit") or (st.get("job") or {}).get("outfit") or ""), who=c.key)
     im.putdata([v for row in fr for v in row])
     pic = im.resize((sprite.N * 7 * s, sprite.N * 7 * s), Image.NEAREST).convert("RGB")
     img.paste(pic, (w - pic.width - 40 * s, (h - pic.height) // 2))
-    x, ink, pink = 48 * s, (40, 20, 40), (220, 30, 90)
-    d.text((x, 40 * s), "GUMMY'S DAY", fill=pink, font=f(34))
+    x, ink, pink = 48 * s, (40, 20, 40), ((30, 130, 60) if baked else (220, 30, 90))
+    d.text((x, 40 * s), f"{c.name}'S DAY", fill=pink, font=f(34))
     job = (st.get("job") or {}).get("title")
     adv = (st.get("adventure") or {}).get("title")
     y = 96 * s
@@ -165,8 +173,8 @@ def card_png(st: dict[str, Any], g: dict[str, Any]) -> bytes:
     for ln in lines[:5]:
         d.text((x, y + 10 * s), ln, fill=(90, 50, 80), font=f(24))
         y += 34 * s
-    d.text((x, h - 70 * s), "Keep him alive in the GUMMY Telegram · Be his friend with a free Kiwi Passport", fill=pink, font=f(20))
-    d.text((x, h - 40 * s), "pricechat.live/earn/gummy", fill=ink, font=f(20))
+    d.text((x, h - 70 * s), f"Keep him {'warm' if baked else 'alive'} in the {c.name} Telegram · Be his friend with a free Kiwi Passport", fill=pink, font=f(20))
+    d.text((x, h - 40 * s), "pricechat.live" + c.site_path, fill=ink, font=f(20))
     out = img.resize((960, 540), Image.LANCZOS)
     buf = io.BytesIO()
     out.save(buf, "PNG", optimize=True)

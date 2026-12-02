@@ -37,6 +37,21 @@ export interface EarnGummyState {
   source: { name: string; url: string };
   /** GUMMY Life Support (the community's shared GUMMY in Telegram), when the game is live. */
   life?: GummyLife | null;
+  /** /api/earn/baked only: his caretakers and where the two bears stand. */
+  caretakers?: Caretakers | null;
+  duo?: DuoView | null;
+}
+
+export interface Caretakers {
+  players: number; returning: number; passport_players: number; actions: number; points: number;
+  top: { username: string; points: number; title: string | null }[];
+}
+
+export interface DuoView {
+  friendship: number; label: string;
+  today: { kind: string; gummy: string; baked: string } | null;
+  week: { scores: Record<"gummy" | "baked", Record<string, number>>; rounds: Record<string, number> } | null;
+  wins: { gummy: number; baked: number }; draws: number;
 }
 
 export interface GummyLife {

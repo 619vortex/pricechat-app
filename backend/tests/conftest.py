@@ -555,3 +555,11 @@ def _no_article_previews(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
         return preview.Preview(url, True, "", url.rstrip("/") + "/og.jpg", 1200, 630, preview.site_of(url), "")
 
     monkeypatch.setattr(preview, "check", offline)
+
+
+@pytest.fixture(autouse=True)
+def _no_random_costumes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GUMMY's game: the 1-in-25 costume would make toasts random in tests (tests/test_baked_20261202.py covers it)."""
+    from app.gummy_game import fun
+
+    monkeypatch.setattr(fun, "COSTUME_ODDS", 10**9)

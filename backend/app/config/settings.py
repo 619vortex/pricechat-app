@@ -285,6 +285,17 @@ class Settings(BaseSettings):
     # GUMMY buys and sells announced in a Telegram chat (app/earn/gummy_trades.py): empty = off
     gummy_trades_chat: str = ""
     gummy_trades_min_usd: float = 0.0  # owner, 2026-12-02: every buy and sell, whatever the size
+    # BAKED (app/gummy_game/characters.py): the same game as GUMMY with his own settings. life: off | preview | live (live posts nothing until
+    # the launch check passes: token, market, Telegram rights). Rewards: prepared only (shadow: who would have earned them); no send mode exists.
+    baked_life_mode: str = Field("off", pattern="^(off|preview|live)$")
+    baked_life_chat: str = "@bakedonsol"
+    baked_story_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    baked_passport_mode: str = Field("off", pattern="^(off|preview|live)$")
+    baked_trades_chat: str = ""
+    baked_trades_min_usd: float = 0.0
+    baked_tips_mode: str = Field("off", pattern="^(off|shadow)$")
+    # The comedy desk (app/gummy_game/comedy.py), both characters: off | shadow (written and logged, nothing posted) | live
+    comedy_mode: str = Field("off", pattern="^(off|shadow|live)$")
     gummy_welcome_rpc_url: str = ""  # a Solana RPC for payouts (a paid one is more reliable); empty = the public mainnet-beta endpoint
     predictions_group: str = destinations.COMMUNITY  # app/telegram/destinations.py; a retired handle falls back to it
     predictions_preview_chat: str = ""  # chat id of the private test group or the owner's own chat with the bot

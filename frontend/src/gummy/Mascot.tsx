@@ -8,7 +8,15 @@ const LOOK: Record<Mood, string> = {
   partying: "bouncing in a party hat, surrounded by confetti",
 };
 
-export function mascotLabel(mood: Mood | null): string {
+const BAKED_LOOK: Record<Mood, string> = {
+  asleep: "asleep on the couch, snoring little Zs",
+  stirring: "one eye half open, not getting up",
+  awake: "awake, eyelids at half mast, unimpressed",
+  partying: "awake in a party hat he didn't ask for",
+};
+
+export function mascotLabel(mood: Mood | null, who: "gummy" | "baked" = "gummy"): string {
+  if (who === "baked") return mood ? `BAKED the gummy bear, ${BAKED_LOOK[mood]}.` : "BAKED the gummy bear, asleep while nobody looks for the remote.";
   return mood ? `GUMMY the gummy bear, ${LOOK[mood]}.` : "GUMMY the gummy bear, asleep while the monitor looks for a signal.";
 }
 
@@ -56,10 +64,10 @@ function Face({ mood }: { mood: Mood }) {
   }
 }
 
-export function Mascot({ mood }: { mood: Mood | null }) {
+export function Mascot({ mood, who = "gummy" }: { mood: Mood | null; who?: "gummy" | "baked" }) {
   const m = mood ?? "asleep";
   return (
-    <div className={`gm-mascot gm-mascot--${m}`} data-testid="gm-mascot">
+    <div className={`gm-mascot gm-mascot--${m}${who === "baked" ? " gm-mascot--baked" : ""}`} data-testid="gm-mascot">
       {m === "partying" && (
         <div className="gm-confetti" aria-hidden>
           {Array.from({ length: 16 }, (_, i) => (
@@ -69,14 +77,22 @@ export function Mascot({ mood }: { mood: Mood | null }) {
         </div>
       )}
       {m === "asleep" && <div className="gm-zzz" aria-hidden><span>z</span><span>z</span><span>Z</span></div>}
-      <svg viewBox="0 0 200 230" role="img" aria-label={mascotLabel(mood)} className="gm-mascot__svg">
+      <svg viewBox="0 0 200 230" role="img" aria-label={mascotLabel(mood, who)} className="gm-mascot__svg">
         {/* the IV pole: GUMMY is still in the ward, whatever his mood */}
-        <g className="gm-mascot__iv" aria-hidden>
+        {who === "baked" && (
+          <g aria-hidden>
+            <rect x="6" y="120" width="188" height="86" rx="22" fill="#6b4a3a" />
+            <rect x="0" y="150" width="34" height="70" rx="14" fill="#7d5845" />
+            <rect x="166" y="150" width="34" height="70" rx="14" fill="#7d5845" />
+            <rect x="14" y="192" width="172" height="28" rx="10" fill="#8f6650" />
+          </g>
+        )}
+        {who === "gummy" && <g className="gm-mascot__iv" aria-hidden>
           <path d="M184 18v204M172 222h24M170 18h28" stroke="#5a5a5a" strokeWidth="4" strokeLinecap="round" />
           <rect x="174" y="22" width="20" height="30" rx="5" fill="#e9fbff" stroke="#5a5a5a" strokeWidth="2" />
           <rect x="176" y="34" width="16" height="16" rx="3" className="gm-mascot__ivfluid" />
           <path d="M184 52c0 40-14 60-30 76" fill="none" stroke="#7fb6c4" strokeWidth="2.5" />
-        </g>
+        </g>}
         <g className="gm-mascot__bear">
           <circle cx="60" cy="38" r="19" className="gm-bear" />
           <circle cx="140" cy="38" r="19" className="gm-bear" />
@@ -94,6 +110,11 @@ export function Mascot({ mood }: { mood: Mood | null }) {
           <ellipse cx="74" cy="122" rx="8" ry="16" transform="rotate(18 74 122)" fill="#fff" opacity="0.35" />
           <ellipse cx="100" cy="80" rx="7" ry="5" fill="#2b2b2b" />
           <Face mood={m} />
+          {who === "baked" && (m === "awake" || m === "partying") && (
+            <g className="gm-bear" aria-hidden>
+              <rect x="70" y="54" width="24" height="11" rx="5" /><rect x="106" y="54" width="24" height="11" rx="5" />
+            </g>
+          )}
           {m === "asleep" && <path d="M50 30q50-26 100 0l-6 12q-44-20-88 0z" fill="#9ad4e6" opacity="0.85" aria-hidden />}
           {m === "partying" && <path d="M84 34l16-38 16 38z" fill="#ffd93b" stroke="#b8860b" strokeWidth="2" strokeLinejoin="round" aria-hidden />}
           {m === "partying" && <circle cx="100" cy="-6" r="6" fill="#ff4f9a" aria-hidden />}

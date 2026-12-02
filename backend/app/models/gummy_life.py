@@ -22,3 +22,16 @@ class GgPlayer(IdMixin, Base):
     points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+
+
+class BkPlayer(IdMixin, Base):
+    """A caretaker of BAKED: the same fields as GgPlayer, his own records (0142)."""
+
+    __tablename__ = "bk_players"
+
+    tg_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    member_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)

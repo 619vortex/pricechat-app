@@ -37,6 +37,7 @@ from sqlalchemy import select, true
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
+from app.gummy_game import characters
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +67,19 @@ MISSIONS: list[dict[str, Any]] = [
          description="Several caretakers looking after GUMMY within a few minutes make a group hug. Be in one this week.",
          verification_method="Your linked Telegram account was one of the caretakers when the game announced a group hug this week."),
 ]
+BAKED_MISSIONS: list[dict[str, Any]] = [
+    {**m, "key": m["key"].replace("gg:", "bk:"), "kind": m["kind"].replace("gummy_", "baked_"),
+     **{f: m[f].replace("GUMMY Life Support", "BAKED's game").replace("When GUMMY dies, it takes 3 caretakers pressing Revive",
+                                                                      "When BAKED goes cold, it takes 3 caretakers pressing Reheat")
+        .replace("Help revive GUMMY", "Help reheat BAKED").replace("A Revive press", "A Reheat press").replace("group hug", "group chill")
+        .replace("Feed, heal, educate or exercise", "Feed, fluff, lecture or move").replace("GUMMY", "BAKED")
+        for f in ("title", "description", "verification_method")}} for m in MISSIONS]
+MISSIONS_OF = {"gummy": MISSIONS, "baked": BAKED_MISSIONS}
 KINDS = frozenset(m["kind"] for m in MISSIONS)
+KINDS_OF = {k: frozenset(m["kind"] for m in ms) for k, ms in MISSIONS_OF.items()}
+ALL_KINDS = frozenset().union(*KINDS_OF.values())
+USERNAMES_OF = {"gummy": USERNAMES, "baked": ("BAKED", "BAKED_Official")}
+KEYS = {"gummy": KEY, "baked": "baked_passport"}
 
 # Passport badge text for the game's achievements (rules.json "achievements"); a new achievement gets a plain description.
 BADGE_TEXT = {
@@ -81,6 +94,8 @@ BADGE_TEXT = {
     "legend": "Earned 1,000 caretaker points looking after GUMMY.",
     "kiwi": "Looked after GUMMY with a Kiwi Passport.",
     "kiwi_guardian": "Looked after GUMMY on 3 days with a Kiwi Passport.",
+    "diplomat": "Looked after both GUMMY and BAKED with one Passport.",
+    "double_shift": "Looked after GUMMY and BAKED on the same day, 3 times.",
 }
 MOMENTS = (("deaths", "💀", "died"), ("revives", "⚡", "was revived"), ("bosses_beaten", "🏆", "beat a boss"),
            ("bosses_escaped", "😵", "a boss got away"), ("evolutions", "✨", "evolved"), ("group_hugs", "🤗", "group hug"),
@@ -91,11 +106,15 @@ MOMENTS = (("deaths", "💀", "died"), ("revives", "⚡", "was revived"), ("boss
 
 
 def mode(settings: Any = None) -> str:
-    if settings is None:
-        from app.config.settings import get_settings
+    return str(characters.setting(settings, "passport_mode", "off"))
 
-        settings = get_settings()
-    return str(getattr(settings, "gummy_passport_mode", "off") or "off")
+
+def any_live() -> bool:
+    for c in characters.ALL.values():
+        with characters.use(c):
+            if mode() == "live":
+                return True
+    return False
 
 
 def visible(settings: Any, admin_view: bool) -> bool:
@@ -125,9 +144,10 @@ def active_for(db: Session, member: Any, settings: Any = None, admin_view: bool 
 def _row(db: Session, create: bool = False) -> Any:
     from app.models.exchange import ExSetting
 
-    row = db.get(ExSetting, KEY)
+    key = KEYS[characters.current().key]
+    row = db.get(ExSetting, key)
     if row is None and create:
-        row = ExSetting(key=KEY, value={}, updated_at=utcnow())
+        row = ExSetting(key=key, value={}, updated_at=utcnow())
         db.add(row)
         db.flush()
     return row
@@ -145,13 +165,27 @@ def _save(db: Session, v: dict[str, Any]) -> None:
 
 
 def official_ids(db: Session) -> set[int]:
-    """The official character accounts (today: GUMMY). Read once per session (the account never changes once made)."""
+    """The official character accounts (GUMMY, BAKED). Read once per session (an account never changes once made)."""
+    return set(_official(db).values())
+
+
+def _official(db: Session) -> dict[str, int]:
+    """{character: member id} of the accounts that exist."""
     cached = db.info.get("gg_official_ids")
     if cached is None:
-        mid = _value(db).get("member_id")
-        cached = {int(mid)} if isinstance(mid, int) or (isinstance(mid, str) and mid.isdigit()) else set()
+        cached = {}
+        for c in characters.ALL.values():
+            with characters.use(c):
+                mid = _value(db).get("member_id")
+            if isinstance(mid, int) or (isinstance(mid, str) and mid.isdigit()):
+                cached[c.key] = int(mid)
         db.info["gg_official_ids"] = cached
-    return set(cached)
+    return dict(cached)
+
+
+def character_of(db: Session, member: Any) -> str | None:
+    """Which character this official account is (None: a person)."""
+    return next((k for k, mid in _official(db).items() if member is not None and mid == getattr(member, "id", None)), None)
 
 
 def is_official(db: Session, member: Any) -> bool:
@@ -169,8 +203,8 @@ def human(db: Session) -> Any:
 def account(db: Session) -> Any:
     from app.models.members import Member
 
-    ids = official_ids(db)
-    return db.get(Member, next(iter(ids))) if ids else None
+    mid = _official(db).get(characters.current().key)
+    return db.get(Member, mid) if mid else None
 
 
 def ensure_account(db: Session) -> Any:
@@ -179,10 +213,11 @@ def ensure_account(db: Session) -> Any:
 
     m = account(db)
     if m is None:
-        name = next((n for n in USERNAMES if db.scalar(select(Member.id).where(Member.username_key == n.lower())) is None), None)
+        c = characters.current()
+        name = next((n for n in USERNAMES_OF[c.key] if db.scalar(select(Member.id).where(Member.username_key == n.lower())) is None), None)
         if name is None:
-            name = f"GUMMY_{uuid.uuid4().hex[:6]}"
-        m = Member(public_id=str(uuid.uuid4()), username=name, username_key=name.lower(), username_chosen=True, display_name="GUMMY",
+            name = f"{c.name}_{uuid.uuid4().hex[:6]}"
+        m = Member(public_id=str(uuid.uuid4()), username=name, username_key=name.lower(), username_chosen=True, display_name=c.name,
                    last_active_at=utcnow())
         db.add(m)
         db.flush()
@@ -192,10 +227,10 @@ def ensure_account(db: Session) -> Any:
         db.info.pop("gg_official_ids", None)
         from app.members.xp import audit
 
-        audit(db, m.id, "system", "official_character_created", {"username": name, "character": "GUMMY"})
+        audit(db, m.id, "system", "official_character_created", {"username": name, "character": c.name})
     # the flags that keep him off boards and out of the ledger, and his public page (re-applied in case anyone changed them)
-    m.public_profile, m.leaderboard_opt_out, m.xp_suspended, m.passport_accent, m.status = True, True, True, ACCENT, "active"
-    m.display_name = "GUMMY"
+    m.public_profile, m.leaderboard_opt_out, m.xp_suspended, m.passport_accent, m.status = True, True, True, characters.current().key, "active"
+    m.display_name = characters.current().name
     db.flush()
     return m
 
@@ -209,8 +244,26 @@ def _achievements() -> dict[str, dict[str, Any]]:
     return dict(engine.RULES.get("achievements") or {})
 
 
+def _prefix() -> str:
+    return "gg_" if characters.current().key == "gummy" else "bk_"
+
+
 def badge_key(achievement: str) -> str:
-    return (BADGE_PREFIX + achievement)[:32]
+    """gg_first_feed, bk_first_feed; an achievement for playing both games is one badge, whichever game gave it: duo_diplomat."""
+    shared = (_achievements().get(achievement) or {}).get("shared")
+    return (("duo_" if shared else _prefix()) + achievement)[:32]
+
+
+def _badge_text(achievement: str, name: str) -> str:
+    c = characters.current()
+    text = BADGE_TEXT.get(achievement)
+    if text is None:
+        return f"Earned the '{name}' achievement in {'GUMMY Life Support' if c.key == 'gummy' else c.name + chr(39) + 's game'}."
+    if c.key == "baked" and not (_achievements().get(achievement) or {}).get("shared"):
+        text = {"first_feed": "Brought BAKED his first snack.", "first_slap": "Poked BAKED.", "medic": "Fluffed BAKED's couch 10 times.",
+                "professor": "Lectured BAKED 20 times.", "gym": "Made BAKED move 20 times.", "cpr": "Helped reheat BAKED.",
+                "slayer": "Helped BAKED beat a boss."}.get(achievement, text.replace("GUMMY", "BAKED"))
+    return text
 
 
 def ensure_catalog(db: Session) -> None:
@@ -219,18 +272,18 @@ def ensure_catalog(db: Session) -> None:
     from app.models.members import Badge, XPRule
 
     if db.scalar(select(XPRule.id).where(XPRule.event_type == RULE)) is None:
-        db.add(XPRule(event_type=RULE, label="Cared for GUMMY", xp=RULE_XP, daily_cap=RULE_DAILY_CAP, cooldown_seconds=RULE_COOLDOWN,
+        db.add(XPRule(event_type=RULE, label="Cared for GUMMY or BAKED" if characters.current().key != "gummy" else "Cared for GUMMY", xp=RULE_XP, daily_cap=RULE_DAILY_CAP, cooldown_seconds=RULE_COOLDOWN,
                       verification_source="telegram",
-                      description=(f"+{RULE_XP} XP for a tap that earned points in GUMMY Life Support (the Telegram game), up to "
+                      description=(f"+{RULE_XP} XP for a tap that earned points in the GUMMY or BAKED Telegram game, up to "
                                    f"{RULE_DAILY_CAP} XP a day. Taps on cooldown, while he sleeps or that earn no points pay nothing. "
-                                   "Linked Telegram only. Buying GUMMY never earns XP.")))
-    have = set(db.scalars(select(Badge.key).where(Badge.key.like(f"{BADGE_PREFIX}%"))))
+                                   "Linked Telegram only. One daily cap for both games. Buying a token never earns XP.")))
+    have = set(db.scalars(select(Badge.key)))
     for k, a in _achievements().items():
         if badge_key(k) not in have:
-            db.add(Badge(key=badge_key(k), name=str(a.get("name") or k)[:64], kind="auto", criteria={"gummy_achievement": k},
-                         description=BADGE_TEXT.get(k, f"Earned the '{a.get('name') or k}' achievement in GUMMY Life Support.")))
+            db.add(Badge(key=badge_key(k), name=str(a.get("name") or k)[:64], kind="auto",
+                         criteria={f"{characters.current().key}_achievement": k}, description=_badge_text(k, str(a.get("name") or k))))
     url = _play_url(db)
-    for spec in MISSIONS:
+    for spec in MISSIONS_OF[characters.current().key]:
         m = _upsert(db, {**spec, "target": {"url": url}})
         if m.created_by == "system":
             m.target = {**(m.target or {}), "url": url}
@@ -251,7 +304,7 @@ def ensure(db: Session, settings: Any = None) -> Any:
 def _life(db: Session) -> dict[str, Any]:
     from app.models.exchange import ExSetting
 
-    row = db.get(ExSetting, "gummy_life")
+    row = db.get(ExSetting, characters.current().state_key)
     v = (row.value if row is not None else None) or {}
     return v if isinstance(v, dict) else {}
 
@@ -259,7 +312,7 @@ def _life(db: Session) -> dict[str, Any]:
 def _play_url(db: Session) -> str:
     msg = _life(db).get("msg") or {}
     link = msg.get("link") if isinstance(msg, dict) else None
-    return str(link) if isinstance(link, str) and link.startswith("https://") else "https://t.me/thepricechat"
+    return str(link) if isinstance(link, str) and link.startswith("https://") else ("https://t.me/thepricechat" if characters.current().key == "gummy" else characters.current().links["telegram"])
 
 
 def _num(v: Any, default: float = 0.0) -> float:
@@ -270,8 +323,7 @@ def _num(v: Any, default: float = 0.0) -> float:
 
 
 def _player_of(db: Session, member: Any) -> Any:
-    from app.models.gummy_life import GgPlayer
-
+    GgPlayer = characters.player_model()
     r = db.scalar(select(GgPlayer).where(GgPlayer.member_id == member.id))
     if r is None:
         from app.members.gummy_welcome import telegram_of
@@ -288,13 +340,14 @@ def achievements_for(db: Session, member: Any) -> set[str]:
     if mode() == "off" or member is None or getattr(member, "id", None) is None:
         return set()
     cache = db.info.setdefault("gg_achievements", {})
-    if member.id not in cache:
+    ck = (characters.current().key, member.id)
+    if ck not in cache:
         got: set[str] = set()
         if not is_official(db, member) and active_for(db, member):
             r = _player_of(db, member)
             got = {str(a) for a in ((r.data or {}).get("achievements") or [])} if r is not None else set()
-        cache[member.id] = got
-    return set(cache[member.id])
+        cache[ck] = got
+    return set(cache[ck])
 
 
 def _tg_of(db: Session, member: Any) -> int | None:
@@ -316,7 +369,8 @@ def _week(now: datetime) -> tuple[float, float, tuple[int, int]]:
 def mission_progress(db: Session, member: Any, now: datetime | None = None) -> dict[str, int]:
     """This week's progress on each GUMMY mission, from the game's records of the member's linked Telegram account."""
     now = now or utcnow()
-    out = {k: 0 for k in KINDS}
+    me = characters.current().key
+    out = {k: 0 for k in KINDS_OF[me]}
     r = _player_of(db, member)
     tg = r.tg_user_id if r is not None else _tg_of(db, member)
     lo, hi, week = _week(now)
@@ -330,12 +384,12 @@ def mission_progress(db: Session, member: Any, now: datetime | None = None) -> d
                 continue
             if tuple(local.isocalendar()[:2]) == week:
                 days.add(local)
-        out["gummy_care_days"] = len(days)
+        out[f"{me}_care_days"] = len(days)
         last_revive = _num((data.get("last") or {}).get("revive"), -1)
-        out["gummy_revive"] = 1 if lo <= last_revive < hi else 0
+        out[f"{me}_revive"] = 1 if lo <= last_revive < hi else 0
     if tg is not None:
         hugs = ((_value(db).get("hugs") or {}).get(str(tg))) or []
-        out["gummy_group_hug"] = 1 if any(lo <= _num(t, -1) < hi for t in hugs) else 0
+        out[f"{me}_group_hug"] = 1 if any(lo <= _num(t, -1) < hi for t in hugs) else 0
     return out
 
 
@@ -348,7 +402,7 @@ def sync_missions(db: Session, member: Any, now: datetime | None = None) -> None
         return
     now = now or utcnow()
     progress = None
-    for mission in db.scalars(select(Mission).where(Mission.status == "active", Mission.kind.in_(list(KINDS)))):
+    for mission in db.scalars(select(Mission).where(Mission.status == "active", Mission.kind.in_(list(KINDS_OF[characters.current().key])))):
         progress = progress if progress is not None else mission_progress(db, member, now)
         got = progress.get(mission.kind, 0)
         period = missions.period_for(mission.cadence, now)
@@ -369,10 +423,10 @@ def sync_badges(db: Session, member: Any) -> list[str]:
     from app.members.badges import evaluate_auto_badges
     from app.models.members import Badge
 
-    db.info.get("gg_achievements", {}).pop(getattr(member, "id", None), None)  # read the game's record fresh
+    db.info.get("gg_achievements", {}).pop((characters.current().key, getattr(member, "id", None)), None)  # read the game's record fresh
     if not achievements_for(db, member):
         return []
-    mine = list(db.scalars(select(Badge).where(Badge.kind == "auto", Badge.enabled.is_(True), Badge.key.like(f"{BADGE_PREFIX}%"))))
+    mine = list(db.scalars(select(Badge).where(Badge.kind == "auto", Badge.enabled.is_(True), Badge.key.in_([badge_key(k) for k in _achievements()]))))
     return evaluate_auto_badges(db, member, mine) if mine else []
 
 
@@ -424,8 +478,7 @@ def on_play(db: Session, tg_user_id: int, action: str, points: int, achievements
         if member is None or is_official(db, member) or member.status != "active":
             db.commit()
             return
-        from app.models.gummy_life import GgPlayer
-
+        GgPlayer = characters.player_model()
         r = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == int(tg_user_id)))
         if r is not None and r.member_id is None:
             r.member_id = member.id
@@ -435,7 +488,7 @@ def on_play(db: Session, tg_user_id: int, action: str, points: int, achievements
 
             when = datetime.fromtimestamp(t, timezone.utc)
             label = str((a or {}).get("label") or action).lower()
-            ledger.award(db, member, RULE, f"gg:{int(tg_user_id)}:{action}:{int(t)}", reason=f"Cared for GUMMY ({label})", occurred_at=when,
+            ledger.award(db, member, RULE, f"{characters.current().prefix}{int(tg_user_id)}:{action}:{int(t)}", reason=f"Cared for {characters.current().name} ({label})", occurred_at=when,
                          commit=False)
         sync_member(db, member)
         db.commit()
@@ -446,12 +499,17 @@ def on_play(db: Session, tg_user_id: int, action: str, points: int, achievements
 
 def on_telegram_linked(db: Session, member: Any, uid: str) -> None:
     """A Passport just linked this Telegram account (members.service.link_identity): their caretaker record attaches now, and their
-    badges and missions follow. Never raises; nothing while the mode is off."""
+    badges and missions follow. Never raises; nothing while the mode is off. Every character."""
+    for c in characters.ALL.values():
+        with characters.use(c):
+            _on_telegram_linked(db, member, uid)
+
+
+def _on_telegram_linked(db: Session, member: Any, uid: str) -> None:
     try:
         if mode() == "off" or not str(uid).lstrip("-").isdigit() or is_official(db, member):
             return
-        from app.models.gummy_life import GgPlayer
-
+        GgPlayer = characters.player_model()
         r = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == int(uid)))
         if r is None:
             return
@@ -468,11 +526,12 @@ def on_telegram_linked(db: Session, member: Any, uid: str) -> None:
 def on_telegram_unlinked(db: Session, member: Any) -> None:
     """Telegram disconnected: the game record no longer belongs to this Passport (whatever the mode: it's their privacy)."""
     try:
-        from app.models.gummy_life import GgPlayer
+        from app.models.gummy_life import BkPlayer, GgPlayer
 
-        for r in db.scalars(select(GgPlayer).where(GgPlayer.member_id == member.id)):
-            r.member_id = None
-        db.info.get("gg_achievements", {}).pop(member.id, None)
+        for model in (GgPlayer, BkPlayer):
+            for r in db.scalars(select(model).where(model.member_id == member.id)):
+                r.member_id = None
+        db.info.pop("gg_achievements", None)
     except Exception as exc:  # noqa: BLE001
         log.warning("GUMMY Passport unlink skipped (%s)", type(exc).__name__)
 
@@ -503,7 +562,7 @@ def _stage_info(g: dict[str, Any]) -> dict[str, Any]:
     evos = list(engine.RULES.get("evolutions") or [])
     stage = max(0, min(int(_num(g.get("stage"), 0)), len(evos) - 1)) if evos else 0
     xp = int(_num(g.get("evo_xp"), 0))
-    cur = evos[stage] if evos else {"name": "GUMMY", "xp": 0}
+    cur = evos[stage] if evos else {"name": characters.current().name, "xp": 0}
     nxt = evos[stage + 1] if stage + 1 < len(evos) else None
     span = (nxt["xp"] - cur["xp"]) if nxt else 0
     return {"stage": stage, "stage_name": cur["name"], "evo_xp": xp, "next_stage_name": nxt["name"] if nxt else None,
@@ -525,17 +584,19 @@ def _milestones(g: dict[str, Any], st: dict[str, Any], totals: dict[str, int], a
 
     stage = int(_num(g.get("stage"), 0))
     revives = int(_num(g.get("revives"), 0))
-    out = [{"key": "born", "name": "Born on the ward", "description": "Admitted to GUMMY Life Support.", "done": True}]
+    baked = characters.current().key == "baked"
+    out = [{"key": "born", "name": "Found on the couch", "description": "Nobody knows how long he'd been there.", "done": True} if baked else
+           {"key": "born", "name": "Born on the ward", "description": "Admitted to GUMMY Life Support.", "done": True}]
     for e in (engine.RULES.get("evolutions") or [])[1:]:
         out.append({"key": f"stage_{e['stage']}", "name": e["name"], "description": f"Evolved into {e['name']} ({e['xp']:,} game XP).",
                     "done": stage >= int(e["stage"])})
     out += [
-        {"key": "back", "name": "Back from the dead", "description": "Revived by his caretakers.", "done": revives >= 1},
+        {"key": "back", "name": "Reheated" if baked else "Back from the dead", "description": "Revived by his caretakers.", "done": revives >= 1},
         {"key": "nine_lives", "name": "Nine lives", "description": "Revived 9 times.", "done": revives >= 9},
-        {"key": "week_old", "name": "One week on the ward", "description": "Kept alive (mostly) for 7 days.", "done": age >= 7},
-        {"key": "month_old", "name": "One month on the ward", "description": "30 days of life support.", "done": age >= 30},
+        {"key": "week_old", "name": f"One week on the {'couch' if baked else 'ward'}", "description": "Kept alive (mostly) for 7 days.", "done": age >= 7},
+        {"key": "month_old", "name": f"One month on the {'couch' if baked else 'ward'}", "description": "30 days of lying down." if baked else "30 days of life support.", "done": age >= 30},
         {"key": "boss", "name": "Boss fighter", "description": "Beat a boss with the community.", "done": totals.get("bosses_beaten", 0) >= 1},
-        {"key": "hugged", "name": "Group hugged", "description": "Got a group hug from his caretakers.", "done": totals.get("group_hugs", 0) >= 1},
+        {"key": "hugged", "name": "Group chilled" if baked else "Group hugged", "description": "A group chill with his caretakers." if baked else "Got a group hug from his caretakers.", "done": totals.get("group_hugs", 0) >= 1},
         {"key": "diarist", "name": "Dear diary", "description": "Wrote 7 diary entries.", "done": len(st.get("diary") or []) >= 7},
     ]
     return out
@@ -565,6 +626,10 @@ PERSONALITY = ("A dramatic, sarcastic, hypochondriac gummy bear on life support 
                "He never gives advice and never tells anyone to buy or sell.")
 
 
+BAKED_PERSONALITY = ("A lazy, sarcastic, permanently chilled gummy bear who lives on a couch. Nothing impresses him, and standing up is an extreme "
+                     "sport. GUMMY panics, BAKED shrugs. He never gives advice and never tells anyone to buy or sell.")
+
+
 def _story(v: dict[str, Any]) -> dict[str, Any]:
     """His story from app/gummy_game/story.py's stored JSON (value["story"]): job, adventure, ambition, diary, memory. Missing = empty."""
     st = v.get("story") or {}
@@ -577,8 +642,8 @@ def _story(v: dict[str, Any]) -> dict[str, Any]:
     job = st.get("job") if isinstance(st.get("job"), dict) else None
     card = st.get("card")
     if card is None and st.get("day") is not None:  # his story is running: today's shareable adventure card
-        card = "/api/earn/gummy/card.png"
-    return {"personality": PERSONALITY, "diary": list(reversed(diary))[:7],
+        card = f"/api{characters.current().site_path}/card.png"
+    return {"personality": PERSONALITY if characters.current().key == "gummy" else BAKED_PERSONALITY, "diary": list(reversed(diary))[:7],
             "job": {"title": job.get("title"), "quip": job.get("quip")} if job and job.get("title") else None,
             "job_today": (job or {}).get("title"), "adventure_today": (adv or {}).get("title"), "ambition": (amb or {}).get("text"),
             "ambitions_achieved": len([x for x in (st.get("ambitions_done") or []) if isinstance(x, str)]),
@@ -592,7 +657,7 @@ def _story(v: dict[str, Any]) -> dict[str, Any]:
 def _goal_texts(goals: Any) -> list[str]:
     """story.py keeps {"keys": [...], "result": n|None, ...} (abilities.GOALS); a plain list of strings is accepted too."""
     if isinstance(goals, dict):
-        from app.gummy_game.abilities import GOALS
+        GOALS = characters.abilities_words().GOALS
 
         texts = [next((g["text"] for g in GOALS if g["key"] == k), None) for k in goals.get("keys") or []]
         out = [t for t in texts if t]
@@ -636,9 +701,9 @@ def _first_name(name: str) -> str:
 def friends_out(db: Session, top: int = 10) -> list[dict[str, Any]]:
     """His friends and favourite caretakers: ONLY caretakers who said yes to being his friend (story.friends / GgPlayer.data["friend"]).
     A friend with a linked Passport and a public profile is a link to it; anyone else is shown by first name only."""
-    from app.models.gummy_life import GgPlayer
     from app.models.members import Member
 
+    GgPlayer = characters.player_model()
     try:
         from app.gummy_game import story
 
@@ -661,9 +726,9 @@ def friends_out(db: Session, top: int = 10) -> list[dict[str, Any]]:
 
 def caretaker_stats(db: Session, top: int = 5) -> dict[str, Any]:
     """Community caretaker numbers. Top caretakers: only Passport members with a PUBLIC profile who haven't hidden from boards."""
-    from app.models.gummy_life import GgPlayer
     from app.models.members import Member
 
+    GgPlayer = characters.player_model()
     rows = list(db.scalars(select(GgPlayer)))
     total_actions = 0
     for r in rows:
@@ -689,8 +754,7 @@ def community_milestones(db: Session, g: dict[str, Any], totals: dict[str, int])
     30 days, so these are recent counts except deaths/revives, which are all time), and how many caretakers he has (as service.stats counts them)."""
     from sqlalchemy import func
 
-    from app.models.gummy_life import GgPlayer
-
+    GgPlayer = characters.player_model()
     players = int(db.scalar(select(func.count()).select_from(GgPlayer)) or 0)  # = service.stats()["players"], without its write
     return {"deaths": int(_num(g.get("deaths"), 0)), "revives": int(_num(g.get("revives"), 0)),
             "bosses_beaten": totals.get("bosses_beaten", 0), "evolutions": max(int(_num(g.get("stage"), 0)), totals.get("evolutions", 0)),
@@ -702,6 +766,8 @@ def character(db: Session, settings: Any, admin_view: bool = False) -> dict[str,
     from app.gummy_game import engine
     from app.members import gummy_welcome as gw
 
+    c = characters.current()
+    baked = c.key == "baked"
     v = _life(db)
     g = v.get("game") if isinstance(v.get("game"), dict) else {}
     now = time.time()
@@ -715,20 +781,22 @@ def character(db: Session, settings: Any, admin_view: bool = False) -> dict[str,
     story = _story(v)
     raw = story.pop("_raw")
     welcome = None
-    if gw.visible(settings, admin_view) and gw.activated(db):
+    if not baked and gw.visible(settings, admin_view) and gw.activated(db):
         welcome = {"amount": int(gw.config(db)["amount"]), "url": gw.join_url("profile")}
     stats = g.get("stats") if isinstance(g.get("stats"), dict) else {}
     return {
-        "official": True, "label": OFFICIAL_LABEL, "name": "GUMMY",
-        "tagline": "The first official autonomous character inside Price Chat.",
-        "about": ("GUMMY is Price Chat's official autonomous character: a gummy bear on life support, kept alive by the community in the "
+        "official": True, "label": OFFICIAL_LABEL, "name": c.name, "key": c.key,
+        "tagline": "GUMMY's best friend and exact opposite." if baked else "The first official autonomous character inside Price Chat.",
+        "about": ("BAKED is Price Chat's second official autonomous character: a gummy bear on a couch, looked after by the community in the "
+                  "Telegram game. He isn't a person, so he's never on a leaderboard, never counted as a member and never takes a reward.")
+        if baked else ("GUMMY is Price Chat's official autonomous character: a gummy bear on life support, kept alive by the community in the "
                   "Telegram game. He isn't a person, so he's never on a leaderboard, never counted as a member and never takes a reward."),
         "companion": {"rank": _companion(db, info["stage"]), **info},
         "state": {"alive": not bool(g.get("dead")), "condition": cond, "cause": g.get("cause"), "age_days": age + 1 if g else 0,
                   "deaths": int(_num(g.get("deaths"), 0)), "revives": int(_num(g.get("revives"), 0)),
                   "stats": {k: round(_num(stats.get(k), 0)) for k in ("health", "food", "happy", "iq") if k in stats},
                   "feed": [str(x)[:200] for x in (g.get("feed") or []) if isinstance(x, str)][:3],
-                  "picture": f"/api/earn/gummy/life.gif?{info['stage']}%3A{cond or 'ok'}", "play_url": _play_url(db)},
+                  "picture": f"/api{c.site_path}/life.gif?{info['stage']}%3A{cond or 'ok'}", "play_url": _play_url(db)},
         "milestones": _milestones(g, raw, totals, age),
         "history": history,
         "story": story,
@@ -737,10 +805,24 @@ def character(db: Session, settings: Any, admin_view: bool = False) -> dict[str,
         "caretakers": caretaker_stats(db),
         "community": community_milestones(db, g, totals),
         "friends": friends_out(db),
-        "cosmetics": {"frame": ACCENT, "name": "Gummy glass frame", "note": "Only GUMMY has this frame."},
+        "cosmetics": {"frame": c.key, "name": "Sofa green frame" if baked else "Gummy glass frame", "note": f"Only {c.name} has this frame."},
         "welcome": welcome,
         "excluded": ["Leaderboards", "Member counts", "XP and rank rewards", "GUMMY Welcome claims", "Referrals"],
+        "friend": _other_profile(db, settings, admin_view),
     }
+
+
+def _other_profile(db: Session, settings: Any, admin_view: bool) -> dict[str, Any] | None:
+    """The other character, when his own profile may be seen by this viewer, and where the two of them stand."""
+    from app.gummy_game import duo
+
+    with characters.use(characters.other()) as o:
+        if not visible(settings, admin_view):
+            return None
+        a = account(db)
+        st = duo.state(db)
+        return {"name": o.name, "profile": f"/u/{a.username}" if a is not None else None, "page": o.site_path,
+                "label": duo.friendship_label(int(st.get("friendship", 20)))}
 
 
 def member_panel(db: Session, settings: Any, member: Any, admin_view: bool = False) -> dict[str, Any]:
@@ -761,19 +843,19 @@ def member_panel(db: Session, settings: Any, member: Any, admin_view: bool = Fal
 
     rec = game.member_view(db, member.id)
     owned = {k for (k,) in db.execute(select(Badge.key).join(MemberBadge, MemberBadge.badge_id == Badge.id).where(
-        MemberBadge.member_id == member.id, Badge.key.like(f"{BADGE_PREFIX}%")))}
+        MemberBadge.member_id == member.id, Badge.key.in_([badge_key(k) for k in _achievements()])))}
     today = ledger.day_of(utcnow())
     paid = int(db.scalar(select(func.coalesce(func.sum(ReputationEvent.xp), 0)).where(
         ReputationEvent.member_id == member.id, ReputationEvent.event_type == RULE, ReputationEvent.day == today, ReputationEvent.xp > 0)) or 0)
     badges = [{"key": badge_key(k), "achievement": k, "name": a.get("name"), "title": a.get("title"), "earned": badge_key(k) in owned,
-               "description": BADGE_TEXT.get(k, "")} for k, a in _achievements().items()]
+               "description": _badge_text(k, str(a.get("name") or k))} for k, a in _achievements().items()]
     welcome = None
-    if gw.visible(settings, admin_view) and gw.activated(db):
+    if characters.current().key == "gummy" and gw.visible(settings, admin_view) and gw.activated(db):
         st = gw.status(db, settings, member, admin_view)
         if st["state"] not in ("sent", "rejected"):
             welcome = {"amount": st["amount"], "state": st["state"], "url": "/earn#gummy-welcome"}
     db.commit()
-    return {"visible": True, "mode": mode(settings), "linked_telegram": _tg_of(db, member) is not None, "caretaker": rec, "badges": badges,
+    return {"visible": True, "character": characters.current().key, "name": characters.current().name, "mode": mode(settings), "linked_telegram": _tg_of(db, member) is not None, "caretaker": rec, "badges": badges,
             "xp_today": paid, "xp_cap": RULE_DAILY_CAP, "xp_per_tap": RULE_XP, "play_url": _play_url(db),
             "profile": f"/u/{gummy.username}" if gummy is not None else None, "welcome": welcome}
 

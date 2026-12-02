@@ -222,6 +222,19 @@ def member_gummy_passport(db: DbSession, runtime: Runtime, pc_session: SessionTo
     return gummy_passport.member_panel(db, runtime.settings, member, _admin_view(db, pc_admin))
 
 
+@router.get("/members/baked-passport")
+def member_baked_passport(db: DbSession, runtime: Runtime, pc_session: SessionToken = None, pc_admin: AdminToken = None) -> dict[str, Any]:
+    """The same section for BAKED ({"visible": false} while BAKED_PASSPORT_MODE hides it)."""
+    from app.gummy_game import characters
+    from app.members import gummy_passport
+
+    member = _current(db, pc_session)
+    if member is None:
+        return {"visible": False}
+    with characters.use("baked"):
+        return gummy_passport.member_panel(db, runtime.settings, member, _admin_view(db, pc_admin))
+
+
 @router.get("/gummy-passport-admin/status")
 def gummy_passport_status(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """GUMMY on the Passport: mode, his official account, game XP paid so far, caretaker numbers."""

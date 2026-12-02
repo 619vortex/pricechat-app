@@ -82,13 +82,14 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
   const c = p.character;
   const comp = c.companion;
   const done = c.milestones.filter((m) => m.done).length;
+  const name = c.name; // GUMMY or BAKED: the same page for both characters
   return (
     <div className="gp" data-frame={c.cosmetics.frame}>
-      <section className="gp-card" aria-label="GUMMY's Kiwi Passport">
+      <section className="gp-card" aria-label={`${name}'s Kiwi Passport`}>
         <div className="gp-art">
-          <img className="gp-gummy" src={c.state.picture} width={160} height={160} alt={`GUMMY, ${comp.stage_name}, ${c.state.alive ? c.state.condition ?? "" : "dead"}`} />
+          <img className="gp-gummy" src={c.state.picture} width={160} height={160} alt={`${name}, ${comp.stage_name}, ${c.state.alive ? c.state.condition ?? "" : "dead"}`} />
           <div className="gp-companion" title={`His Kiwi companion: ${comp.rank.name}`}>
-            <RankKiwi art={comp.rank.art} rankKey={comp.rank.key} size={76} label={`GUMMY's Kiwi companion, ${comp.rank.name}`} />
+            <RankKiwi art={comp.rank.art} rankKey={comp.rank.key} size={76} label={`${name}'s Kiwi companion, ${comp.rank.name}`} />
           </div>
         </div>
         <div className="gp-body">
@@ -109,7 +110,7 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
             <small>{comp.next_stage_name ? `${(comp.next_at! - comp.evo_xp).toLocaleString("en-US")} game XP to ${comp.next_stage_name}` : "Fully evolved"}</small>
           </div>
           <div className="gp-actions">
-            <a className="gp-btn" href={c.state.play_url} target="_blank" rel="noopener noreferrer">Look after GUMMY</a>
+            <a className="gp-btn" href={c.state.play_url} target="_blank" rel="noopener noreferrer">Look after {name}</a>
             {onShare && <button type="button" className="gp-btn gp-btn-quiet" onClick={onShare}>{shared ? "Link copied ✓" : "Share"}</button>}
           </div>
           {c.card_url && <p><a className="gp-textlink" href={c.card_url} target="_blank" rel="noopener noreferrer">His card of the day →</a></p>}
@@ -261,40 +262,41 @@ export interface GummyPanel {
 }
 
 /** The member's GUMMY section on their Passport. Hidden unless the server says it's visible to them. */
-export function GummyPassportPanel({ data }: { data?: GummyPanel }) {
+export function GummyPassportPanel({ data, who = "GUMMY" }: { data?: GummyPanel; who?: "GUMMY" | "BAKED" }) {
+  const id = `gp-mine-title-${who.toLowerCase()}`;
   const [loaded, setLoaded] = useState<GummyPanel | null>(null);
   useEffect(() => {
     if (data) return;
-    void memberApi<GummyPanel>("/members/gummy-passport").then(setLoaded).catch(() => setLoaded(null));
-  }, [data]);
+    void memberApi<GummyPanel>(`/members/${who.toLowerCase()}-passport`).then(setLoaded).catch(() => setLoaded(null));
+  }, [data, who]);
   const d = data ?? loaded;
   if (!d?.visible) return null;
   const earned = (d.badges ?? []).filter((b) => b.earned);
   const rec = d.caretaker;
   return (
-    <section className="pp-section gp-mine site-reveal" aria-labelledby="gp-mine-title">
-      <h2 className="site-label" id="gp-mine-title">🍬 GUMMY Life Support</h2>
+    <section className="pp-section gp-mine site-reveal" aria-labelledby={id}>
+      <h2 className="site-label" id={id}>{who === "BAKED" ? "💚 BAKED" : "🍬 GUMMY Life Support"}</h2>
       <div className="gp-mine-row">
         <div>
           {rec ? (
             <p className="gp-mine-rec"><strong>Caretaker level {rec.level}</strong>{rec.title ? ` · ${rec.title}` : ""} · {rec.points.toLocaleString("en-US")} points</p>
           ) : (
-            <p className="gp-mine-rec">{d.linked_telegram ? "You haven't looked after GUMMY yet." : "Link your Telegram to bring your GUMMY caretaker record here."}</p>
+            <p className="gp-mine-rec">{d.linked_telegram ? `You haven't looked after ${who} yet.` : `Link your Telegram to bring your ${who} caretaker record here.`}</p>
           )}
-          <p className="gp-muted">Caring for GUMMY in the Telegram game earns +{d.xp_per_tap} XP a tap that scores, up to {d.xp_cap} XP a day ·
-            today {d.xp_today}/{d.xp_cap}. Buying GUMMY never earns XP.</p>
+          <p className="gp-muted">Caring for {who} in the Telegram game earns +{d.xp_per_tap} XP a tap that scores, up to {d.xp_cap} XP a day ·
+            today {d.xp_today}/{d.xp_cap}. Buying {who} never earns XP.</p>
         </div>
         <div className="gp-mine-actions">
-          {d.play_url && <a className="gp-btn" href={d.play_url} target="_blank" rel="noopener noreferrer">Play GUMMY</a>}
-          {d.profile && <a className="gp-btn gp-btn-quiet" href={d.profile}>Visit GUMMY's Passport</a>}
+          {d.play_url && <a className="gp-btn" href={d.play_url} target="_blank" rel="noopener noreferrer">Play {who}</a>}
+          {d.profile && <a className="gp-btn gp-btn-quiet" href={d.profile}>Visit {who}'s Passport</a>}
         </div>
       </div>
       {(d.badges ?? []).length > 0 && (
-        <ul className="gp-badges" aria-label="GUMMY badges">
+        <ul className="gp-badges" aria-label={`${who} badges`}>
           {(d.badges ?? []).map((b) => <li key={b.key} className={b.earned ? "is-done" : ""} title={b.description}>{b.earned ? "🏅" : "🔒"} {b.name}</li>)}
         </ul>
       )}
-      <p className="gp-muted">{earned.length} of {(d.badges ?? []).length} GUMMY badges · they show on your public profile.</p>
+      <p className="gp-muted">{earned.length} of {(d.badges ?? []).length} {who} badges · they show on your public profile.</p>
       {d.welcome && (
         <a className="gp-welcome" href={d.welcome.url}><span aria-hidden>🟢</span><span><strong>+{d.welcome.amount} GUMMY welcome reward</strong> · see Earn</span><span aria-hidden>→</span></a>
       )}

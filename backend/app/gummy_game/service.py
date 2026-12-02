@@ -21,29 +21,29 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.gummy_game import engine, sprite
-from app.models.gummy_life import GgPlayer
+from app.gummy_game import characters, engine, sprite
 
 log = logging.getLogger(__name__)
 KEY = "gummy_life"
 PREFIX = "gg:"
-COMMANDS = {"/gummy"}
+COMMANDS = {"/gummy"}  # GUMMY's (KEY, PREFIX, COMMANDS are his; any other character's are in characters.py)
 EDIT_GAP = 4.0  # seconds between edits of the game message (Telegram allows ~20 a minute in a group)
 REFRESH = 600  # the job re-edits at least every 10 minutes while something on it changes by time alone (boss timer, decay)
 
 
 def mode(settings: Any) -> str:
-    return str(getattr(settings, "gummy_life_mode", "off") or "off")
+    return str(characters.setting(settings, "life_mode", "off"))
 
 
 def _row(db: Session) -> Any:
     from app.models.exchange import ExSetting
 
-    st = db.get(ExSetting, KEY)
+    key = characters.current().state_key
+    st = db.get(ExSetting, key)
     if st is None:
         now = time.time()
         rnd = engine.Rnd(int(now))
-        st = ExSetting(key=KEY, value={"game": engine.new_state(now, rnd), "rng": rnd.a, "msg": None}, updated_at=utcnow())
+        st = ExSetting(key=key, value={"game": engine.new_state(now, rnd), "rng": rnd.a, "msg": None}, updated_at=utcnow())
         db.add(st)
         db.flush()
     return st
@@ -63,19 +63,19 @@ def save(db: Session, row: Any, v: dict[str, Any], rnd: engine.Rnd) -> None:
     db.flush()
 
 
-def players(db: Session) -> tuple[dict[str, dict[str, Any]], dict[str, GgPlayer]]:
-    rows = {str(p.tg_user_id): p for p in db.scalars(select(GgPlayer))}
+def players(db: Session) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    rows = {str(p.tg_user_id): p for p in db.scalars(select(characters.player_model()))}
     import copy
 
     return {k: {**engine.new_player(r.name), **copy.deepcopy(r.data or {})} for k, r in rows.items()}, rows
 
 
-def _store_players(db: Session, ps: dict[str, dict[str, Any]], rows: dict[str, GgPlayer], touched: set[str]) -> None:
+def _store_players(db: Session, ps: dict[str, dict[str, Any]], rows: dict[str, Any], touched: set[str]) -> None:
     for uid in touched:
         p = ps[uid]
         r = rows.get(uid)
         if r is None:
-            r = GgPlayer(tg_user_id=int(uid), name=p["name"][:64], data={})
+            r = characters.player_model()(tg_user_id=int(uid), name=p["name"][:64], data={})
             db.add(r)
             rows[uid] = r
         r.name, r.points, r.data, r.updated_at = p["name"][:64], int(p["points"]), dict(p), utcnow()
@@ -86,17 +86,33 @@ def _store_players(db: Session, ps: dict[str, dict[str, Any]], rows: dict[str, G
             r.member_id = m.id if m else None
 
 
+def controls(db: Session) -> dict[str, Any]:
+    """The owner's switches for this character (Admin): paused (the whole game), trades (buy / sell posts), duo (visits and the weekly match)."""
+    from app.models.exchange import ExSetting
+
+    row = db.get(ExSetting, characters.current().state_key)
+    return {"paused": False, "trades": True, "duo": True, "comedy": True, **(((row.value or {}).get("controls") or {}) if row is not None else {})}
+
+
+def game_paused(db: Session) -> bool:
+    return bool(controls(db)["paused"])
+
+
 def look(game: dict[str, Any], now: float) -> str:
-    """stage:condition, plus ":k" while a Passport member's kiwi sticker is on the picture."""
+    """stage:condition, plus ":k" while a Passport member's kiwi sticker is on the picture (":kiwi:outfit:v" while the other character visits)."""
     kiwi = "k" if now < float(game.get("kiwi_until") or 0) and not game["dead"] else ""
-    outfit = str(game.get("outfit") or "") if not engine.is_night(now) else ""
+    costume = str(game.get("costume") or "") if now < float(game.get("costume_until") or 0) else ""
+    outfit = (str(game.get("outfit") or "") or costume) if not engine.is_night(now) else ""
     tail = f":{kiwi}" + (f":{outfit}" if outfit else "") if (kiwi or outfit) else ""
+    if now < float(game.get("visitor_until") or 0) and not game["dead"] and not engine.is_night(now):
+        tail = f":{kiwi}:{outfit}:v"
     return f"{game['stage']}:{engine.condition(game, now)}{tail}"
 
 
 def _gif(lk: str) -> bytes:
     parts = lk.split(":")
-    return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k", parts[3] if len(parts) > 3 else "")
+    return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k", parts[3] if len(parts) > 3 else "",
+                      characters.current().key, len(parts) > 4)
 
 
 async def _market_mood() -> str | None:
@@ -119,7 +135,7 @@ async def post(db: Session, client: Any, chat_id: int) -> int | None:
     engine.tick(v["game"], now, rnd)
     old = v.get("msg")
     lk = look(v["game"], now)
-    sent = await client.send_animation(chat_id, _gif(lk), engine.caption(v["game"], now), engine.buttons(v["game"], PREFIX), html=True, silent=True)
+    sent = await client.send_animation(chat_id, _gif(lk), engine.caption(v["game"], now), engine.buttons(v["game"], characters.current().prefix), html=True, silent=True)
     mid = (sent or {}).get("message_id")
     chat_obj = (sent or {}).get("chat") or {}
     real = chat_obj.get("id", chat_id)  # @username -> the numeric id Telegram answered with (edits use it)
@@ -140,7 +156,7 @@ async def post(db: Session, client: Any, chat_id: int) -> int | None:
             await client.delete_message(old["chat"], old["id"])  # one game message in the chat, always
         except Exception:  # noqa: BLE001 - too old or no right to delete: it says where GUMMY went instead
             try:
-                await client.edit_caption(old["chat"], old["id"], "🍬 GUMMY moved: the game is in the newest message.", [], html=True)
+                await client.edit_caption(old["chat"], old["id"], engine.text("moved", "🍬 GUMMY moved: the game is in the newest message."), [], html=True)
             except Exception:  # noqa: BLE001
                 pass
     await pin(db, client)
@@ -161,9 +177,9 @@ async def pin(db: Session, client: Any) -> bool:
     try:
         await client.pin_message(msg["chat"], msg["id"], silent=True)
         msg["pinned"] = True
-        log.info("GUMMY Life message pinned in %s", msg["chat"])
+        log.info("%s Life message pinned in %s", characters.current().name, msg["chat"])
     except Exception as exc:  # noqa: BLE001
-        log.warning("GUMMY Life message not pinned (%s: %s): give the bot the 'Pin messages' right in the group", type(exc).__name__, str(exc)[:120])
+        log.warning("%s Life message not pinned (%s: %s): give the bot the 'Pin messages' right in the group", characters.current().name, type(exc).__name__, str(exc)[:120])
     v["msg"] = msg
     save(db, row, v, rnd)
     db.commit()
@@ -186,7 +202,7 @@ async def flush(db: Session, client: Any, force: bool = False) -> bool:
         save(db, row, v, rnd)
         db.commit()
         return False
-    cap, btns = engine.caption(v["game"], now), engine.buttons(v["game"], PREFIX)
+    cap, btns = engine.caption(v["game"], now), engine.buttons(v["game"], characters.current().prefix)
     try:
         if lk != msg.get("look"):
             await client.edit_animation(msg["chat"], msg["id"], _gif(lk), cap, btns, html=True)
@@ -209,14 +225,14 @@ async def flush(db: Session, client: Any, force: bool = False) -> bool:
 
 
 def is_ours(text: str) -> bool:
-    return text.strip().split()[0].split("@")[0].lower() in COMMANDS if text.strip() else False
+    return text.strip().split()[0].split("@")[0].lower() == characters.current().command if text.strip() else False
 
 
 def target_chat(db: Session, settings: Any) -> int | str | None:
     """Where the game message lives: GUMMY_LIFE_CHAT (e.g. @thegummyonsolana) or the Price Chat community group."""
-    chat = str(getattr(settings, "gummy_life_chat", "") or "").strip()
-    if chat:
-        return chat
+    chat = str(characters.setting(settings, "life_chat", "")).strip()
+    if chat or characters.current().key != "gummy":  # only GUMMY falls back to the Price Chat community group
+        return chat or None
     from app.community.reconnect import community_ids
 
     return community_ids(db)[0]
@@ -229,6 +245,8 @@ def _allowed_chat(db: Session, settings: Any, chat_id: int, user_id: int) -> boo
         return chat_id > 0 and is_owner_tg(db, user_id)
     from app.community.reconnect import community_ids
 
+    if characters.current().key != "gummy":  # his own group (the one the game message is in)
+        return int(chat_id) == (load(db)[1].get("msg") or {}).get("chat") or int(chat_id) in community_ids(db)[1]
     return int(chat_id) in community_ids(db)[1]
 
 
@@ -238,16 +256,18 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         return False
     if not _allowed_chat(db, settings, chat_id, user_id):
         if not group:
-            await client.send_message(chat_id, "🍬 GUMMY lives in the Price Chat group: t.me/thepricechat. Type /gummy there.")
+            await client.send_message(chat_id, engine.text("only_group", "🍬 GUMMY lives in the Price Chat group: t.me/thepricechat. Type /gummy there.").format(home=characters.current().home))
         return True
     _, v, _ = load(db)
     msg = v.get("msg")
     if msg and msg.get("chat") == chat_id and msg.get("id"):
-        await client.send_message(chat_id, "🍬 GUMMY is right here ↑ (tap the message above)", reply_to=msg["id"])
+        await client.send_message(chat_id, engine.text("here", "🍬 GUMMY is right here ↑ (tap the message above)"), reply_to=msg["id"])
         return True
     if msg and msg.get("id") and msg.get("link"):  # he lives in another group (the GUMMY group)
-        await client.send_message(chat_id, f"🍬 GUMMY lives here: {msg['link']}", reply_to=reply_to)
+        await client.send_message(chat_id, engine.text("lives", "🍬 GUMMY lives here: {link}").format(link=msg["link"]), reply_to=reply_to)
         return True
+    if characters.current().key != "gummy" and mode(settings) == "live":
+        return True  # his message is posted by the job, after the launch check
     await post(db, client, chat_id)
     return True
 
@@ -268,12 +288,12 @@ def _nudge(db: Session, settings: Any, uid: int, p: dict[str, Any], now: float) 
 
 async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str, Any]) -> None:
     data = str(cq.get("data") or "")
-    action = data[len(PREFIX):]
+    action = data[len(characters.current().prefix):]
     frm = cq.get("from") or {}
     uid = int(frm.get("id") or 0)
     name = (frm.get("first_name") or frm.get("username") or "Someone")[:24]
-    if mode(settings) == "off" or not uid:
-        await client.answer_callback(cq.get("id"), "GUMMY is resting. Back soon.")
+    if mode(settings) == "off" or not uid or (action not in ("top", "help") and game_paused(db)):
+        await client.answer_callback(cq.get("id"), engine.text("resting", "GUMMY is resting. Back soon."))
         return
     now = time.time()
     if action.startswith("friend:"):  # GUMMY's friendship (consent), from his DM card
@@ -282,7 +302,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await story.friend_answer(db, client, cq, action == "friend:yes")
         return
     if action == "help":
-        await client.answer_callback(cq.get("id"), engine.HELP, alert=True)
+        await client.answer_callback(cq.get("id"), engine.help_text(), alert=True)
         return
     ps, rows = players(db)
     if action == "top":
@@ -295,6 +315,9 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     p0 = ps.setdefault(str(uid), engine.new_player(name))
     p0["member"] = member
     p0.setdefault("first_member", member)  # had a Passport when they first played? (conversion tracking)
+    from app.gummy_game import duo
+
+    duo.mark_player(db, uid, p0, now)  # plays both games? (the shared achievements)
     if member:  # Passport members wear the badge everywhere in the game (owner, 2026-12-02)
         name = f"{engine.RULES['member_badge']} {name}"
     out = engine.act(v["game"], ps, str(uid), name, action, now, rnd)
@@ -302,6 +325,10 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         if member:  # the cosmetic ability: a kiwi sticker on GUMMY's picture for everyone to see
             v["game"]["kiwi_until"] = now + engine.RULES["kiwi_sticker_minutes"] * 60
         _count(v, now, str(uid), action, ps[str(uid)], out)
+        from app.gummy_game import fun
+
+        extra_fun = fun.after_tap(v, str(uid), name, action, ps[str(uid)], now)
+        out["announce"] = out["announce"] + extra_fun["announce"]
     touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)}
     nudge = _nudge(db, settings, uid, ps[str(uid)], now) if out["ok"] else None
     _store_players(db, ps, rows, touched)
@@ -311,7 +338,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         from app.members import gummy_passport
 
         gummy_passport.on_play(db, uid, action, out["points"], out["new_achievements"], now)
-    text = out["toast"]
+    text = out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
     for key in out["new_achievements"]:
         a = engine.RULES["achievements"][key]
         text += f"\n🏅 Achievement: {a['name']} (title: {a['title']})"
@@ -352,7 +379,7 @@ def stats(db: Session, now: float | None = None) -> dict[str, Any]:
     actions by type, Passport members, Passports made after playing and the conversion rate. Stored data only."""
     now = now or time.time()
     _, v, _ = load(db)
-    rows = list(db.scalars(select(GgPlayer)))
+    rows = list(db.scalars(select(characters.player_model())))
     ps = [{**engine.new_player(r.name), **(r.data or {}), "_member_id": r.member_id} for r in rows]
     started_without = [p for p in ps if p.get("first_member") is False]
     converted = [p for p in started_without if p["_member_id"]]
@@ -449,21 +476,21 @@ async def on_reaction(db: Session, client: Any, settings: Any, r: dict[str, Any]
     action = reaction_action(v["game"], new)
     if action is None:
         return False
-    cq = {"id": "", "data": PREFIX + action, "from": user}
+    cq = {"id": "", "data": characters.current().prefix + action, "from": user}
     await handle_callback(db, _Quiet(client), settings, cq)
     return True
 
 
 async def on_buys(db: Session, client: Any, settings: Any, usds: list[float]) -> int:
-    """GUMMY purchases seen on Solana this minute (app/earn/gummy_trades): each feeds him (engine.chain_buy). Returns lines said."""
-    if mode(settings) == "off" or not usds:
+    """Purchases seen on Solana this minute (app/earn/gummy_trades): each feeds him (engine.chain_buy). Returns lines said."""
+    if mode(settings) == "off" or not usds or game_paused(db):
         return 0
     row, v, rnd = load(db)
     lines = [x for x in (engine.chain_buy(v["game"], u, time.time(), rnd) for u in usds) if x]
     said = len(lines)
     save(db, row, v, rnd)
     db.commit()
-    if lines and client is not None:
+    if lines and client is not None and not characters.current().swaps_only:  # (BAKED's trade message already says it in the chat)
         await _to_chat(db, client, lines, [])
     if said and client is not None:
         await flush(db, client)
@@ -474,6 +501,8 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     """Every minute: time passes for GUMMY (decay, events, the boss, the mission), then the message is brought up to date."""
     if mode(settings) == "off":
         return {"mode": "off"}
+    if game_paused(db):
+        return {"paused": True}
     mood = await _market_mood()
     row, v, rnd = load(db)
     today = engine.day_key(time.time())
@@ -485,12 +514,17 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         crowned = engine.crown(v["game"], ps, today - 1)
     if mode(settings) == "live" and client is not None and not (v.get("msg") or {}).get("id"):
         chat = target_chat(db, settings)
+        if chat and characters.current().key != "gummy":  # his launch check: token, market and Telegram rights (preflight.py)
+            from app.gummy_game import preflight
+
+            if not (await preflight.ensure(db, client, settings)).get("ok"):
+                return {"waiting": "launch check"}
         if chat:  # launch: the first run posts the game message by itself
             try:
                 await post(db, client, chat)
                 return {"posted": str(chat)}
             except Exception as exc:  # noqa: BLE001 - e.g. the bot can't post there yet: try again next minute
-                log.warning("GUMMY Life message not posted in %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
+                log.warning("%s Life message not posted in %s (%s: %s)", characters.current().name, chat, type(exc).__name__, str(exc)[:160])
                 return {"post_failed": type(exc).__name__}
     said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
     from app.gummy_game import story, wallet
@@ -502,6 +536,17 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - the game never stops for the story
         log.warning("GUMMY story / wallet pass failed (%s)", type(exc).__name__)
     said += story_out["big"]
+    try:  # what the two bears did together today, and the weekly match (duo.py)
+        from app.gummy_game import duo
+
+        await duo.count_members(db, client if mode(settings) == "live" else None)
+        met = duo.tick(db, settings, v)
+        for line in met["feed"]:
+            engine._say(v["game"], line)
+        story_out["feed"] += met["feed"]
+        said += met["big"]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("duo pass failed (%s)", type(exc).__name__)
     if client is not None and story_out["feed"]:
         from app.gummy_game import chat as gchat
 
@@ -531,7 +576,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         if top:
             from app.gummy_game import chat as gchat
 
-            text = "🏆 <b>Today's GUMMY caretakers</b>\n" + "\n".join(f"{i + 1}. {html_escape(nm)}: {pts}" for i, (pts, nm) in enumerate(top))
+            text = engine.text("board", "🏆 <b>Today's GUMMY caretakers</b>") + "\n" + "\n".join(f"{i + 1}. {html_escape(nm)}: {pts}" for i, (pts, nm) in enumerate(top))
             text += "\n\n🥝 = Kiwi Passport member"
             fav = story.favourites_line(db, ps_today, today) if story.mode(settings) == "live" else None
             if fav:
@@ -546,7 +591,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                 from app.telegram.ingestion import get_bot_state
 
                 bot_name = get_bot_state(db).bot_username or "botpricechat"
-                extra = (extra or []) + [{"text": "🤝 Be GUMMY's friend", "url": f"https://t.me/{bot_name}?start={story.FRIEND_START}"}]
+                extra = (extra or []) + [{"text": f"🤝 Be {characters.current().name}'s friend", "url": f"https://t.me/{bot_name}?start={characters.current().friend_start}"}]
             try:
                 from app.tradingos import autodelete
 
@@ -558,7 +603,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                 log.info("GUMMY leaderboard not posted (%s)", type(exc).__name__)
     if crowned is not None or (v["game"].get("crowned") == today - 1 and v.get("stats_day") != today):
         v["stats_day"] = today  # once a day, with the crown: the numbers, in the logs (and Admin)
-        log.warning("gummy life stats: %s", json.dumps(stats(db), default=str))
+        log.warning("%s life stats: %s", characters.current().key, json.dumps(stats(db), default=str))
     if client is not None:  # big moments in the chat (boss, death, crown...) and any ticker edit still waiting
         from app.gummy_game import chat
 
@@ -572,7 +617,27 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     edited = await flush(db, client) if client is not None else False
     if client is not None and mode(settings) == "live":
         await pin(db, client)  # the current message, once it can be (a no-op once pinned or tried today)
+    try:
+        await _comedy(db, client, settings)  # last, after the save: it waits for Telegram and must not hold the game's document
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        log.warning("comedy pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])
     return {"said": len(said), "edited": edited}
+
+
+async def _comedy(db: Session, client: Any, settings: Any) -> None:
+    from app.gummy_game import comedy
+
+    if comedy.mode(settings) == "off":
+        return
+    _, v, _ = load(db)
+    lines = await comedy.tick(db, client if mode(settings) == "live" else None, settings, v)
+    if lines:  # the results of votes: in his ticker
+        row, v, rnd = load(db)
+        for line in lines:
+            engine._say(v["game"], line)
+        save(db, row, v, rnd)
+        db.commit()
 
 
 # --- pricechat.live (earn/gummy and the Passport) ---------------------------------------------------------------------------------
@@ -593,11 +658,12 @@ def life_view(db: Session) -> dict[str, Any]:
             "revives": g["revives"], "stage": g["stage"], "stage_name": engine.RULES["evolutions"][g["stage"]]["name"],
             "condition": engine.condition(g, now), "look": look(g, now), "age_days": engine.age_days(g, now) + 1,
             "evo_xp": int(g["evo_xp"]), "boss": boss, "mission": g["mission"], "feed": g["feed"], "asleep": engine.is_night(now),
-            "play_url": msg.get("link") or "https://t.me/thepricechat"}
+            "play_url": msg.get("link") or (characters.current().links.get("telegram") if characters.current().key != "gummy" else "https://t.me/thepricechat")}
 
 
 def member_view(db: Session, member_id: int) -> dict[str, Any] | None:
     """A Passport member's caretaker record (achievements, title, level), when their linked Telegram account has played."""
+    GgPlayer = characters.player_model()
     r = db.scalar(select(GgPlayer).where(GgPlayer.member_id == member_id))
     if r is None:
         from app.members.gummy_welcome import telegram_of

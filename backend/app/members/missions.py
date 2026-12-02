@@ -462,8 +462,8 @@ def _cta(mission: Mission, status: str, telegram_url: str | None, x_can_act: boo
         return {"label": "Join channel", "action": "telegram_join", "url": t.get("url")}
     if mission.kind == "telegram_discussion":  # counted automatically from the discussion group
         return {"label": "Open discussion", "action": "open", "url": t.get("url")}
-    if mission.kind.startswith("gummy_") and t.get("url"):  # GUMMY Life Support (members/gummy_passport.py): counted from the game
-        return {"label": "Play GUMMY", "action": "open", "url": t.get("url")}
+    if mission.kind.startswith(("gummy_", "baked_")) and t.get("url"):  # GUMMY Life Support (members/gummy_passport.py): counted from the game
+        return {"label": f"Play {mission.kind.split('_')[0].upper()}", "action": "open", "url": t.get("url")}
     return None
 
 
@@ -485,15 +485,20 @@ def for_member(db: Session, member: Member, telegram_url: str | None = None, x_c
     sync_event_missions(db, member)
     from app.members import gummy_passport
 
-    gummy_on = gummy_passport.mode() != "off" and gummy_passport.active_for(db, member)  # preview: the owner's own Passport only
-    if gummy_on:
-        gummy_passport.sync_missions(db, member)
+    from app.gummy_game import characters
+
+    shown: set[str] = set()  # the character missions this member may see (GUMMY's, BAKED's)
+    for c in characters.ALL.values():
+        with characters.use(c):
+            if gummy_passport.mode() != "off" and gummy_passport.active_for(db, member):  # preview: the owner's own Passport only
+                gummy_passport.sync_missions(db, member)
+                shown |= gummy_passport.KINDS_OF[c.key]
     db.commit()
     linked = _linked(db, member)
     tg_today = _telegram_today(db, member) if "telegram" in linked else 0
     out = []
     missions = [m for m in db.scalars(select(Mission).where(Mission.status == "active")) if not (m.starts_at and m.starts_at > now)
-                and (gummy_on or m.kind not in gummy_passport.KINDS)]
+                and (m.kind in shown or m.kind not in gummy_passport.ALL_KINDS)]
     periods = {period_for(c, now) for c in ("daily", "weekly", "once")}
     # the member's rows for these missions' current periods and every XP rule: read once, not once per mission
     mine = {(mm.mission_id, mm.period): mm for mm in db.scalars(select(MemberMission).where(

@@ -22,7 +22,7 @@ PLATFORM_LABEL = {"telegram": "Telegram", "x": "X", "google": "Google / YouTube"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 RESERVED = {"admin", "administrator", "pricechat", "price_chat", "moderator", "mod", "support", "official", "staff", "system",
             "root", "kiwi", "team", "help", "null", "undefined",
-            "gummy", "gummy_official"}  # GUMMY, the official character (members/gummy_passport.py)
+            "gummy", "gummy_official", "baked", "baked_official"}  # GUMMY and BAKED, the official characters (members/gummy_passport.py)
 
 
 class MemberError(ValueError):
@@ -382,7 +382,7 @@ def entitlements_of(db: Session, member: Member) -> list[dict[str, Any]]:
 def rules_out(db: Session) -> list[dict[str, Any]]:
     from app.members import gummy_passport
 
-    hidden = set() if gummy_passport.mode() == "live" else {gummy_passport.RULE}  # GUMMY game XP is listed once it's live
+    hidden = set() if gummy_passport.any_live() else {gummy_passport.RULE}  # GUMMY game XP is listed once it's live
     return [{"event_type": r.event_type, "label": r.label, "description": r.description, "xp": r.xp, "daily_cap": r.daily_cap,
              "cooldown_seconds": r.cooldown_seconds, "max_per_member": r.max_per_member, "min_member_age_hours": r.min_member_age_hours,
              "enabled": r.enabled, "availability": r.availability, "availability_note": r.availability_note,

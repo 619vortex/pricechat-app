@@ -100,6 +100,7 @@ class TelegramIngestor:
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
+        self._comedy_replies: list[tuple[int, int, int]] = []  # (group, user, replied-to message)
         self._gw_starts: list[tuple] = []  # (private chat, user[, ggfriend|ggforget])  # GUMMY Welcome: (private chat, user) who opened t.me/<bot>?start=gw
         self._gw_msgs: list[tuple[int, int, int, str]] = []  # GUMMY Welcome: (group chat, user, message id, text) stored this batch
         self.runtime = runtime
@@ -323,7 +324,7 @@ class TelegramIngestor:
             # groups: only the allow-listed ones and the bot's own (signal group, VIP group); anywhere else the message is
             # discarded below like any other from a chat that isn't on the allow-list (TG-6)
             if ((fc or not group or is_ours(parsed.text, get_bot_state(self.db).bot_username)) and (not anonymous or word in PUBLIC)
-                    and (not group or self._answers_in(parsed.chat, sources))):
+                    and (not group or self._answers_in(parsed.chat, sources) or (word == "/baked" and self._bakeds_group(parsed.chat)))):
                 logger.info("Bot command received: %s in %s chat %s%s (update %s)", "fc" if fc else word, "a group" if group else "a private",
                             parsed.chat.chat_id if group else "-", " from an anonymous admin / the group" if anonymous else "", parsed.update_id)
                 said = (fc or parsed.text.strip())[:400]
@@ -344,6 +345,9 @@ class TelegramIngestor:
             if assist.is_reply_to_check(self.db, parsed.chat.chat_id, parsed.reply_to_message_id):  # a follow-up to a trade check
                 self._followups.append((parsed.chat.chat_id, parsed.author_id, parsed.text.strip()[:assist.MAX_QUESTION],
                                         parsed.message_id, parsed.reply_to_message_id))  # answered after the commit
+            elif parsed.chat.chat_type != "private":
+                # counted after the commit if it answers the comedy desk (app/gummy_game/comedy.py); the text isn't kept
+                self._comedy_replies.append((parsed.chat.chat_id, parsed.author_id, parsed.reply_to_message_id))
 
         source = sources.get(parsed.chat.chat_id)
         if isinstance(parsed, MembershipChange):
@@ -417,8 +421,8 @@ class TelegramIngestor:
         if len(parts) == 2 and parts[0] == "/start" and parts[1] == GW_START:
             self._gw_starts.append((parsed.chat.chat_id, parsed.author_id))
             return True
-        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget"):
-            self._gw_starts.append((parsed.chat.chat_id, -parsed.author_id if parts[1] == "ggforget" else parsed.author_id, parts[1]))
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget"):
+            self._gw_starts.append((parsed.chat.chat_id, -parsed.author_id if parts[1].endswith("forget") else parsed.author_id, parts[1]))
             return True  # the GUMMY welcome card (answered after the commit); never stored as a message
         if len(parts) != 2 or parts[0] != "/start" or not parts[1].startswith(TELEGRAM_CODE_PREFIX):
             return False
@@ -545,6 +549,13 @@ class TelegramIngestor:
         except Exception:  # noqa: BLE001 - unknown means no
             return False
 
+    def _bakeds_group(self, chat: object) -> bool:
+        """/baked is answered in BAKED's own group even though it isn't on the allow-list (nothing else there is read or stored)."""
+        from app.models.exchange import ExSetting
+
+        row = self.db.get(ExSetting, "baked_life")
+        return row is not None and ((row.value or {}).get("msg") or {}).get("chat") == getattr(chat, "chat_id", None)
+
     def _signal_group(self) -> str:
         from app.tradingos.signals import settings as ts_settings
 
@@ -563,8 +574,12 @@ class TelegramIngestor:
         from app.predictions import polls
 
         settings = get_settings()
+        from app.gummy_game import comedy
+
         for pa in answers:
             try:
+                if comedy.mode(settings) != "off" and comedy.on_vote(self.db, pa):  # one of the comedy desk's polls
+                    continue
                 await polls.handle_answer(self.db, self.client, settings, pa)
             except Exception as exc:  # noqa: BLE001
                 self.db.rollback()
@@ -654,15 +669,19 @@ class TelegramIngestor:
         if not reactions:
             return
         from app.config.settings import get_settings
+        from app.gummy_game import characters
         from app.gummy_game import service as gummy_life
 
         settings = get_settings()
         for r in reactions:
-            try:
-                await gummy_life.on_reaction(self.db, self.client, settings, r)
-            except Exception as exc:  # noqa: BLE001
-                self.db.rollback()
-                logger.warning("GUMMY reaction not handled (%s)", type(exc).__name__)
+            for c in characters.ALL.values():  # whose game message was it? (each checks its own)
+                try:
+                    with characters.use(c):
+                        if await gummy_life.on_reaction(self.db, self.client, settings, r):
+                            break
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("%s reaction not handled (%s)", c.name, type(exc).__name__)
 
     async def _gummy_welcome(self) -> None:
         """GUMMY Welcome (app/members/gummy_welcome.py): the card for t.me/<bot>?start=gw, and the chance of an invite after a
@@ -671,15 +690,27 @@ class TelegramIngestor:
         from app.members import gummy_welcome
 
         starts, self._gw_starts = self._gw_starts, []
+        replies, self._comedy_replies = self._comedy_replies, []
+        if replies:
+            from app.gummy_game import comedy
+
+            try:
+                if comedy.mode() != "off":
+                    for chat_id, user_id, reply_to in replies:
+                        comedy.on_reply(self.db, chat_id, user_id, reply_to)
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Comedy reply not counted (%s)", type(exc).__name__)
         msgs, self._gw_msgs = self._gw_msgs, []
         settings = get_settings()
         for item in starts:
             chat_id, user_id = item[0], item[1]
             try:
                 if len(item) > 2:  # GUMMY's friendship: t.me/<bot>?start=ggfriend / ggforget
-                    from app.gummy_game import story
+                    from app.gummy_game import characters, story
 
-                    await story.friend_start(self.db, self.client, chat_id, abs(user_id), forget=item[2] == "ggforget")
+                    with characters.use("baked" if item[2].startswith("bk") else "gummy"):
+                        await story.friend_start(self.db, self.client, chat_id, abs(user_id), forget=item[2].endswith("forget"))
                     continue
                 await gummy_welcome.send_kiwi(self.db, self.client, settings, chat_id, user_id, "start")
             except Exception as exc:  # noqa: BLE001
@@ -716,11 +747,17 @@ class TelegramIngestor:
         from app.community import reconnect
 
         for chat_id, user_id, text, group, msg_id, chat_username, author in pending:
+            from app.gummy_game import characters
             from app.gummy_game import service as gummy_life
 
-            if gummy_life.is_ours(text):  # GUMMY Life Support: /gummy (inert while GUMMY_LIFE_MODE is off)
+            who = characters.BAKED if text.strip().split()[:1] and text.strip().split()[0].split("@")[0].lower() == "/baked" else characters.GUMMY
+            with characters.use(who):
+                ours = gummy_life.is_ours(text)
+            if ours:  # GUMMY Life Support: /gummy, /baked (inert while that game's mode is off)
                 try:
-                    if await gummy_life.handle_command(self.db, self.client, psettings, chat_id, user_id, group, msg_id):
+                    with characters.use(who):
+                        answered = await gummy_life.handle_command(self.db, self.client, psettings, chat_id, user_id, group, msg_id)
+                    if answered:
                         continue
                 except Exception as exc:  # noqa: BLE001
                     self.db.rollback()
@@ -767,11 +804,14 @@ class TelegramIngestor:
         for cq in callbacks:
             from app.members import gummy_welcome
 
+            from app.gummy_game import characters
             from app.gummy_game import service as gummy_life
 
-            if str(cq.get("data") or "").startswith(gummy_life.PREFIX):  # GUMMY Life Support buttons
+            who = next((c for c in characters.ALL.values() if str(cq.get("data") or "").startswith(c.prefix)), None)
+            if who is not None:  # GUMMY Life Support buttons (gg:), BAKED's (bk:)
                 try:
-                    await gummy_life.handle_callback(self.db, self.client, psettings, cq)
+                    with characters.use(who):
+                        await gummy_life.handle_callback(self.db, self.client, psettings, cq)
                 except Exception as exc:  # noqa: BLE001
                     self.db.rollback()
                     logger.warning("GUMMY Life button not handled (%s)", type(exc).__name__)

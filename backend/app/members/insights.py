@@ -180,10 +180,13 @@ def public_profile(db: Session, username: str, admin_view: bool = False) -> dict
     if m is None or not m.public_profile or m.status != "active":
         return None
     if gummy_passport.is_official(db, m):
+        from app.gummy_game import characters
+
         settings = get_settings()
-        if not gummy_passport.visible(settings, admin_view):
-            return None
-        ch = gummy_passport.character(db, settings, admin_view)
+        with characters.use(gummy_passport.character_of(db, m) or "gummy"):
+            if not gummy_passport.visible(settings, admin_view):
+                return None
+            ch = gummy_passport.character(db, settings, admin_view)
         return {"username": m.username, "joined_at": m.created_at.isoformat(), "rank": ch["companion"]["rank"], "badges": [], "roles": [],
                 "official": True, "character": ch}
     return {"username": m.username, "joined_at": m.created_at.isoformat(), "rank": rank_out(ledger.rank_for(db, m.rank_score)),

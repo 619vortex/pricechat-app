@@ -60,3 +60,61 @@ def life_gif(db: DbSession) -> Response:
     from app.gummy_game import service as gummy_life
 
     return Response(gummy_life._gif(gummy_life.life_view(db)["look"]), media_type="image/gif", headers={"Cache-Control": "public, max-age=60"})
+
+
+# --- pricechat.live/earn/baked: the same things for BAKED (404 while BAKED_LIFE_MODE is off) ------------------------------------------
+
+
+def _baked_on() -> None:
+    from fastapi import HTTPException
+
+    from app.config.settings import get_settings
+    from app.gummy_game import service as game
+
+    if game.mode(get_settings()) == "off":
+        raise HTTPException(404, "Not available.")
+
+
+@router.get("/earn/baked")
+async def baked(db: DbSession) -> dict[str, Any]:
+    """BAKED: live DEX figures, his mood, the game, his caretakers, and where he and GUMMY stand."""
+    from app.gummy_game import characters, duo
+    from app.gummy_game import service as game
+    from app.members import gummy_passport
+
+    with characters.use("baked"):
+        _baked_on()
+        out = await gummy_market.state(db)
+        out["life"] = None
+        _, v, _ = game.load(db)
+        if (v.get("msg") or {}).get("id"):  # he's awake (launched)
+            out["life"] = game.life_view(db)
+            out["caretakers"] = gummy_passport.caretaker_stats(db)
+            out["duo"] = duo.view(db)
+        db.rollback()  # a read: nothing is stored
+    return out
+
+
+@router.get("/earn/baked/card.png")
+def baked_card(db: DbSession) -> Response:
+    from app.gummy_game import abilities, characters
+    from app.gummy_game import service as game
+
+    with characters.use("baked"):
+        _baked_on()
+        _, v, _ = game.load(db)
+        png = abilities.card_png(v.get("story") or {}, v["game"])
+        db.rollback()
+    return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=600"})
+
+
+@router.get("/earn/baked/life.gif")
+def baked_gif(db: DbSession) -> Response:
+    from app.gummy_game import characters
+    from app.gummy_game import service as game
+
+    with characters.use("baked"):
+        _baked_on()
+        gif = game._gif(game.life_view(db)["look"])
+        db.rollback()
+    return Response(gif, media_type="image/gif", headers={"Cache-Control": "public, max-age=60"})

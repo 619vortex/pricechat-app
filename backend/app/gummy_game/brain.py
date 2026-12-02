@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.gummy_game import engine, service, story, wallet
+from app.gummy_game import characters, engine, service, story, wallet
 
 SCHEDULE = [(6.5, "diary_ask", "Asks the PC for his diary"), (7, "diary", "Wakes up: diary, ambition, goals, a mission proposal"),
             (9, "work", "Goes to work (outfit) + the day's poll + a free challenge"), (12, "vote", "Vote result: the afternoon's adventure"),
@@ -23,7 +23,7 @@ OVERRIDABLE = {"diary": "his next diary line", "finance": "his next money report
 def _ai(db: Session, limit: int = 20) -> list[dict[str, Any]]:
     from app.models.intel import IntelJob
 
-    rows = db.scalars(select(IntelJob).where(IntelJob.key.like("gg:%")).order_by(IntelJob.id.desc()).limit(limit)).all()
+    rows = db.scalars(select(IntelJob).where(IntelJob.key.like(characters.current().prefix + "%")).order_by(IntelJob.id.desc()).limit(limit)).all()
     out = []
     for j in rows:
         raw = ((j.result or {}).get("output") or {}).get("text") if isinstance((j.result or {}).get("output"), dict) else None
@@ -51,8 +51,35 @@ def overview(db: Session, settings: Any) -> dict[str, Any]:
             "memory": st.get("memory", []), "diary": st.get("diary", []), "shadow_log": st.get("shadow_log", []),
             "proposals": [{"i": i, **p} for i, p in enumerate(st.get("proposals", []))],
             "overrides": st.get("overrides", {}), "overridable": OVERRIDABLE,
-            "jobs": [j["key"] for j in story.JOBS], "adventures": [a["key"] for a in story.ADVENTURES],
-            "friends": story.friends(db), "ai": _ai(db), "wallet": wallet.view(db, settings), "tips": _tips(db, settings)}
+            "jobs": [j["key"] for j in story._w("JOBS")], "adventures": [a["key"] for a in story._w("ADVENTURES")],
+            "friends": story.friends(db), "ai": _ai(db), "wallet": wallet.view(db, settings), "tips": _tips(db, settings),
+            **_extras(db, settings)}
+
+
+CONTROLS = {"paused": "the whole game", "trades": "buy and sell posts", "duo": "visits, arguments and the weekly match", "comedy": "the comedy desk"}
+
+
+def _extras(db: Session, settings: Any) -> dict[str, Any]:
+    """The character's own switches and analytics, the launch check, the two bears and the comedy desk."""
+    from app.gummy_game import comedy, duo, preflight
+    from app.members import gummy_passport
+    from app.models.exchange import ExSetting
+
+    c = characters.current()
+    tr = db.get(ExSetting, c.trades_key)
+    return {"character": {"key": c.key, "name": c.name, "page": c.site_path, "mint": c.mint}, "controls": service.controls(db), "stats": service.stats(db),
+            "launch_check": preflight.last(db) or None, "duo": duo.view(db), "comedy": comedy.view(db, settings),
+            "trades_posted": int(((tr.value or {}) if tr is not None else {}).get("posted") or 0), "passport": gummy_passport.admin_status(db, settings)}
+
+
+def set_control(db: Session, name: str, on: bool) -> None:
+    """Admin: one of this character's own switches ("paused" True = stopped; the others False = off)."""
+    if name not in CONTROLS:
+        raise ValueError("unknown switch")
+    row, v, rnd = service.load(db)
+    v["controls"] = {**(v.get("controls") or {}), name: bool(on)}
+    service.save(db, row, v, rnd)
+    db.commit()
 
 
 def _tips(db: Session, settings: Any) -> dict[str, Any]:
@@ -73,12 +100,12 @@ def set_override(db: Session, kind: str, value: str | None) -> None:
     if kind not in OVERRIDABLE:
         raise ValueError(f"unknown override {kind}")
     value = (value or "").strip()
-    if kind == "job" and value and value not in [j["key"] for j in story.JOBS]:
+    if kind == "job" and value and value not in [j["key"] for j in story._w("JOBS")]:
         raise ValueError("unknown job")
-    if kind == "adventure" and value and value not in [a["key"] for a in story.ADVENTURES]:
+    if kind == "adventure" and value and value not in [a["key"] for a in story._w("ADVENTURES")]:
         raise ValueError("unknown adventure")
     if kind in ("diary", "finance") and value and story.accept({"text": value}, {}) is None:
-        raise ValueError("that line breaks GUMMY's rules (digits, links, @mentions, advice words) or isn't 10-220 characters")
+        raise ValueError("that line breaks the character's rules (digits, links, @mentions, advice words) or isn't 10-220 characters")
 
     def apply(st: dict[str, Any]) -> None:
         ov = st.setdefault("overrides", {})

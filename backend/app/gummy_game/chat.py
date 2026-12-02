@@ -18,6 +18,7 @@ from datetime import timedelta
 from typing import Any
 
 from app.db.base import utcnow
+from app.gummy_game import characters, engine
 
 log = logging.getLogger(__name__)
 BURST_GAP = 180  # seconds of quiet that end a burst: the next tap posts a new ticker at the bottom
@@ -25,7 +26,7 @@ TICKER_LINES = 5
 TICKER_LIFE = 30  # minutes before a ticker deletes itself
 EDIT_GAP = 4.0
 BIG_PER_HOUR = 6
-BIG = ("💀", "⚡", "BOSS", "🏆", "😵", "✨", "🎯", "🤗", "👑")
+BIG = ("💀", "⚡", "BOSS", "🏆", "😵", "✨", "🎯", "🤗", "👑", "🎉")
 
 
 def is_big(line: str) -> bool:
@@ -38,7 +39,7 @@ def _play(v: dict[str, Any]) -> list[list[dict[str, str]]] | None:
 
 
 def _ticker_text(lines: list[str]) -> str:
-    return "🎮 <b>GUMMY live</b>\n" + "\n".join(f"• {html.escape(x)}" for x in lines[-TICKER_LINES:][::-1])
+    return engine.text("ticker", "🎮 <b>GUMMY live</b>") + "\n" + "\n".join(f"• {html.escape(x)}" for x in lines[-TICKER_LINES:][::-1])
 
 
 def _schedule_delete(db: Any, chat: Any, mid: int | None) -> None:
@@ -74,7 +75,7 @@ async def on_action(db: Any, client: Any, v: dict[str, Any], line: str, now: flo
             await client.edit_message_text(chat, t["id"], _ticker_text(t["lines"]), html=True, buttons=_play(v))
             t.update(edited=now, dirty=False)
         except Exception as exc:  # noqa: BLE001
-            log.info("GUMMY ticker not edited (%s)", type(exc).__name__)
+            log.info("%s ticker not edited (%s)", characters.current().name, type(exc).__name__)
             t["dirty"] = True
     else:
         t["dirty"] = True
@@ -116,7 +117,7 @@ async def announce(client: Any, v: dict[str, Any], lines: list[str], now: float 
             sent_at.append(now)
             n += 1
         except Exception as exc:  # noqa: BLE001
-            log.info("GUMMY big moment not posted (%s)", type(exc).__name__)
+            log.info("%s big moment not posted (%s)", characters.current().name, type(exc).__name__)
             break
     v["big"] = sent_at
     return n

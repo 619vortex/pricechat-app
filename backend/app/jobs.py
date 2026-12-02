@@ -425,6 +425,40 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         finally:
             await client.aclose()
 
+    async def earn_baked(ctx: JobContext) -> dict[str, Any]:
+        from app.earn import gummy_market
+        from app.gummy_game import characters
+
+        with characters.use("baked"):
+            return await gummy_market.tick(ctx.db, ctx.now)
+
+    async def earn_baked_trades(ctx: JobContext) -> dict[str, Any]:
+        from app.earn import gummy_trades
+        from app.gummy_game import characters
+
+        if not s.baked_trades_chat.strip() or not s.telegram_configured:
+            return {"skipped": "off"}
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            with characters.use("baked"):
+                return await gummy_trades.run(ctx.db, client, s)
+        finally:
+            await client.aclose()
+
+    async def baked_life_tick(ctx: JobContext) -> dict[str, Any]:
+        from app.gummy_game import characters, preflight
+        from app.gummy_game import service as game
+
+        client = make_client(s, runtime.telegram.transport) if s.telegram_configured else None
+        try:
+            with characters.use("baked"):
+                if client is not None:
+                    await preflight.ensure(ctx.db, client, s)  # the launch check, kept fresh (live posts nothing until it passes)
+                return await game.tick_job(ctx.db, client, s)
+        finally:
+            if client is not None:
+                await client.aclose()
+
     async def affiliate_snapshot(ctx: JobContext) -> dict[str, Any]:
         """Hyperliquid affiliate wallet: store the current referral numbers (Hyperliquid keeps no history for us)."""
         import asyncio
@@ -1295,6 +1329,15 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "(hunger, mood, random events, the daily boss and mission; nothing happens 00:00-07:00 Dubai) and the one game "
                              "message in the group is brought up to date. Never posts a new message",
                              60, gummy_life_tick, initial_delay_seconds=75, timeout_seconds=50))
+    if s.baked_life_mode != "off":  # BAKED (the same game, his own state): not even registered while off. "earn." jobs run on production
+        specs.append(JobSpec("earn.baked", "BAKED page: market sampler", "Read BAKED's live DEX figures and keep one price point a minute (24 h)", 60,
+                             earn_baked, initial_delay_seconds=50, timeout_seconds=30))
+        specs.append(JobSpec("earn.baked_trades", "BAKED buys and sells: reactions", "Every minute: new BAKED swaps on Solana with his reaction, in "
+                             "BAKED_TRADES_CHAT; more than 3 in a minute become one message. Off while the chat is empty or the launch check hasn't passed",
+                             60, earn_baked_trades, initial_delay_seconds=85, timeout_seconds=55))
+        specs.append(JobSpec("earn.baked_life", "BAKED: the game", "Every minute: time passes for the community's BAKED, his story, his game message. "
+                             "Live posts nothing until the launch check (token, market, Telegram rights) passes", 60, baked_life_tick,
+                             initial_delay_seconds=100, timeout_seconds=55))
     if s.gummy_welcome_mode != "off":  # GUMMY Welcome payouts (app/members/gummy_welcome.py): not even registered while off
         async def gummy_payouts(ctx: JobContext) -> dict[str, Any]:
             import asyncio as _aio

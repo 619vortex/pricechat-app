@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { request } from "../api/client";
 import { useApi } from "../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, Stat } from "../components/ui";
 
-/** Admin › GUMMY Brain (owner, 2026-12-02): GUMMY's memory, today's decisions, what he does next, what the PC wrote for him (accepted or
+/** Admin › GUMMY Brain and BAKED Brain (the same page, each character his own data) (owner, 2026-12-02): GUMMY's memory, today's decisions, what he does next, what the PC wrote for him (accepted or
  *  refused) and manual overrides. An override only changes his next scheduled step; nothing here posts anything. */
 
 interface AiRow { id: number; key: string; kind: string | null; status: string; by: string | null; raw: string | null; accepted: string | null; refused: boolean; at: string | null }
@@ -36,13 +36,77 @@ export interface Brain {
     history: { name: string; amount: number; at: string; status: string; sig: string | null; to: string }[];
     skipped: { why: string } | null;
   };
+  controls?: Record<string, boolean>;
+  stats?: { players: number; returning_players: number; passport_players: number; made_a_passport_after_playing: number; conversion_pct: number | null;
+    days: { day: number; players: number; new: number; returning: number; total_actions: number }[] };
+  launch_check?: ({ ok: boolean } & Partial<Record<"contract" | "market" | "telegram", { ok: boolean; why?: string | null }>>) | null;
+  duo?: { friendship: number; label: string; wins: Record<string, number>; draws: number };
+  trades_posted?: number;
+  comedy?: {
+    mode: string; slots_dubai: string[]; best: string | null; memory: string[]; waiting: { fmt: string; asks: number; refused: string[] } | null;
+    formats: { fmt: string; title: string; n: number; score: number; repliers: number; voters: number; players: number; returning: number; passports: number }[];
+    posts: { at: number; fmt: string; status: string; text: string; options: string[]; shared: boolean; result: Record<string, number> | null; replies: number; votes: number }[];
+  };
 }
 
-const BASE = "/gummy-brain";
+const CONTROL_LABEL: Record<string, string> = { paused: "Game", trades: "Buy and sell posts", duo: "Visits, arguments, weekly match", comedy: "Comedy" };
+
+const BrainContext = createContext({ BASE: "/gummy-brain", name: "GUMMY" });
 const post = <T,>(path: string, body: unknown = {}) => request<T>(path, { method: "POST", body: JSON.stringify(body) });
 const MODE_TONE: Record<string, "good" | "warn" | "neutral"> = { live: "good", shadow: "warn", preview: "warn", paper: "warn", off: "neutral" };
 
-export function GummyBrainPage() {
+export function GummyBrainPage() { return <BrainContext.Provider value={{ BASE: "/gummy-brain", name: "GUMMY" }}><BrainPage /></BrainContext.Provider>; }
+export function BakedBrainPage() { return <BrainContext.Provider value={{ BASE: "/baked-brain", name: "BAKED" }}><BrainPage /></BrainContext.Provider>; }
+
+/** His own switches, the launch check and who plays. */
+function Controls({ d, onChange }: { d: Brain; onChange: (fn: () => Promise<Brain>) => void }) {
+  const { BASE, name } = useContext(BrainContext);
+  if (!d.controls || !d.stats) return null;
+  const c = d.launch_check;
+  return (
+    <Card title={`${name}'s switches and players`}>
+      <p className="muted small">These change {name} only; the other bear carries on.</p>
+      <div className="rwa-actions">{Object.entries(CONTROL_LABEL).map(([k, label]) => {
+        const on = k === "paused" ? !d.controls!.paused : d.controls![k] !== false;
+        return <button key={k} className="btn btn-sm" aria-pressed={on} onClick={() => onChange(() => post<Brain>(`${BASE}/control`, { name: k, on: k === "paused" ? on : !on }))}>
+          {label}: {on ? "on" : "off"}</button>;
+      })}</div>
+      {c && <p className="small">Launch check: <Badge tone={c.ok ? "good" : "bad"}>{c.ok ? "passed" : "not passed"}</Badge>{" "}
+        {(["contract", "market", "telegram"] as const).map((k) => { const v = c[k]; return v ? <span key={k}>{v.ok ? "✓" : "✗"} {k}{!v.ok && v.why ? ` (${v.why})` : ""}{" "}</span> : null; })}</p>}
+      <div className="stats">
+        <Stat label="Players" value={d.stats.players} hint={`${d.stats.returning_players} came back`} />
+        <Stat label="With a Passport" value={d.stats.passport_players} hint={`${d.stats.made_a_passport_after_playing} after playing`} />
+        <Stat label="Buy/sell posts" value={d.trades_posted ?? 0} />
+        {d.duo && <Stat label="Friendship" value={d.duo.friendship} hint={d.duo.label} />}
+      </div>
+      {d.stats.days.length > 0 && (
+        <table className="table"><thead><tr><th>Day</th><th>Players</th><th>New</th><th>Returning</th><th>Actions</th></tr></thead>
+          <tbody>{d.stats.days.map((x) => <tr key={x.day}><td>{new Date(x.day * 86400000).toISOString().slice(5, 10)}</td><td>{x.players}</td><td>{x.new}</td><td>{x.returning}</td><td>{x.total_actions}</td></tr>)}</tbody></table>)}
+    </Card>
+  );
+}
+
+/** The comedy desk: what was posted, what it really did, and which format works. */
+function Comedy({ d }: { d: Brain }) {
+  const c = d.comedy;
+  if (!c) return null;
+  return (
+    <Card title={<>Comedy <Badge tone={MODE_TONE[c.mode] ?? "neutral"}>{c.mode}</Badge></>}>
+      <p className="muted small">Two pieces a day ({c.slots_dubai.join(" and ")} Dubai), written by the PC, always labelled fiction. Real people only: who replied, voted,
+        played within two hours, came back after three or more days, and made a Passport within six hours.</p>
+      {c.waiting && <p className="small">Writing now: {c.waiting.fmt}{c.waiting.refused.length > 0 ? ` · refused: ${c.waiting.refused.join(", ")}` : ""}</p>}
+      <table className="table"><thead><tr><th>Format</th><th>Posts</th><th>Replies</th><th>Votes</th><th>Players</th><th>Returning</th><th>Passports</th><th>Score</th></tr></thead>
+        <tbody>{c.formats.map((f) => <tr key={f.fmt}><td>{f.title} {f.fmt === c.best && <Badge tone="good">best</Badge>}</td><td>{f.n}</td><td>{f.repliers}</td><td>{f.voters}</td>
+          <td>{f.players}</td><td>{f.returning}</td><td>{f.passports}</td><td>{f.score}</td></tr>)}</tbody></table>
+      {c.posts.length === 0 ? <Empty>Nothing written yet.</Empty> : (
+        <ul className="list small">{c.posts.map((p) => <li key={`${p.at}${p.fmt}`}><Badge tone={p.status === "posted" ? "good" : p.status === "failed" ? "bad" : "warn"}>{p.status}</Badge>{" "}
+          <b>{p.fmt}</b> {p.text}{p.options.length > 0 ? ` [${p.options.join(" | ")}]` : ""} · {p.replies} replies, {p.votes} votes</li>)}</ul>)}
+    </Card>
+  );
+}
+
+function BrainPage() {
+  const { BASE, name } = useContext(BrainContext);
   const b = useApi(() => request<Brain>(BASE));
   const [err, setErr] = useState<unknown>(null);
   const d = b.data;
@@ -52,14 +116,14 @@ export function GummyBrainPage() {
   }
   return (
     <div className="page">
-      <PageHeader title="GUMMY Brain" subtitle="What GUMMY remembers, decided and will do next, what the PC wrote for him, and your overrides." />
+      <PageHeader title={`${name} Brain`} subtitle={`What ${name} remembers, decided and will do next, what the PC wrote for him, and your overrides.`} />
       <ApiErrorBanner error={b.failure ?? err} />
       {!d ? <Loading /> : (
         <>
           <Card title={<>Modes {Object.entries(d.modes).map(([k, v]) => <Badge key={k} tone={MODE_TONE[v] ?? "neutral"}>{k} {v}</Badge>)}</>}
                 actions={<button className="btn btn-sm" onClick={() => void act(() => post<Brain>(`${BASE}/pause`, { paused: !d.paused }))}>
                   {d.paused ? "Resume his story" : "Pause his story"}</button>}>
-            <p className="muted small">Modes are set on Railway (GUMMY_LIFE_MODE, GUMMY_STORY_MODE, GUMMY_WALLET_MODE). Shadow: his day is decided and written,
+            <p className="muted small">Modes are set on Railway ({name}_LIFE_MODE, {name}_STORY_MODE{name === "GUMMY" ? ", GUMMY_WALLET_MODE" : ""}). Shadow: his day is decided and written,
               only logged. Pause stops his story only; the game carries on. It's {d.now_dubai} in Dubai.</p>
             <div className="stats">
               <Stat label="Stage" value={d.game.stage} hint={d.game.condition} />
@@ -68,6 +132,9 @@ export function GummyBrainPage() {
               <Stat label="Friends" value={Object.keys(d.friends).length} hint={Object.values(d.friends).slice(0, 4).join(", ") || "none yet"} />
             </div>
           </Card>
+
+          <Controls d={d} onChange={(fn) => void act(fn)} />
+          <Comedy d={d} />
 
           <Card title="Today and what's next">
             <p className="small">Job: <b>{d.today.job?.title ?? "–"}</b> · Adventure: <b>{d.today.adventure?.title ?? "–"}</b> · Ambition: <b>{d.ambition?.text ?? "–"}</b>
@@ -92,9 +159,9 @@ export function GummyBrainPage() {
                 </li>))}</ul>)}
           </Card>
 
-          <Card title={<>Tips (real GUMMY) <Badge tone={MODE_TONE[d.tips.mode] ?? "neutral"}>{d.tips.mode}</Badge></>}>
+          <Card title={<>{name === "GUMMY" ? "Tips (real GUMMY)" : "Rewards (prepared only, never sent)"} <Badge tone={MODE_TONE[d.tips.mode] ?? "neutral"}>{d.tips.mode}</Badge></>}>
             <p className="muted small">Every night with the leaderboard: up to {d.tips.config.per_day} of the day's top caretakers with a Kiwi Passport and a
-              verified wallet get {d.tips.config.amount.toLocaleString()} GUMMY each (one per member every {d.tips.config.cooldown_days} days, never
+              verified wallet get {d.tips.config.amount.toLocaleString()} {name} each (one per member every {d.tips.config.cooldown_days} days, never
               more than {Math.round(d.tips.config.max_share * 100)}% of his balance a day). Earned, never random.</p>
             {d.tips.skipped && <p className="small">Last skip: {d.tips.skipped.why}</p>}
             {d.tips.history.length === 0 ? <Empty>No tips yet.</Empty> : (
@@ -131,6 +198,7 @@ export function GummyBrainPage() {
 }
 
 function Overrides({ d, onChange }: { d: Brain; onChange: (fn: () => Promise<Brain>) => void }) {
+  const { BASE, name } = useContext(BrainContext);
   const [kind, setKind] = useState<string>("diary");
   const [value, setValue] = useState("");
   const choices = kind === "job" ? d.jobs : kind === "adventure" ? d.adventures : null;
@@ -147,7 +215,7 @@ function Overrides({ d, onChange }: { d: Brain; onChange: (fn: () => Promise<Bra
             <option value="">choose…</option>{choices.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         ) : (
-          <input className="input" value={value} onChange={(e) => setValue(e.target.value)} maxLength={220} placeholder="GUMMY's words (no digits, links or advice)" aria-label="Text" />
+          <input className="input" value={value} onChange={(e) => setValue(e.target.value)} maxLength={220} placeholder={`${name}'s words (no digits, links or advice)`} aria-label="Text" />
         )}
         <button className="btn btn-primary" type="submit" disabled={!value}>Set</button>
       </form>
@@ -156,6 +224,7 @@ function Overrides({ d, onChange }: { d: Brain; onChange: (fn: () => Promise<Bra
 }
 
 function Memory({ d, onChange }: { d: Brain; onChange: (fn: () => Promise<Brain>) => void }) {
+  const { BASE } = useContext(BrainContext);
   const [text, setText] = useState("");
   return (
     <Card title={`Memories (${d.memory.length})`}>

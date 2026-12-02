@@ -20,7 +20,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.earn.gummy_market import MINT
+from app.earn.gummy_market import MINT  # noqa: F401  (GUMMY's; the current character's is characters.current().mint)
+from app.gummy_game import characters
 
 log = logging.getLogger(__name__)
 KEY = "gummy_trades"
@@ -32,6 +33,10 @@ POOL_OWNERS = {"5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"}
 RENT = 0.00203928  # a token account's rent-exempt minimum, in SOL
 MIN_SOL = 0.005  # below this a "trade" is fees and rent, not a swap
 FETCH = 25
+
+
+def _mint() -> str:
+    return characters.current().mint
 
 
 def _bal(rows: list[dict[str, Any]], owner: str, mint: str) -> float:
@@ -50,14 +55,14 @@ def parse(tx: dict[str, Any]) -> dict[str, Any] | None:
     keys = [k["pubkey"] if isinstance(k, dict) else k for k in msg["accountKeys"]]
     payer = keys[0]
     pre, post = meta.get("preTokenBalances") or [], meta.get("postTokenBalances") or []
-    gummy = _bal(post, payer, MINT) - _bal(pre, payer, MINT)
+    gummy = _bal(post, payer, _mint()) - _bal(pre, payer, _mint())
     if abs(gummy) < 1e-9:
         return None
     lamports = (meta["postBalances"][0] - meta["preBalances"][0] + int(meta.get("fee") or 0)) / 1e9
     sol = lamports + _bal(post, payer, WSOL) - _bal(pre, payer, WSOL)
     usdc = _bal(post, payer, USDC) - _bal(pre, payer, USDC)
-    had = any(r.get("owner") == payer and r.get("mint") == MINT for r in pre)
-    has = any(r.get("owner") == payer and r.get("mint") == MINT for r in post)
+    had = any(r.get("owner") == payer and r.get("mint") == _mint() for r in pre)
+    has = any(r.get("owner") == payer and r.get("mint") == _mint() for r in post)
     if has and not had:
         sol += RENT  # a new GUMMY account's rent isn't part of the price
     elif had and not has:
@@ -75,7 +80,7 @@ def _pool_swap(tx: dict[str, Any]) -> dict[str, Any] | None:
     meta = tx["meta"]
     pre, post = meta.get("preTokenBalances") or [], meta.get("postTokenBalances") or []
     for pool in POOL_OWNERS:
-        d = _bal(post, pool, MINT) - _bal(pre, pool, MINT)
+        d = _bal(post, pool, _mint()) - _bal(pre, pool, _mint())
         if abs(d) < 1e-6:
             continue
         sol = _bal(post, pool, WSOL) - _bal(pre, pool, WSOL)
@@ -91,8 +96,8 @@ def _pool_swap(tx: dict[str, Any]) -> dict[str, Any] | None:
 def _owners(pre: list[dict[str, Any]], post: list[dict[str, Any]]) -> dict[str, float]:
     """GUMMY change per owner in one transaction."""
     out: dict[str, float] = {}
-    for o in {r.get("owner") for r in pre + post if r.get("mint") == MINT and r.get("owner")}:
-        d = _bal(post, o, MINT) - _bal(pre, o, MINT)
+    for o in {r.get("owner") for r in pre + post if r.get("mint") == _mint() and r.get("owner")}:
+        d = _bal(post, o, _mint()) - _bal(pre, o, _mint())
         if abs(d) >= 1e-6:
             out[o] = d
     return out
@@ -134,13 +139,13 @@ def activity_line(a: dict[str, Any], price: float | None) -> str:
     usd = f" (${a['gummy'] * price:,.2f})" if price else ""
     tx = f' · <a href="https://solscan.io/tx/{html.escape(a["sig"])}">tx</a>'
     if a["kind"] == "add_liquidity":
-        return f"💧 Liquidity added: {_num(a['gummy'])} GUMMY{usd} + {a['sol']:.3f} SOL by {_short(a['wallet'])}{tx}"
+        return f"💧 Liquidity added: {_num(a['gummy'])} {characters.current().name}{usd} + {a['sol']:.3f} SOL by {_short(a['wallet'])}{tx}"
     if a["kind"] == "remove_liquidity":
-        return f"🚰 Liquidity removed: {_num(a['gummy'])} GUMMY{usd} + {a['sol']:.3f} SOL by {_short(a['wallet'])}{tx}"
+        return f"🚰 Liquidity removed: {_num(a['gummy'])} {characters.current().name}{usd} + {a['sol']:.3f} SOL by {_short(a['wallet'])}{tx}"
     if a["kind"] == "transfer":
-        return f"🔁 {_num(a['gummy'])} GUMMY{usd} moved {_short(a['from'])} → {_short(a['to'])}{tx}"
+        return f"🔁 {_num(a['gummy'])} {characters.current().name}{usd} moved {_short(a['from'])} → {_short(a['to'])}{tx}"
     verb = "received" if a["kind"] == "received" else "sent"
-    return f"🔄 {_short(a['wallet'])} {verb} {_num(a['gummy'])} GUMMY{usd}{tx}"
+    return f"🔄 {_short(a['wallet'])} {verb} {_num(a['gummy'])} {characters.current().name}{usd}{tx}"
 
 
 def _num(v: float) -> str:
@@ -153,7 +158,8 @@ def _num(v: float) -> str:
 def message(t: dict[str, Any], price: float | None, mcap: float | None) -> str:
     usd = t["gummy"] * price if price else None
     buy = t["side"] == "buy"
-    candies = "🍬" * max(1, min(20, int((usd or 0) // 25) + 1))
+    c = characters.current()
+    candies = c.emoji * max(1, min(20, int((usd or 0) // 25) + 1))
     paid = []
     if t["sol"]:
         paid.append(f"{t['sol']:.3f} SOL")
@@ -163,13 +169,51 @@ def message(t: dict[str, Any], price: float | None, mcap: float | None) -> str:
     from app.earn.gummy_card import WHALE_USD
 
     whale = buy and usd is not None and usd >= WHALE_USD
-    lines = [("🐳🐳🐳 <b>GUMMY WHALE BUY</b>" if whale else f"{'🟢' if buy else '🔴'} <b>GUMMY {'BUY' if buy else 'SELL'}</b>"),
+    lines = [(f"🐳🐳🐳 <b>{c.name} WHALE BUY</b>" if whale else f"{'🟢' if buy else '🔴'} <b>{c.name} {'BUY' if buy else 'SELL'}</b>"),
              candies if buy else "",
              (f"💵 <b>${usd:,.2f}</b>" if usd is not None else "💵 value n/a") + (f" ({' + '.join(paid)})" if paid else ""),
-             f"🍬 {_num(t['gummy'])} GUMMY",
+             f"{c.emoji} {_num(t['gummy'])} {c.name}",
              f"👛 <a href=\"https://solscan.io/account/{w}\">{w[:4]}…{w[-4:]}</a>" + (f" · MC ${_num(mcap)}" if mcap else ""),
-             f"<a href=\"https://solscan.io/tx/{html.escape(t['sig'])}\">Transaction</a> · <a href=\"https://dexscreener.com/solana/{MINT}\">Chart</a>"]
+             f"<a href=\"https://solscan.io/tx/{html.escape(t['sig'])}\">Transaction</a> · <a href=\"https://dexscreener.com/solana/{c.mint}\">Chart</a>",
+             f"<i>{reaction(t)}</i>" if c.swaps_only else ""]
     return "\n".join(x for x in lines if x)
+
+
+# BAKED's reactions (owner, 2026-12-02: "Funny reactions to every genuine BAKED buy and sell, aggregated when necessary"): about him, never
+# about the price, and never about the person who traded
+BAKED_BUY = ["BAKED nodded. That's a standing ovation.", "BAKED noticed. He'll clap when his arms wake up.", "BAKED opened one eye. High praise.",
+             "BAKED said 'nice' without moving his mouth.", "BAKED put down his biscuit for this. Briefly.", "BAKED's couch squeaked. It's excited. He's fine.",
+             "BAKED rated it a solid 'mm'.", "BAKED would dance, but the blanket is warm."]
+BAKED_SELL = ["BAKED shrugged. It was a good shrug.", "BAKED said 'ok'. He meant 'ok'.", "BAKED didn't flinch. He can't flinch lying down.",
+              "BAKED wished them well and rolled over.", "BAKED says nothing changes on this couch.", "BAKED waved. Mostly with a toe.",
+              "BAKED has seen worse. He's seen mornings.", "BAKED offered them a biscuit for the road."]
+AGGREGATE_OVER = 3
+
+
+def genuine(trades: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Without round trips: a wallet that bought AND sold within the same minute is a bot going in circles, not a trade to announce."""
+    sides: dict[str, set[str]] = {}
+    for t in trades:
+        sides.setdefault(t["wallet"], set()).add(t["side"])
+    return [t for t in trades if len(sides[t["wallet"]]) == 1]
+
+
+def reaction(t: dict[str, Any]) -> str:
+    lines = BAKED_BUY if t["side"] == "buy" else BAKED_SELL
+    return lines[sum(t["sig"].encode()) % len(lines)]
+
+
+def aggregate(trades: list[dict[str, Any]], price: float | None) -> str:
+    """One message for a busy minute."""
+    parts = []
+    for side, dot, word in (("buy", "🟢", "buy"), ("sell", "🔴", "sell")):
+        ts = [t for t in trades if t["side"] == side]
+        if ts:
+            n = sum(t["gummy"] for t in ts)
+            usd = f" (${n * price:,.2f})" if price else ""
+            txs = " ".join(f'<a href="https://solscan.io/tx/{html.escape(t["sig"])}">{i}</a>' for i, t in enumerate(ts[:10], 1))
+            parts.append(f"{dot} <b>{len(ts)} {word}{'s' if len(ts) != 1 else ''}</b>: {_num(n)} {characters.current().name}{usd} · tx {txs}")
+    return f"🛋️ <b>Busy minute on the couch</b>\n" + "\n".join(parts) + "\n<i>BAKED saw all of it. He's pretending he didn't.</i>"
 
 
 def _game_stage(db: Session) -> int:
@@ -177,7 +221,7 @@ def _game_stage(db: Session) -> int:
     try:
         from app.models.exchange import ExSetting
 
-        row = db.get(ExSetting, "gummy_life")
+        row = db.get(ExSetting, characters.current().state_key)
         return int(((row.value or {}).get("game") or {}).get("stage") or 0) if row is not None else 0
     except Exception:  # noqa: BLE001
         return 0
@@ -186,9 +230,10 @@ def _game_stage(db: Session) -> int:
 def _state(db: Session) -> tuple[Any, dict[str, Any]]:
     from app.models.exchange import ExSetting
 
-    row = db.get(ExSetting, KEY)
+    key = characters.current().trades_key
+    row = db.get(ExSetting, key)
     if row is None:
-        row = ExSetting(key=KEY, value={}, updated_at=utcnow())
+        row = ExSetting(key=key, value={}, updated_at=utcnow())
         db.add(row)
         db.flush()
     return row, dict(row.value or {})
@@ -198,16 +243,26 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
     """One pass: new GUMMY transactions since the last one seen -> announcements. Blocking RPC calls run in a thread."""
     import asyncio
 
-    chat = str(getattr(settings, "gummy_trades_chat", "") or "").strip()
+    c = characters.current()
+    chat = str(characters.setting(settings, "trades_chat", "")).strip()
     if not chat or client is None:
         return {"skipped": "off"}
+    from app.gummy_game import service as game
+
+    if not game.controls(db)["trades"]:
+        return {"skipped": "switched off in Admin"}
+    if c.key != "gummy":
+        from app.gummy_game import preflight
+
+        if not preflight.last(db).get("ok"):
+            return {"skipped": "launch check not passed"}
     if rpc is None:
         from app.members.gummy_welcome import rpc as make_rpc
 
         rpc = make_rpc()
     row, st = _state(db)
     sigs = await asyncio.to_thread(rpc.call, "getSignaturesForAddress",
-                                   [MINT, {"limit": FETCH, **({"until": st["last"]} if st.get("last") else {})}])
+                                   [c.mint, {"limit": FETCH, **({"until": st["last"]} if st.get("last") else {})}])
     sigs = [s for s in sigs or [] if s.get("err") is None]
     if not st.get("last"):  # first run: no backlog, start from now
         if sigs:
@@ -223,11 +278,13 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
         t = parse(tx) if tx else None
         if t:
             trades.append(t)
-        elif tx:
+        elif tx and not c.swaps_only:
             a = activity(tx)
             if a:
                 other.append(a)
         await asyncio.sleep(0.2)
+    if c.swaps_only:
+        trades = genuine(trades)
     if market is None:
         from app.earn import gummy_market
 
@@ -242,29 +299,36 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
         except Exception as exc:  # noqa: BLE001 - the feed never stops for the game
             db.rollback()
             log.warning("GUMMY Life chain feed skipped (%s)", type(exc).__name__)
-    floor = float(getattr(settings, "gummy_trades_min_usd", 10) or 0)
+    floor = float(characters.setting(settings, "trades_min_usd", 0) or 0)
     worth = [t for t in trades if price is None or t["gummy"] * price >= floor]
     posted = 0
     stage = _game_stage(db)
+    if c.swaps_only and len(worth) > AGGREGATE_OVER:
+        try:
+            await client.send_message(chat, aggregate(worth, price), html=True)
+            posted += 1
+        except Exception as exc:  # noqa: BLE001
+            log.warning("%s trades not announced (%s: %s)", c.name, type(exc).__name__, str(exc)[:120])
+        worth = []
     for t in worth[:MAX_POSTS]:
         text = message(t, price, mcap)
         try:
             try:  # the card makes it impossible to miss (owner, 2026-12-02); text alone if the picture can't go
                 from app.earn.gummy_card import card
 
-                await client.send_photo(chat, card(t["side"], t["gummy"] * price if price else None, t["gummy"], stage), text, html=True)
+                await client.send_photo(chat, card(t["side"], t["gummy"] * price if price else None, t["gummy"], stage, c.key), text, html=True)
             except Exception as exc:  # noqa: BLE001
-                log.info("GUMMY trade card not sent (%s): text instead", type(exc).__name__)
+                log.info("%s trade card not sent (%s): text instead", c.name, type(exc).__name__)
                 await client.send_message(chat, text, html=True)
             posted += 1
         except Exception as exc:  # noqa: BLE001 - a refused post never stops the cursor (no repeats)
-            log.warning("GUMMY trade not announced (%s: %s)", type(exc).__name__, str(exc)[:120])
+            log.warning("%s trade not announced (%s: %s)", c.name, type(exc).__name__, str(exc)[:120])
             break
     rest = worth[MAX_POSTS:]
     if rest:
         buys = sum(1 for t in rest if t["side"] == "buy")
         try:
-            await client.send_message(chat, f"🍬 …and {len(rest)} more GUMMY trades this minute ({buys} buys, {len(rest) - buys} sells).", html=True)
+            await client.send_message(chat, f"{c.emoji} …and {len(rest)} more {c.name} trades this minute ({buys} buys, {len(rest) - buys} sells).", html=True)
         except Exception:  # noqa: BLE001
             pass
     if other:  # everything else that moved GUMMY on-chain this minute: ONE compact message (bot dust counted, not listed)

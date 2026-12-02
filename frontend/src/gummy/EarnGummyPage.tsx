@@ -3,15 +3,39 @@
  * real DEX trading, the token's live market figures from DEX Screener, a chart of our own price samples, the Kiwi Passport and the
  * Kiwi rank ladder. Verified data only: a figure that is null is not shown at all, and nothing is ever invented.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useHead } from "../website/useHead";
 import { WalletWin, useGummyWallet } from "./GummyWallet";
 import { Ecg, Mascot } from "./Mascot";
-import { NO_SIGNAL_QUIP, fmtCount, fmtPct, fmtPrice, fmtUsd, hhmm, quipFor } from "./format";
-import { MOODS, type EarnGummyState, type GummyLife, type GummyMarket, type GummyWalletState, type Mood } from "./types";
+import { BAKED_NO_SIGNAL_QUIP, BAKED_QUIPS, NO_SIGNAL_QUIP, QUIPS, fmtCount, fmtPct, fmtPrice, fmtUsd, hhmm, quipFor } from "./format";
+import { MOODS, type Caretakers, type DuoView, type EarnGummyState, type GummyLife, type GummyMarket, type GummyWalletState, type Mood } from "./types";
 import "./gummy.css";
 
 export const POLL_MS = 30_000;
+
+/** Whose page it is: the same page for both bears, different words (and green for BAKED). */
+interface Who {
+  key: "gummy" | "baked"; name: string; home: string; sub: string; cite: string; lifeTitle: string; gameTitle: string; note: string;
+  quips: Record<Mood, string[]>; noSignal: string; connecting: string; noMarket: string; wristband: string; title: string; description: string;
+}
+const GUMMY: Who = {
+  key: "gummy", name: "GUMMY", home: "PATIENT: GUMMY", cite: "GUMMY, bed 404", lifeTitle: "LIFE_SUPPORT.EXE", gameTitle: "GUMMY_LIFE_SUPPORT.EXE",
+  sub: "A gummy bear on life support. His heartbeat is real trading on Solana: quiet market, sleepy bear.", note: "Fewer trades, deeper sleep.",
+  quips: QUIPS, noSignal: NO_SIGNAL_QUIP, connecting: "Connecting to the ward…", noMarket: "No market reading right now. The nurses are on it.",
+  wristband: "Every GUMMY needs a wristband. Yours is a Kiwi Passport: free, takes a minute, works with Telegram.",
+  title: "GUMMY on life support · Price Chat",
+  description: "GUMMY the gummy bear wakes up when real trading does. Live DEX figures for GUMMY on Solana, and how to earn GUMMY with a Kiwi Passport.",
+};
+const BAKED: Who = {
+  key: "baked", name: "BAKED", home: "RESIDENT: BAKED", cite: "BAKED, the couch", lifeTitle: "COUCH_CAM.EXE", gameTitle: "BAKED_BARELY_AWAKE.EXE",
+  sub: "A gummy bear who has seen it all from one couch. His pulse is real trading on Solana: quiet market, perfect nap.", note: "Fewer trades, better nap.",
+  quips: BAKED_QUIPS, noSignal: BAKED_NO_SIGNAL_QUIP, connecting: "Looking for the remote…", noMarket: "No market reading right now. He hasn't noticed.",
+  wristband: "One Kiwi Passport works for both bears: free, takes a minute, works with Telegram.",
+  title: "BAKED on the couch · Price Chat",
+  description: "BAKED the green gummy bear: lazy, sarcastic and permanently chilled. Live DEX figures for BAKED on Solana, his Telegram game, and his weekly match with GUMMY.",
+};
+const WhoContext = createContext<Who>(GUMMY);
+const useWho = () => useContext(WhoContext);
 
 // --- data ---------------------------------------------------------------------------------------------------------
 
@@ -22,8 +46,8 @@ export interface EarnGummyLive {
   paused: boolean;
 }
 
-/** Polls GET /api/earn/gummy every 30 s while the tab is visible. No fallback data of any kind: on failure the page says so. */
-export function useEarnGummy(): EarnGummyLive {
+/** Polls GET /api/earn/gummy (or /baked) every 30 s while the tab is visible. No fallback data of any kind: on failure the page says so. */
+export function useEarnGummy(who: "gummy" | "baked" = "gummy"): EarnGummyLive {
   const [data, setData] = useState<EarnGummyState | null>(null);
   const [failed, setFailed] = useState(false);
   const [syncedAt, setSyncedAt] = useState<number | null>(null);
@@ -31,7 +55,7 @@ export function useEarnGummy(): EarnGummyLive {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch("/api/earn/gummy", { headers: { Accept: "application/json" } });
+      const r = await fetch(`/api/earn/${who}`, { headers: { Accept: "application/json" } });
       if (!r.ok) throw new Error(String(r.status));
       setData((await r.json()) as EarnGummyState);
       setSyncedAt(Date.now());
@@ -39,7 +63,7 @@ export function useEarnGummy(): EarnGummyLive {
     } catch {
       setFailed(true); // keep the last real reading (if any); the badge says the signal is lost
     }
-  }, []);
+  }, [who]);
 
   useEffect(() => {
     let timer = 0;
@@ -112,22 +136,23 @@ const PREVIEW_BEAT: Record<Mood, number> = { asleep: 1, stirring: 6, awake: 20, 
 const MOOD_LABEL: Record<Mood, string> = { asleep: "ASLEEP", stirring: "STIRRING", awake: "AWAKE", partying: "PARTYING" };
 
 function LifeSupport({ mood, market, now, override }: { mood: Mood | null; market: GummyMarket | null; now: number; override?: boolean }) {
+  const w = useWho();
   const trades = market?.trades_1h;
-  const quip = market && mood ? quipFor(mood, override ? null : trades, now) : NO_SIGNAL_QUIP;
+  const quip = market && mood ? quipFor(mood, override ? null : trades, now, w.quips) : w.noSignal;
   return (
-    <Win id="gm-life" title="LIFE_SUPPORT.EXE" icon="🫀">
+    <Win id="gm-life" title={w.lifeTitle} icon={w.key === "baked" ? "🛋️" : "🫀"}>
       <div className="gm-life">
-        <div className="gm-life__bed"><Mascot mood={market ? mood : null} /></div>
-        <blockquote className="gm-quip" aria-live="polite"><p>“{quip}”</p><cite>GUMMY, bed 404</cite></blockquote>
+        <div className="gm-life__bed"><Mascot mood={market ? mood : null} who={w.key} /></div>
+        <blockquote className="gm-quip" aria-live="polite"><p>“{quip}”</p><cite>{w.cite}</cite></blockquote>
       </div>
       <div className="gm-monitor">
         <div className="gm-monitor__row">
-          <span className="gm-monitor__label">PATIENT: GUMMY</span>
+          <span className="gm-monitor__label">{w.home}</span>
           {market && mood && <span className={`gm-moodbadge gm-moodbadge--${mood}`} data-testid="gm-mood">{MOOD_LABEL[mood]}</span>}
         </div>
         <Ecg trades1h={!market ? null : override && mood ? PREVIEW_BEAT[mood] : trades} mood={market ? mood : null} />
         {market && trades != null && !override && (
-          <p className="gm-monitor__note">{fmtCount(trades)} real DEX trade{trades === 1 ? "" : "s"} in the last hour. Fewer trades, deeper sleep.</p>
+          <p className="gm-monitor__note">{fmtCount(trades)} real DEX trade{trades === 1 ? "" : "s"} in the last hour. {w.note}</p>
         )}
       </div>
     </Win>
@@ -178,6 +203,7 @@ function MarketWin({ m, source, live, snapshotAt }: { m: GummyMarket; source: Ea
 }
 
 function ChartWin({ points }: { points: [number, number][] }) {
+  const w = useWho();
   const pts = points.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
   if (pts.length < 2) {
     return (
@@ -198,7 +224,7 @@ function ChartWin({ points }: { points: [number, number][] }) {
   return (
     <Win id="gm-chart" title="CHART.EXE" icon="📈">
       <figure className="gm-chart" data-testid="gm-chart">
-        <figcaption className="gm-chart__cap"><span>GUMMY / USD</span><span>high {fmtPrice(hi)} · low {fmtPrice(lo)}</span></figcaption>
+        <figcaption className="gm-chart__cap"><span>{w.name} / USD</span><span>high {fmtPrice(hi)} · low {fmtPrice(lo)}</span></figcaption>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
           aria-label={`Price from ${hhmm(t0)} to ${hhmm(t1)}: ${fmtPrice(pts[0][1])} to ${fmtPrice(last[1])}, low ${fmtPrice(lo)}, high ${fmtPrice(hi)}.`}>
           <polyline points={`0,${H} ${line} ${W},${H}`} className="gm-chart__area" />
@@ -214,11 +240,12 @@ function ChartWin({ points }: { points: [number, number][] }) {
 
 /** The community's GUMMY from the Telegram game: the same picture (the bot's GIF) and the same numbers. */
 function LifeWin({ life }: { life: GummyLife }) {
+  const w = useWho();
   const bars: [string, number, number][] = [["Health", life.stats.health, 100], ["Food", life.stats.food, 100], ["Mood", life.stats.happy, 100], ["IQ", life.stats.iq, 250]];
   return (
-    <Win id="gm-life" title="GUMMY_LIFE_SUPPORT.EXE" icon="🎮">
+    <Win id="gm-game" title={w.gameTitle} icon="🎮">
       <div className="gm-lifewin" data-testid="gm-lifewin">
-        <img src={`/api/earn/gummy/life.gif?${encodeURIComponent(life.look)}`} alt={`GUMMY, ${life.stage_name}, ${life.dead ? "dead" : life.condition}`}
+        <img src={`/api/earn/${w.key}/life.gif?${encodeURIComponent(life.look)}`} alt={`${w.name}, ${life.stage_name}, ${life.dead ? "dead" : life.condition}`}
              width={168} height={168} style={{ imageRendering: "pixelated" }} />
         <div>
           <p><b>{life.stage_name}</b> · day {life.age_days}{life.dead ? " · 💀 dead" : life.asleep ? " · 💤 asleep" : ""}</p>
@@ -234,11 +261,48 @@ function LifeWin({ life }: { life: GummyLife }) {
   );
 }
 
+/** What happened to him lately (the game's own ticker). */
+function FeedWin({ feed }: { feed: string[] }) {
+  return (
+    <Win id="gm-feed" title="LIVE_TICKER.EXE" icon="📣">
+      <ul className="gm-feed" data-testid="gm-feed">{feed.slice(0, 8).map((l, i) => <li key={i}>{l}</li>)}</ul>
+    </Win>
+  );
+}
+
+function CaretakersWin({ c }: { c: Caretakers }) {
+  return (
+    <Win id="gm-care" title="CARETAKERS.EXE" icon="🏆">
+      <p data-testid="gm-care"><b>{fmtCount(c.players)}</b> caretaker{c.players === 1 ? "" : "s"} · {fmtCount(c.returning)} came back · {fmtCount(c.actions)} care actions</p>
+      {c.top.length > 0 ? (
+        <ol className="gm-feed">{c.top.map((t) => (
+          <li key={t.username}><a href={`/u/${encodeURIComponent(t.username)}`}>{t.username}</a>{t.title ? ` · ${t.title}` : ""} <b>{t.points}</b></li>))}</ol>
+      ) : <p className="gm-small">The board shows caretakers with a public Kiwi Passport. Nobody yet.</p>}
+    </Win>
+  );
+}
+
+/** GUMMY and BAKED: friendship, today's event, this week's friendly match (bragging rights only). */
+function DuoWin({ duo }: { duo: DuoView }) {
+  return (
+    <Win id="gm-duo" title="GUMMY_AND_BAKED.EXE" icon="🤝">
+      <div data-testid="gm-duo">
+        <div className="gm-lifebar"><span>Bond</span><meter min={0} max={100} value={duo.friendship} aria-label="Friendship" /><span>{duo.friendship}</span></div>
+        <p><b>{duo.label}</b></p>
+        {duo.week && <p className="gm-lifenote">This week's match: GUMMY {duo.week.rounds.gummy ?? 0} – {duo.week.rounds.baked ?? 0} BAKED</p>}
+        <p className="gm-lifenote">Weeks won: GUMMY {duo.wins.gummy}, BAKED {duo.wins.baked}{duo.draws ? `, drawn ${duo.draws}` : ""}. Bragging rights only.</p>
+        <p><a href="/earn/gummy">Visit GUMMY's ward →</a></p>
+      </div>
+    </Win>
+  );
+}
+
 function PassportWin() {
+  const w = useWho();
   return (
     <Win id="gm-passport" title="PASSPORT.EXE" icon="🪪">
       <div className="gm-passport">
-        <p>Every GUMMY needs a wristband. Yours is a Kiwi Passport: free, takes a minute, works with Telegram.</p>
+        <p>{w.wristband}</p>
         <a className="gm-btn gm-btn--big" href="/join">🥝 Claim your Kiwi Passport</a>
       </div>
     </Win>
@@ -278,15 +342,17 @@ export interface PreviewInfo {
   mood?: Mood | null; // preview-only: start on this mood
 }
 
-export function EarnGummyView({ live, preview, wallet }: { live: EarnGummyLive; preview?: PreviewInfo; wallet?: GummyWalletState | null }) {
+export function EarnGummyView({ live, preview, wallet, baked }: { baked?: boolean;  live: EarnGummyLive; preview?: PreviewInfo; wallet?: GummyWalletState | null }) {
   const now = useNow(60_000);
   const [moodOverride, setMoodOverride] = useState<Mood | null>(preview?.mood ?? null);
   const d = live.data;
   const m = d?.market ?? null;
   const mood = m ? (moodOverride ?? d?.mood ?? null) : null;
   const links = d?.token.links ?? {};
+  const w = baked ? BAKED : GUMMY;
   return (
-    <div className={`gm-root gm-mood-${mood ?? "nosignal"}`} data-testid="gm-root">
+    <WhoContext.Provider value={w}>
+    <div className={`gm-root${baked ? " gm-root--baked" : ""} gm-mood-${mood ?? "nosignal"}`} data-testid="gm-root">
       {preview && <div className="gm-ribbon" role="note" data-testid="gm-preview-ribbon">{preview.label}</div>}
       {/* the way back into Price Chat, drawn as a Win98 taskbar so the ward keeps its own look */}
       <nav className="gm-taskbar" aria-label="Price Chat">
@@ -297,21 +363,25 @@ export function EarnGummyView({ live, preview, wallet }: { live: EarnGummyLive; 
         <a href="/leaderboard">Leaderboard</a>
       </nav>
       <header className="gm-mast">
-        <h1 className="gm-wordart">GUMMY</h1>
-        <p className="gm-mast__sub">A gummy bear on life support. His heartbeat is real trading on Solana: quiet market, sleepy bear.</p>
+        <h1 className="gm-wordart">{w.name}</h1>
+        <p className="gm-mast__sub">{w.sub}</p>
       </header>
       <main className="gm-desk">
         <LifeSupport mood={mood} market={m} now={now} override={moodOverride !== null} />
         {d && m && <MarketWin m={m} source={d.source} live={live} snapshotAt={preview?.snapshotAt} />}
         {d && m && <ChartWin points={d.chart} />}
         {d?.life && <LifeWin life={d.life} />}
+        {baked && d?.life && d.life.feed.length > 0 && <FeedWin feed={d.life.feed} />}
+        {baked && d?.caretakers && <CaretakersWin c={d.caretakers} />}
+        {baked && d?.duo && <DuoWin duo={d.duo} />}
         {wallet && <WalletWin w={wallet} />}
-        {!m && <p className="gm-nosignal" role="status">{d || live.failed ? "No market reading right now. The nurses are on it." : "Connecting to the ward…"}</p>}
+        {!m && <p className="gm-nosignal" role="status">{d || live.failed ? w.noMarket : w.connecting}</p>}
         <PassportWin />
-        <EarnWin />
+        {!baked && <EarnWin />}
       </main>
       <footer className="gm-foot">
-        <nav className="gm-links" aria-label="GUMMY links">
+        <nav className="gm-links" aria-label={`${w.name} links`}>
+          <a href={baked ? "/earn/gummy" : "/earn/baked"}>{baked ? "GUMMY" : "BAKED"}</a>
           {links.website && <a href={links.website} target="_blank" rel="noopener noreferrer">Website</a>}
           {links.x && <a href={links.x} target="_blank" rel="noopener noreferrer">X</a>}
           {links.telegram && <a href={links.telegram} target="_blank" rel="noopener noreferrer">Telegram</a>}
@@ -329,6 +399,7 @@ export function EarnGummyView({ live, preview, wallet }: { live: EarnGummyLive; 
         </fieldset>
       )}
     </div>
+    </WhoContext.Provider>
   );
 }
 
@@ -337,12 +408,19 @@ export function EarnGummyPage() {
   const live = useEarnGummy();
   const wallet = useGummyWallet(); // GET /api/earn/gummy/wallet, every 60 s; null (no window) on 404 or failure
   useHead({
-    title: "GUMMY on life support · Price Chat",
-    description: "GUMMY the gummy bear wakes up when real trading does. Live DEX figures for GUMMY on Solana, and how to earn GUMMY with a Kiwi Passport.",
+    title: GUMMY.title,
+    description: GUMMY.description,
     path: "/earn/gummy",
     siteUrl: null,
   });
   return <EarnGummyView live={live} wallet={wallet} />;
+}
+
+/** The /earn/baked route: the same page for BAKED. */
+export function EarnBakedPage() {
+  const live = useEarnGummy("baked");
+  useHead({ title: BAKED.title, description: BAKED.description, path: "/earn/baked", siteUrl: null });
+  return <EarnGummyView live={live} baked />;
 }
 
 export default EarnGummyPage;

@@ -22,6 +22,11 @@ def _meets(db: Session, member: Member, criteria: dict) -> bool:
         return number <= int(criteria["member_number_max"])
     if "gummy_achievement" in criteria:  # GUMMY Life Support: the game achievement of the member's linked Telegram account
         return str(criteria["gummy_achievement"]) in achievements_for(db, member)
+    if "baked_achievement" in criteria:  # the same for BAKED's game
+        from app.gummy_game import characters
+
+        with characters.use("baked"):
+            return str(criteria["baked_achievement"]) in achievements_for(db, member)
     if "event_type" in criteria:
         n = db.scalar(select(func.count()).select_from(ReputationEvent).where(
             ReputationEvent.member_id == member.id, ReputationEvent.event_type == criteria["event_type"],

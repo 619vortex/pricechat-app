@@ -8,12 +8,34 @@ sleeps from 00:00 to 07:00 Dubai time: nothing decays, nothing dies)."""
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
+from collections.abc import Iterator, Mapping
 from typing import Any
 
-RULES: dict[str, Any] = json.loads((Path(__file__).with_name("rules.json")).read_text(encoding="utf-8"))
+from app.gummy_game import characters
+
+
+class _Rules(Mapping[str, Any]):
+    """The current character's rules.json (characters.use); GUMMY's when none is selected."""
+
+    def __getitem__(self, k: str) -> Any:
+        return characters.rules()[k]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(characters.rules())
+
+    def __len__(self) -> int:
+        return len(characters.rules())
+
+
+RULES: Mapping[str, Any] = _Rules()
+
+
+def text(key: str, default: str) -> str:
+    """A line the original game has in the code; another character's rules replace it under "text"."""
+    return (RULES.get("text") or {}).get(key, default)
+
+
 STATS = ("health", "food", "happy", "iq")
 DAY = 86400
 HOUR = 3600
@@ -251,6 +273,8 @@ def _award(p: dict[str, Any], points: int, now: float) -> int:
 
 
 def _need(p: dict[str, Any], k: str) -> int:
+    if k in ("both", "both_days"):  # playing both games (set by the service: duo.py); the same achievement in GUMMY and BAKED
+        return int(p.get(k) or 0)
     if k == "points":
         return p["points"]
     if k == "boss_wins":
@@ -293,7 +317,7 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
     if s["dead"] and action != "revive":
         return {"ok": False, "toast": rnd.pick(RULES["dead_lines"]), "points": 0, "announce": announce, "new_achievements": []}
     if not s["dead"] and action == "revive":
-        return {"ok": False, "toast": "GUMMY is alive. Please don't defibrillate the living.", "points": 0, "announce": announce, "new_achievements": []}
+        return {"ok": False, "toast": text("alive", "GUMMY is alive. Please don't defibrillate the living."), "points": 0, "announce": announce, "new_achievements": []}
     last = p["last"].get(action)
     cd = RULES["cooldown_minutes"] * 60
     if last is not None and now - last < cd and action != "revive":
@@ -453,6 +477,10 @@ def bar(v: float, top: float = 100) -> str:
     return "▰" * n + "▱" * (8 - n)
 
 
+def a_revive() -> str:
+    return str(RULES["actions"]["revive"]["label"])
+
+
 def age_days(s: dict[str, Any], now: float) -> int:
     return int((now - s["born_at"]) // DAY)
 
@@ -461,11 +489,11 @@ def caption(s: dict[str, Any], now: float) -> str:
     """The game message's text (Telegram HTML, under 1024 characters)."""
     st = s["stats"]
     stage = RULES["evolutions"][s["stage"]]["name"]
-    lines = [f"🍬 <b>GUMMY Life Support</b> · {stage} · day {age_days(s, now) + 1}"]
+    lines = [f"{text('title', '🍬 <b>GUMMY Life Support</b>')} · {stage} · day {age_days(s, now) + 1}"]
     if s["dead"]:
-        lines.append(f"💀 <b>DEAD</b>: {s['cause']}. Revive {len(s['revive_votes'])}/{RULES['revive']['needed']}")
+        lines.append(f"{text('dead', '💀 <b>DEAD</b>')}: {s['cause']}. {a_revive()} {len(s['revive_votes'])}/{RULES['revive']['needed']}")
     elif is_night(now):
-        lines.append("💤 GUMMY is asleep (he still feels everything). Every button works: tap away.")
+        lines.append(text("asleep", "💤 GUMMY is asleep (he still feels everything). Every button works: tap away."))
     lines += [f"❤️ Health {bar(st['health'])} {r0(st['health'])}",
               f"🍔 Food   {bar(st['food'])} {r0(st['food'])}",
               f"😊 Mood   {bar(st['happy'])} {r0(st['happy'])}",
@@ -494,7 +522,7 @@ def _esc(t: str) -> str:
 def buttons(s: dict[str, Any], prefix: str = "gg:") -> list[list[dict[str, str]]]:
     a = RULES["actions"]
     if s["dead"]:
-        return [[{"text": f"{a['revive']['emoji']} Revive ({len(s['revive_votes'])}/{RULES['revive']['needed']})", "callback_data": prefix + "revive"}],
+        return [[{"text": f"{a['revive']['emoji']} {a['revive']['label']} ({len(s['revive_votes'])}/{RULES['revive']['needed']})", "callback_data": prefix + "revive"}],
                 [{"text": "🏆 Top", "callback_data": prefix + "top"}, {"text": "❓ How", "callback_data": prefix + "help"}]]
     row1 = [{"text": f"{a[k]['emoji']} {a[k]['label']}", "callback_data": prefix + k} for k in ("feed", "slap", "heal")]
     row2 = [{"text": f"{a[k]['emoji']} {a[k]['label']}", "callback_data": prefix + k} for k in ("educate", "exercise")]
@@ -514,6 +542,10 @@ def leaderboard(players: dict[str, dict[str, Any]], now: float, uid: str | None 
         p = players[uid]
         out.append(f"You: {p['day_points'] if p['day'] == d else 0} today, level {level_of(p['points'])}")
     return "\n".join(out)[:200]
+
+
+def help_text() -> str:
+    return text("help", HELP)[:200]
 
 
 HELP = ("Keep GUMMY alive together. Tap a button: 🍬 food, 💉 health, 🏋️ health (costs food), 📚 IQ (he hates it), 👋 mood (risky). "

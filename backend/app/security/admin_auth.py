@@ -256,6 +256,9 @@ PUBLIC_EXACT = {
     ("GET", "/api/website/content"),
     ("GET", "/api/website/chat"),  # read-only preview of the public Telegram group (chat bubble)
     ("GET", "/api/earn/gummy"),
+    ("GET", "/api/earn/baked"),
+    ("GET", "/api/earn/baked/life.gif"),
+    ("GET", "/api/earn/baked/card.png"),
     ("GET", "/api/earn/gummy/life.gif"),
     ("GET", "/api/earn/gummy/wallet"),
     ("GET", "/api/earn/gummy/card.png"),  # GUMMY's shareable adventure card  # GUMMY's own public wallet and paper liquidity (read only)  # the community's shared GUMMY (GUMMY Life Support): the same picture as the Telegram game  # GUMMY's public market figures (DEX Screener) and price samples: what the page shows

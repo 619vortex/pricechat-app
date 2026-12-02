@@ -232,6 +232,7 @@ function Passport() {
 
         {/* 2c. GUMMY Life Support: the member's caretaker record, GUMMY badges, today's game XP (hidden unless GUMMY_PASSPORT_MODE shows it) */}
         <GummyPassportPanel />
+        <GummyPassportPanel who="BAKED" />
 
         {/* 4. Rank rewards: every rank a milestone (the server decides what's unlocked); the plain ladder if that can't load */}
         <section className="pp-section site-reveal pp-ranks" aria-labelledby="ranks-title">

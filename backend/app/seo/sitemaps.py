@@ -47,8 +47,12 @@ def profiles(db: Session) -> list[Entry]:
 
     q = (select(Member.username, Member.updated_at).where(Member.public_profile.is_(True), Member.status == "active", Member.username.is_not(None))
          .order_by(Member.id))
-    if gummy_passport.mode() != "live":  # GUMMY's official profile is listed only once it's public
-        q = q.where(gummy_passport.human(db))
+    from app.gummy_game import characters
+
+    for key, mid in gummy_passport._official(db).items():  # an official character's profile is listed only once it's public
+        with characters.use(key):
+            if gummy_passport.mode() != "live":
+                q = q.where(Member.id != mid)
     return [(f"u/{heads.encode_component(u)}", _day(up)) for u, up in db.execute(q) if u]
 
 

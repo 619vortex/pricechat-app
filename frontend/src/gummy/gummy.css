@@ -49,6 +49,12 @@
 .gm-root h1, .gm-root h2 { margin: 0; }
 .gm-small { font-size: 0.8em; color: var(--gm-muted); margin: 6px 0 0 !important; }
 
+/* BAKED: the same desk, green and darker */
+.gm-root--baked { --gm-desk: #2f4a2c; --gm-pink: #2c7a3d; --gm-grape: #6b4a3a; --gm-candy-0: #7ad66a; --gm-bear-fill: #59c26a; --gm-bear-deep: #22733a; }
+.gm-root--baked.gm-mood-asleep { --gm-bear-fill: #8fcf98; --gm-bear-deep: #4b8b5a; }
+.gm-feed { margin: 0; padding-left: 18px; }
+.gm-feed li { margin: 2px 0; overflow-wrap: anywhere; }
+
 .gm-mood-asleep { --gm-bear-fill: #ffa3b8; --gm-bear-deep: #d26a84; }
 .gm-mood-nosignal { --gm-bear-fill: #b9b9b9; --gm-bear-deep: #888; }
 

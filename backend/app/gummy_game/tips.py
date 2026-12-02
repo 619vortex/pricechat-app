@@ -35,20 +35,27 @@ HISTORY = 200
 
 
 def mode(settings: Any = None) -> str:
-    if settings is None:
-        from app.config.settings import get_settings
+    from app.gummy_game import characters
 
-        settings = get_settings()
-    m = str(getattr(settings, "gummy_tips_mode", "off") or "off").strip().lower()
+    m = str(characters.setting(settings, "tips_mode", "off")).strip().lower()
+    if characters.current().key != "gummy":  # no other character has a wallet: rewards are prepared (shadow), never sent
+        return "shadow" if m == "shadow" else "off"
     return m if m in ("off", "shadow", "live") else "off"
+
+
+def _key() -> str:
+    from app.gummy_game import characters
+
+    c = characters.current()
+    return KEY if c.key == "gummy" else f"{c.key}_tips"
 
 
 def _row(db: Session) -> Any:
     from app.models.exchange import ExSetting
 
-    row = db.get(ExSetting, KEY)
+    row = db.get(ExSetting, _key())
     if row is None:
-        row = ExSetting(key=KEY, value={}, updated_at=utcnow())
+        row = ExSetting(key=_key(), value={}, updated_at=utcnow())
         db.add(row)
         db.flush()
     return row

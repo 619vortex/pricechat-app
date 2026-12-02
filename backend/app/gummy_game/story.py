@@ -30,7 +30,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.gummy_game import engine
+from app.gummy_game import characters, engine
 
 log = logging.getLogger(__name__)
 FRIEND_START, FORGET_START = "ggfriend", "ggforget"
@@ -106,11 +106,20 @@ TEMPLATES = {
 
 
 def mode(settings: Any = None) -> str:
-    if settings is None:
-        from app.config.settings import get_settings
+    return str(characters.setting(settings, "story_mode", "off"))
 
-        settings = get_settings()
-    return str(getattr(settings, "gummy_story_mode", "off") or "off")
+
+def _w(name: str) -> Any:
+    """JOBS, ADVENTURES, AMBITIONS, TEMPLATES, PERSONA of the current character (GUMMY's are in this module)."""
+    return globals()[name] if characters.current().key == "gummy" else getattr(characters.words(), name)
+
+
+def _name() -> str:
+    return characters.current().name
+
+
+def _line(key: str, default: str) -> str:
+    return default if characters.current().key == "gummy" else characters.words().TEXT.get(key, default)
 
 
 def _st(v: dict[str, Any]) -> dict[str, Any]:
@@ -141,7 +150,7 @@ def build(kind: str, facts: dict[str, Any], numbers: dict[str, float], names: li
     if nmap:
         lines += ["Friend name placeholders (they agreed to be mentioned):"] + [f"{{{p}}}" for p in nmap]
     user = "\n".join(lines)
-    return {"system": PERSONA, "user": user, "schema": SCHEMA, "text": user, "pc_only": True, "gummy": kind,
+    return {"system": _w("PERSONA"), "user": user, "schema": SCHEMA, "text": user, "pc_only": True, "gummy": kind,
             "vmap": {p: v for p, (_, v) in vmap.items()}, "nmap": nmap}
 
 
@@ -169,7 +178,7 @@ def accept(raw: Any, payload: dict[str, Any]) -> str | None:
 def _ask(db: Session, st: dict[str, Any], kind: str, facts: dict[str, Any], numbers: dict[str, float], names: list[str], now: float) -> None:
     from app.intel import router
 
-    key = f"gg:{kind}:{st['day']}"
+    key = f"{characters.current().prefix}{kind}:{st['day']}"
     if (st.get("pc") or {}).get(kind):
         return
     try:
@@ -177,7 +186,7 @@ def _ask(db: Session, st: dict[str, Any], kind: str, facts: dict[str, Any], numb
         job = router.enqueue(db, PC_KIND, payload, priority="bulk", key=key)
         st.setdefault("pc", {})[kind] = job.id if job is not None else -1
     except Exception as exc:  # noqa: BLE001 - the template line stands
-        log.info("GUMMY %s not asked of the PC (%s)", kind, type(exc).__name__)
+        log.info("%s %s not asked of the PC (%s)", _name(), kind, type(exc).__name__)
         st.setdefault("pc", {})[kind] = -1
 
 
@@ -195,7 +204,7 @@ def _answer(db: Session, st: dict[str, Any], kind: str, rnd: engine.Rnd) -> tupl
             line = accept((job.result or {}).get("output"), job.payload or {})
             if line:
                 return line, "pc"
-    return rnd.pick(TEMPLATES[kind]), "template"
+    return rnd.pick(_w("TEMPLATES")[kind]), "template"
 
 
 # --- the day ---------------------------------------------------------------------------------------------------------------------------
@@ -205,9 +214,7 @@ def friends(db: Session) -> dict[str, str]:
     """uid -> name of caretakers who said yes to being GUMMY's friend."""
     from sqlalchemy import select
 
-    from app.models.gummy_life import GgPlayer
-
-    return {str(r.tg_user_id): r.name for r in db.scalars(select(GgPlayer)) if (r.data or {}).get("friend")}
+    return {str(r.tg_user_id): r.name for r in db.scalars(select(characters.player_model())) if (r.data or {}).get("friend")}
 
 
 def facts_for(db: Session, v: dict[str, Any], st: dict[str, Any], now: float) -> tuple[dict[str, Any], dict[str, float], list[str]]:
@@ -226,17 +233,17 @@ def facts_for(db: Session, v: dict[str, Any], st: dict[str, Any], now: float) ->
 def _ambition(st: dict[str, Any], g: dict[str, Any], n_friends: int, rnd: engine.Rnd) -> str | None:
     cur = st.get("ambition")
     if cur:
-        spec = next((a for a in AMBITIONS if a["key"] == cur["key"]), None)
+        spec = next((a for a in _w("AMBITIONS") if a["key"] == cur["key"]), None)
         if spec and spec["done"](g, n_friends):
             remember(st, f"achieved his ambition: {cur['text']}")
             cur = None
             st["ambition"] = None
-            line = "🌟 Ambition achieved! GUMMY is unbearable about it."
+            line = _line("ambition_done", "🌟 Ambition achieved! GUMMY is unbearable about it.")
         else:
             return None
     else:
         line = None
-    left = [a for a in AMBITIONS if a["key"] not in [m for m in st.get("ambitions_done", [])]]
+    left = [a for a in _w("AMBITIONS") if a["key"] not in [m for m in st.get("ambitions_done", [])]]
     if not left:
         return line
     a = rnd.pick(left)
@@ -294,28 +301,29 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
         done.append("work")
         recent = st.get("jobs", [])[-3:]
         forced = (st.get("overrides") or {}).pop("job", None)
-        job = next((j for j in JOBS if j["key"] == forced), None) or rnd.pick([j for j in JOBS if j["key"] not in recent] or JOBS)
+        jobs = _w("JOBS")
+        job = next((j for j in jobs if j["key"] == forced), None) or rnd.pick([j for j in jobs if j["key"] not in recent] or jobs)
         st["job"] = job
         st["jobs"] = (recent + [job["key"]])[-6:]
         if live and job["outfit"]:
             g["outfit"] = job["outfit"]
         options = []
         while len(options) < 3:
-            a = rnd.pick(ADVENTURES)
+            a = rnd.pick(_w("ADVENTURES"))
             if a not in options:
                 options.append(a)
-        say(f"💼 GUMMY started work as {job['title']}. {job['quip']}")
+        say(f"💼 {_name()} started work as {job['title']}. {job['quip']}")
         from app.gummy_game import abilities
 
         say(abilities.challenge(st, rnd))
         msg = v.get("msg") or {}
         if live and client is not None and msg.get("chat"):
             try:
-                sent = await client.send_poll(msg["chat"], f"💼 GUMMY is at work as {job['title']}. Where should he go after his shift?",
+                sent = await client.send_poll(msg["chat"], f"💼 {_name()} is at work as {job['title']}. Where should he go after his shift?",
                                               [f"Go {a['title']}" for a in options], silent=True)
                 st["vote"] = {"mid": (sent or {}).get("message_id"), "chat": msg["chat"], "options": [a["key"] for a in options]}
             except Exception as exc:  # noqa: BLE001 - no poll: he picks himself at noon
-                log.info("GUMMY's vote not posted (%s)", type(exc).__name__)
+                log.info("The vote not posted (%s)", type(exc).__name__)
                 st["vote"] = {"mid": None, "options": [a["key"] for a in options]}
         else:
             st["vote"] = {"mid": None, "options": [a["key"] for a in options]}
@@ -328,16 +336,16 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
                 poll = await client.stop_poll(vote["chat"], vote["mid"])
                 counts = [int(o.get("voter_count") or 0) for o in (poll or {}).get("options") or []] or counts
             except Exception as exc:  # noqa: BLE001
-                log.info("GUMMY's vote not closed (%s)", type(exc).__name__)
+                log.info("The vote not closed (%s)", type(exc).__name__)
         best = max(counts) if counts else 0
         winners = [k for k, c in zip(vote["options"], counts) if c == best]
         forced = (st.get("overrides") or {}).pop("adventure", None)
-        key = forced if any(a["key"] == forced for a in ADVENTURES) else rnd.pick(winners)
-        adv = next(a for a in ADVENTURES if a["key"] == key)
+        key = forced if any(a["key"] == forced for a in _w("ADVENTURES")) else rnd.pick(winners)
+        adv = next(a for a in _w("ADVENTURES") if a["key"] == key)
         st["adventure"] = adv
         total = sum(counts)
         who = f"{total} vote{'s' if total != 1 else ''}" if total else "nobody voted, so he picked himself"
-        say(f"🗳️ The ward has spoken ({who}): after work GUMMY goes {adv['title']}!", big=bool(total))
+        say(f"🗳️ {'The ward' if characters.current().key == 'gummy' else characters.words().CROWD} has spoken ({who}): after work {_name()} goes {adv['title']}!", big=bool(total))
         remember(st, f"went {adv['title']}")
     for i, at in enumerate((14.0, 15.5, 17.0)):
         tag = f"event{i}"
@@ -346,7 +354,7 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
             text, eff = st["adventure"]["events"][i]
             if live:
                 engine._apply(g, eff)
-            say(f"🎒 GUMMY {text}")
+            say(f"🎒 {_name()} {text}")
     if h >= 17.5 and "finance_ask" not in done:
         done.append("finance_ask")
         from app.gummy_game import wallet
@@ -383,7 +391,7 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
         done.append("bed")
         if live:
             g.pop("outfit", None)
-        say(f"😴 {rnd.pick(TEMPLATES['bed'])}")
+        say(f"😴 {rnd.pick(_w("TEMPLATES")["bed"])}")
     return out
 
 
@@ -394,7 +402,7 @@ def favourites_line(db: Session, ps: dict[str, dict[str, Any]], day: int) -> str
     if not best:
         return None
     names = ", ".join(n for _, n in best)
-    return f"💖 GUMMY's favourites today: {names}. He'd never say it out loud. He just did."
+    return _line("favourites", "💖 GUMMY's favourites today: {names}. He'd never say it out loud. He just did.").format(names=names)
 
 
 # --- friends (consent) ---------------------------------------------------------------------------------------------------------------
@@ -405,36 +413,36 @@ async def friend_start(db: Session, client: Any, chat_id: int, uid: int, forget:
     from sqlalchemy import select
 
     from app.members import gummy_welcome
-    from app.models.gummy_life import GgPlayer
-
+    c = characters.current()
+    GgPlayer = characters.player_model()
     row = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == int(uid)))
     if forget:
         if row is not None and (row.data or {}).get("friend"):
             row.data = {**(row.data or {}), "friend": False}
             db.commit()
-        await client.send_message(chat_id, "Done. GUMMY has forgotten you. He's pretending not to be hurt.")
+        await client.send_message(chat_id, _line("forgot", "Done. GUMMY has forgotten you. He's pretending not to be hurt."))
         return
     if gummy_welcome.member_of_tg(db, uid) is None:
         gummy_welcome.event(db, "card", tg_user_id=uid, source="friend")
         db.commit()
-        await client.send_message(chat_id, "🤝 GUMMY only makes friends with Kiwi Passport members. It's free and takes a minute.",
+        await client.send_message(chat_id, _line("need_passport", "🤝 GUMMY only makes friends with Kiwi Passport members. It's free and takes a minute."),
                                   [[{"text": "Create my free Kiwi Passport", "url": gummy_welcome.join_url("friend")}]])
         return
-    await client.send_message(chat_id, "🤝 Be GUMMY's friend? He'll remember you, mention you by name in his diary and his favourites, "
-                                       "and blame you for things. You can stop any time with /start ggforget.",
-                              [[{"text": "Yes, be my friend", "callback_data": "gg:friend:yes"}, {"text": "No thanks", "callback_data": "gg:friend:no"}]])
+    await client.send_message(chat_id, _line("offer", "🤝 Be GUMMY's friend? He'll remember you, mention you by name in his "
+                                                        "diary and his favourites, and blame you for things. You can stop any time with /start ggforget."),
+                              [[{"text": "Yes, be my friend", "callback_data": c.prefix + "friend:yes"}, {"text": "No thanks", "callback_data": c.prefix + "friend:no"}]])
 
 
 async def friend_answer(db: Session, client: Any, cq: dict[str, Any], yes: bool) -> None:
     from sqlalchemy import select
 
     from app.members.gummy_welcome import member_of_tg
-    from app.models.gummy_life import GgPlayer
 
+    GgPlayer = characters.player_model()
     frm = cq.get("from") or {}
     uid = int(frm.get("id") or 0)
     if not yes:
-        await client.answer_callback(cq.get("id"), "No problem. GUMMY will cry quietly.")
+        await client.answer_callback(cq.get("id"), _line("no", "No problem. GUMMY will cry quietly."))
         return
     if member_of_tg(db, uid) is None:
         await client.answer_callback(cq.get("id"), "You need a Kiwi Passport first (free).", alert=True)
@@ -446,7 +454,7 @@ async def friend_answer(db: Session, client: Any, cq: dict[str, Any], yes: bool)
         db.add(row)
     row.data = {**(row.data or {}), "friend": True, "friend_since": time.time()}
     db.commit()
-    await client.answer_callback(cq.get("id"), "You're GUMMY's friend now. He's already telling everyone.", alert=True)
+    await client.answer_callback(cq.get("id"), _line("yes", "You're GUMMY's friend now. He's already telling everyone."), alert=True)
 
 
 __all__ = ["tick", "friend_start", "friend_answer", "favourites_line", "accept", "build", "JOBS", "ADVENTURES"]

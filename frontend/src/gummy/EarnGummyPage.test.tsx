@@ -185,3 +185,29 @@ describe("GUMMY Life Support on /earn/gummy", () => {
     expect(screen.getByAltText(/GUMMY, Toddler GUMMY, hungry/).getAttribute("src")).toBe("/api/earn/gummy/life.gif?1%3Ahungry");
   });
 });
+
+describe("BAKED on /earn/baked", () => {
+  const baked = state({
+    token: { symbol: "BAKED", name: "BAKED", chain: "Solana", mint: "CQbX", links: {} },
+    life: { stats: { health: 70, food: 60, happy: 50, iq: 69 }, dead: false, cause: null, deaths: 0, revives: 0, stage: 0, stage_name: "Baby BAKED", condition: "ok",
+      look: "x", age_days: 2, evo_xp: 5, boss: null, mission: null, feed: ["Ann fed BAKED."], asleep: false, play_url: "https://t.me/bakedonsol/5" },
+    caretakers: { players: 12, returning: 4, passport_players: 2, actions: 80, points: 90, top: [{ username: "ann", points: 40, title: null }] },
+    duo: { friendship: 34, label: "tolerating each other", today: null, week: { scores: { gummy: {}, baked: {} }, rounds: { gummy: 1, baked: 2 } }, wins: { gummy: 0, baked: 1 }, draws: 0 },
+  });
+
+  it("is BAKED's own page: his words, picture, ticker, caretakers and the two bears", () => {
+    render(<EarnGummyView live={live(baked)} baked />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("BAKED");
+    expect(screen.getByRole("img", { name: /BAKED, Baby BAKED/ }).getAttribute("src")).toContain("/api/earn/baked/life.gif");
+    expect(screen.getByTestId("gm-feed").textContent).toContain("Ann fed BAKED.");
+    expect(screen.getByTestId("gm-care").textContent).toContain("12 caretakers");
+    expect(screen.getByTestId("gm-duo").textContent).toContain("GUMMY 1 – 2 BAKED");
+    expect(document.body.textContent).not.toContain("EARN_GUMMY.EXE");
+  });
+
+  it("leaves GUMMY's page without BAKED's windows", () => {
+    render(<EarnGummyView live={live(state())} />);
+    expect(screen.queryByTestId("gm-duo")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("GUMMY");
+  });
+});

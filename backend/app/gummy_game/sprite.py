@@ -27,8 +27,15 @@ PALETTE = [
     (30, 30, 60),     # 13 night blue
     (170, 170, 180),  # 14 ghost grey
     (255, 79, 58),    # 15 red
+    (255, 79, 126),   # 16 GUMMY pink, whoever's picture it is (the visitor)
 ]
-WALL, FLOOR, INK, BODY, DEEP, LIGHT, WHITE, METAL, TEAL, YELLOW, PURPLE, GREEN, BLUSH, NIGHT, GHOST, RED = range(16)
+# BAKED: the same bear in green, on his couch instead of beside an IV pole, with half-closed eyes
+BAKED_COLORS = {0: (238, 246, 228), 1: (214, 226, 196), 3: (96, 196, 84), 4: (38, 120, 52), 5: (186, 236, 160), 12: (150, 214, 120)}
+WALL, FLOOR, INK, BODY, DEEP, LIGHT, WHITE, METAL, TEAL, YELLOW, PURPLE, GREEN, BLUSH, NIGHT, GHOST, RED, PINK = range(17)
+
+
+def palette(who: str = "gummy") -> list[tuple[int, int, int]]:
+    return [BAKED_COLORS.get(i, c) for i, c in enumerate(PALETTE)] if who == "baked" else PALETTE
 
 
 def _blank(night: bool) -> list[list[int]]:
@@ -65,22 +72,30 @@ def _pixels(g: list[list[int]], ox: int, oy: int, rows: list[str], colors: dict[
                 _put(g, ox + dx, oy + dy, colors[ch])
 
 
-def frame(stage: int, cond: str, f: int, kiwi: bool = False, outfit: str = "") -> list[list[int]]:
-    """One 48 x 48 frame as palette indices. kiwi: a Passport member's kiwi sticker in the corner (a cosmetic, 30 minutes)."""
+def frame(stage: int, cond: str, f: int, kiwi: bool = False, outfit: str = "", who: str = "gummy", visitor: bool = False) -> list[list[int]]:
+    """One 48 x 48 frame as palette indices. kiwi: a Passport member's kiwi sticker in the corner (a cosmetic, 30 minutes). visitor: the other
+    character has come round (a little bear in his colour)."""
     night = cond == "sleeping"
     g = _blank(night)
-    # the IV pole (he's still on life support)
-    _rect(g, 41, 8, 41, 39, METAL)
-    _rect(g, 38, 39, 44, 39, METAL)
-    _rect(g, 38, 8, 44, 8, METAL)
-    _rect(g, 39, 10, 43, 15, WHITE)
-    _rect(g, 40, 12, 42, 15, TEAL)
-    _rect(g, 39, 10, 43, 10, METAL)
+    if who == "baked":  # the couch he lives on
+        _rect(g, 3, 24, 42, 40, PURPLE)
+        _rect(g, 1, 29, 5, 43, PURPLE)
+        _rect(g, 40, 29, 44, 43, PURPLE)
+        for x in (3, 42):
+            _rect(g, x, 43, x + 1, 45, INK)
+        _rect(g, 22, 25, 22, 39, NIGHT)
+    else:  # the IV pole (he's still on life support)
+        _rect(g, 41, 8, 41, 39, METAL)
+        _rect(g, 38, 39, 44, 39, METAL)
+        _rect(g, 38, 8, 44, 8, METAL)
+        _rect(g, 39, 10, 43, 15, WHITE)
+        _rect(g, 40, 12, 42, 15, TEAL)
+        _rect(g, 39, 10, 43, 10, METAL)
     dead = cond == "dead"
     lift = 1 if (f == 1 and cond not in ("dead", "sleeping", "sick")) else 0
     dy = -lift + (4 if dead else 0) + (2 if night else 0)
-    body = WHITE if dead else (PURPLE if stage == 4 else BODY)
-    deep = GHOST if dead else (NIGHT if stage == 4 else DEEP)
+    body = WHITE if dead else (PURPLE if stage == 4 and who == "gummy" else BODY)
+    deep = GHOST if dead else (NIGHT if stage == 4 and who == "gummy" else DEEP)
     light = WHITE if dead else LIGHT
     mask: set = set()
     cx = 22
@@ -108,9 +123,13 @@ def frame(stage: int, cond: str, f: int, kiwi: bool = False, outfit: str = "") -
     # outline
     for (x, y) in list(mask):
         for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-            if (nx, ny) not in mask and 0 <= nx < N and 0 <= ny < N and g[ny][nx] in (WALL, FLOOR, NIGHT):
+            if (nx, ny) not in mask and 0 <= nx < N and 0 <= ny < N and g[ny][nx] in (WALL, FLOOR, NIGHT, PURPLE) and (who == "baked" or g[ny][nx] != PURPLE):
                 g[ny][nx] = INK
     _face(g, cx, 16 + dy, cond, f, stage)
+    if who == "baked" and cond in ("ok", "happy", "hungry", "sad") and stage != 3:  # permanently half asleep: heavy eyelids
+        for ox in (cx - 5, cx + 2):
+            _rect(g, ox, 13 + dy, ox + 2, 14 + dy, deep)
+            _rect(g, ox, 15 + dy, ox + 2, 15 + dy, INK)
     _outfit(g, cx, dy, stage, cond, f)
     _overlay(g, cx, dy, cond, f)
     if outfit and cond != "dead":
@@ -118,7 +137,17 @@ def frame(stage: int, cond: str, f: int, kiwi: bool = False, outfit: str = "") -
     if kiwi:  # a little kiwi bird (Kiwi Passport) on the floor, bottom left
         _pixels(g, 1, 38 - f, ["...xx.....", "..xxxx....", ".xxxxxxx..", "xxxxwxxxxx", ".xxxxxxx.x", "..x..x....", "..x..x...."],
                 {"x": INK, "w": GREEN})
+    if visitor and cond != "dead":
+        _visitor(g, GREEN if who == "gummy" else PINK, f)
     return g
+
+
+def _visitor(g: list[list[int]], color: int, f: int) -> None:
+    """The other bear, standing at the right, waving."""
+    y = 33 - f
+    rows = [".ii....ii..", "icci..icci.", "iccciiccci.", ".icccccci..", ".icoccoci.i", ".icccccciic" if f else ".icccccci..",
+            ".iccooccicc" if f else ".iccoocci..", "iccccccccci" if f else "icccccccci.", "icccccccci.", ".icccccci..", ".icci.icci.", "..ii...ii.."]
+    _pixels(g, 36, y, rows, {"i": INK, "c": color, "o": INK})
 
 
 def _face(g: list[list[int]], cx: int, cy: int, cond: str, f: int, stage: int) -> None:
@@ -222,6 +251,17 @@ def _job_outfit(g: list[list[int]], cx: int, dy: int, outfit: str, f: int) -> No
         _pixels(g, cx - 1, 22 + dy, ["rr", "rr", ".r", "rr", "rr"], c)
     elif outfit == "whistle":
         _pixels(g, cx - 4, 21 + dy, ["y.......", ".y......", "..mmm...", "..mmm..."], c)
+    elif outfit == "shades":
+        _pixels(g, cx - 7, 14 + dy, ["xxxxxx..xxxxxx", "xwxxxxxxxxwxxx", ".xxxx....xxxx."], c)
+    elif outfit == "cape":
+        _pixels(g, cx - 15, 22 + dy, ["..rr......................rr..", ".rrr......................rrr.", ".rrr......................rrr.", "rrr........................rrr",
+                                      "rrr........................rrr", "rr..........................rr"] if f == 0 else
+                ["..rr......................rr..", "..rr......................rr..", ".rrr......................rrr.", ".rrr......................rrr.",
+                 "rrr........................rrr", "rrr........................rrr"], c)
+    elif outfit == "party":
+        _pixels(g, cx - 4, 1 + dy, ["...yy...", "...pp...", "..pttp..", "..pppp..", ".pprrpp.", ".pppppp."], c)
+    elif outfit == "moustache":
+        _pixels(g, cx - 5, 19 + dy, [".xxx..xxx.", "xxxxxxxxxx", "xx......xx"], c)
     elif outfit == "chefhat":
         _pixels(g, cx - 5, 1 + dy - f, [".wwwwwwww.", "wwwwwwwwww", "wwwwwwwwww", ".wwwwwwww.", ".xxxxxxxx."], c)
 
@@ -230,18 +270,18 @@ STAGES = range(5)
 CONDITIONS = ("dead", "sleeping", "boss", "sick", "hungry", "sad", "happy", "ok")
 
 
-def frames(stage: int, cond: str, kiwi: bool = False, outfit: str = "") -> list[list[list[int]]]:
-    return [frame(stage, cond, 0, kiwi, outfit), frame(stage, cond, 1, kiwi, outfit)]
+def frames(stage: int, cond: str, kiwi: bool = False, outfit: str = "", who: str = "gummy", visitor: bool = False) -> list[list[list[int]]]:
+    return [frame(stage, cond, 0, kiwi, outfit, who, visitor), frame(stage, cond, 1, kiwi, outfit, who, visitor)]
 
 
 @lru_cache(maxsize=256)
-def gif(stage: int, cond: str, kiwi: bool = False, outfit: str = "") -> bytes:
+def gif(stage: int, cond: str, kiwi: bool = False, outfit: str = "", who: str = "gummy", visitor: bool = False) -> bytes:
     """The animated GIF for one look: two frames, 600 ms each, looping."""
     from PIL import Image
 
-    flat = [v for rgb in PALETTE for v in rgb] + [0] * (768 - 3 * len(PALETTE))
+    flat = [v for rgb in palette(who) for v in rgb] + [0] * (768 - 3 * len(PALETTE))
     imgs = []
-    for fr in frames(stage, cond, kiwi, outfit):
+    for fr in frames(stage, cond, kiwi, outfit, who, visitor):
         im = Image.new("P", (N, N))
         im.putpalette(flat)
         im.putdata([v for row in fr for v in row])

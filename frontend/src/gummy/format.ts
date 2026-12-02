@@ -53,11 +53,37 @@ export const QUIPS: Record<Mood, string[]> = {
   ],
 };
 
+/** BAKED's lines: the same rules (activity only, never price direction, holding or advice). */
+export const BAKED_QUIPS: Record<Mood, string[]> = {
+  asleep: [
+    "{n} trades in an hour. Finally, some peace.",
+    "Do not disturb. I'm at a very delicate stage of doing nothing.",
+    "I'd get up, but the couch and I have an agreement.",
+  ],
+  stirring: [
+    "{n} trades this hour. Keep it down, some of us are horizontal.",
+    "Something happened. I'm choosing not to investigate.",
+    "One eye open. That's my cardio.",
+  ],
+  awake: [
+    "{n} trades in an hour. I'm sitting up, and I'd like that noted.",
+    "Fully awake. Emotionally, still on the couch.",
+    "GUMMY would be panicking by now. I'm having a biscuit.",
+  ],
+  partying: [
+    "{n} trades in an hour. Somebody put this hat on me and nobody will say who.",
+    "There's confetti on the couch. This is how feuds start.",
+    "Everyone's excited. I'm chilled at a higher volume.",
+  ],
+};
+
+export const BAKED_NO_SIGNAL_QUIP = "No signal. Somebody's sitting on the remote. It's me. I'm not moving.";
+
 export const NO_SIGNAL_QUIP = "The monitor lost signal. GUMMY is fine (probably). The nurses are jiggling the cable.";
 
 /** One line for the mood; changes every few minutes so the page doesn't feel stuck. */
-export function quipFor(mood: Mood, trades1h: number | null | undefined, now = Date.now()): string {
-  const lines = QUIPS[mood].filter((l) => trades1h != null || !l.includes("{n}"));
+export function quipFor(mood: Mood, trades1h: number | null | undefined, now = Date.now(), quips = QUIPS): string {
+  const lines = quips[mood].filter((l) => trades1h != null || !l.includes("{n}"));
   const line = lines[Math.floor(now / 180_000) % lines.length];
   const n = trades1h ?? 0;
   return line.replace("{n} trades", `${n} trade${n === 1 ? "" : "s"}`);
