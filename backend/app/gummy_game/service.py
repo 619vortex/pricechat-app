@@ -55,7 +55,19 @@ def load(db: Session) -> tuple[Any, dict[str, Any], engine.Rnd]:
 
     row = _row(db)
     v = copy.deepcopy(dict(row.value or {}))  # a deep copy: editing the stored dict in place would make the save look like no change
+    if v.get("game"):
+        v["game"]["crowd"] = crowd(v, time.time())
     return row, v, engine.Rnd(int(v.get("rng") or 1))
+
+
+def crowd(v: dict[str, Any], now: float) -> float | None:
+    """Caretakers on a typical recent day: the middle of the last three whole days (a day nobody came counts as 0). None before the first whole day."""
+    from statistics import median
+
+    daily, today = v.get("daily") or {}, engine.day_key(now)
+    first = min((int(k) for k in daily), default=today)
+    seen = [len((daily.get(str(d)) or {}).get("players") or []) for d in range(max(first, today - 3), today)]
+    return float(median(seen)) if seen else None
 
 
 def save(db: Session, row: Any, v: dict[str, Any], rnd: engine.Rnd) -> None:
@@ -936,12 +948,14 @@ def life_view(db: Session) -> dict[str, Any]:
         bd = next(b for b in engine.RULES["boss"]["list"] if b["key"] == g["boss"]["key"])
         boss = {"name": bd["name"], "emoji": bd["emoji"], "hp": g["boss"]["hp"], "max": g["boss"]["max"], "ends_at": g["boss"]["ends_at"]}
     msg = v.get("msg") or {}
+    # public: never the ids of the people who took part
+    mission = {k: g["mission"][k] for k in ("day", "text", "goal", "progress", "done")} if g["mission"] else None
     from app.gummy_game import pet
 
     return {"pet": pet.public(g, now) if pet.on(g) else None, "stats": {k: round(g["stats"][k]) for k in engine.STATS}, "dead": g["dead"], "cause": g["cause"], "deaths": g["deaths"],
             "revives": g["revives"], "stage": g["stage"], "stage_name": engine.RULES["evolutions"][g["stage"]]["name"],
             "condition": engine.condition(g, now), "look": look(g, now), "age_days": engine.age_days(g, now) + 1,
-            "evo_xp": int(g["evo_xp"]), "boss": boss, "mission": g["mission"], "feed": g["feed"], "asleep": engine.is_night(now),
+            "evo_xp": int(g["evo_xp"]), "boss": boss, "mission": mission, "feed": g["feed"], "asleep": engine.is_night(now),
             "play_url": msg.get("link") or (characters.current().links.get("telegram") if characters.current().key != "gummy" else "https://t.me/thepricechat")}
 
 

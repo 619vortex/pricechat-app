@@ -296,7 +296,7 @@ async def tick(db: Session, client: Any, settings: Any, v: dict[str, Any], rnd: 
             if used:
                 say(used)
         say(abilities.set_goals(st, g, rnd))
-        say(abilities.propose_mission(st, rnd))
+        say(abilities.propose_mission(st, rnd, g.get("crowd")))
     if h >= 9 and "work" not in done:
         done.append("work")
         recent = st.get("jobs", [])[-3:]

@@ -163,16 +163,26 @@ def _die(s: dict[str, Any], now: float, cause: str, out: list[str], boss: str = 
     out.append(line)
 
 
-def _mission_for(day: int) -> dict[str, Any]:
+def scaled(full: int, kind: str, crowd: float | None) -> int:
+    """A target for the people who really come (crowd: a typical recent day's caretakers; None = not known yet, the full target). Never above the
+    full one, so it grows back with the group. Kinds: people, care (a number of actions), boss (hit points)."""
+    if crowd is None:
+        return full
+    want = {"people": max(3, math.ceil(0.8 * crowd)), "care": max(6, math.ceil(2 * crowd)), "boss": max(60, math.ceil(16 * crowd))}[kind]
+    return min(full, want)
+
+
+def _mission_for(day: int, crowd: float | None = None) -> dict[str, Any]:
     m = RULES["missions"]["list"][day % len(RULES["missions"]["list"])]
-    return {"day": day, "key": m["key"], "action": m["action"], "goal": m["goal"], "text": m["text"].format(goal=m["goal"]),
+    goal = scaled(m["goal"], "people" if m["action"] == "*people" else "care", crowd)
+    return {"day": day, "key": m["key"], "action": m["action"], "goal": goal, "text": m["text"].format(goal=goal),
             "progress": 0, "people": [], "done": False}
 
 
 def _new_day(s: dict[str, Any], now: float, rnd: Rnd) -> None:
     d = day_key(now)
     if not s["mission"] or s["mission"]["day"] != d:
-        s["mission"] = _mission_for(d)
+        s["mission"] = _mission_for(d, s.get("crowd"))
     if not s["boss_plan"] or s["boss_plan"]["day"] != d:
         lo, hi = RULES["boss"]["spawn_hour"]
         b = rnd.pick(RULES["boss"]["list"])
@@ -236,7 +246,8 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
         if plan and not plan["spawned"] and t >= plan["at"] and not s["boss"]:
             b = _boss_def(plan["key"])
             plan["spawned"] = True
-            s["boss"] = {"key": b["key"], "hp": b["hp"], "max": b["hp"], "ends_at": t + RULES["boss"]["duration_hours"] * HOUR, "hits": {}}
+            hp = scaled(b["hp"], "boss", s.get("crowd"))
+            s["boss"] = {"key": b["key"], "hp": hp, "max": hp, "ends_at": t + RULES["boss"]["duration_hours"] * HOUR, "hits": {}}
             line = f"{b['emoji']} BOSS: {b['name']}! {b['intro']}"
             _say(s, line)
             out.append(line)

@@ -71,9 +71,10 @@ def judge_goals(st: dict[str, Any], g: dict[str, Any]) -> str | None:
     return f"🎯 Goals: {len(done)}/{len(gl['keys'])}. {verdict}"
 
 
-def propose_mission(st: dict[str, Any], rnd: engine.Rnd) -> str:
+def propose_mission(st: dict[str, Any], rnd: engine.Rnd, crowd: float | None = None) -> str:
     m = rnd.pick(_words("MISSIONS"))
-    prop = {"text": m["text"].format(goal=m["goal"]), "action": m["action"], "goal": m["goal"], "status": "proposed", "at": time.time()}
+    goal = engine.scaled(m["goal"], "people" if m["action"] == "*people" else "care", crowd)
+    prop = {"text": m["text"].format(goal=goal), "action": m["action"], "goal": goal, "status": "proposed", "at": time.time()}
     st["proposals"] = (st.get("proposals", []) + [prop])[-20:]
     return f"📜 {characters.current().name} proposes a mission for tomorrow: \"{prop['text']}\" (the nurses have to approve it)."
 

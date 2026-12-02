@@ -166,7 +166,10 @@ async def count_members(db: Session, client: Any) -> None:
     from app.models.exchange import ExSetting
 
     day = engine.day_key(time.time())
-    if client is None or state(db).get("members_day") == day:
+    st = state(db)
+    if client is None or (st.get("members_day") == day and all((st.get("members") or {}).get(k) for k in characters.ALL)):
+        return
+    if time.time() - float(st.get("members_try") or 0) < 3600:  # a group that couldn't be counted is tried again in an hour
         return
     got: dict[str, int] = {}
     for c in characters.ALL.values():
@@ -178,7 +181,9 @@ async def count_members(db: Session, client: Any) -> None:
             except Exception:  # noqa: BLE001 - yesterday's number stands
                 pass
     st = state(db)  # read again after the awaits
-    st["members"], st["members_day"] = {**(st.get("members") or {}), **got}, day
+    st["members"], st["members_try"] = {**(st.get("members") or {}), **got}, time.time()
+    if len(got) == len(characters.ALL):
+        st["members_day"] = day
     _save(db, st)
 
 
