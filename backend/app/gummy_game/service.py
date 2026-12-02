@@ -333,7 +333,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
 
     if action == "help":
         _, hv, _ = load(db)
-        await client.answer_callback(cq.get("id"), engine.text("pet_help", PET_HELP)[:200] if pet.on(hv["game"]) else engine.help_text(), alert=True)
+        await client.answer_callback(cq.get("id"), PET_HELP.replace("GUMMY", characters.current().name)[:200] if pet.on(hv["game"]) else engine.help_text(), alert=True)
         return
     ps, rows = players(db)
     from app.gummy_game import goals
