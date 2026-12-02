@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -141,9 +143,7 @@ def test_somebody_already_in_the_group_is_not_counted_as_joined(db: Session) -> 
     assert (t["first_action"], t["joined"], t["in_group_before"], t["group_action"]) == (1, 0, 1, 1)
 
 
-def test_goals_score_and_reward_in_plain_words(db: Session) -> None:
-    from types import SimpleNamespace
-
+def test_goals_and_score_in_plain_words_and_never_a_reward(db: Session) -> None:
     put(db)
     bot = Groups()
     asyncio.run(ads.start(db, bot, S, 9, 9, "ad_c_vs"))
@@ -151,9 +151,17 @@ def test_goals_score_and_reward_in_plain_words(db: Session) -> None:
     live = SimpleNamespace(**{**vars(S), "gummy_goals_mode": "live", "baked_goals_mode": "prepare"})
     with characters.use("gummy"):
         text = ads.today_text(db, live, 9)
-        assert "Your goals today" in text and "Reward: 1 GUMMY a day" in text and "Kiwi Passport" in text and "Claims open now:" in text and "Today: GUMMY" in text
+        assert "Your goals today" in text and "Today: GUMMY" in text and not re.search(r"reward|claim|token|passport|\$|wallet", text, re.I)
     with characters.use("baked"):
-        assert "no reward at the moment" in ads.today_text(db, live, 9)
+        assert not re.search(r"reward|claim|token", ads.today_text(db, live, 9), re.I)
+        ps, _ = svc.players(db)
+        from app.gummy_game import goals
+
+        p = ps.setdefault("9", svc.engine.new_player("Ann"))
+        _, v, _ = svc.load(db)
+        g = goals.ensure(v["game"], p, "9", time.time())
+        g["done"], g["complete"] = dict(g["need"]), True
+        assert "claim" not in goals.panel(db, live, v["game"], p, "9", time.time())[0].lower()  # nothing to claim while it isn't open
     press(db, bot, "tgad:today:gummy")
     assert "The match" in bot.last("send_message")[1][1] and len(bot.last("send_message")[1][1]) < 1500
 
@@ -163,3 +171,101 @@ def test_the_choose_screen_is_taller_and_lights_both_names() -> None:
     assert all(len(g) == ads_art.SELECT_H for g in frames) and len({str(g) for g in frames}) == 4
     for s in ("GUMMY", "BAKED"):
         assert ads_art._width(s, 2) <= 48
+
+
+def preview() -> Any:
+    return SimpleNamespace(**{**vars(S), "tg_ads_mode": "preview"})
+
+
+def test_a_fresh_account_can_test_by_the_secret_link_and_is_in_no_number(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(db)
+    monkeypatch.setattr("app.members.gummy_welcome.is_owner_tg", lambda db, uid: uid == 1)
+    bot, pv = Groups(), preview()
+    asyncio.run(ads.start(db, bot, pv, 9, 9, "ad_c_vs"))
+    assert not bot.calls and db.query(TgAdUser).count() == 0  # owner-only
+    ads.set_test(db, True)
+    code = ads.report(db, pv)["test"]["link"].rsplit("_", 1)[1]
+    asyncio.run(ads.start(db, bot, pv, 9, 9, "ad_c_test0000000000"))  # a guess
+    assert not bot.calls
+    asyncio.run(ads.start(db, bot, pv, 9, 9, f"ad_c_{code}"))
+    act = bot.last("send_animation")[1][3][0][0]["callback_data"]
+    asyncio.run(ads.handle_callback(db, bot, pv, {"id": "1", "data": act, "from": {"id": 9, "first_name": "Ann"}, "message": {"message_id": 3, "chat": {"id": 9, "type": "private"}}}))
+    rep = ads.report(db, pv)
+    assert rep["total"]["starts"] == 0 and all(c["starts"] == 0 for c in rep["campaigns"]) and not any(d["new"] or d["active"] for d in rep["days"])
+    run = rep["test"]["runs"][0]
+    assert run["fresh"] and run["cared"] and not run["passed"]
+    with characters.use("gummy"):
+        ads.on_action(db, pv, 9, False)
+    assert ads.report(db, pv)["test"]["runs"][0]["passed"]
+    for uid in range(20, 30):
+        asyncio.run(ads.start(db, Groups(), pv, uid, uid, f"ad_c_{code}"))
+    assert len(ads._testers(db)) == ads.MAX_TESTERS
+    ads.set_test(db, False)
+    assert ads.report(db, pv)["test"]["link"] is None and not ads.open_for(db, pv, 99, code)
+    for bad in ("test1", "other"):
+        with pytest.raises(ValueError):
+            ads.save_campaign(db, bad, "both", "x", 0)
+
+
+def test_people_an_ad_brought_are_offered_no_gift(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    put(db)
+    monkeypatch.setattr("app.members.gummy_welcome.visible", lambda *a: True)
+    ads.record_start(db, 9, "both", "vs")
+    db.commit()
+    with characters.use("gummy"):
+        assert svc._nudge(db, S, 9, {}, time.time()) is None
+        assert svc._nudge(db, S, 8, {}, time.time()) is not None
+
+
+def test_daily_players_and_the_cost_of_one(db: Session) -> None:
+    put(db)
+    ads.save_campaign(db, "vs", "both", "GUMMY VS BAKED", 30.0)
+    for uid in (9, 10, 11):
+        asyncio.run(ads.start(db, Groups(), S, uid, uid, "ad_c_vs"))
+    for uid, i in ((9, 0), (10, 1)):
+        bot = Groups()
+        kb = ads.first_screen(db, "vs", "both")[2]
+        asyncio.run(ads.handle_callback(db, bot, S, {"id": "1", "data": kb[i][0]["callback_data"], "from": {"id": uid, "first_name": f"P{uid}"}, "message": {"message_id": 3, "chat": {"id": uid, "type": "private"}}}))
+    r = ads.report(db, S)
+    assert (r["total"]["new_starts"], r["total"]["active_today"], r["total"]["active_7d"], r["total"]["cost_per_active"]) == (3, 2, 2, 15.0)
+    d = r["days"][0]
+    assert len(r["days"]) == 14 and (d["new"], d["cared"], d["gummy"], d["baked"], d["active"], d["active_gummy"], d["active_baked"]) == (3, 2, 1, 1, 2, 1, 1)
+    later = ads.report(db, S, time.time() + 8 * 86400)
+    assert (later["total"]["active_7d"], later["total"]["cost_per_active"]) == (0, None)
+
+
+def test_the_launch_checklist_reads_telegram_and_the_switches(db: Session) -> None:
+    put(db)
+
+    class T:
+        async def get_short_description(self) -> str:
+            return ""
+
+        async def get_chat(self, chat: Any) -> dict[str, Any]:
+            return {"id": -5, "description": "i am a stoner and i love gettin high" if "baked" in str(chat) else "A gummy bear"}
+
+        async def get_me(self) -> dict[str, Any]:
+            return {"id": 7}
+
+        async def get_chat_member(self, chat: Any, uid: int) -> dict[str, Any]:
+            return {"status": "administrator"}
+
+    live = SimpleNamespace(**{**vars(S), "gummy_goals_mode": "live", "baked_goals_mode": "prepare", "gummy_life_chat": "@thegummyonsolana", "baked_life_chat": "@bakedonsol", "tg_ads_mode": "preview", "gummy_welcome_mode": "preview", "gummy_tips_mode": "live"})
+    x = asyncio.run(ads.checklist(db, T(), live))
+    st = {i["key"]: i["state"] for i in x["items"]}
+    assert not x["ready"] and st["about"] == "fix" and st["baked_text"] == "fix" and st["gummy_text"] == "ok" and st["gummy_bot"] == "ok"
+    assert st["gummy_claims"] == "risk" and st["baked_claims"] == "ok" and st["tips"] == "risk" and st["gift"] == "ok" and st["words"] == "ok" and st["fresh"] == "fix" and st["mode"] == "fix"
+    ads.set_tick(db, "telegram_ok", True)
+    assert {i["key"]: i["state"] for i in asyncio.run(ads.checklist(db, None, live))["items"]}["telegram_ok"] == "ok"
+    assert {i["key"]: i["state"] for i in asyncio.run(ads.checklist(db, None, live))["items"]}["about"] == "unknown"
+    with pytest.raises(ValueError):
+        ads.set_tick(db, "mode", True)
+
+
+def test_the_admin_routes(client: Any) -> None:
+    x = client.get("/api/tg-ads/checklist")
+    assert x.status_code == 200 and any(i["key"] == "fresh" for i in x.json()["items"])
+    assert client.post("/api/tg-ads/tick", json={"key": "budget_ok", "on": True}).status_code == 200
+    assert client.post("/api/tg-ads/tick", json={"key": "nope", "on": True}).status_code == 422
+    assert "test" in client.post("/api/tg-ads/test-link", json={"on": True}).json()["test"]["link"]
+    assert client.post("/api/tg-ads/campaign", json={"code": "test9", "who": "both"}).status_code == 422

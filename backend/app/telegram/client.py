@@ -134,6 +134,10 @@ class TelegramBotClient:
         # Long polling: allow the HTTP request to outlive Telegram's own wait.
         return await self._call("getUpdates", params, read_timeout=timeout + 15)
 
+    async def get_short_description(self) -> str:
+        """The About text on the bot's page."""
+        return str((await self._call("getMyShortDescription") or {}).get("short_description") or "")
+
     async def get_chat(self, chat_id: int | str) -> dict[str, Any]:
         return await self._call("getChat", {"chat_id": chat_id})
 

@@ -10,6 +10,8 @@ from pydantic import Field
 from app.api.deps import DbSession, Runtime
 from app.api.schemas import StrictInput
 from app.gummy_game import ads
+from app.telegram.errors import TelegramNotConfiguredError
+from app.telegram.service import make_client
 
 router = APIRouter(tags=["tg-ads"])
 
@@ -32,4 +34,40 @@ def campaign(payload: CampaignIn, db: DbSession, runtime: Runtime) -> dict[str, 
         ads.save_campaign(db, payload.code, payload.who, payload.name, payload.spend_usd)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+    return ads.report(db, runtime.settings)
+
+
+class OnIn(StrictInput):
+    on: bool
+
+
+class TickIn(OnIn):
+    key: str = Field(..., max_length=24)
+
+
+@router.get("/tg-ads/checklist")
+async def checklist(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    try:
+        client = make_client(runtime.settings, runtime.telegram.transport)
+    except TelegramNotConfiguredError:
+        return await ads.checklist(db, None, runtime.settings)
+    try:
+        return await ads.checklist(db, client, runtime.settings)
+    finally:
+        await client.aclose()
+
+
+@router.post("/tg-ads/tick")
+async def tick(payload: TickIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    try:
+        ads.set_tick(db, payload.key, payload.on)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return await checklist(db, runtime)
+
+
+@router.post("/tg-ads/test-link")
+def test_link(payload: OnIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """The fresh-user test: a new secret link (the one before stops), or none."""
+    ads.set_test(db, payload.on)
     return ads.report(db, runtime.settings)

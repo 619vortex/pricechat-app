@@ -345,6 +345,10 @@ def _nudge(db: Session, settings: Any, uid: int, p: dict[str, Any], now: float) 
         return None
     if not gummy_welcome.visible(settings, gummy_welcome.is_owner_tg(db, uid)):
         return None
+    from app.gummy_game import ads
+
+    if ads.arrived(db, uid):  # no reward offers to people an advertisement brought (Telegram's rule 5.6)
+        return None
     p["nudged"] = engine.day_key(now)
     gummy_welcome.event(db, "card", tg_user_id=uid, source="game")
     return engine.RULES["passport_nudge"]

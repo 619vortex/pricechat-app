@@ -96,7 +96,7 @@ def after_act(db: Session, game: dict[str, Any], p: dict[str, Any], uid: str, na
 
     m = member_of_tg(db, int(uid))
     _record(db, "complete", m.id if m else None, int(uid), str(g["day"]), 0, status="done", details={"member": m is not None})
-    return ["🎯 All your goals are done! Tap 🎯 to claim."]
+    return ["🎯 All your goals are done!" + (" Tap 🎯 to claim." if mode() == "live" else "")]
 
 
 def _record(db: Session, kind: str, member_id: int | None, tg: int, ref: str, amount: int, status: str, details: dict[str, Any] | None = None) -> bool:
@@ -477,7 +477,10 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
     rows += [row[:2], row[2:]]
     claimed = bool(db.scalar(select(GgReward.id).where(GgReward.character == who.key, GgReward.kind == "claim", GgReward.tg_user_id == int(uid),
                                                      GgReward.ref == str(g["day"]))))
-    if claimed:
+    if mode(settings) != "live":  # rewards off: the panel says nothing about claiming
+        if g["complete"]:
+            lines.append("🎉 All done! See you tomorrow.")
+    elif claimed:
         lines.append(f"🎁 Claimed today: +{AMOUNT} {who.name}. See you tomorrow.")
     elif g["complete"] and m is None:
         lines.append(f"🎉 All done! A free Kiwi Passport is all you need to claim {AMOUNT} {who.name}.")
@@ -491,7 +494,8 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
         rows.append([b])
     else:
         bal = balance(db, m.id)
-        lines.append(f"🥝 Passport balance: <b>{bal} {who.name}</b> (withdraw from {config(db)['min_withdraw']})")
+        if bal or mode(settings) == "live":
+            lines.append(f"🥝 Passport balance: <b>{bal} {who.name}</b> (withdraw from {config(db)['min_withdraw']})")
         if mode(settings) == "live" and bal >= int(config(db)["min_withdraw"]):
             rows.append([{"text": f"💸 Withdraw {bal} {who.name}", "callback_data": who.prefix + "withdraw"}])
     rows.append([{"text": "☰ Menu", "callback_data": who.prefix + "menu"}])
@@ -504,7 +508,7 @@ def reward_lines(db: Session, settings: Any, p: dict[str, Any], uid: str, now: f
 
     who, cfg = characters.current(), config(db)
     if mode(settings) != "live":
-        return ["🎁 <b>Reward</b>", f"{who.name} has no reward at the moment. Playing is the point."]
+        return []
     m, t = gummy_welcome.member_of_tg(db, int(uid)), treasury(db, now, settings)
     g = p.get("goals") or {}
     done = g.get("day") == day_of(now) and bool(g.get("complete"))

@@ -2,7 +2,7 @@
 
 t.me/<bot>?start=ad_<g|b|c>_<campaign>   (GUMMY, BAKED, or both to choose from)
   The ad's own screen: one button a bear, and the tap that chooses him is already the first care -> his reaction, the team and today's score ->
-  his community and the pinned game. 🎯 shows today's goals, the score and who can get a reward, in plain words.
+  his community and the pinned game. 🎯 shows today's goals and the score in plain words. Rewards are named nowhere in it (owner, 2026-12-02).
 
 It's the same game: the action goes through the game's own button handler (same bear, same player row, same goals), so what somebody does in
 the private chat is theirs when they join the group. No registration, no purchase, nothing about tokens before they play.
@@ -58,11 +58,52 @@ def mode(settings: Any = None) -> str:
     return m if m in ("off", "preview", "live") else "off"
 
 
-def open_for(db: Session, settings: Any, uid: int) -> bool:
+TEST = "test"  # the fresh-user test's campaign: those accounts are left out of every number
+MAX_TESTERS = 5
+
+
+def open_for(db: Session, settings: Any, uid: int, code: str = "") -> bool:
+    """Who may use the funnel. In preview: the owner, and the few accounts that came by the owner's own test link."""
     from app.members.gummy_welcome import is_owner_tg
 
     m = mode(settings)
-    return m == "live" or (m == "preview" and is_owner_tg(db, uid))
+    if m != "preview" or is_owner_tg(db, uid):
+        return m != "off"
+    r = _row(db, uid)
+    if r is not None:
+        return r.campaign == TEST
+    return bool(code) and code == _value(db).get("test") and len(_testers(db)) < MAX_TESTERS
+
+
+def arrived(db: Session, uid: int) -> bool:
+    return _row(db, uid) is not None
+
+
+def _testers(db: Session) -> list[Any]:
+    from app.models.gummy_life import TgAdUser
+
+    return list(db.scalars(select(TgAdUser).where(TgAdUser.campaign == TEST).order_by(TgAdUser.id)).all())
+
+
+def set_test(db: Session, on: bool) -> None:
+    """A new link for the fresh-user test (the one before stops working), or none."""
+    import secrets
+
+    _put(db, {**_value(db), "test": TEST + secrets.token_hex(5) if on else None})
+
+
+def set_tick(db: Session, key: str, on: bool) -> None:
+    if key not in TICKS:
+        raise ValueError("unknown check")
+    v = _value(db)
+    _put(db, {**v, "ticks": {**(v.get("ticks") or {}), key: utcnow().isoformat() if on else None}})
+
+
+def _put(db: Session, v: dict[str, Any]) -> None:
+    from app.models.exchange import ExSetting
+
+    db.merge(ExSetting(key=KEY, value=v, updated_at=utcnow()))
+    db.commit()
 
 
 # --- campaigns -------------------------------------------------------------------------------------------------------------------------------
@@ -90,6 +131,8 @@ def save_campaign(db: Session, code: str, who: str, name: str, spend_usd: float)
 
     if not re.fullmatch(r"[a-z0-9]{1,24}", code):
         raise ValueError("The code is 1 to 24 small letters and digits.")
+    if code.startswith(TEST) or code == "other":
+        raise ValueError("That code is kept for the fresh-user test.")
     if who not in LETTER:
         raise ValueError("gummy, baked or both")
     if not 0 <= spend_usd <= 1_000_000:
@@ -141,7 +184,7 @@ def record_start(db: Session, uid: int, who: str, code: str) -> Any:
     existing = member_of_tg(db, uid) is not None or any(db.scalar(select(M.id).where(M.tg_user_id == uid)) for M in (GgPlayer, BkPlayer))
     try:
         with db.begin_nested():
-            r = TgAdUser(tg_user_id=int(uid), campaign=code if c and c["who"] == who else "other", link_who=who, existing=existing, data={})
+            r = TgAdUser(tg_user_id=int(uid), campaign=TEST if code == _value(db).get("test") else code if c and c["who"] == who else "other", link_who=who, existing=existing, data={})
             db.add(r)
     except IntegrityError:
         return _row(db, uid)
@@ -210,7 +253,7 @@ def first_screen(db: Session, code: str, who: str) -> tuple[bytes, str, list[lis
 async def start(db: Session, client: Any, settings: Any, chat_id: int, uid: int, payload: str) -> None:
     """/start ad_g_code (a private chat; the person pressed Start)."""
     m = START.match(payload)
-    if not m or not open_for(db, settings, uid):
+    if not m or not open_for(db, settings, uid, m[2]):
         return
     who, code = WHO[m[1]], m[2]
     r = record_start(db, uid, who, code)
@@ -316,7 +359,7 @@ def _kb_done(c: Any, v: dict[str, Any], more: bool = True) -> list[list[dict[str
 
 
 def today_text(db: Session, settings: Any, uid: int) -> str:
-    """Goals, team score and reward in plain words (for the character in use)."""
+    """Goals and team score in plain words (for the character in use). Never a reward: this is part of the advertisement."""
     from app.gummy_game import goals, league, service
 
     c, now = characters.current(), time.time()
@@ -332,8 +375,6 @@ def today_text(db: Session, settings: Any, uid: int) -> str:
                 *(f"{'✅' if g['done'].get(a, 0) >= n else '⬜'} {acts[a]['emoji']} {acts[a]['label']}" + (f" {min(n, g['done'].get(a, 0))}/{n}" if n > 1 else "") for a, n in g["need"].items()), ""]
     if league.mode(settings) == "live":
         out += ["⚔️ <b>The match</b>", league.lead(db), "Every day is worth 100 points and the better bear takes the day. Most days by Sunday wins the season.", ""]
-    if goals.mode(settings) != "off":
-        out += goals.reward_lines(db, settings, p, str(uid), now)
     return "\n".join(out).strip() or f"Look after {c.name} with everybody in his group."
 
 
@@ -431,8 +472,9 @@ def report(db: Session, settings: Any, now: float | None = None) -> dict[str, An
 
     now = now or time.time()
     camps = campaigns(db)
-    users = db.scalars(select(TgAdUser)).all()
-    ids = {u.tg_user_id for u in users}
+    rows = db.scalars(select(TgAdUser).order_by(TgAdUser.id)).all()
+    users = [u for u in rows if u.campaign != TEST]
+    ids = {u.tg_user_id for u in rows}
     days: dict[int, set[int]] = {}
     for M in (GgPlayer, BkPlayer):
         for uid, d in db.execute(select(M.tg_user_id, M.data)):
@@ -453,7 +495,37 @@ def report(db: Session, settings: Any, now: float | None = None) -> dict[str, An
                          sum(float(c["spend_usd"]) for c in camps.values() if c["who"] == w), now) for w in ("gummy", "baked")}
     from app.gummy_game import versus
 
-    return {"mode": mode(settings), "campaigns": out, "total": total, "teams": teams, "versus": versus.view(db), "eligibility": ELIGIBILITY}
+    code = _value(db).get("test")
+    return {"mode": mode(settings), "campaigns": out, "total": total, "teams": teams, "versus": versus.view(db), "eligibility": ELIGIBILITY,
+            "days": _days(users, days, now),
+            "test": {"link": link(db, code, "both") if code else None, "max": MAX_TESTERS,
+                     "runs": [{"fresh": not u.existing, "in_group_before": bool((u.data or {}).get("before")), "started": _iso(u.started_at), "team": u.who, "cared": _iso(u.acted_at),
+                               "joined": _iso(u.joined_at), "played_in_group": _iso(u.group_acted_at), "passed": passed(u)} for u in rows if u.campaign == TEST]}}
+
+
+def passed(u: Any) -> bool:
+    """A whole first visit by somebody new: start, care, joined by themselves, cared in the group."""
+    return bool(not u.existing and not (u.data or {}).get("before") and u.acted_at and u.joined_at and u.group_acted_at)
+
+
+def _iso(t: Any) -> str | None:
+    a = _aware(t)
+    return a.isoformat() if a else None
+
+
+def _days(users: list[Any], days: dict[int, set[int]], now: float, n: int = 14) -> list[dict[str, Any]]:
+    """The last two weeks, newest first, each Dubai day: who came, chose, cared, joined, and who played that day."""
+    new, today = [u for u in users if not u.existing], engine.day_key(now)
+    key = lambda t: engine.day_key(_aware(t).timestamp()) if t else None  # noqa: E731
+    out = []
+    for d in range(today, today - n, -1):
+        act = [u for u in new if d in days.get(u.tg_user_id, set())]
+        out.append({"date": datetime.fromtimestamp(d * 86400, timezone.utc).date().isoformat(),
+                    "new": sum(1 for u in new if key(u.started_at) == d), "cared": sum(1 for u in new if key(u.acted_at) == d),
+                    "gummy": sum(1 for u in new if key(u.acted_at) == d and u.who == "gummy"), "baked": sum(1 for u in new if key(u.acted_at) == d and u.who == "baked"),
+                    "joined": sum(1 for u in new if key(u.joined_at) == d), "active": len(act),
+                    "active_gummy": sum(1 for u in act if u.who == "gummy"), "active_baked": sum(1 for u in act if u.who == "baked")})
+    return out
 
 
 def _numbers(users: list[Any], days: dict[int, set[int]], comp: dict[int, int], claims: dict[int, int], member_of: Any, spend: float, now: float) -> dict[str, Any]:
@@ -471,8 +543,12 @@ def _numbers(users: list[Any], days: dict[int, set[int]], comp: dict[int, int], 
         back = sum(1 for u in base if engine.day_key(_aware(u.acted_at).timestamp()) + n in days.get(u.tg_user_id, set()))
         return {"of": len(base), "back": back, "pct": round(100 * back / len(base), 1) if base else None}
 
+    today = engine.day_key(now)
+    today_n = sum(1 for u in new if today in days.get(u.tg_user_id, set()))
+    week_n = sum(1 for u in new if days.get(u.tg_user_id, set()) & set(range(today - 6, today + 1)))
     secs = sorted((_aware(u.acted_at) - _aware(u.started_at)).total_seconds() for u in active)
-    return {"first_care_seconds": round(secs[len(secs) // 2], 1) if secs else None, "under_30s": sum(1 for x in secs if x <= 30), "starts": len(users), "new_starts": len(new), "existing": len(users) - len(new),
+    return {"active_today": today_n, "active_7d": week_n, "cost_per_active": round(spend / week_n, 2) if week_n and spend else None, "cost_per_join": round(spend / j, 2) if (j := sum(1 for u in new if u.joined_at)) and spend else None,
+            "first_care_seconds": round(secs[len(secs) // 2], 1) if secs else None, "under_30s": sum(1 for x in secs if x <= 30), "starts": len(users), "new_starts": len(new), "existing": len(users) - len(new),
             "picked": {w: sum(1 for u in new if u.who == w) for w in ("gummy", "baked")}, "first_action": len(active),
             "joined": sum(1 for u in new if u.joined_at), "in_group_before": sum(1 for u in new if (u.data or {}).get("before")), "group_action": sum(1 for u in new if u.group_acted_at),
             "goal_completions": sum(comp.get(u.tg_user_id, 0) for u in new), "goal_players": sum(1 for u in new if comp.get(u.tg_user_id)),
@@ -492,9 +568,79 @@ ELIGIBILITY: list[dict[str, str]] = [
     {"rule": "5.3 No third-party trademarks", "state": "ok", "note": "Tamagotchi is a registered brand, so no ad or first screen says it: 'pocket pet'."},
     {"rule": "5.4 No scare tactics, personal questions or comparing with another brand", "state": "ok", "note": "Both bears are ours. GUMMY is 'dramatic', not dying; no questions about the reader."},
     {"rule": "5.6 No gaming involving prizes or goods of any value", "state": "risk",
-     "note": "The ads and the screens up to the group never mention rewards; the optional Goals and score page explains GUMMY's. His daily goals pay a real token: ask Telegram Ads before paying, or advertise with claims off."},
+     "note": "The ads and every screen up to the group never mention rewards. GUMMY's daily goals and tips still pay a real token in the game: ask Telegram Ads before paying, or advertise with both off."},
     {"rule": "5.11 No incentivised actions", "state": "risk", "note": "A token for completing tasks can read as this. Never reward joining a group or channel."},
     {"rule": "5.9 No drugs", "state": "risk", "note": "BAKED's own Telegram group describes him as a stoner who loves getting high. Expect ads that lead there to be refused while it says so."},
     {"rule": "Blockchain rules: TON only, for bots with a Mini App", "state": "ok", "note": "Our bot has no Mini App, so it's exempt. Adding one would end this exemption."},
     {"rule": "5.7 No financial promises", "state": "ok", "note": "No price, profit or trading words anywhere in the funnel."},
 ]
+
+
+# --- the launch checklist ---------------------------------------------------------------------------------------------------------------------------
+
+TICKS = {"telegram_ok": "Telegram confirmed in writing that this bot and its groups may advertise", "budget_ok": "Budget and targeting decided (nothing is spent before this)"}
+DRUGS = re.compile(r"stoner|gett?in ?'?g? (high|hi\b)|get high|weed|cannabis|\b420\b", re.I)
+ASK = ("Hello. We want to advertise the bot @{bot}: a free virtual-pet game where people look after one of two cartoon bears, GUMMY or BAKED, as two teams. "
+       "Both bears also have an existing Solana token. The ads, the bot's welcome and the pages they lead to don't mention tokens, rewards or prices. "
+       "Inside the game, GUMMY players with a free account can currently claim 1 GUMMY token a day for finishing care tasks, and active players are sometimes "
+       "tipped GUMMY. Nothing is sold and there is no betting. The groups the bot leads to also show posts about the tokens. "
+       "1) May we advertise the bot as it is (guidelines 5.6 and 5.11)? 2) If not, is it eligible with the claims and tips switched off? "
+       "3) Is it a problem that the groups talk about the tokens? Thank you.")
+
+
+async def checklist(db: Session, client: Any, settings: Any) -> dict[str, Any]:
+    """Every point before money is spent, read from Telegram and the settings now; the rest the owner ticks off. Read only."""
+    from app.gummy_game import goals, service, tips
+    from app.members import gummy_welcome
+
+    items: list[dict[str, Any]] = []
+
+    def add(key: str, label: str, state: str, note: str, tick: bool = False) -> None:
+        items.append({"key": key, "label": label, "state": state, "note": note, "tick": tick})
+
+    async def ask(coro: Any) -> Any:
+        try:
+            return await coro
+        except Exception as exc:  # noqa: BLE001 - a question Telegram didn't answer is shown as such
+            log.info("ads checklist: %s", type(exc).__name__)
+            return None
+
+    about = await ask(client.get_short_description()) if client is not None else None
+    add("about", "The bot has an About text", "unknown" if about is None else "ok" if about.strip() else "fix",
+        "Telegram didn't answer." if about is None else about.strip() or "Empty. BotFather › /setabouttext. Suggestion: Look after GUMMY or BAKED with your team. A free pixel pet game.")
+    for c in characters.ALL.values():
+        with characters.use(c.key):
+            chat = service.target_chat(db, settings)
+            info = await ask(client.get_chat(chat)) if client is not None and chat else None
+            me = await ask(client.get_me()) if info else None
+            m = await ask(client.get_chat_member(info["id"], me["id"])) if info and me else None
+            d = str((info or {}).get("description") or "")
+            bad = bool(DRUGS.search(d))
+            add(f"{c.key}_text", f"{c.name}'s group description", "unknown" if info is None else "fix" if bad or not d else "ok",
+                "Telegram didn't answer." if info is None else ("Names drugs, which rule 5.9 forbids: " if bad else "") + (d[:140] or "Empty."))
+            admin = (m or {}).get("status") in ("administrator", "creator")
+            add(f"{c.key}_bot", f"The bot is an admin in {c.name}'s group", "unknown" if m is None else "ok" if admin else "fix",
+                "Needed to keep the pinned game and to see who joins." if not admin else "Yes.")
+            _, v, _ = service.load(db)
+            pin = (v.get("msg") or {}).get("link")
+            add(f"{c.key}_pin", f"PLAY WITH TEAM {c.name} opens his pinned game", "ok" if pin else "fix", pin or "The pinned game message has no link yet: it would open the group instead.")
+            gm = goals.mode(settings)
+            add(f"{c.key}_claims", f"{c.name}'s daily token claims", "risk" if gm == "live" else "ok",
+                f"Live: rule 5.6 forbids games with prizes of any value. To switch off: {c.key.upper()}_GOALS_MODE=prepare (the goals stay, claiming and withdrawing close)." if gm == "live" else "Off: the goals are just goals.")
+            if c.key == "gummy":
+                t = tips.mode(settings)
+                add("tips", "GUMMY tips to active players", "risk" if t == "live" else "ok", "Live: real tokens. To switch off: GUMMY_TIPS_MODE=off." if t == "live" else "Off.")
+    w = gummy_welcome.mode(settings)
+    add("gift", "The 100 GUMMY welcome gift", "risk" if w == "live" else "ok", "Live: people the ads bring aren't shown it, but the group's members are." if w == "live" else "Not public.")
+    words = " ".join(c["title"] + " " + c["ad"] + " " + c["screen"] for c in CONCEPTS.values()) + PICK + AFTER + AFTER_FREE
+    clean = not re.search(r"token|reward|claim|prize|earn|\$|price|free", words, re.I) and all(len(c["ad"]) <= AD_LIMIT for c in CONCEPTS.values())
+    add("words", "The ads and the welcome name no reward, price or token", "ok" if clean else "fix", "All three ads, under 160 characters each.")
+    done = [u for u in _testers(db) if passed(u)]
+    add("fresh", "Fresh-user test passed", "ok" if done else "fix", f"{len(done)} of {len(_testers(db))} test accounts went all the way." if _testers(db) else "Not run yet: make a test link below and use a Telegram account that never played.")
+    ticks = _value(db).get("ticks") or {}
+    for k, label in TICKS.items():
+        add(k, label, "ok" if ticks.get(k) else "fix", f"Ticked {str(ticks[k])[:10]}." if ticks.get(k) else "You tick this one.", True)
+    add("mode", "The funnel is open to everybody", "ok" if mode(settings) == "live" else "fix", f"TG_ADS_MODE={mode(settings)}. Switch it last, after everything above.")
+    from app.telegram.ingestion import get_bot_state
+
+    return {"items": items, "ready": all(i["state"] == "ok" for i in items), "ask": ASK.format(bot=get_bot_state(db).bot_username or "cryptopricechatbot")}
