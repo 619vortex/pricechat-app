@@ -14,7 +14,14 @@ export interface GoalsView {
   completions: number; players: number; returning: number; next_day_return: number; claims: number; claimers: number; conversions: number; without_passport: number;
   withdrawals: { requested: number; paid: number; tokens_paid: number };
 }
+export interface XView {
+  mode: string; paused: boolean; has_keys: boolean; connected: boolean; account: { username: string } | null; username: string; redirect: string; error: string | null;
+  spent_today: number; day_limit: number; slots: Record<string, string>;
+  posts: { id: string; fmt: string; text: string; options: string[]; status: string; at: number; xid: string | null; metrics: { likes: number; replies: number; reposts: number; seen: number } | null }[];
+  lines: { id: string; name: string; text: string; votes: number; status: string }[];
+}
 export interface Brain {
+  x?: XView | null;
   goals?: GoalsView;
   modes: { game: string; story: string; wallet: string };
   paused: boolean;
@@ -131,6 +138,44 @@ function Goals({ d }: { d: Brain }) {
   );
 }
 
+/** GUMMY's own X account (backend app/gummy_game/x_life.py): connect it, see what he posted, approve the community's lines. */
+function XAccount({ d, onChange, fail }: { d: Brain; onChange: (fn: () => Promise<Brain>) => void; fail: (e: unknown) => void }) {
+  const { BASE } = useContext(BrainContext);
+  const [id, setId] = useState("");
+  const [secret, setSecret] = useState("");
+  const x = d.x;
+  if (!x) return null;
+  const said = new URLSearchParams(window.location.search).get("x_error");
+  async function connect() {
+    try { window.location.assign((await post<{ url: string }>(`${BASE}/x/connect`)).url); } catch (e) { fail(e); }
+  }
+  return (
+    <Card title={<>GUMMY's X <Badge tone={MODE_TONE[x.mode] ?? "neutral"}>{x.mode}</Badge> <Badge tone={x.connected ? "good" : "warn"}>{x.connected ? `@${x.account?.username}` : "not connected"}</Badge></>}
+      actions={<button className="btn btn-sm" onClick={() => onChange(() => post<Brain>(`${BASE}/x/${x.paused ? "resume" : "pause"}`))}>{x.paused ? "Resume posting" : "Pause posting"}</button>}>
+      <p className="muted small">Up to three posts a day (Dubai: {Object.entries(x.slots).map(([k, v]) => `${k} ${v}`).join(", ")}), written by the PC, never a link. Until it's connected, they're only kept here.
+        Spent today ${x.spent_today.toFixed(3)} of ${x.day_limit.toFixed(2)}.</p>
+      {(said || x.error) && <p className="small" role="alert">{said ?? x.error}</p>}
+      {!x.connected && <>
+        <p className="small">In the X developer portal, open the app's user authentication settings: Web App, Read and write, callback <code>{x.redirect}</code>. Then paste its OAuth 2.0 Client ID and Client Secret here and connect while signed in to X as @{x.username}.</p>
+        <form className="rwa-actions" onSubmit={(e) => { e.preventDefault(); onChange(() => post<Brain>(`${BASE}/x/keys`, { client_id: id.trim(), client_secret: secret.trim() })); setSecret(""); }}>
+          <input className="input" value={id} onChange={(e) => setId(e.target.value)} placeholder={x.has_keys ? "Client ID (saved)" : "Client ID"} aria-label="Client ID" autoComplete="off" />
+          <input className="input" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="Client Secret" aria-label="Client Secret" autoComplete="off" />
+          <button className="btn" type="submit" disabled={id.trim().length < 10 || secret.trim().length < 10}>Save</button>
+          <button className="btn btn-primary" type="button" disabled={!x.has_keys} onClick={() => void connect()}>Connect X</button>
+        </form></>}
+      {x.connected && <p><button className="btn btn-sm btn-ghost" onClick={() => onChange(() => post<Brain>(`${BASE}/x/disconnect`))}>Disconnect</button></p>}
+      {x.lines.length > 0 && <><p className="muted small">Lines from the Telegram community. An approved one is posted at {x.slots.troll} without the writer's name.</p>
+        <ul className="list small">{x.lines.map((l) => <li key={l.id}><Badge tone={l.status === "approved" ? "good" : l.status === "chosen" ? "warn" : "neutral"}>{l.status}</Badge> {l.text} · {l.name}, {l.votes} votes{" "}
+          <span className="rwa-actions">{l.status !== "approved" && <button className="btn btn-sm" onClick={() => onChange(() => post<Brain>(`${BASE}/x/line/${l.id}/approve`))}>Approve</button>}
+            <button className="btn btn-sm" onClick={() => onChange(() => post<Brain>(`${BASE}/x/line/${l.id}/reject`))}>Reject</button></span></li>)}</ul></>}
+      {x.posts.length === 0 ? <Empty>Nothing written yet.</Empty> : (
+        <ul className="list small">{x.posts.map((p) => <li key={p.id}><Badge tone={p.status === "posted" ? "good" : p.status === "failed" || p.status === "unknown" ? "bad" : "warn"}>{p.status}</Badge>{" "}
+          <b>{p.fmt}</b> {p.text}{p.options.length > 0 ? ` [${p.options.join(" | ")}]` : ""}{p.metrics ? ` · ${p.metrics.likes} likes, ${p.metrics.replies} replies, ${p.metrics.reposts} reposts` : ""}{" "}
+          {p.xid && <a href={`https://x.com/${x.username}/status/${p.xid}`} target="_blank" rel="noreferrer">open</a>}</li>)}</ul>)}
+    </Card>
+  );
+}
+
 function BrainPage() {
   const { BASE, name } = useContext(BrainContext);
   const b = useApi(() => request<Brain>(BASE));
@@ -161,6 +206,7 @@ function BrainPage() {
 
           <Controls d={d} onChange={(fn) => void act(fn)} />
           <Comedy d={d} />
+          <XAccount d={d} onChange={(fn) => void act(fn)} fail={setErr} />
           <Goals d={d} />
 
           <Card title="Today and what's next">

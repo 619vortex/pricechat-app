@@ -290,6 +290,8 @@ class Settings(BaseSettings):
     baked_life_mode: str = Field("off", pattern="^(off|preview|live)$")
     baked_life_chat: str = "@bakedonsol"
     # the deeper Tamagotchi (app/gummy_game/pet.py), each character by himself: off | live
+    gummy_x_mode: str = Field("off", pattern="^(off|shadow|live)$")  # GUMMY's own X account (app/gummy_game/x_life.py), apart from Price Chat's
+    gummy_x_username: str = "gummyonsolana"  # the only account that can be connected there
     gummy_pet_mode: str = Field("off", pattern="^(off|live)$")
     # GUMMY vs BAKED, the daily match (app/gummy_game/versus.py): off | live
     versus_mode: str = Field("off", pattern="^(off|live)$")
