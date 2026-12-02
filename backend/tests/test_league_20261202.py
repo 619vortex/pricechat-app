@@ -255,7 +255,7 @@ def test_the_scoreboard_is_in_both_groups_and_the_private_bot_without_flooding(d
     assert len(bot.calls) == 2  # every five minutes at most, and only in the bears' groups
     run(league.command(db, bot, S, 9, False))
     kb = bot.calls[-1][1][2]
-    assert [b["callback_data"] for r in kb for b in r if "callback_data" in b] == [f"lg:{k}" for k in league.TABS]
+    assert [b["callback_data"] for r in kb for b in r if "callback_data" in b] == ["lg:join:gummy", "lg:join:baked", *[f"lg:{k}" for k in league.TABS]]
     for k in league.TABS:
         run(league.handle_callback(db, bot, S, {"id": "1", "data": f"lg:{k}", "message": {"message_id": 3, "chat": {"id": 9}}}))
         text = bot.last("edit_message_text")[1][2]

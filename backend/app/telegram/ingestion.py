@@ -790,6 +790,17 @@ class TelegramIngestor:
                     continue
             from app.gummy_game import league
 
+            from app.gummy_game import x_life
+
+            if x_life.is_ours(text) and not group and x_life.mode(psettings) != "off":  # /tweet: a line for GUMMY's X, in the private chat
+                try:
+                    said = x_life.submit(self.db, psettings, user_id, author or "", text.strip()[len(text.strip().split()[0]):], utcnow().timestamp())
+                    if said:
+                        await self.client.send_message(chat_id, said)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY's X line not taken (%s)", type(exc).__name__)
+                continue
             if league.is_ours(text):  # the GUMMY VS BAKED League: /league (inert while LEAGUE_MODE is off)
                 try:
                     if await league.command(self.db, self.client, psettings, chat_id, group, msg_id):

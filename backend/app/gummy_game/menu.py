@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.gummy_game import characters, engine, pet
 from app.gummy_game import pet_words as W
 
-PAGES = ("home", "care", "wear", "food", "album", "us", "top", "how")
+PAGES = ("home", "care", "wear", "food", "album", "us", "top", "how", "x")
 
 
 def start_word() -> str:
@@ -103,6 +103,10 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
         return "\n".join(lines), [[_b("🤲 Look after him", "m:care")], back]
     if name == "top":
         return f"🏆 <b>{who.name}'s caretakers</b>\n\n{esc(engine.leaderboard(ps, now, uid))}", [back]
+    from app.gummy_game import x_life
+
+    if name == "x" and x_life.mode(settings) != "off":
+        return x_life.page(db, settings, uid)
     if name == "how":
         return (f"❓ <b>How it works</b>\n\nEverybody looks after the same {who.name}. What you do here happens in his group too.\n\n"
                 "🟢 A green button is what he wants most right now.\n🍽 His food changes every half hour. He has favourites: find them.\n"
@@ -128,7 +132,8 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
         lines.append(league.short(db, now))
         row.append(_b("⚔️ League", "m:league"))
     return "\n".join(lines), [[_b("🤲 Look after him", "m:care", "success")], *([row] if row else []), [_b("👗 Wardrobe", "m:wear"), _b("📖 Food diary", "m:food")],
-                              [_b("🖼 Album", "m:album"), _b("💗 You & him", "m:us")], [_b("🏆 Caretakers", "m:top"), _b("❓ How", "m:how")]]
+                              [_b("🖼 Album", "m:album"), _b("💗 You & him", "m:us")], [_b("🏆 Caretakers", "m:top"), _b("❓ How", "m:how")],
+                              *([[_b("🐦 GUMMY's X", "m:x")]] if x_life.mode(settings) != "off" else [])]
 
 
 async def open_menu(db: Session, client: Any, settings: Any, chat_id: int, uid: int) -> None:
@@ -169,6 +174,8 @@ async def handle(db: Session, client: Any, settings: Any, cq: dict[str, Any], ac
         await service.handle_callback(db, client, settings, {**cq, "data": characters.current().prefix + parts[2]})
         show = "care"
     elif show == "wear" and len(parts) == 3:
+        if await service._not_your_team(db, client, settings, cq, uid, now):
+            return
         row, v, rnd = service.load(db)
         ok, toast = pet.wear(v["game"], name, parts[2], now)
         if ok:
@@ -179,6 +186,11 @@ async def handle(db: Session, client: Any, settings: Any, cq: dict[str, Any], ac
             return
         await service._to_chat(db, client, [toast], [], settings)
         await service.flush(db, client)
+    elif show == "xv" and len(parts) == 3:
+        from app.gummy_game import x_life
+
+        await client.answer_callback(cq.get("id"), x_life.vote(db, settings, uid, parts[2])[:200])
+        show = "x"
     elif show in PAGES:
         await client.answer_callback(cq.get("id"), "")
     else:

@@ -72,6 +72,17 @@ class GgLeague(IdMixin, Base):
     data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
 
+class GgTeam(IdMixin, Base):
+    """The side a person is on (app/gummy_game/teams.py): gummy or baked, settled for the season of `week`."""
+
+    __tablename__ = "gg_teams"
+
+    tg_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    team: Mapped[str] = mapped_column(String(8), nullable=False)
+    week: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class TgAdUser(IdMixin, Base):
     """Telegram Ads onboarding (app/gummy_game/ads.py): one row per Telegram account that pressed Start from a campaign link (the first one
     counts). Times only; never message text."""

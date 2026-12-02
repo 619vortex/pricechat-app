@@ -614,7 +614,11 @@ def board(db: Session, now: float | None = None) -> str:
     out = [f"⚔️ <b>GUMMY VS BAKED · {n['name']}</b>", f"Days won: 🍬 <b>{n['wins']['gummy']}</b> – <b>{n['wins']['baked']}</b> 💚",
            f"<b>Today: {s['gummy']['total']:g} v {s['baked']['total']:g}</b> of 100 · {_left(now)} left", ""]
     out += [f"{icon} {s['gummy'][k]:g} v {s['baked'][k]:g} <i>of {w}</i> · {c['name'] if k == 'challenge' else word}" for k, (w, icon, word) in ROUNDS.items()]
-    out += ["", f"{c['emoji']} <b>{c['name']}</b>: {c['rule']}",
+    from app.gummy_game import teams
+
+    size = teams.sizes(db, now)
+    out += ["", f"🚩 Teams this season: 🍬 {size['gummy']} – {size['baked']} 💚",
+            f"{c['emoji']} <b>{c['name']}</b>: {c['rule']}",
             f"🤝 Team moments {min(f['gummy']['moments'], TEAM_FULL)} v {min(f['baked']['moments'], TEAM_FULL)} of {TEAM_FULL}"]
     return "\n".join(out)
 
@@ -633,6 +637,7 @@ def rules_text() -> str:
             "❤️ 15 average health · 😊 15 average happiness\n⚖️ 20 balanced care: the 8 kinds, spread evenly\n"
             "🤝 20 teamwork: 3 people doing 3 different kinds within 20 minutes is a team moment. 8 are full marks, at most 3 per person.\n"
             "👥 10 people: caretakers who did 2 kinds, per 1,000 members, so a small group has the same chance\n🎯 20 the day's challenge\n\n"
+            "<b>One team each.</b> Your first care picks your side, GUMMY or BAKED, until the season ends on Sunday. On Monday you may change sides before your first care.\n"
             "<b>No button spam.</b> Your 1st tap of a kind counts 1, the 2nd a half, the 3rd a quarter, then nothing. What it gives him shrinks too.\n"
             "<b>Every care costs.</b> Snacks make him dirty, workouts tire him, play and lessons wear him out, medicine and baths annoy him, cuddles take energy, "
             "bedtimes make him hungry.\n\n"
@@ -724,7 +729,13 @@ async def command(db: Session, client: Any, settings: Any, chat_id: int, group: 
         return False
     now = now or time.time()
     if not group:
-        await client.send_message(chat_id, board(db, now), keyboard(db), html=True)
+        from app.gummy_game import teams  # in a private chat the chat is the person
+
+        mine, free = teams.team(db, chat_id), teams.can_choose(db, chat_id, now)
+        text = board(db, now) + ("\n\n🚩 <b>Choose your team.</b> You can only play for one, until Sunday." if free else f"\n\n{teams.ICON[mine or 'gummy']} You're TEAM {(mine or '').upper()}.")
+        pick = [[{"text": f"🚩 {c.emoji} I'm TEAM {c.name}", "callback_data": f"{PREFIX}join:{c.key}", "style": "danger" if c.key == "gummy" else "success"}
+                 for c in characters.ALL.values()]] if free else []
+        await client.send_message(chat_id, text, [*pick, *keyboard(db)], html=True)
         return True
     st = _state(db)
     if not bears_group(db, chat_id) or now - float((st.get("shown") or {}).get(str(chat_id)) or 0) < GROUP_GAP:
@@ -745,7 +756,16 @@ async def command(db: Session, client: Any, settings: Any, chat_id: int, group: 
 
 async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str, Any]) -> None:
     tab, msg = str(cq.get("data") or "")[len(PREFIX):], cq.get("message") or {}
-    await client.answer_callback(cq.get("id"), "")
+    if tab.startswith("join:"):
+        from app.gummy_game import teams
+
+        uid = int((cq.get("from") or {}).get("id") or 0)
+        await client.answer_callback(cq.get("id"), teams.choose(db, settings, uid, tab[5:], time.time()) if uid else "", alert=True)
+        if not uid or not msg:
+            return
+        tab = "board"
+    else:
+        await client.answer_callback(cq.get("id"), "")
     if mode(settings) != "live" or tab not in TABS or not msg:
         return
     try:

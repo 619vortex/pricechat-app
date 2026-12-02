@@ -3,14 +3,17 @@ endpoints, each working on its own character only. Overrides change only his nex
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Cookie, HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import Field
 
 from app.api.deps import DbSession, Runtime
 from app.api.schemas import StrictInput
-from app.gummy_game import brain, characters
+from app.gummy_game import brain, characters, x_life
+from app.security.admin_auth import COOKIE as ADMIN_COOKIE
 
 router = APIRouter(tags=["gummy-brain"])
 Who = Literal["gummy", "baked"]
@@ -100,3 +103,58 @@ def tips_config(who: Who, payload: TipsIn, db: DbSession, runtime: Runtime) -> d
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return brain.overview(db, runtime.settings)
+
+
+# --- GUMMY's own X account (x_life.py) -----------------------------------------------------------------------------------------------------
+
+AdminCookie = Annotated[str | None, Cookie(alias=ADMIN_COOKIE)]
+
+
+class XKeysIn(StrictInput):
+    client_id: str = Field(min_length=10, max_length=200)
+    client_secret: str = Field(min_length=10, max_length=200)
+
+
+@router.post("/gummy-brain/x/keys")
+def x_keys(payload: XKeysIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    x_life.save_keys(runtime.settings, payload.client_id, payload.client_secret)
+    return brain.overview(db, runtime.settings)
+
+
+@router.post("/gummy-brain/x/connect")
+def x_connect(runtime: Runtime, pc_admin: AdminCookie = None) -> dict[str, str]:
+    try:
+        return {"url": x_life.authorize_url(runtime.settings, pc_admin)}
+    except x_life.XError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/gummy-brain/x/callback", include_in_schema=False)
+async def x_callback(db: DbSession, runtime: Runtime, code: str | None = None, state: str | None = None, error: str | None = None,
+                     pc_admin: AdminCookie = None) -> RedirectResponse:
+    back = f"{runtime.settings.dashboard_url.rstrip('/')}/gummy-brain"
+    if error or not code or not state:
+        return RedirectResponse(f"{back}?{urlencode({'x_error': 'X did not allow it.'})}", status_code=303)
+    try:
+        await x_life.finish(db, runtime.settings, code, state, pc_admin)
+    except x_life.XError as exc:
+        return RedirectResponse(f"{back}?{urlencode({'x_error': str(exc)[:300]})}", status_code=303)
+    return RedirectResponse(f"{back}?x=connected", status_code=303)
+
+
+@router.post("/gummy-brain/x/line/{lid}/{decision}")
+def x_line(lid: str, decision: Literal["approve", "reject"], db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    try:
+        x_life.decide(db, lid, decision == "approve")
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from e
+    return brain.overview(db, runtime.settings)
+
+
+@router.post("/gummy-brain/x/{what}")
+def x_switch(what: Literal["pause", "resume", "disconnect"], db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    if what == "disconnect":
+        x_life.disconnect(db, runtime.settings)
+    else:
+        x_life.pause(db, what == "pause")
+    return brain.overview(db, runtime.settings)

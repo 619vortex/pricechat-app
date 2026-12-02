@@ -386,6 +386,8 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     if action == "top":
         await client.answer_callback(cq.get("id"), engine.leaderboard(ps, now, str(uid)), alert=True)
         return
+    if await _not_your_team(db, client, settings, cq, uid, now):
+        return
     row, v, rnd = load(db)
     from app.members.gummy_welcome import member_of_tg
 
@@ -416,11 +418,17 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         from app.gummy_game import fun
 
         extra_fun = fun.after_tap(v, str(uid), name, action, ps[str(uid)], now)
+        from app.gummy_game import teams
+
+        side = teams.cared(db, settings, uid, now)
         if pet.on(v["game"]):
             more = pet.after_act(v["game"], ps[str(uid)], str(uid), name, action, now, out["announce"], random.Random())
             extra_fun = {"toast": more["toast"] + extra_fun["toast"], "announce": extra_fun["announce"] + more["announce"]}
         if goals.mode(settings) != "off":
             extra_fun["toast"] = goals.after_act(db, v["game"], ps[str(uid)], str(uid), name, action, now) + extra_fun["toast"]
+        if side:
+            extra_fun["toast"] = [side, *extra_fun["toast"]]
+            extra_fun["announce"] = [*extra_fun["announce"], f"{teams.ICON[characters.current().key]} {name} joined TEAM {characters.current().name}."]
         out["announce"] = out["announce"] + extra_fun["announce"]
     touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)}
     nudge = _nudge(db, settings, uid, ps[str(uid)], now) if out["ok"] else None
@@ -449,6 +457,25 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await _to_chat(db, client, [out["toast"]], out["announce"], settings)
         await flush(db, client)
     await _refresh_panel(db, client, settings, cq, uid, ps, v)
+
+
+async def _not_your_team(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, now: float) -> bool:
+    """One team per person (teams.py): says so, and opens the choice when there is one."""
+    from app.gummy_game import menu, teams
+
+    no = teams.refusal(db, settings, uid, now)
+    if no is None:
+        return False
+    if no[1] and not _private(cq):
+        await client.answer_callback(cq.get("id"), "", url=menu.open_url(db).rsplit("=", 1)[0] + "=league")
+    elif no[1]:
+        from app.gummy_game import league
+
+        await client.answer_callback(cq.get("id"), no[0][:200], alert=True)
+        await league.command(db, client, settings, cq["message"]["chat"]["id"], False)
+    else:
+        await client.answer_callback(cq.get("id"), no[0][:200], alert=True)
+    return True
 
 
 def _private(cq: dict[str, Any]) -> bool:
@@ -514,6 +541,8 @@ async def _pet_button(db: Session, client: Any, settings: Any, cq: dict[str, Any
         return
     if action == "me":
         await client.answer_callback(cq.get("id"), pet.me_text(v["game"], ps.get(str(uid)), now), alert=True)
+        return
+    if await _not_your_team(db, client, settings, cq, uid, now):
         return
     big: list[str] = []
     if action == "dress":
@@ -841,6 +870,21 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         log.warning("ads pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])
+    try:  # GUMMY's own X (GUMMY_X_MODE)
+        from app.gummy_game import x_life
+
+        if x_life.mode(settings) != "off":
+            _, xv, _ = load(db)
+            moments = await x_life.tick(db, settings, xv["game"])
+            if moments:
+                db.expire_all()
+                row, v, rnd = load(db)
+                x_life.apply(v["game"], moments, time.time())
+                save(db, row, v, rnd)
+                db.commit()
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        log.warning("GUMMY's X pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])
     try:
         await _comedy(db, client, settings)  # last, after the save: it waits for Telegram and must not hold the game's document
     except Exception as exc:  # noqa: BLE001
