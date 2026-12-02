@@ -281,6 +281,14 @@ def editor_live(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     return editor.live(db, utcnow(), runtime.settings)
 
 
+@router.get("/ops")
+def ops(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Is the Terminal running: the PC, its model, the last publication, the next one (app/terminal/ops.py)."""
+    from app.terminal import ops as _ops
+
+    return _ops.view(db, utcnow(), runtime.settings)
+
+
 @router.get("/radar")
 def radar_view(db: DbSession) -> dict[str, Any]:
     """The Intelligence Radar at the bottom of the Terminal (owner, 2026-12-01): the last week of stories, primary signals, findings and

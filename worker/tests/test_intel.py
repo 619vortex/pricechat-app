@@ -138,3 +138,29 @@ def test_only_a_local_ollama_is_managed(monkeypatch: pytest.MonkeyPatch) -> None
     assert intel.ollama_guard.Guard("http://10.0.0.5:11434").enabled is False
     monkeypatch.setenv("INTEL_OLLAMA_GUARD", "off")
     assert intel.ollama_guard.Guard("http://127.0.0.1:11434").enabled is False
+
+
+def test_a_stuck_worker_is_ended_and_a_sleeping_pc_is_not() -> None:
+    t, ended = [0.0], []
+    w = intel.Watchdog({"heartbeat": 300.0, "main loop": 900.0}, clock=lambda: t[0], end=ended.append)
+    for _ in range(9):
+        t[0] += 30
+        w.alive("main loop")
+        assert w.check() == ""
+    t[0] += 4 * 3600  # the PC slept
+    assert w.check() == "" and not ended
+    for _ in range(11):  # the heartbeat thread never comes back
+        t[0] += 30
+        w.alive("main loop")
+        w.check()
+    assert ended == [3]
+
+
+def test_the_heartbeat_tells_the_pc_s_start_and_its_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    w = intel.Worker(intel.Config(token="pci_x", model="m:1"))
+    w.models = ["m:1"]
+    assert w.info()["model_ok"] is True and w.info()["ollama_restarts"] == 0
+    w.models = ["other:1"]
+    assert w.info()["model_ok"] is False
+    if intel.sys.platform == "win32":
+        assert intel.datetime.fromisoformat(w.info()["boot_at"]) < intel.datetime.now(intel.timezone.utc)

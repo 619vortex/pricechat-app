@@ -41,7 +41,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -51,7 +51,7 @@ from pricechat_worker import ollama_guard
 
 log = logging.getLogger("intel")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 STOP = False
 
 PREFIX = "/api/intel-worker"
@@ -63,6 +63,8 @@ MAX_CLAIM = 4  # the server's cap (channel.MAX_CLAIM)
 LEASE_MARGIN_S = 8.0  # don't start a job with less lease than this left: hand it straight back
 MAX_ERROR = 480  # FailIn.error max_length is 500
 EMBED_PREFIX = {"document": "search_document: ", "query": "search_query: "}
+BEAT_STUCK_S = 300.0  # the heartbeat thread made no pass for this long (one pass: Ollama 5 s + the guard + Railway 30 s)
+STEP_STUCK_S = 900.0  # the main loop: its longest rest is 300 s, its longest job a 120 s lease
 CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide", "radar.think")  # radar.think: Intelligence Radar names/judgements (2026-12-01); growth.write: Originals writer; editor.decide: the AI editor (JSON decision)
 
 
@@ -301,6 +303,51 @@ def gpu_name() -> str:
         return ""
 
 
+def boot_at() -> str:
+    """When this PC started (UTC), "" when unknown."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+
+        tick = ctypes.windll.kernel32.GetTickCount64
+        tick.restype = ctypes.c_ulonglong
+        return (datetime.now(timezone.utc) - timedelta(milliseconds=tick())).replace(microsecond=0).isoformat()
+    except (AttributeError, OSError):
+        return ""
+
+
+class Watchdog:
+    """Ends a worker that is alive but stuck (owner, 2026-12-02), so its Task Scheduler watchdog starts a new one: Task Scheduler itself sees
+    only a running process. A gap between two looks means the PC slept: the clocks start again, nothing is ended."""
+
+    EVERY_S = 30.0
+
+    def __init__(self, limits: dict[str, float], clock: Callable[[], float] = time.monotonic, end: Callable[[int], Any] = os._exit) -> None:
+        self.limits, self.clock, self.end = limits, clock, end
+        self.last = clock()
+        self.seen = {k: self.last for k in limits}
+
+    def alive(self, name: str) -> None:
+        self.seen[name] = self.clock()
+
+    def check(self) -> str:
+        now = self.clock()
+        slept, self.last = now - self.last > self.EVERY_S * 4, now
+        if slept:
+            self.seen = {k: now for k in self.limits}
+        stuck = [f"{k} ({now - self.seen[k]:.0f}s)" for k, s in self.limits.items() if now - self.seen[k] > s]
+        if stuck:
+            log.error("worker stuck: %s; ending it so it is started again", ", ".join(stuck))
+            self.end(3)
+        return ", ".join(stuck)
+
+    def loop(self) -> None:
+        while not STOP:
+            time.sleep(self.EVERY_S)
+            self.check()
+
+
 # --- the worker ------------------------------------------------------------------------------------------------------------------
 
 
@@ -318,10 +365,12 @@ class Worker:
         self.last_beat = float("-inf")
         self.backoff = cfg.poll_s
         self._lock = threading.Lock()
+        self.watchdog = Watchdog({"heartbeat": BEAT_STUCK_S, "main loop": STEP_STUCK_S})
 
     # heartbeat
     def info(self) -> dict[str, Any]:
-        return {"version": VERSION, "busy": self.busy or not self.models, "gpu": self.cfg.gpu}
+        return {"version": VERSION, "busy": self.busy or not self.models, "gpu": self.cfg.gpu, "boot_at": boot_at(),
+                "model_ok": has_model(self.models, self.cfg.model), "ollama_restarts": self.guard.actions}
 
     def beat(self) -> dict[str, Any]:
         """One heartbeat (refreshes the installed-model list first). Raises httpx.HTTPError / TokenRefused."""
@@ -411,12 +460,15 @@ class Worker:
 
     def _beat_loop(self) -> None:
         while not STOP:
+            self.watchdog.alive("heartbeat")
             try:
                 self.beat()
             except TokenRefused:
                 pass  # the main loop logs it and backs off
             except httpx.HTTPError as exc:
                 log.debug("heartbeat: %s", exc)
+            except Exception:  # noqa: BLE001 - a dead heartbeat thread would leave the worker running but offline
+                log.exception("heartbeat")
             for _ in range(int(max(1.0, self.cfg.heartbeat_s))):
                 if STOP:
                     return
@@ -424,8 +476,10 @@ class Worker:
 
     def run(self, once: bool = False) -> int:
         threading.Thread(target=self._beat_loop, name="intel-heartbeat", daemon=True).start()
+        threading.Thread(target=self.watchdog.loop, name="intel-watchdog", daemon=True).start()
         refused_logged = False
         while not STOP:
+            self.watchdog.alive("main loop")
             try:
                 n = self.step()
                 self.backoff = self.cfg.poll_s
