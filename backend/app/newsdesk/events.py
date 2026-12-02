@@ -1072,6 +1072,9 @@ def review(db: Session, waiting: list[NdEvent], now: datetime, p: Policy, out: l
     coherent (an update needs its original out; a second move on one asset is an update), then the editor's judgement (app/newsdesk/
     importance). Each refusal is recorded on the event with its reason (facts.decisions; ev.why). Returns the eligible ones with their
     verdicts, best first: tier, then score (+ the priority subjects' bonus and a strong angle, - the diversity penalty)."""
+    from app.config.settings import get_settings
+    from app.newsdesk import tgformat
+
     covered = editorial.coverage(db, now)
     keep: list[tuple[NdEvent, importance.Decision]] = []
     for ev in waiting:
@@ -1103,6 +1106,9 @@ def review(db: Session, waiting: list[NdEvent], now: datetime, p: Policy, out: l
             d = importance.Decision(importance.NOTABLE, importance.TIER_AT[-1][1], f"notable: an update ({(ev.facts or {})['development']})", d.facts, d.parts, d.verified)
         if d.tier == importance.NOISE:
             importance.record(ev, d, "judge", "refused", now)
+            continue
+        if why := tgformat.refused_everywhere(get_settings(), ev, now, d.reason if d.tier == importance.MAJOR else ""):
+            importance.record(ev, d, "relevance", "refused", now, why)  # never takes a slot both platforms would then refuse
             continue
         keep.append((ev, d))
 

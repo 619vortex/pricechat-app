@@ -91,24 +91,33 @@ def market_link(ev: NdEvent) -> str:
 MAJOR_SCORE = 80
 
 
-def is_major(ev: NdEvent) -> bool:
+def is_major(ev: NdEvent, major: str = "") -> bool:
     """A verified major global event: the desk's own major judgement with a score of at least MAJOR_SCORE ("major: people killed, an attack on
     energy or shipping (score 84; ...)"), from two outlets or an official source. The desk's wider "hard geopolitical event" isn't enough."""
-    f = ev.facts or {}
-    m = re.search(r"\(score (\d+)", str(f.get("major") or ""))
+    f = ev.facts or {}  # `major`: the judgement before the release writes it on the event (events.review)
+    m = re.search(r"\(score (\d+)", str(f.get("major") or major or ""))
     return bool(m) and int(m.group(1)) >= MAJOR_SCORE and (ev.evidence or "") in ("official", "two outlets", "two outlets+")
 
 
-def news_problem(db: Session | None, ev: NdEvent, now: datetime) -> str:
+def news_problem(db: Session | None, ev: NdEvent, now: datetime, major: str = "") -> str:
     """Why a desk news event doesn't belong on the market-first channel ("" = it does)."""
     links = [str(x.get("url") or "") for x in ev.sources or []]
     if ROUNDUP.search(ev.title or "") or ROUNDUP.search(ev.headline or "") or any(ROUNDUP_URL.search(u) for u in links[:1]):
         return "a podcast, live blog or round-up, not one story"
-    if (ev.category or "") not in FINANCIAL and not market_link(ev) and not is_major(ev):
+    if (ev.category or "") not in FINANCIAL and not market_link(ev) and not is_major(ev, major):
         return f"no market link ({ev.category or 'news'}): a markets channel posts politics, war and disasters only when they move a market or are major global events"
     if db is not None and (rep := repeat_of(db, ev.headline or ev.title or "", now)):
         return rep
     return ""
+
+
+def refused_everywhere(settings: Any, ev: NdEvent, now: datetime, major: str = "") -> str:
+    """Why neither platform may carry this story ("" = one may). Both platforms' rules must be live: with one off, that platform still posts
+    it. Asked BEFORE a slot is spent (2026-12-02: the 00:00, 04:00 and 08:00 Dubai slots went to a ground stop, a Kyiv strike and a migrant
+    boat that Telegram then refused, and the channel was silent for 16 hours)."""
+    if ev.kind not in ("news", "update") or not news_rules_live(settings) or str(getattr(settings, "terminal_x_news_rules", "off")) != "live":
+        return ""
+    return news_problem(None, ev, now, major)
 
 
 def _words(s: str) -> set[str]:
@@ -202,4 +211,4 @@ def substitute(db: Session, now: datetime, exclude: set[int] | None = None) -> N
     return None
 
 
-__all__ = ["clean_headline", "compose", "market_link", "mode", "news_problem", "repeat_of", "substitute"]
+__all__ = ["clean_headline", "compose", "market_link", "mode", "news_problem", "refused_everywhere", "repeat_of", "substitute"]
