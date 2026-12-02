@@ -154,7 +154,9 @@ def heartbeat(db: Session, w: IntelWorker, models: list[str], info: dict[str, An
     avail = accrue(old.get(AVAIL_KEY), w.last_seen_at, bool(old.get("models")) and not old.get("busy"), now)
     w.last_seen_at = now
     w.info = {"models": [str(m)[:80] for m in models[:50]], "version": str(info.get("version") or "")[:20],
-              "busy": bool(info.get("busy")), "gpu": str(info.get("gpu") or "")[:80], AVAIL_KEY: avail}
+              "busy": bool(info.get("busy")), "gpu": str(info.get("gpu") or "")[:80], "boot_at": str(info.get("boot_at") or "")[:40],
+              "model_ok": info.get("model_ok") if isinstance(info.get("model_ok"), bool) else None,
+              "ollama_restarts": info["ollama_restarts"] if type(info.get("ollama_restarts")) is int else 0, AVAIL_KEY: avail}
     db.commit()
     return {"ok": True, "enabled": bool(_settings().intel_enabled), "lease_seconds": int(LEASE.total_seconds())}
 

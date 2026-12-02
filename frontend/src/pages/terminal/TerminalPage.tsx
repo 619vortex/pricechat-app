@@ -21,6 +21,7 @@ const Markets = lazy(() => import("./MarketsTab").then((m) => ({ default: m.Mark
 const Bench = lazy(() => import("./BenchmarkTab").then((m) => ({ default: m.BenchmarkTab })));
 const Findings = lazy(() => import("./FindingsTab").then((m) => ({ default: m.FindingsTab })));
 import { EditorLive } from "./EditorLive";
+import { OpsStrip } from "./OpsStrip";
 import { IntelRadar } from "./IntelRadar";
 import { TopStrip } from "./RadarBriefing";
 const Editor = lazy(() => import("./EditorTab").then((m) => ({ default: m.EditorTab })));
@@ -158,6 +159,7 @@ export function TerminalPage() {
             <Counter label="Published today" value={data.today.x + data.today.telegram} tone="ok" active={filter === "published"} onClick={() => setFilter(filter === "published" ? "all" : "published")}
               hint={`${data.today.x} X${data.controls.x_live ? "" : " (dry run)"} · ${data.today.telegram} Telegram`} />
           </div>
+          <OpsStrip />
           <EditorLive onOpen={() => setSettings("editor")} />
           {featured ? (
             <Featured s={featured} onOpen={() => setOpen({ ...feedOf({ ...data, stories: [featured], desk_only: [] })[0] })} onPublish={() => setQuick(featured)}
