@@ -30,6 +30,7 @@
     "_doc": "GUMMY sleeps 00:00-07:00 Dubai as part of his personality: nothing decays and nobody has to play, but every button works 24/7 with sleepy reactions (owner, 2026-12-02: an international audience must never find the game unavailable)."
   },
   "cooldown_minutes": 5,
+  "cooldowns": {"feed": 5, "cuddle": 5, "slap": 3, "heal": 10, "educate": 10, "exercise": 10, "wash": 15, "rest": 15},
   "daily_point_cap": 40,
   "revive": {
     "needed": 3,
@@ -245,7 +246,7 @@
     "BAKED went stone cold. That button won't help. Press Reheat.",
     "He's colder than a Monday. Press Reheat."
   ],
-  "cooldown_line": "Slow down. BAKED needs {minutes} more min to recover from '{action}'.",
+  "cooldown_line": "Slow down. BAKED needs {left} to recover from '{action}'.",
   "death_lines": [
     "🧊 BAKED went STONE COLD. Cause: {cause}. Press Reheat: {needed} caretakers needed."
   ],

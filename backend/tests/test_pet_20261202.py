@@ -106,7 +106,7 @@ def test_without_the_pet_the_engine_is_unchanged() -> None:
 def test_what_people_do_decides_who_he_becomes(action: str, branch: str) -> None:
     g, ps = new_game(1), {}
     for i in range(9):
-        tap(g, ps, "1", action, NOON + i * 400)
+        tap(g, ps, "1", action, NOON + i * 901)
     g["evo_xp"] = e.RULES["evolutions"][2]["xp"]
     g["stage"] = 2
     out: list[str] = []

@@ -525,11 +525,14 @@ def buttons(g: dict[str, Any], now: float, prefix: str) -> list[list[dict[str, s
     return [*rows, [{"text": "☰ More", "callback_data": prefix + "menu"}]]
 
 
-def button(g: dict[str, Any], a: str, now: float, prefix: str, want: str = "") -> dict[str, str]:
-    """One care button: green is what he wants most, red fights the boss (Telegram colours; older apps show them plain)."""
+def button(g: dict[str, Any], a: str, now: float, prefix: str, want: str = "", me: dict[str, Any] | None = None) -> dict[str, str]:
+    """me: the person looking (private screens only): a kind of care that rests for them shows how long. One care button: green is what he wants most, red fights the boss (Telegram colours; older apps show them plain)."""
     r = engine.RULES["actions"][a]
     emoji, label = W.FOODS[snack(now)] if a == "feed" else (r["emoji"], r["label"])
     style = "danger" if g["boss"] and a in ("slap", "exercise", "educate") else "success" if a == want else ""
+    wait = engine.waiting(me, a, now)
+    if wait:
+        return {"text": f"⏳ {math.ceil(wait / 60)}m {label}", "callback_data": prefix + a}
     return {"text": f"{emoji} {label}", "callback_data": prefix + a, **({"style": style} if style else {})}
 
 

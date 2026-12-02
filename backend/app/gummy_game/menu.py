@@ -42,11 +42,13 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
     back = [_b("‹ Back", "m:home")]
     if name == "care":
         want = pet.need(g, now)[0]
-        kb = [pet.button(g, a, now, who.prefix + "m:do:", want) for a in pet.CARE]
+        kb = [pet.button(g, a, now, who.prefix + "m:do:", want, me) for a in pet.CARE]
         st = g["stats"]
         text = f"🤲 <b>Look after {who.name}</b>\n💭 “{esc(pet.need(g, now)[1])}”\n\n" + pet.bars(st)
         if g["dead"]:
             return f"{engine.text('dead', '💀 <b>DEAD</b>')}\nIt takes a few of you to bring him back.", [[_b(f"{engine.RULES['actions']['revive']['emoji']} Revive", "m:do:revive", "danger")], back]
+        rest = [a for a in pet.CARE if engine.waiting(me, a, now)]
+        text += f"\n\n⏳ {len(rest)} of {len(pet.CARE)} resting for you. Next: {engine.left(min(engine.waiting(me, a, now) for a in rest))}" if rest else "\n\n✅ Everything is ready."
         return text, [kb[:3], kb[3:6], kb[6:], back]
     if name == "room" and home.on(g):
         kb = home.buttons(g, who.prefix + "m:do:")
@@ -115,7 +117,7 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
                 "🟢 A green button is what he wants most right now.\n🍽 His food changes every half hour. He has favourites: find them.\n"
                 "🧬 How you all treat him decides who he grows into.\n🩹 When he's ill, the cure takes more than one kind of care.\n"
                 + ("🏠 Keep his room tidy: sweep, water the plant, mend things together.\n" if home.on(g) else "") +
-                "🎭 Try different things. He has opinions about all of them.\n\nNothing falls at night, and being away never hurts him for good.", [back])
+                "⏳ Each kind of care rests a few minutes for you after you use it. Others can do it meanwhile.\n🎭 Try different things. He has opinions about all of them.\n\nNothing falls at night, and being away never hurts him for good.", [back])
     from app.gummy_game import goals, league
 
     lines = [f"{who.emoji} <b>{who.name}</b> · {pet.stage_name(g)}"]

@@ -44,7 +44,7 @@ def test_actions_change_stats_and_cooldowns_apply() -> None:
     out = e.act(s, ps, "1", "Ann", "feed", NOON, rnd)
     assert out["ok"] and s["stats"]["food"] == min(100, before + 18) and "Ann" in out["toast"] and out["points"] == 1
     again = e.act(s, ps, "1", "Ann", "feed", NOON + 60, rnd)
-    assert not again["ok"] and "again in 4 min" in again["toast"]
+    assert not again["ok"] and "again in 4:00 min" in again["toast"] and again["wait"] == 240
     assert e.act(s, ps, "2", "Bob", "feed", NOON + 60, rnd)["ok"]  # cooldowns are per person
 
 

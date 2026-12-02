@@ -473,7 +473,7 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
     m = gummy_welcome.member_of_tg(db, int(uid))
     rows: list[list[dict[str, str]]] = []
     todo = [a for a, n in g["need"].items() if g["done"].get(a, 0) < n]
-    row = [{"text": f"{acts[a]['emoji']} {acts[a]['label']}", "callback_data": who.prefix + a} for a in todo]
+    row = [{"text": f"⏳ {math.ceil(w / 60)}m {acts[a]['label']}" if (w := engine.waiting(p, a, now)) else f"{acts[a]['emoji']} {acts[a]['label']}", "callback_data": who.prefix + a} for a in todo]
     rows += [row[:2], row[2:]]
     claimed = bool(db.scalar(select(GgReward.id).where(GgReward.character == who.key, GgReward.kind == "claim", GgReward.tg_user_id == int(uid),
                                                      GgReward.ref == str(g["day"]))))

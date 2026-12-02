@@ -327,6 +327,28 @@ def title_of(p: dict[str, Any]) -> str | None:
     return RULES["achievements"][p["achievements"][-1]]["title"] if p["achievements"] else None
 
 
+def cooldown(action: str) -> float:
+    """How long one person waits before the same kind of care again (everybody else can do it meanwhile). Reviving never waits."""
+    return 0.0 if action == "revive" else float((RULES.get("cooldowns") or {}).get(action, RULES["cooldown_minutes"])) * 60
+
+
+def waiting(p: dict[str, Any] | None, action: str, now: float) -> float:
+    """Seconds this person still waits for this kind of care (0: ready)."""
+    last = ((p or {}).get("last") or {}).get(action)
+    return 0.0 if last is None else max(0.0, cooldown(action) - (now - last))
+
+
+def left(seconds: float) -> str:
+    s = math.ceil(seconds)
+    return f"{s // 60}:{s % 60:02d} min" if s >= 60 else f"{s} s"
+
+
+def ready(p: dict[str, Any] | None, actions: list[str], now: float) -> str:
+    """Three things they can do right now, as icons with names."""
+    acts = RULES["actions"]
+    return " · ".join([f"{acts[a]['emoji']} {acts[a]['label']}" for a in actions if not waiting(p, a, now)][:3])
+
+
 def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: str, action: str, now: float, rnd: Rnd) -> dict[str, Any]:
     """One button press. Returns {ok, toast, points, announce: [..], new_achievements: [..]}. Ticks first."""
     announce = tick(s, now, rnd)
@@ -339,12 +361,10 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
         return {"ok": False, "toast": rnd.pick(RULES["dead_lines"]), "points": 0, "announce": announce, "new_achievements": []}
     if not s["dead"] and action == "revive":
         return {"ok": False, "toast": text("alive", "GUMMY is alive. Please don't defibrillate the living."), "points": 0, "announce": announce, "new_achievements": []}
-    last = p["last"].get(action)
-    cd = RULES["cooldown_minutes"] * 60
-    if last is not None and now - last < cd and action != "revive":
-        mins = math.ceil((cd - (now - last)) / 60)
-        return {"ok": False, "toast": RULES["cooldown_line"].format(action=a["label"].lower(), minutes=mins), "points": 0,
-                "announce": announce, "new_achievements": []}
+    wait = waiting(p, action, now)
+    if wait:
+        return {"ok": False, "toast": RULES["cooldown_line"].format(action=a["label"].lower(), left=left(wait)), "points": 0,
+                "announce": announce, "new_achievements": [], "wait": wait}
     who = name
     points = a["points"]
     if action == "revive":

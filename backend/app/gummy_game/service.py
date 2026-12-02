@@ -468,12 +468,17 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             db.rollback()
             log.warning("ads count skipped (%s)", type(exc).__name__)
     text = out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
+    if out.get("wait"):  # says what they can do meanwhile, and stays until they close it
+        can = engine.ready(ps[str(uid)], pet.actions(v["game"], now) if pet.on(v["game"]) else [a for a in engine.RULES["actions"] if a != "revive"], now)
+        text += f"\nReady now: {can}" if can else "\nEverything is resting. Others can still help."
+    elif out["ok"] and engine.cooldown(action):
+        text += f"\n⏳ Again in {engine.cooldown(action) / 60:g} min."
     for key in out["new_achievements"]:
         a = engine.RULES["achievements"][key]
         text += f"\n🏅 Achievement: {a['name']} (title: {a['title']})"
     if nudge:
         text += "\n\n" + nudge
-    await client.answer_callback(cq.get("id"), text[:200], alert=bool(out["new_achievements"] or nudge))
+    await client.answer_callback(cq.get("id"), text[:200], alert=bool(out["new_achievements"] or nudge or out.get("wait")))
     if out["ok"]:
         await _to_chat(db, client, [out["toast"]], out["announce"], settings)
         await flush(db, client)
