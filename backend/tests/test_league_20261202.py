@@ -320,13 +320,12 @@ def test_the_ads_onboarding_shows_the_league(db: Session, monkeypatch: pytest.Mo
     put(db)
     bot = Bot()
     run(ads.start(db, bot, S, 9, 9, "ad_c_x"))
-    assert "Pre-season" in bot.last("send_animation")[1][2]
     cb = lambda d: {"id": "1", "data": d, "from": {"id": 9, "first_name": "Ann"}, "message": {"message_id": 33, "chat": {"id": 9, "type": "private"}}}  # noqa: E731
     run(ads.handle_callback(db, bot, S, cb("tgad:pick:baked")))
     act = bot.last("edit_animation")[1][4][0][0]["callback_data"]
     run(ads.handle_callback(db, bot, S, cb(act)))
     done = bot.last("edit_animation")[1]
-    assert "Pre-season" in done[3] and len(done[3]) <= 1000 and any(b.get("callback_data") == "tgad:league:baked" for r in done[4] for b in r)
+    assert "Pre-season" in done[3] and len(done[3]) <= 300
     run(ads.handle_callback(db, bot, S, cb("tgad:league:baked")))
     assert "GUMMY VS BAKED" in bot.last("send_message")[1][1]
 

@@ -497,7 +497,7 @@ def test_the_whole_funnel(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     bot = Bot()
     run(ads.start(db, bot, S, 9, 9, "ad_b_tg1"))
     anim = bot.last("send_animation")
-    assert anim[1][1][:6] == b"GIF89a" and "CHOOSE YOUR SIDE" in anim[1][2] and "TEAM BAKED" in anim[1][3][0][0]["text"]
+    assert anim[1][1][:6] == b"GIF89a" and "Choose your bear" in anim[1][2] and "TEAM BAKED" in anim[1][3][0][0]["text"]
     assert not re.search(r"token|GUMMY token|price|buy", anim[1][2], re.I)
     run(ads.handle_callback(db, bot, S, cb("tgad:pick:gummy")))
     run(ads.handle_callback(db, bot, S, cb("tgad:pick:baked")))
@@ -506,7 +506,7 @@ def test_the_whole_funnel(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     assert act.startswith("tgad:act:baked:")
     run(ads.handle_callback(db, bot, S, cb(act)))
     done = bot.last("edit_animation")[1]
-    assert "goals today" in done[3] and "GUMMY" in done[3] and len(done[3]) <= 1024
+    assert "TEAM BAKED" in done[3] and len(done[3]) <= 300 and not re.search(r"token|reward|claim|goal", done[3], re.I)
     assert done[4][0][0]["url"] == "https://t.me/x/5" and "TEAM BAKED" in done[4][0][0]["text"]
     u = db.query(TgAdUser).one()
     assert (u.campaign, u.who, u.existing) == ("tg1", "baked", False) and u.acted_at and not u.group_acted_at

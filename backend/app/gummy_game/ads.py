@@ -32,13 +32,20 @@ START = re.compile(r"^ad_([gbc])_([a-z0-9]{1,24})$")
 WHO = {"g": "gummy", "b": "baked", "c": "both"}
 LETTER = {v: k for k, v in WHO.items()}
 JOIN_CHECKS, JOIN_EVERY, JOIN_DAYS = 10, 1800, 7
-HELLO = {
-    "gummy": "<b>This is GUMMY.</b>\nHe's dying again. He isn't. He just likes the attention.\n\n💭 “{thought}”",
-    "baked": "<b>This is BAKED.</b>\nHe lives on a couch. He isn't stuck. He's committed.\n\n💭 “{thought}”",
+HELLO = {"gummy": "<b>You've got GUMMY.</b>\n💭 “{thought}”", "baked": "<b>You've got BAKED.</b>\n💭 “{thought}”"}
+PICK = "<b>GUMMY VS BAKED</b>\nChoose your bear."
+# the advertisements, each with its own link, first screen and picture (a code with digits after it is the same ad: vs2 for a second channel)
+CONCEPTS: dict[str, dict[str, str]] = {
+    "vs": {"who": "both", "name": "GUMMY VS BAKED", "title": "GUMMY vs BAKED", "screen": PICK,
+           "ad": "Two pixel bears, one game. GUMMY is always dramatic. BAKED never leaves the couch. Pick your bear and look after it with a whole team."},
+    "save": {"who": "gummy", "name": "Save GUMMY", "title": "Save GUMMY", "screen": "<b>Save GUMMY</b>\nHe's very dramatic. One tap helps.",
+             "ad": "GUMMY is a very dramatic pixel bear. He needs a snack, a hug and a lot of patience. Help him in one tap, then join the people who keep him going."},
+    "retro": {"who": "both", "name": "Pocket pet nostalgia", "title": "The pocket pet is back", "screen": "<b>The pocket pet is back</b>\nThis time you share it. Choose your bear.",
+              "ad": "A pocket pet like the ones from the nineties, only this one is shared. Feed it, wash it, keep it happy together. Choose GUMMY or BAKED."},
 }
-PICK = "<b>GUMMY VS BAKED</b>\n\nOne is always dying. One is always lying down.\n\n<b>CHOOSE YOUR SIDE</b>"
+AD_LIMIT = 160  # Telegram's limit for the ad text (guidelines 1)
 PICK_LABEL = {"gummy": "🍬 TEAM GUMMY", "baked": "💚 TEAM BAKED"}
-AFTER = "\n\n🎯 <b>Your goals today: {done}/{total}</b>\n{goals}\n\nWhat you just did counts in his group too."
+AFTER = "\n\nIt already counts for TEAM {name}."
 
 
 def mode(settings: Any = None) -> str:
@@ -68,7 +75,13 @@ def _value(db: Session) -> dict[str, Any]:
 
 
 def campaigns(db: Session) -> dict[str, dict[str, Any]]:
-    return dict(_value(db).get("campaigns") or {})
+    made = dict(_value(db).get("campaigns") or {})
+    return {**made, **{k: {"who": c["who"], "name": c["name"], "spend_usd": 0.0} for k, c in CONCEPTS.items() if k not in made}}
+
+
+def concept(code: str) -> str:
+    c = code.rstrip("0123456789")
+    return c if c in CONCEPTS else "vs"
 
 
 def save_campaign(db: Session, code: str, who: str, name: str, spend_usd: float) -> None:
@@ -82,7 +95,7 @@ def save_campaign(db: Session, code: str, who: str, name: str, spend_usd: float)
         raise ValueError("The spend must be a positive amount.")
     v = _value(db)
     c = dict(v.get("campaigns") or {})
-    if code in c and c[code]["who"] != who:
+    if campaigns(db).get(code, {}).get("who", who) != who:
         raise ValueError("That code is already used for another bear.")
     c[code] = {"who": who, "name": name.strip()[:60] or code, "spend_usd": round(float(spend_usd), 2), "created_at": (c.get(code) or {}).get("created_at") or utcnow().isoformat()}
     db.merge(ExSetting(key=KEY, value={**v, "campaigns": c}, updated_at=utcnow()))
@@ -98,10 +111,10 @@ def link(db: Session, code: str, who: str) -> str:
 # --- the pictures ----------------------------------------------------------------------------------------------------------------------------------
 
 
-def welcome_gif() -> bytes:
-    from app.gummy_game import art
+def welcome_gif(which: str = "vs") -> bytes:
+    from app.gummy_game import ads_art
 
-    return art.welcome()
+    return ads_art.first(which)
 
 
 # --- the funnel -----------------------------------------------------------------------------------------------------------------------------------------
@@ -138,29 +151,50 @@ def _kb_pick(first: str = "gummy") -> list[list[dict[str, str]]]:
     return [[{"text": PICK_LABEL[w], "callback_data": f"{PREFIX}pick:{w}", "style": "danger" if w == "gummy" else "success"} for w in (("baked", "gummy") if first == "baked" else ("gummy", "baked"))]]
 
 
-def meet(db: Session, who: str) -> tuple[bytes, str, list[list[dict[str, str]]]]:
-    from app.gummy_game import pet, service
+def care(g: dict[str, Any], now: float) -> list[str]:
+    """Four kinds of care, what he wants most first."""
+    from app.gummy_game import pet
 
-    with characters.use(who) as c:
+    if g["dead"]:
+        return ["revive"]
+    if not pet.on(g):
+        return ["feed", "heal", "slap", "exercise"]
+    want, acts = pet.need(g, now)[0], pet.actions(g, now)
+    return ([want] + [a for a in acts if a != want] if want else acts)[:4]
+
+
+def _care_button(a: str, who: str, g: dict[str, Any], now: float, label: str = "", style: str = "") -> dict[str, str]:
+    from app.gummy_game import pet
+
+    b = {**pet.button(g, a, now, "")} if pet.on(g) and a != "revive" else {"text": f"{engine.RULES['actions'][a]['emoji']} {engine.RULES['actions'][a]['label']}"}
+    b.pop("style", None)
+    return {**b, "text": label + b["text"], "callback_data": f"{PREFIX}act:{who}:{a}", **({"style": style} if style else {})}
+
+
+def meet(db: Session, who: str) -> tuple[bytes, str, list[list[dict[str, str]]]]:
+    from app.gummy_game import ads_art, pet, service
+
+    with characters.use(who):
         _, v, _ = service.load(db)
         g, now = v["game"], time.time()
-        if pet.on(g):
-            thought, acts = pet.need(g, now)[1], [a for a in pet.actions(g, now)][:4]
-        else:
-            thought, acts = engine.text("ads_thought", "Is anybody out there? Anybody with snacks?"), ["feed", "heal", "slap", "exercise"]
-        rules = engine.RULES["actions"]
-        if g["dead"]:
-            acts = ["revive"]
-        row = [{"text": f"{rules[a]['emoji']} {rules[a]['label']}", "callback_data": f"{PREFIX}act:{who}:{a}"} for a in acts]
-        kb = [row[:2], row[2:], [{"text": "↩️ Change sides", "callback_data": f"{PREFIX}sides:{who}"}]]
-        return service._gif(service.look(g, now)), HELLO[who].format(thought=thought), [r for r in kb if r]
+        thought = pet.need(g, now)[1] if pet.on(g) else engine.text("ads_thought", "Is anybody out there? Anybody with snacks?")
+        row = [_care_button(a, who, g, now, style="success" if i == 0 else "") for i, a in enumerate(care(g, now))]
+        kb = [row[:2], row[2:], [{"text": "↩️ Other bear", "callback_data": f"{PREFIX}sides:{who}"}]]
+        return ads_art.bear(who, g, now), HELLO[who].format(thought=thought), [r for r in kb if r]
 
 
-def _pick(db: Session, settings: Any) -> str:
-    """Choose your side, with the League's live score when it's on."""
-    from app.gummy_game import league
+def first_screen(db: Session, code: str, who: str) -> tuple[bytes, str, list[list[dict[str, str]]]]:
+    """What the advertisement promised: its own picture and words. Save GUMMY helps him straight away (BAKED is one tap away)."""
+    from app.gummy_game import service
 
-    return PICK + (f"\n\n{league.short(db)}" if league.mode(settings) == "live" else "")
+    k = concept(code)
+    if k != "save":
+        return welcome_gif(k), CONCEPTS[k]["screen"], _kb_pick(who)
+    with characters.use("gummy"):
+        _, v, _ = service.load(db)
+        g, now = v["game"], time.time()
+        help_ = _care_button(care(g, now)[0], "gummy", g, now, "SAVE GUMMY: ", "danger")
+    return welcome_gif(k), CONCEPTS[k]["screen"], [[help_], [{"text": "💚 I'd rather have BAKED", "callback_data": f"{PREFIX}pick:baked"}]]
 
 
 async def start(db: Session, client: Any, settings: Any, chat_id: int, uid: int, payload: str) -> None:
@@ -171,7 +205,8 @@ async def start(db: Session, client: Any, settings: Any, chat_id: int, uid: int,
     who, code = WHO[m[1]], m[2]
     record_start(db, uid, who, code)
     db.commit()
-    await client.send_animation(chat_id, welcome_gif(), _pick(db, settings), _kb_pick(who), html=True)  # the advertised bear's button first
+    gif, text, kb = first_screen(db, code, who)
+    await client.send_animation(chat_id, gif, text, kb, html=True)
 
 
 async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str, Any]) -> None:
@@ -185,7 +220,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     who = parts[1]
     if parts[0] == "sides":
         await client.answer_callback(cq.get("id"), "")
-        await client.edit_animation(chat["id"], msg["message_id"], welcome_gif(), _pick(db, settings), _kb_pick(who), html=True)
+        await client.edit_animation(chat["id"], msg["message_id"], welcome_gif(), PICK, _kb_pick(who), html=True)
         return
     if parts[0] == "pick":
         r = _row(db, uid)
@@ -216,31 +251,15 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             return
         _, v, _ = service.load(db)
         g, now = v["game"], time.time()
-        line = _esc(str((g.get("feed") or ["He noticed."])[-1]))
-        from app.gummy_game import goals
-
-        from app.gummy_game import versus
-
-        text = f"<b>{line}</b>"
-        from app.gummy_game import league
+        feed, first = [str(x) for x in g.get("feed") or ["He noticed."]], str((cq.get("from") or {}).get("first_name") or "")[:24]
+        line = _esc(next((x for x in reversed(feed) if first and first in x), feed[-1]))  # what they just did, not a boss that walked in
+        text = f"<b>{line}</b>" + AFTER.format(name=c.name)
+        from app.gummy_game import ads_art, league
 
         if league.mode(settings) == "live":
-            text += f"\n\n{league.compact(db)}"
-        elif versus.mode(settings) == "live":
-            text += f"\n\n{versus.board(db)}"
-        kb: list[list[dict[str, str]]] = [[{"text": f"{c.emoji} Join TEAM {c.name}", "url": _group(v)}]]
-        if goals.mode(settings) != "off":
-            q = goals.ensure(g, p, str(uid), now)
-            done, total = goals.tally(q)
-            acts = engine.RULES["actions"]
-            rows = "\n".join(f"{'✅' if q['done'].get(a, 0) >= n else '⬜'} {acts[a]['emoji']} {acts[a]['label']} {min(n, q['done'].get(a, 0))}/{n}" for a, n in q["need"].items())
-            text += AFTER.format(done=done, total=total, goals=rows)
-            kb.append([{"text": "🎯 My goals", "callback_data": c.prefix + "goalsnew"}])
-        else:
-            text += "\n\nWhat you just did counts in his group too."
-        if league.mode(settings) == "live":
-            kb.append([{"text": "⚔️ The League", "callback_data": f"{PREFIX}league:{who}"}])
-        await client.edit_animation(chat["id"], msg["message_id"], service._gif(service.look(g, now)), text[:1000], kb, html=True)
+            text += f"\n{league.short(db)}"
+        kb: list[list[dict[str, str]]] = [[{"text": f"{c.emoji} PLAY WITH TEAM {c.name}", "url": _group(v), "style": "success"}]]
+        await client.edit_animation(chat["id"], msg["message_id"], ads_art.bear(who, g, now, cared=True), text[:1000], kb, html=True)
 
 
 def _esc(s: str) -> str:
@@ -356,7 +375,8 @@ def _numbers(users: list[Any], days: dict[int, set[int]], comp: dict[int, int], 
         back = sum(1 for u in base if engine.day_key(_aware(u.acted_at).timestamp()) + n in days.get(u.tg_user_id, set()))
         return {"of": len(base), "back": back, "pct": round(100 * back / len(base), 1) if base else None}
 
-    return {"starts": len(users), "new_starts": len(new), "existing": len(users) - len(new),
+    secs = sorted((_aware(u.acted_at) - _aware(u.started_at)).total_seconds() for u in active)
+    return {"first_care_seconds": round(secs[len(secs) // 2], 1) if secs else None, "under_30s": sum(1 for x in secs if x <= 30), "starts": len(users), "new_starts": len(new), "existing": len(users) - len(new),
             "picked": {w: sum(1 for u in new if u.who == w) for w in ("gummy", "baked")}, "first_action": len(active),
             "joined": sum(1 for u in new if u.joined_at), "group_action": sum(1 for u in new if u.group_acted_at),
             "goal_completions": sum(comp.get(u.tg_user_id, 0) for u in new), "goal_players": sum(1 for u in new if comp.get(u.tg_user_id)),
@@ -368,13 +388,17 @@ def _numbers(users: list[Any], days: dict[int, set[int]], comp: dict[int, int], 
 
 # read from promote.telegram.org/guidelines and core.telegram.org/bots/blockchain-guidelines on 2026-12-02
 ELIGIBILITY: list[dict[str, str]] = [
-    {"rule": "4.1 The bot has a photo and an About text", "state": "fix", "note": "It has a photo. It has no About text yet: set one in BotFather before advertising."},
-    {"rule": "4.2 / 4.3 The bot works by itself and isn't only a redirect", "state": "ok", "note": "The first care action happens in the bot."},
-    {"rule": "3 The ad's link and any link in its text go to the same place", "state": "ok", "note": "Use one campaign link per ad."},
+    {"rule": "1 The ad is a text of up to 160 characters and a button", "state": "ok", "note": "All three ads fit. The public rules say nothing about pictures or video in the ad itself."},
+    {"rule": "2 No line breaks, lists, excessive capitals or emoji", "state": "ok", "note": "Plain sentences, no emoji; capitals only in the bears' names."},
+    {"rule": "3 A bot link may carry a start parameter", "state": "ok", "note": "Each ad has its own link. Nothing else is linked in the text."},
+    {"rule": "4.1 The bot has a photo and an About text", "state": "fix", "note": "It has a photo. Its public page shows no About text: set one in BotFather before advertising."},
+    {"rule": "4.2 / 4.3 The bot works by itself, matches the ad and isn't only a redirect", "state": "ok", "note": "Same title and picture as the ad; the first care happens in the bot."},
+    {"rule": "5.3 No third-party trademarks", "state": "ok", "note": "Tamagotchi is a registered brand, so no ad or first screen says it: 'pocket pet'."},
+    {"rule": "5.4 No scare tactics, personal questions or comparing with another brand", "state": "ok", "note": "Both bears are ours. GUMMY is 'dramatic', not dying; no questions about the reader."},
     {"rule": "5.6 No gaming involving prizes or goods of any value", "state": "risk",
-     "note": "Daily goals pay a real token. Reviewers judge the product, not only the ad text. Ask Telegram Ads before paying, or advertise the game with claims off."},
+     "note": "The ads and the onboarding never mention rewards, but the game's daily goals pay a real token. Ask Telegram Ads before paying, or advertise with claims off."},
     {"rule": "5.11 No incentivised actions", "state": "risk", "note": "A token for completing tasks can read as this. Never reward joining a group or channel."},
-    {"rule": "5.9 No drugs", "state": "risk", "note": "BAKED's own Telegram group describes him as a stoner who loves getting high. Expect BAKED ads to be refused while it says so."},
-    {"rule": "7 Blockchain features only on TON", "state": "ok", "note": "Applies to Mini Apps and the bots connected to one. Our bot has none. Adding a Mini App would end this exemption."},
+    {"rule": "5.9 No drugs", "state": "risk", "note": "BAKED's own Telegram group describes him as a stoner who loves getting high. Expect ads that lead there to be refused while it says so."},
+    {"rule": "Blockchain rules: TON only, for bots with a Mini App", "state": "ok", "note": "Our bot has no Mini App, so it's exempt. Adding one would end this exemption."},
     {"rule": "5.7 No financial promises", "state": "ok", "note": "No price, profit or trading words anywhere in the funnel."},
 ]

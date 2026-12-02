@@ -8,7 +8,7 @@ import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, Stat } from ".
 
 interface Kept { of: number; back: number; pct: number | null }
 interface Numbers {
-  starts: number; new_starts: number; existing: number; picked: { gummy: number; baked: number }; first_action: number; joined: number; group_action: number;
+  starts: number; new_starts: number; existing: number; picked: { gummy: number; baked: number }; first_action: number; first_care_seconds: number | null; under_30s: number; joined: number; group_action: number;
   goal_completions: number; goal_players: number; passports: number; claims: number; claimers: number; d1: Kept; d7: Kept; d30: Kept;
   spend_usd: number; cost_per_player: number | null; cost_per_passport: number | null;
 }
@@ -44,7 +44,7 @@ export function TelegramAdsPage() {
             <div className="stats">
               <Stat label="Bot starts" value={d.total.starts} hint={`${d.total.existing} already played or had a Passport (not counted below)`} />
               <Stat label="Chose a bear" value={d.total.picked.gummy + d.total.picked.baked} hint={`GUMMY ${d.total.picked.gummy}, BAKED ${d.total.picked.baked}`} />
-              <Stat label="First care action" value={d.total.first_action} />
+              <Stat label="First care action" value={d.total.first_action} hint={d.total.first_care_seconds == null ? undefined : `half within ${d.total.first_care_seconds}s; ${d.total.under_30s} within 30s`} />
               <Stat label="Joined a group" value={d.total.joined} hint={`${d.total.group_action} played there`} />
               <Stat label="Goal days finished" value={d.total.goal_completions} hint={`${d.total.goal_players} people`} />
               <Stat label="Passports" value={d.total.passports} />
