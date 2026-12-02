@@ -4,7 +4,7 @@
 
 export function makeEngine(RULES) {
   const STATS = ["health", "food", "happy", "iq"];
-  const DAY = 86400, HOUR = 3600;
+  const DAY = 86400, HOUR = 3600, GENTLE_FLOOR = 15;
 
   class Rnd {
     constructor(seed) { this.a = seed >>> 0; }
@@ -78,16 +78,20 @@ export function makeEngine(RULES) {
       if (isNight(mid) || s.dead) { wasNight = isNight(mid); continue; }
       if (wasNight) { const line = rnd.pick(RULES.wake_lines); say(s, line); out.push(line); }
       wasNight = false;
-      const h = step / HOUR, st = s.stats;
+      const h = step / HOUR, st = s.stats, before = st.health;
       for (const [k, per] of Object.entries(RULES.decay_per_hour)) { st[k] -= per * h; clamp(s, k); }
       if (st.food <= 0) st.health -= RULES.starving_health_per_hour * h;
       if (st.happy <= 0) st.health -= RULES.miserable_health_per_hour * h;
       if (st.food > 60 && st.happy > 60) st.health += RULES.thriving_health_per_hour * h;
       clamp(s, "health");
+      if (s.gentle) st.health = Math.max(st.health, Math.min(before, GENTLE_FLOOR));
       if (st.health <= 0) { die(s, t, st.food <= 0 ? "food" : st.happy <= 0 ? "happy" : "health", out); continue; }
       if (s.next_event_at !== null && t >= s.next_event_at) {
         const ev = (market === "partying" || market === "asleep") && rnd.next() < 0.5 ? RULES.events["market_" + market] : rnd.pick(RULES.events.list);
-        apply(s, ev.effects); say(s, "📰 " + ev.text); out.push("📰 " + ev.text); planEvent(s, t, rnd);
+        const hp = s.stats.health;
+        apply(s, ev.effects);
+        if (s.gentle) s.stats.health = Math.max(s.stats.health, Math.min(hp, GENTLE_FLOOR));
+        say(s, "📰 " + ev.text); out.push("📰 " + ev.text); planEvent(s, t, rnd);
         if (s.stats.health <= 0) { die(s, t, "health", out); continue; }
       }
       const plan = s.boss_plan;
@@ -99,7 +103,7 @@ export function makeEngine(RULES) {
       }
       if (s.boss && t >= s.boss.ends_at) {
         const b = bossDef(s.boss.key);
-        apply(s, b.steal);
+        const hp = s.stats.health; apply(s, b.steal); if (s.gentle) s.stats.health = Math.max(s.stats.health, Math.min(hp, GENTLE_FLOOR));
         const stole = Object.entries(b.steal).map(([k, v]) => `took ${Math.abs(v)} ${k}`).join(", ");
         const line = fmt(RULES.boss.lose_line, { boss: b.name, stole });
         s.boss = null; say(s, line); out.push(line);

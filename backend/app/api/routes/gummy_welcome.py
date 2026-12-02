@@ -6,7 +6,7 @@ to Passport registration). Admin routes under /api/gummy-welcome-admin (behind t
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Cookie, HTTPException, Query
 from fastapi.responses import RedirectResponse
@@ -233,6 +233,19 @@ def member_baked_passport(db: DbSession, runtime: Runtime, pc_session: SessionTo
         return {"visible": False}
     with characters.use("baked"):
         return gummy_passport.member_panel(db, runtime.settings, member, _admin_view(db, pc_admin))
+
+
+@router.post("/members/game-rewards/{who}/withdraw")
+def game_rewards_withdraw(who: Literal["gummy", "baked"], db: DbSession, runtime: Runtime, pc_session: SessionToken = None) -> dict[str, Any]:
+    """The member asks for their whole daily-goals balance (app/gummy_game/goals.py): sent to their verified wallet in the next daily batch."""
+    from app.gummy_game import characters, goals
+
+    member = _require(db, pc_session)
+    with characters.use(who):
+        ok, text = goals.request_withdraw(db, runtime.settings, member)
+        if not ok:
+            raise HTTPException(409, text)
+        return {"message": text, "rewards": goals.member_view(db, runtime.settings, member)}
 
 
 @router.get("/gummy-passport-admin/status")

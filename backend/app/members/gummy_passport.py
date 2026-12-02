@@ -841,6 +841,8 @@ def member_panel(db: Session, settings: Any, member: Any, admin_view: bool = Fal
     sync_member(db, member)
     from app.gummy_game import service as game
 
+    from app.gummy_game import goals
+
     rec = game.member_view(db, member.id)
     owned = {k for (k,) in db.execute(select(Badge.key).join(MemberBadge, MemberBadge.badge_id == Badge.id).where(
         MemberBadge.member_id == member.id, Badge.key.in_([badge_key(k) for k in _achievements()])))}
@@ -857,7 +859,8 @@ def member_panel(db: Session, settings: Any, member: Any, admin_view: bool = Fal
     db.commit()
     return {"visible": True, "character": characters.current().key, "name": characters.current().name, "mode": mode(settings), "linked_telegram": _tg_of(db, member) is not None, "caretaker": rec, "badges": badges,
             "xp_today": paid, "xp_cap": RULE_DAILY_CAP, "xp_per_tap": RULE_XP, "play_url": _play_url(db),
-            "profile": f"/u/{gummy.username}" if gummy is not None else None, "welcome": welcome}
+            "profile": f"/u/{gummy.username}" if gummy is not None else None, "welcome": welcome,
+            "rewards": goals.member_view(db, settings, member)}
 
 
 def admin_status(db: Session, settings: Any) -> dict[str, Any]:

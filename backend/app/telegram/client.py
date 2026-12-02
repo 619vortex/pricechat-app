@@ -322,8 +322,9 @@ class TelegramBotClient:
         """The "/" menu Telegram shows (scope: default = private chats, all_group_chats = groups)."""
         await self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands], "scope": {"type": scope}})
 
-    async def answer_callback(self, callback_id: str, text: str, alert: bool = False) -> None:
-        await self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:200], "show_alert": alert})
+    async def answer_callback(self, callback_id: str, text: str, alert: bool = False, url: str | None = None) -> None:
+        """`url`: our own t.me/<bot>?start=... link, which Telegram opens for the person who tapped."""
+        await self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:200], "show_alert": alert, **({"url": url} if url else {})})
 
     # --- VIP Trading Bot private group (app/tradingbot). Only ever called for the one group set in Admin → Trading Bot
     # Access, where the bot is an administrator with "Invite users" (and "Ban users" for revocation). They manage who

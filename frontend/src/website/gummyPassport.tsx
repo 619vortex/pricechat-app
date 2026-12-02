@@ -248,6 +248,7 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
 }
 
 export interface GummyPanel {
+  rewards?: GameRewardsView | null;
   visible: boolean;
   mode?: string;
   linked_telegram?: boolean;
@@ -262,6 +263,32 @@ export interface GummyPanel {
 }
 
 /** The member's GUMMY section on their Passport. Hidden unless the server says it's visible to them. */
+export interface GameRewardsView { balance: number; claims: number; min_withdraw: number; live: boolean; pending: number; waiting: string | null;
+  paid: { amount: number; sig: string | null; at: string }[] }
+
+/** The balance from the daily care goals, and its withdrawal to the wallet verified on the Passport. */
+function GameRewards({ r, who }: { r: GameRewardsView; who: "GUMMY" | "BAKED" }) {
+  const [v, setV] = useState(r);
+  const [msg, setMsg] = useState("");
+  async function withdraw() {
+    try {
+      const out = await memberApi<{ message: string; rewards: GameRewardsView }>(`/members/game-rewards/${who.toLowerCase()}/withdraw`, { method: "POST" });
+      setV(out.rewards);
+      setMsg(out.message);
+    } catch (e) { setMsg(e instanceof Error ? e.message : "That didn't work. Try again."); }
+  }
+  return (
+    <div className="gp-rewards">
+      <p className="gp-mine-rec"><strong>{v.balance} {who}</strong> from daily goals · {v.claims} claimed</p>
+      {v.pending > 0 ? <p className="gp-muted">{v.pending} {who} on the way in the next daily batch.{v.waiting ? ` ${v.waiting}` : ""}</p>
+        : v.live && v.balance >= v.min_withdraw ? <button type="button" className="gp-btn" onClick={() => void withdraw()}>Withdraw {v.balance} {who}</button>
+          : <p className="gp-muted">{v.live ? `Withdraw from ${v.min_withdraw} ${who}: one small transaction instead of many.` : "Claims open when the reward treasury is funded."}</p>}
+      {v.paid.map((p) => <p key={p.at} className="gp-muted">Paid {p.amount} {who} {p.sig && <a href={`https://solscan.io/tx/${p.sig}`} target="_blank" rel="noopener noreferrer">transaction</a>}</p>)}
+      {msg && <p className="gp-muted" role="status">{msg}</p>}
+    </div>
+  );
+}
+
 export function GummyPassportPanel({ data, who = "GUMMY" }: { data?: GummyPanel; who?: "GUMMY" | "BAKED" }) {
   const id = `gp-mine-title-${who.toLowerCase()}`;
   const [loaded, setLoaded] = useState<GummyPanel | null>(null);
@@ -297,6 +324,7 @@ export function GummyPassportPanel({ data, who = "GUMMY" }: { data?: GummyPanel;
         </ul>
       )}
       <p className="gp-muted">{earned.length} of {(d.badges ?? []).length} {who} badges · they show on your public profile.</p>
+      {d.rewards && <GameRewards r={d.rewards} who={who} />}
       {d.welcome && (
         <a className="gp-welcome" href={d.welcome.url}><span aria-hidden>🟢</span><span><strong>+{d.welcome.amount} GUMMY welcome reward</strong> · see Earn</span><span aria-hidden>→</span></a>
       )}

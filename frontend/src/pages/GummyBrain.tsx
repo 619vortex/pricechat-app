@@ -9,7 +9,13 @@ import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, Stat } from ".
 interface AiRow { id: number; key: string; kind: string | null; status: string; by: string | null; raw: string | null; accepted: string | null; refused: boolean; at: string | null }
 interface Upcoming { at: string; step: string; what: string; done: boolean; next: boolean }
 interface Proposal { i: number; text: string; status: string }
+export interface GoalsView {
+  mode: string; treasury: { open: boolean; why: string | null; address: string | null; tokens: number | null; sol: number | null; owed: number; claimed_today: number; per_day: number };
+  completions: number; players: number; returning: number; next_day_return: number; claims: number; claimers: number; conversions: number; without_passport: number;
+  withdrawals: { requested: number; paid: number; tokens_paid: number };
+}
 export interface Brain {
+  goals?: GoalsView;
   modes: { game: string; story: string; wallet: string };
   paused: boolean;
   now_dubai: string;
@@ -105,6 +111,26 @@ function Comedy({ d }: { d: Brain }) {
   );
 }
 
+/** Daily care goals and their reward (backend app/gummy_game/goals.py). */
+function Goals({ d }: { d: Brain }) {
+  const g = d.goals;
+  if (!g || g.mode === "off") return null;
+  const t = g.treasury;
+  return (
+    <Card title={<>Daily goals <Badge tone={MODE_TONE[g.mode] ?? "warn"}>{g.mode}</Badge></>}>
+      <p className="small">Claims: <Badge tone={t.open ? "good" : "warn"}>{t.open ? "open" : "closed"}</Badge> {t.why} {t.address && <>Treasury <code>{t.address}</code>: {t.tokens ?? "–"} tokens, {t.sol ?? "–"} SOL.</>}{" "}
+        Promised {t.owed}. Claimed today {t.claimed_today}/{t.per_day}.</p>
+      <div className="stats">
+        <Stat label="Goal days finished" value={g.completions} hint={`${g.players} players`} />
+        <Stat label="Finished 2+ days" value={g.returning} hint={`${g.next_day_return} two days running`} />
+        <Stat label="Claims" value={g.claims} hint={`${g.claimers} people`} />
+        <Stat label="Passport conversions" value={g.conversions} hint={`of ${g.without_passport} who finished without one`} />
+        <Stat label="Withdrawn" value={g.withdrawals.tokens_paid} hint={`${g.withdrawals.paid} paid, ${g.withdrawals.requested} waiting`} />
+      </div>
+    </Card>
+  );
+}
+
 function BrainPage() {
   const { BASE, name } = useContext(BrainContext);
   const b = useApi(() => request<Brain>(BASE));
@@ -135,6 +161,7 @@ function BrainPage() {
 
           <Controls d={d} onChange={(fn) => void act(fn)} />
           <Comedy d={d} />
+          <Goals d={d} />
 
           <Card title="Today and what's next">
             <p className="small">Job: <b>{d.today.job?.title ?? "–"}</b> · Adventure: <b>{d.today.adventure?.title ?? "–"}</b> · Ambition: <b>{d.ambition?.text ?? "–"}</b>

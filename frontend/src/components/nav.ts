@@ -69,6 +69,7 @@ export const AREAS: NavArea[] = [
         match: ["/growth/", "/invite-manager", "/invite-bot"], kind: "tool", sidebar: true },
       // owner, 2026-12-02: "an admin panel called GUMMY Brain": GUMMY's memories, decisions, upcoming actions, AI drafts, overrides
       { to: "/gummy-brain", label: "GUMMY Brain", about: "GUMMY's memory, today's decisions, what he does next, what the PC wrote for him, and your overrides. Nothing here posts.", kind: "tool", sidebar: true },
+      { to: "/telegram-ads", label: "Telegram Ads", about: "Campaign links into the GUMMY and BAKED welcome in the bot, what those people did next, and what each one cost.", kind: "tool", sidebar: true },
       { to: "/baked-brain", label: "BAKED Brain", about: "BAKED's own switches, launch check, players, comedy results and memory, separate from GUMMY's. Nothing here posts.", kind: "tool", sidebar: true },
     ],
   },

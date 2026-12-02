@@ -421,7 +421,12 @@ class TelegramIngestor:
         if len(parts) == 2 and parts[0] == "/start" and parts[1] == GW_START:
             self._gw_starts.append((parsed.chat.chat_id, parsed.author_id))
             return True
-        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget"):
+        from app.gummy_game import ads
+
+        if len(parts) == 2 and parts[0] == "/start" and ads.START.match(parts[1]) and ads.mode() != "off":
+            self._gw_starts.append((parsed.chat.chat_id, parsed.author_id, parts[1]))
+            return True  # a Telegram Ads campaign link (answered after the commit); never stored as a message
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget", "gggoals", "bkgoals"):
             self._gw_starts.append((parsed.chat.chat_id, -parsed.author_id if parts[1].endswith("forget") else parsed.author_id, parts[1]))
             return True  # the GUMMY welcome card (answered after the commit); never stored as a message
         if len(parts) != 2 or parts[0] != "/start" or not parts[1].startswith(TELEGRAM_CODE_PREFIX):
@@ -706,10 +711,20 @@ class TelegramIngestor:
         for item in starts:
             chat_id, user_id = item[0], item[1]
             try:
+                if len(item) > 2 and item[2].startswith("ad_"):
+                    from app.gummy_game import ads
+
+                    await ads.start(self.db, self.client, settings, chat_id, user_id, item[2])
+                    continue
                 if len(item) > 2:  # GUMMY's friendship: t.me/<bot>?start=ggfriend / ggforget
                     from app.gummy_game import characters, story
 
                     with characters.use("baked" if item[2].startswith("bk") else "gummy"):
+                        if item[2].endswith("goals"):  # the player's own daily goals
+                            from app.gummy_game import goals
+
+                            await goals.open_panel(self.db, self.client, settings, chat_id, user_id)
+                            continue
                         await story.friend_start(self.db, self.client, chat_id, abs(user_id), forget=item[2].endswith("forget"))
                     continue
                 await gummy_welcome.send_kiwi(self.db, self.client, settings, chat_id, user_id, "start")
@@ -815,6 +830,15 @@ class TelegramIngestor:
                 except Exception as exc:  # noqa: BLE001
                     self.db.rollback()
                     logger.warning("GUMMY Life button not handled (%s)", type(exc).__name__)
+                continue
+            from app.gummy_game import ads
+
+            if str(cq.get("data") or "").startswith(ads.PREFIX):  # the Telegram Ads onboarding
+                try:
+                    await ads.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Ads onboarding button not handled (%s: %s)", type(exc).__name__, str(exc)[:160])
                 continue
             if str(cq.get("data") or "").startswith(gummy_welcome.CALLBACK):  # GUMMY Welcome: "Not interested"
                 try:

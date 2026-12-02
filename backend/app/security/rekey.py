@@ -40,12 +40,13 @@ BATCH = 200
 SEALING_MODULES = {
     "app/security/secrets.py", "app/invites/service.py", "app/members/auth.py", "app/members/rewards.py",
     "app/members/x_actions.py", "app/tradingbot/service.py", "app/tradingos/exchange.py",
-    "app/vpn/service.py", "app/members/gummy_welcome.py", "app/gummy_game/wallet.py",
+    "app/vpn/service.py", "app/members/gummy_welcome.py", "app/gummy_game/wallet.py", "app/gummy_game/goals.py",
 }
 
 # Sealed values inside JSON documents (not a column of their own): (ex_settings key, path inside the JSON value).
 JSON_SITES = [
     ("gummy_welcome", ("state", "wallet_enc")),
+    ("baked_rewards", ("wallet", "wallet_enc")),  # BAKED's reward wallet (gummy_game/goals.py)
     ("gummy_wallet", ("state", "wallet_enc")),  # GUMMY's own wallet (gummy_game/wallet.py)  # the GUMMY welcome campaign wallet's key (members/gummy_welcome.py): its GUMMY depends on it
 ]
 

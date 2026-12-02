@@ -61,7 +61,7 @@ def after_tap(v: dict[str, Any], uid: str, name: str, action: str, p: dict[str, 
             engine._apply(g, s["effects"])
             engine._say(g, line)
             out["announce"].append(line)
-    if not g.get("outfit") and rnd.randrange(COSTUME_ODDS) == 0:
+    if not (g.get("pet") or {}).get("on") and not g.get("outfit") and rnd.randrange(COSTUME_ODDS) == 0:
         key = rnd.choice(sorted(COSTUMES))
         g["costume"], g["costume_until"] = key, now + COSTUME_SECONDS
         line = f"🎭 {name} found {COSTUMES[key]}. {characters.current().name} is wearing it."

@@ -4,7 +4,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Integer, String
+from sqlalchemy import JSON, BigInteger, Boolean, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, UTCDateTime, utcnow
@@ -35,3 +35,43 @@ class BkPlayer(IdMixin, Base):
     points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+
+
+class GgReward(IdMixin, Base):
+    """Daily care goals (app/gummy_game/goals.py): the ledger. complete = a day's goals done (amount 0); claim = +1 to the Passport's reward
+    balance; withdraw = the balance on its way to the member's wallet (negative). One of each per Passport, and per Telegram account, per ref
+    (the goal day). Amounts are whole tokens."""
+
+    __tablename__ = "gg_rewards"
+    __table_args__ = (Index("ux_gg_rewards_member", "character", "kind", "member_id", "ref", unique=True),
+                      Index("ux_gg_rewards_tg", "character", "kind", "tg_user_id", "ref", unique=True))
+
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    character: Mapped[str] = mapped_column(String(12), nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)  # complete | claim | withdraw
+    member_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    tg_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ref: Mapped[str] = mapped_column(String(24), nullable=False)
+    amount: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)  # done | credited | requested | sent | paid | cancelled
+    sig: Mapped[str | None] = mapped_column(String(100))
+    details: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class TgAdUser(IdMixin, Base):
+    """Telegram Ads onboarding (app/gummy_game/ads.py): one row per Telegram account that pressed Start from a campaign link (the first one
+    counts). Times only; never message text."""
+
+    __tablename__ = "tg_ad_users"
+
+    tg_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    campaign: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
+    link_who: Mapped[str] = mapped_column(String(8), nullable=False)  # gummy | baked | both
+    who: Mapped[str | None] = mapped_column(String(8))  # the bear they chose first
+    existing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # already played or had a Passport
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    picked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    acted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    joined_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    group_acted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

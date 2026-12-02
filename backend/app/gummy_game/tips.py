@@ -189,7 +189,9 @@ async def run(db: Session, settings: Any, ps: dict[str, dict[str, Any]], day: in
 
                 client = rpc()
             gummy, sol = await asyncio.to_thread(_balances, client, address)
-            budget = gummy * float(cfg["max_share"])
+            from app.gummy_game import goals
+
+            budget = max(0.0, gummy - goals.liability(db)) * float(cfg["max_share"])  # what daily goals already promised isn't his to tip
             n = min(len(chosen), int(budget // int(cfg["amount"])), int(sol // SOL_PER_TIP))
             if n <= 0:
                 st["skipped"] = {"day": day, "why": f"not enough in his wallet ({gummy:,.0f} GUMMY, {sol:.4f} SOL)"}

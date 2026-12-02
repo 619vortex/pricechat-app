@@ -289,6 +289,16 @@ class Settings(BaseSettings):
     # the launch check passes: token, market, Telegram rights). Rewards: prepared only (shadow: who would have earned them); no send mode exists.
     baked_life_mode: str = Field("off", pattern="^(off|preview|live)$")
     baked_life_chat: str = "@bakedonsol"
+    # the deeper Tamagotchi (app/gummy_game/pet.py), each character by himself: off | live
+    gummy_pet_mode: str = Field("off", pattern="^(off|live)$")
+    # GUMMY vs BAKED, the daily match (app/gummy_game/versus.py): off | live
+    versus_mode: str = Field("off", pattern="^(off|live)$")
+    # the Telegram Ads onboarding funnel (app/gummy_game/ads.py): off | preview (only the owner's Telegram) | live
+    tg_ads_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # daily care goals (app/gummy_game/goals.py): off | prepare (goals, no claims) | live (claims while the treasury is funded and verified)
+    gummy_goals_mode: str = Field("off", pattern="^(off|prepare|live)$")
+    baked_goals_mode: str = Field("off", pattern="^(off|prepare|live)$")
+    baked_pet_mode: str = Field("off", pattern="^(off|live)$")
     baked_story_mode: str = Field("off", pattern="^(off|shadow|live)$")
     baked_passport_mode: str = Field("off", pattern="^(off|preview|live)$")
     baked_trades_chat: str = ""

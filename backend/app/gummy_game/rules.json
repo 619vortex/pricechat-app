@@ -10,7 +10,10 @@
     "health": 100,
     "food": 100,
     "happy": 100,
-    "iq": 250
+    "iq": 250,
+    "hygiene": 100,
+    "energy": 100,
+    "affection": 100
   },
   "decay_per_hour": {
     "food": 6,
@@ -182,6 +185,61 @@
       "lines": [
         "{name} is doing CPR on GUMMY. It's mostly chewing.",
         "{name} shouted CLEAR! and slapped a defibrillator on GUMMY."
+      ]
+    },
+    "wash": {
+      "label": "Wash",
+      "emoji": "🧼",
+      "points": 1,
+      "boss_damage": 0,
+      "effects": {
+        "hygiene": 35
+      },
+      "lines": [
+        "{name} gave GUMMY a bath. He narrated it.",
+        "{name} scrubbed GUMMY. Three coins and a nurse's pen fell out.",
+        "{name} washed GUMMY. He's squeaking. He wasn't before."
+      ],
+      "night_lines": [
+        "{name} sponged sleeping GUMMY. He dreamt he was a dish.",
+        "{name} washed GUMMY in his sleep. He smiled in bubbles."
+      ]
+    },
+    "cuddle": {
+      "label": "Cuddle",
+      "emoji": "🫂",
+      "points": 1,
+      "boss_damage": 0,
+      "effects": {
+        "affection": 10,
+        "happy": 3
+      },
+      "lines": [
+        "{name} cuddled GUMMY. He whispered 'don't tell the others'.",
+        "{name} hugged GUMMY. He's keeping the arm.",
+        "{name} cuddled GUMMY. His heart monitor played a song."
+      ],
+      "night_lines": [
+        "{name} cuddled sleeping GUMMY. He held on.",
+        "{name} hugged GUMMY goodnight. He purred, which is new."
+      ]
+    },
+    "rest": {
+      "label": "Tuck in",
+      "emoji": "🛏️",
+      "points": 1,
+      "boss_damage": 0,
+      "effects": {
+        "energy": 25
+      },
+      "lines": [
+        "{name} tucked GUMMY in. He asked for a story, water, and a legacy.",
+        "{name} made GUMMY lie down. He sighed for effect.",
+        "{name} closed GUMMY's curtains. He opened one eye to check it was for him."
+      ],
+      "night_lines": [
+        "{name} sang GUMMY a lullaby. He cried at the bridge.",
+        "{name} fixed GUMMY's blanket. He's a burrito now."
       ]
     }
   },
@@ -566,6 +624,27 @@
         "both_days": 3
       },
       "shared": true
+    },
+    "squeaky": {
+      "name": "Squeaky Clean",
+      "title": "Bath Attendant",
+      "need": {
+        "wash": 20
+      }
+    },
+    "hugger": {
+      "name": "Professional Hugger",
+      "title": "Hug Dealer",
+      "need": {
+        "cuddle": 30
+      }
+    },
+    "lullaby": {
+      "name": "Lullaby",
+      "title": "Lullaby Singer",
+      "need": {
+        "rest": 15
+      }
     }
   },
   "levels": [
@@ -580,7 +659,7 @@
     2500,
     4000
   ],
-  "passport_nudge": "Make a free Kiwi Passport to keep your GUMMY achievements, and claim the 100 GUMMY welcome gift: t.me/botpricechat?start=gw",
+  "passport_nudge": "Make a free Kiwi Passport to keep your GUMMY achievements, and claim the 100 GUMMY welcome gift: t.me/cryptopricechatbot?start=gw",
   "conditions": [
     "dead",
     "sleeping",
@@ -660,6 +739,18 @@
       "🙏",
       "❤‍🔥",
       "😭"
+    ],
+    "cuddle": [
+      "🤗",
+      "🥰",
+      "😘"
+    ],
+    "wash": [
+      "🐳"
+    ],
+    "rest": [
+      "😴",
+      "🥱"
     ]
   }
 }

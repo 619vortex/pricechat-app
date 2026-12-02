@@ -1,0 +1,593 @@
+"""The deeper Tamagotchi (owner, 2026-12-02: "the best multiplayer Tamagotchi games inside Telegram"), for both characters, on the same
+engine. Behind GUMMY_PET_MODE / BAKED_PET_MODE (off | live). Plain functions over the game's own document (no database, no Telegram).
+
+What it adds: three more needs (clean, energy, affection) and three more care actions (wash, cuddle, rest); evolutions that branch by how the
+community looks after him; tastes to discover; naps, dreams, small illnesses that people cure together; a relationship with every caretaker;
+a personality; birthdays and generations; a wardrobe the community unlocks; a reaction animation for every tap.
+
+Rules: nothing he needs can kill him or make him worse off for good (the gentle floor); nothing falls at night; no penalty for being away; no
+new messages of its own (the one game message changes; big moments use the existing capped ones); nothing is linked to trading; nothing can
+be bought. The engine (which the preview copies line by line) stays as it was, apart from the gentle floor."""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import Any
+
+from app.gummy_game import characters, engine
+from app.gummy_game import pet_words as W
+
+NEEDS = ("hygiene", "energy", "affection")
+START = {"hygiene": 80, "energy": 80, "affection": 50}
+CARE = ("feed", "heal", "wash", "cuddle", "rest", "slap", "educate", "exercise")  # the order buttons keep
+DECAY = {"gummy": {"hygiene": 2.5, "energy": 3.0, "affection": 1.0}, "baked": {"hygiene": 2.0, "energy": 4.0, "affection": 0.8}}
+FLOOR = {"hygiene": 10, "energy": 10, "affection": 30}  # time alone never takes them lower
+COST = {"feed": {"hygiene": -3}, "exercise": {"energy": -10, "hygiene": -6}, "slap": {"energy": -4}, "educate": {"energy": -5}, "wash": {"energy": -3}}
+BRANCH_OF = {"feed": "foodie", "educate": "scholar", "exercise": "athlete", "slap": "rascal", "cuddle": "sweetheart", "wash": "sweetheart",
+             "heal": "sweetheart", "rest": "dreamer"}
+BRANCHES = ("foodie", "scholar", "athlete", "rascal", "sweetheart", "dreamer")
+REACT_SECONDS, NAP_SECONDS, SNACK_SECONDS = 40, 1500, 1800
+REACT = {"feed": "eat", "slap": "play", "heal": "heal", "educate": "read", "exercise": "gym", "wash": "wash", "cuddle": "cuddle", "rest": "nap",
+         "revive": "zap", "dress": "pose"}
+BOND = {"cuddle": 2, "wash": 2, "rest": 2, "heal": 2}
+BOND_DAY_CAP, BOND_HELLO = 15, 3
+BOND_LEVELS = ((0, "a new face"), (10, "a familiar face"), (30, "a friend"), (80, "a best friend"), (200, "family"))
+ILL_HOURS = 6
+BIRTHDAY_DAYS = 7
+GEN_DAYS, GEN_VOTES, GEN_WINDOW = 14, 7, 48 * 3600
+DRESS_GAP, WORN_SECONDS = 600, 2 * 3600
+IDLE_HOURS = (1.5, 3.0)
+
+
+def on(g: dict[str, Any]) -> bool:
+    return bool((g.get("pet") or {}).get("on"))
+
+
+def _who() -> str:
+    return characters.current().key
+
+
+def ensure(g: dict[str, Any], enabled: bool, now: float, counts: dict[str, int] | None = None) -> None:
+    """Switch the layer on (its state is made the first time; GUMMY keeps his stage, XP, age and history) or off (nothing is lost)."""
+    p = g.get("pet")
+    if not enabled:
+        if p:
+            p["on"] = False
+        g["gentle"] = False
+        return
+    if p is None:
+        care = {k: int((counts or {}).get(k) or 0) for k in CARE}
+        p = g["pet"] = {"on": True, "t": now, "gen": 1, "care": care, "since": dict(care), "branch": "", "known": {}, "favs": {}, "wardrobe": [],
+                        "worn": "", "worn_at": 0, "ill": None, "nap_until": 0, "dream": None, "bday": None, "hall": [], "votes": [], "cures": 0,
+                        "bosses": 0, "react": None, "idle_at": now + 3600, "ill_at": 0, "stage": g["stage"]}
+        if g["stage"] >= 2:
+            p["branch"] = leaning(p)
+    p["on"] = True
+    g["gentle"] = True
+    for k in NEEDS:
+        g["stats"].setdefault(k, START[k])
+
+
+# --- who he is -----------------------------------------------------------------------------------------------------------------------------
+
+
+def leaning(p: dict[str, Any]) -> str:
+    """The branch the community's care since his last evolution points to."""
+    score = dict.fromkeys(BRANCHES, 0.0)
+    for a, n in p["since"].items():
+        score[BRANCH_OF[a]] += n / (3 if BRANCH_OF[a] == "sweetheart" else 1)  # three kinds of care share that branch
+    for b in p.get("blood") or []:
+        score[b] += 5  # what runs in the family
+    best = max(BRANCHES, key=lambda b: (score[b], -BRANCHES.index(b)))
+    return best
+
+
+def stage_name(g: dict[str, Any]) -> str:
+    p = g["pet"]
+    if g["stage"] >= 2 and p["branch"]:
+        return W.BRANCH_NAMES[_who()][p["branch"]][g["stage"] - 2]
+    return engine.RULES["evolutions"][g["stage"]]["name"]
+
+
+def personality(p: dict[str, Any]) -> list[str]:
+    """Two or three words: his own, and what the community made of him."""
+    out = [W.BASE[_who()]]
+    top = sorted(((n, a) for a, n in p["care"].items() if n > 0), reverse=True)[:2]
+    return out + [W.TRAITS[a] for _, a in top]
+
+
+def tastes(p: dict[str, Any]) -> dict[str, str]:
+    """This generation's likes: {food key: "love" | "yuck"} (two loves, two dislikes; everything else is fine)."""
+    rnd = random.Random(f"{_who()}:{p['gen']}:tastes")
+    keys = sorted(W.FOODS)
+    rnd.shuffle(keys)
+    return {keys[0]: "love", keys[1]: "love", keys[2]: "yuck", keys[3]: "yuck"}
+
+
+def snack(now: float) -> str:
+    """What's on the menu this half hour (the same for everybody)."""
+    keys = sorted(W.FOODS)
+    n = math.floor(now / SNACK_SECONDS)
+    day = n // 48
+    order = list(keys)
+    random.Random(f"{_who()}:{day}").shuffle(order)
+    return order[n % len(order)]
+
+
+def age_years(g: dict[str, Any], now: float) -> int:
+    """A gummy year is a week."""
+    return engine.age_days(g, now) // BIRTHDAY_DAYS
+
+
+def birthday(g: dict[str, Any], now: float) -> bool:
+    d = engine.age_days(g, now)
+    return d > 0 and d % BIRTHDAY_DAYS == 0
+
+
+def napping(g: dict[str, Any], now: float) -> bool:
+    return now < float(g["pet"].get("nap_until") or 0) and not g["dead"]
+
+
+# --- time ------------------------------------------------------------------------------------------------------------------------------------
+
+
+def _add(g: dict[str, Any], k: str, v: float, floor: float = 0) -> None:
+    cur = g["stats"][k]
+    new = max(floor if cur >= floor else cur, cur + v) if v < 0 else min(100, cur + v)
+    g["stats"][k] = engine.r2(new)
+
+
+def tick(g: dict[str, Any], now: float, rnd: random.Random) -> list[str]:
+    """Time passes (daytime only for needs). Returns big moments; everything else goes to the feed."""
+    out: list[str] = []
+    p = g["pet"]
+    t = float(p.get("t") or now)
+    if now - t > 3 * engine.DAY:  # after a long pause: pick up from here
+        t = now - engine.DAY
+    while t < now:
+        step = min(600.0, now - t)
+        mid, t = t + step / 2, t + step
+        h = step / engine.HOUR
+        if g["dead"]:
+            continue
+        if engine.is_night(mid):
+            _add(g, "energy", 12 * h)
+            if not p.get("dream") or mid - float(p["dream"]["at"]) > 5400:
+                _dream(g, mid, rnd)
+            continue
+        if mid < float(p.get("nap_until") or 0):
+            _add(g, "energy", 40 * h)
+        else:
+            for k, d in DECAY[_who()].items():
+                _add(g, k, -d * h, FLOOR[k])
+        if p["ill"] and mid >= p["ill"]["until"]:
+            engine._say(g, W.SLEPT_OFF[_who()].format(ill=W.ILLNESS[p["ill"]["key"]]["name"]))
+            p["ill"] = None
+        st = g["stats"]
+        if not p["ill"] and mid - float(p.get("ill_at") or 0) > 10 * engine.HOUR and not napping(g, mid):
+            chance = (0.12 if st["hygiene"] < 25 else 0.012) * h
+            if rnd.random() < chance:
+                _fall_ill(g, "sticky" if st["hygiene"] < 25 else rnd.choice(["hiccups", "sniffles", "wobble"]), mid)
+        if st["energy"] <= 15 and not napping(g, mid):
+            p["nap_until"] = mid + NAP_SECONDS
+            engine._say(g, rnd.choice(W.NAPS[_who()]))
+            _dream(g, mid, rnd)
+        if mid >= float(p.get("idle_at") or 0):
+            p["idle_at"] = mid + rnd.uniform(*IDLE_HOURS) * engine.HOUR
+            if not g["boss"] and not p["ill"] and not napping(g, mid):
+                kind, line = rnd.choice(W.IDLE[_who()])
+                engine._say(g, line)
+                p["react"] = {"k": kind, "until": now + REACT_SECONDS}
+    p["t"] = now
+    if p.get("dream") and not engine.is_night(now) and not napping(g, now):
+        d, p["dream"] = p["dream"], None
+        if not g["dead"]:
+            engine._say(g, "💭 " + W.DREAM_TOLD[_who()].format(dream=W.DREAMS[d["key"]]["text"]))
+    _evolved(g, out)
+    if not g["dead"] and birthday(g, now) and p.get("bday") != engine.day_key(now) and not engine.is_night(now):
+        p["bday"] = engine.day_key(now)
+        n = age_years(g, now)
+        line = W.BIRTHDAY[_who()].format(n=n, years="year" if n == 1 else "years")
+        engine._say(g, line)
+        out.append(line)
+        _unlock(g, "party", out)
+        if n == 1:
+            _unlock(g, "wizard", out)
+    return out
+
+
+def _dream(g: dict[str, Any], now: float, rnd: random.Random) -> None:
+    """He dreams of what people did with him most lately, or of something silly."""
+    p = g["pet"]
+    top = max(p["since"], key=lambda a: p["since"][a]) if any(p["since"].values()) else ""
+    key = W.DREAM_OF.get(top) if rnd.random() < 0.5 else None
+    p["dream"] = {"key": key or rnd.choice(sorted(W.DREAMS)), "at": now}
+
+
+def _fall_ill(g: dict[str, Any], key: str, now: float) -> None:
+    p = g["pet"]
+    p["ill"] = {"key": key, "until": now + ILL_HOURS * engine.HOUR, "done": {}, "by": []}
+    p["ill_at"] = now
+    engine._say(g, W.ILLNESS[key][_who()])
+
+
+def _evolved(g: dict[str, Any], out: list[str]) -> None:
+    """The engine moved him to a new stage: from the third on, his branch is what the community's care made of him."""
+    p = g["pet"]
+    if g["stage"] <= p.get("stage", 0):
+        p["stage"] = g["stage"]
+        return
+    p["stage"] = g["stage"]
+    if g["stage"] >= 2:
+        p["branch"] = leaning(p)
+        line = W.BRANCHED[p["branch"]].format(me=characters.current().name, name=stage_name(g))
+        engine._say(g, line)
+        out.append(line)
+    p["since"] = dict.fromkeys(CARE, 0)
+
+
+# --- a tap -----------------------------------------------------------------------------------------------------------------------------------
+
+
+def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, action: str, now: float, announced: list[str],
+              rnd: random.Random) -> dict[str, list[str]]:
+    """After engine.act accepted a tap: needs, taste, cures, the relationship, unlocks and the reaction. {"toast", "announce"}."""
+    p = g["pet"]
+    who = _who()
+    out: dict[str, list[str]] = {"toast": [], "announce": []}
+    if action not in REACT:
+        return out
+    p["react"] = {"k": REACT[action], "until": now + REACT_SECONDS}
+    p["bosses"] += sum(1 for x in announced if x.startswith("🏆"))
+    _evolved(g, out["announce"])
+    if action in CARE and not g["dead"]:
+        p["care"][action] += 1
+        p["since"][action] += 1
+        for k, d in COST.get(action, {}).items():
+            _add(g, k, d, FLOOR[k])
+        _add(g, "affection", 1)
+        like = W.LIKES[who].get(action)
+        if like:
+            engine._apply(g, {"happy": like})
+        if action == "feed":
+            _feed(g, name, now, out, rnd)
+        if action == "rest":
+            p["nap_until"] = max(float(p.get("nap_until") or 0), now + NAP_SECONDS) if g["stats"]["energy"] < 90 else p["nap_until"]
+        elif napping(g, now) and not engine.is_night(now):
+            p["nap_until"] = 0
+            out["toast"].append(W.WOKEN[who])
+        _cure(g, name, action, now, out)
+        if rnd.random() < 0.3:
+            out["toast"].append(rnd.choice(W.TRAIT_LINES[who][W.TRAITS[max(p["care"], key=lambda a: p["care"][a])]]))
+    _bond(g, player, action, now, out)
+    _unlocks(g, out["announce"])
+    if birthday(g, now) and player.get("bday_guest") != engine.day_key(now):
+        player["bday_guest"] = engine.day_key(now)
+        player["bdays"] = int(player.get("bdays") or 0) + 1
+        out["toast"].append("🎂 Thanks for coming to the party!")
+    return out
+
+
+def _feed(g: dict[str, Any], name: str, now: float, out: dict[str, list[str]], rnd: random.Random) -> None:
+    p, who = g["pet"], _who()
+    food = snack(now)
+    emoji, label = W.FOODS[food]
+    feel = tastes(p).get(food, "fine")
+    if feel == "love":
+        engine._apply(g, {"happy": 8})
+        p["react"]["k"] = "yum"
+        out["toast"].append(W.LOVES[who].format(food=label))
+    elif feel == "yuck":
+        engine._apply(g, {"happy": -2})
+        p["react"]["k"] = "yuck"
+        out["toast"].append(W.HATES[who].format(food=label))
+    else:
+        out["toast"].append(f"{emoji} {label}. {rnd.choice(W.FINE[who])}")
+    if feel != "fine" and food not in p["known"]:
+        p["known"][food] = {"feel": feel, "by": name}
+        line = f"🔎 {name} found out: {characters.current().name} {'LOVES' if feel == 'love' else 'cannot stand'} {label}!"
+        engine._say(g, line)
+        out["toast"].append("🔎 You discovered that first!")
+        if feel == "love":
+            _unlock(g, "chefhat", out["announce"])
+    if g["stats"]["food"] >= 99 and not p["ill"] and now - float(p.get("ill_at") or 0) > 6 * engine.HOUR and rnd.random() < 0.2:
+        _fall_ill(g, "sugar", now)
+
+
+def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, list[str]]) -> None:
+    ill = g["pet"]["ill"]
+    if not ill:
+        return
+    cure = W.ILLNESS[ill["key"]]["cure"]
+    if ill["done"].get(action, 0) >= cure.get(action, 0):
+        return
+    ill["done"][action] = ill["done"].get(action, 0) + 1
+    if name not in ill["by"]:
+        ill["by"].append(name)
+    left = sum(max(0, n - ill["done"].get(a, 0)) for a, n in cure.items())
+    if left:
+        out["toast"].append(f"🩹 That helps! {left} more to cure the {W.ILLNESS[ill['key']]['name']}.")
+        return
+    g["pet"]["ill"] = None
+    g["pet"]["cures"] += 1
+    engine._apply(g, {"health": 8, "happy": 8})
+    line = W.CURED[_who()].format(names=", ".join(ill["by"][:5]), ill=W.ILLNESS[ill["key"]]["name"])
+    engine._say(g, line)
+    out["announce"].append(line)
+
+
+def bond_level(n: int) -> str:
+    return [name for floor, name in BOND_LEVELS if n >= floor][-1]
+
+
+def _bond(g: dict[str, Any], player: dict[str, Any], action: str, now: float, out: dict[str, list[str]]) -> None:
+    """He remembers everybody: it only ever grows (nothing is lost by being away), a little every day."""
+    today = engine.day_key(now)
+    b = player.setdefault("bond", {"n": 0, "day": None, "today": 0, "last": None})
+    first = b["day"] != today
+    if first:
+        away = today - b["last"] if b["last"] is not None else 0
+        b.update(day=today, today=0)
+        if away >= 3:
+            out["toast"].append(W.WELCOME_BACK[_who()])
+        elif b["n"] >= 30:
+            out["toast"].append(W.HELLO[_who()])
+    b["last"] = today
+    gain = min(BOND_DAY_CAP - b["today"], BOND.get(action, 1) + (BOND_HELLO if first else 0))
+    if gain <= 0:
+        return
+    before = bond_level(b["n"])
+    b["n"] += gain
+    b["today"] += gain
+    if bond_level(b["n"]) != before:
+        out["toast"].append(f"💗 You're now {bond_level(b['n'])} to {characters.current().name}!")
+
+
+def thinks(player: dict[str, Any]) -> str:
+    """What he'd say about this caretaker."""
+    counts = {a: int(n) for a, n in (player.get("counts") or {}).items() if a in CARE}
+    if not counts:
+        return W.THINKS_NEW[_who()]
+    return W.THINKS[_who()][max(counts, key=lambda a: counts[a])]
+
+
+def me_text(g: dict[str, Any], player: dict[str, Any] | None, now: float) -> str:
+    """The 🤝 popup (200 characters)."""
+    name, p = characters.current().name, g["pet"]
+    b = (player or {}).get("bond") or {"n": 0}
+    favs = " ".join(W.FOODS[f][0] for f, x in p["known"].items() if x["feel"] == "love")
+    return (f"You are {bond_level(b['n'])} to {name} (💗 {b['n']}).\n“{thinks(player or {})}”\n"
+            f"He's {', '.join(personality(p))}. Age {age_years(g, now)}, generation {p['gen']}."
+            + (f" Loves {favs}" if favs else ""))[:200]
+
+
+# --- the wardrobe ------------------------------------------------------------------------------------------------------------------------------
+
+
+def _unlock(g: dict[str, Any], key: str, out: list[str]) -> None:
+    p = g["pet"]
+    if key not in p["wardrobe"]:
+        p["wardrobe"].append(key)
+        line = f"🎉 New outfit unlocked for {characters.current().name}: {W.OUTFITS[key]['name']}!"
+        engine._say(g, line)
+        out.append(line)
+
+
+def _unlocks(g: dict[str, Any], out: list[str]) -> None:
+    p = g["pet"]
+    for key, o in W.OUTFITS.items():
+        need = o.get("need")
+        if need and key not in p["wardrobe"] and all(_tally(p, k) >= n for k, n in need.items()):
+            _unlock(g, key, out)
+
+
+def _tally(p: dict[str, Any], k: str) -> int:
+    return int(p["care"].get(k, 0)) if k in CARE else int(p.get(k) or 0)
+
+
+def dress(g: dict[str, Any], name: str, now: float) -> tuple[bool, str]:
+    """The 👗 button: the next outfit in the wardrobe, for everyone to see. (changed?, toast)"""
+    p = g["pet"]
+    if not p["wardrobe"]:
+        return False, "The wardrobe is empty. The community unlocks outfits by looking after him."
+    if now - float(p.get("worn_at") or 0) < DRESS_GAP:
+        return False, f"He just got changed. Again in {math.ceil((DRESS_GAP - (now - p['worn_at'])) / 60)} min."
+    opts = [*p["wardrobe"], ""]
+    i = opts.index(p["worn"]) if p["worn"] in opts else -1
+    p["worn"], p["worn_at"] = opts[(i + 1) % len(opts)], now
+    p["react"] = {"k": "pose", "until": now + REACT_SECONDS}
+    me = characters.current().name
+    line = f"👗 {name} dressed {me} in {W.OUTFITS[p['worn']]['name']}." if p["worn"] else f"👗 {name} undressed {me}. He's a bear. It's fine."
+    engine._say(g, line)
+    return True, line
+
+
+# --- generations -------------------------------------------------------------------------------------------------------------------------------
+
+
+def egg_ready(g: dict[str, Any], now: float) -> bool:
+    return g["stage"] >= 4 and engine.age_days(g, now) >= GEN_DAYS and not g["dead"]
+
+
+def egg_vote(g: dict[str, Any], uid: str, name: str, now: float) -> tuple[bool, str, list[str]]:
+    """The 🥚 button, only when he's fully grown: GEN_VOTES different caretakers decide together. (ok, toast, big moments)"""
+    p = g["pet"]
+    if not egg_ready(g, now):
+        return False, "Not yet.", []
+    votes = [x for x in p["votes"] if now - x[2] <= GEN_WINDOW]
+    if any(x[0] == uid for x in votes):
+        return False, f"You've said yes already ({len(votes)}/{GEN_VOTES}).", []
+    votes.append([uid, name, now])
+    p["votes"] = votes
+    if len(votes) < GEN_VOTES:
+        line = f"🥚 {name} thinks it's time for a new generation ({len(votes)}/{GEN_VOTES})."
+        engine._say(g, line)
+        return True, line, []
+    me = characters.current().name
+    p["hall"] = (p["hall"] + [{"gen": p["gen"], "name": stage_name(g), "branch": p["branch"], "days": engine.age_days(g, now) + 1,
+                               "personality": personality(p)}])[-12:]
+    blood = [p["branch"]] if p["branch"] else []
+    old = stage_name(g)
+    p.update(gen=p["gen"] + 1, branch="", blood=blood, votes=[], known={}, since=dict.fromkeys(CARE, 0), ill=None, nap_until=0, dream=None, stage=0,
+             bday=None)
+    g.update(stage=0, evo_xp=0, born_at=now)
+    g["stats"].update({**dict(engine.RULES["start"]), **START})
+    out: list[str] = []
+    line = f"🎉 GENERATION {p['gen']}! {old} retires to the Hall of Fame, and the egg hatches: a new {me}, with the family eyebrows."
+    engine._say(g, line)
+    out.append(line)
+    _unlock(g, "crown", out)  # the family heirloom
+    return True, line, out
+
+
+# --- what people see ----------------------------------------------------------------------------------------------------------------------------
+
+
+def need(g: dict[str, Any], now: float) -> tuple[str, str]:
+    """(the care he wants most, what he's thinking)."""
+    p, st, who = g["pet"], g["stats"], _who()
+    if p["ill"]:
+        ill = W.ILLNESS[p["ill"]["key"]]
+        todo = [a for a, n in ill["cure"].items() if p["ill"]["done"].get(a, 0) < n]
+        return (todo or ["heal"])[0], W.WANT_CURE[who].format(ill=ill["name"])
+    low = {"feed": st["food"], "wash": st["hygiene"], "rest": st["energy"] if not napping(g, now) else 100, "cuddle": st["affection"] + 10,
+           "slap": st["happy"] + 5, "heal": st["health"] + 5}
+    a = min(low, key=lambda k: low[k])
+    return (a, W.WANTS[who][a]) if low[a] < 50 else ("", W.CONTENT[who])
+
+
+def actions(g: dict[str, Any], now: float) -> list[str]:
+    """The five care buttons that fit this moment, always in the same order."""
+    p, st = g["pet"], g["stats"]
+    score = {"feed": 100 - st["food"] + 15, "heal": max(0, 75 - st["health"]) * 2, "wash": 100 - st["hygiene"], "cuddle": 105 - st["affection"],
+             "rest": 100 - st["energy"], "slap": 100 - st["happy"], "educate": 30, "exercise": 30 if st["energy"] > 35 else 0}
+    if engine.is_night(now):
+        score["rest"] += 60
+        score["cuddle"] += 30
+        score["exercise"] = 0
+    if p["ill"]:
+        for a, n in W.ILLNESS[p["ill"]["key"]]["cure"].items():
+            if p["ill"]["done"].get(a, 0) < n:
+                score[a] += 300
+    if g["boss"]:
+        for a in ("slap", "exercise", "educate"):
+            score[a] += 200
+    m = g.get("mission")
+    if m and not m["done"] and m["action"] in score:
+        score[m["action"]] += 250  # today's mission can always be done
+    hour = math.floor(now / engine.HOUR)
+    for i, a in enumerate(CARE):  # a little rotation, so every kind of care comes round
+        score[a] += 18 * ((hour + i * 3) % 5 == 0)
+    best = sorted(CARE, key=lambda a: (-score[a], CARE.index(a)))[:5]
+    return [a for a in CARE if a in best]
+
+
+def buttons(g: dict[str, Any], now: float, prefix: str) -> list[list[dict[str, str]]]:
+    if g["dead"]:
+        return engine.buttons(g, prefix)
+    rules = engine.RULES["actions"]
+    p = g["pet"]
+
+    def b(a: str) -> dict[str, str]:
+        emoji, label = (W.FOODS[snack(now)] if a == "feed" else (rules[a]["emoji"], rules[a]["label"]))
+        return {"text": f"{emoji} {label}", "callback_data": prefix + a}
+
+    acts = [b(a) for a in actions(g, now)]
+    extra = []
+    if egg_ready(g, now):
+        n = len([x for x in p["votes"] if now - x[2] <= GEN_WINDOW])
+        extra.append({"text": f"🥚 New egg {n}/{GEN_VOTES}", "callback_data": prefix + "egg"})
+    elif p["wardrobe"]:
+        extra.append({"text": "👗 Dress", "callback_data": prefix + "dress"})
+    return [acts[:3], acts[3:] + extra,
+            [{"text": f"🤝 You & {characters.current().name}", "callback_data": prefix + "me"}, {"text": "🏆 Top", "callback_data": prefix + "top"},
+             {"text": "❓", "callback_data": prefix + "help"}]]
+
+
+def caption(g: dict[str, Any], now: float) -> str:
+    """The game message's text (Telegram HTML, under 1024 characters)."""
+    p, st = g["pet"], g["stats"]
+    title = engine.text("title", "🍬 <b>GUMMY Life Support</b>")
+    cake = " 🎂" if birthday(g, now) else ""
+    lines = [f"{title} · {stage_name(g)} · age {age_years(g, now)}{cake}" + (f" · gen {p['gen']}" if p["gen"] > 1 else "")]
+    if g["dead"]:
+        r = engine.RULES["revive"]["needed"]
+        lines.append(f"{engine.text('dead', '💀 <b>DEAD</b>')}: {g['cause']}. {engine.a_revive()} {len(g['revive_votes'])}/{r}")
+    elif engine.is_night(now) or napping(g, now):
+        d = p.get("dream")
+        lines.append("💤 " + (f"Dreaming of {W.DREAMS[d['key']]['text']}" if d else W.ASLEEP[_who()]))
+    else:
+        lines.append(f"💭 “{need(g, now)[1]}”")
+    if p["ill"]:
+        ill = W.ILLNESS[p["ill"]["key"]]
+        todo = [f"{engine.RULES['actions'][a]['emoji']}×{n - p['ill']['done'].get(a, 0)}" for a, n in ill["cure"].items() if p["ill"]["done"].get(a, 0) < n]
+        lines.append(f"{ill['emoji']} <b>{ill['name'].capitalize()}</b>: cure it together {' '.join(todo)}")
+
+    def bar(v: float) -> str:
+        n = max(0, min(6, engine.r0(v / 100 * 6)))
+        return "▰" * n + "▱" * (6 - n)
+
+    lines += [f"❤️ {bar(st['health'])} 🍔 {bar(st['food'])}", f"😊 {bar(st['happy'])} 🧼 {bar(st['hygiene'])}",
+              f"⚡ {bar(st['energy'])} 💗 {bar(st['affection'])}", f"🧠 IQ {engine.r0(st['iq'])} · {', '.join(personality(p))}"]
+    if g["boss"]:
+        b = g["boss"]
+        bd = engine._boss_def(b["key"])
+        left = max(0, math.ceil((b["ends_at"] - now) / 60))
+        lines.append(f"{bd['emoji']} <b>{bd['name']}</b> {engine.bar(b['hp'], b['max'])} {b['hp']}/{b['max']} HP · {left // 60}h{left % 60:02d} left")
+    m = g["mission"]
+    if m:
+        lines.append(f"🎯 {m['text']}: " + ("done ✅" if m["done"] else f"{m['progress']}/{m['goal']}"))
+    nxt = next((e for e in engine.RULES["evolutions"] if e["xp"] > g["evo_xp"]), None)
+    if nxt:
+        lean = f" → looking like a {W.BRANCH_WORD[leaning(p)]}" if nxt["stage"] >= 2 and any(p["since"].values()) else ""
+        lines.append(f"✨ {math.floor(g['evo_xp'])}/{nxt['xp']}{lean}")
+    else:
+        lines.append("✨ Fully grown")
+    if g["feed"]:
+        lines.append("")
+        lines += [engine._esc(x)[:170] for x in g["feed"]]
+    return "\n".join(lines)
+
+
+def look(g: dict[str, Any], now: float) -> str:
+    """What the picture shows: p/stage/condition/kiwi/outfit/visitor/branch/reaction/marks."""
+    p = g["pet"]
+    cond = engine.condition(g, now)
+    react = ""
+    if not g["dead"]:
+        r = p.get("react")
+        if r and now < float(r["until"]):
+            react = r["k"]
+        elif p["ill"] and cond != "sleeping":
+            cond = "sick"
+        elif napping(g, now) and cond not in ("boss", "sleeping"):
+            cond = "napping"
+    night = engine.is_night(now)
+    worn = p["worn"] if p["worn"] and now - float(p.get("worn_at") or 0) < WORN_SECONDS else ""
+    outfit = worn or (str(g.get("outfit") or "") if not night else "") or p["worn"] or ""
+    marks = ""
+    if not g["dead"]:
+        if p["ill"] and not react:
+            marks += W.ILLNESS[p["ill"]["key"]]["mark"]
+        if g["stats"]["hygiene"] < 25:
+            marks += "d"
+        if birthday(g, now) and not night:
+            marks += "c"
+        if p.get("dream") and (night or napping(g, now)) and not react:
+            marks += W.DREAMS[p["dream"]["key"]]["mark"]
+    kiwi = "k" if now < float(g.get("kiwi_until") or 0) and not g["dead"] else ""
+    vis = "v" if now < float(g.get("visitor_until") or 0) and not night and not g["dead"] else ""
+    return "/".join(["p", str(g["stage"]), cond, kiwi, outfit if not g["dead"] else "", vis, p["branch"] if g["stage"] >= 2 else "", react, marks])
+
+
+def public(g: dict[str, Any], now: float) -> dict[str, Any]:
+    """For the website and the Passport profile."""
+    p = g["pet"]
+    return {"stage_name": stage_name(g), "branch": p["branch"] or None, "generation": p["gen"], "age": age_years(g, now), "birthday": birthday(g, now),
+            "personality": personality(p), "needs": {k: round(g["stats"][k]) for k in NEEDS}, "napping": napping(g, now),
+            "dream": W.DREAMS[p["dream"]["key"]]["text"] if p.get("dream") else None, "ill": W.ILLNESS[p["ill"]["key"]]["name"] if p["ill"] else None,
+            "loves": [W.FOODS[f][1] for f, x in p["known"].items() if x["feel"] == "love"],
+            "hates": [W.FOODS[f][1] for f, x in p["known"].items() if x["feel"] == "yuck"],
+            "wardrobe": [W.OUTFITS[k]["name"] for k in p["wardrobe"]], "wardrobe_total": len(W.OUTFITS), "wearing": W.OUTFITS[p["worn"]]["name"] if p["worn"] else None,
+            "hall": p["hall"], "thought": need(g, now)[1]}

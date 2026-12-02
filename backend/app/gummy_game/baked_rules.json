@@ -10,7 +10,10 @@
     "health": 100,
     "food": 100,
     "happy": 100,
-    "iq": 250
+    "iq": 250,
+    "hygiene": 100,
+    "energy": 100,
+    "affection": 100
   },
   "decay_per_hour": {
     "food": 7,
@@ -180,6 +183,61 @@
       "lines": [
         "{name} put BAKED in the oven at 180. He says it's lovely in here.",
         "{name} is blowing warm air at BAKED with a hairdryer."
+      ]
+    },
+    "wash": {
+      "label": "Hose",
+      "emoji": "🧼",
+      "points": 1,
+      "boss_damage": 0,
+      "effects": {
+        "hygiene": 35
+      },
+      "lines": [
+        "{name} hosed BAKED down. He didn't get up for it.",
+        "{name} washed BAKED. The couch is cleaner too. Same thing, really.",
+        "{name} soaped BAKED. He wore the foam as a jacket."
+      ],
+      "night_lines": [
+        "{name} washed sleeping BAKED. He snored a bubble.",
+        "{name} wiped BAKED's face at night. He said 'tip's on the table'."
+      ]
+    },
+    "cuddle": {
+      "label": "Lean",
+      "emoji": "🫂",
+      "points": 1,
+      "boss_damage": 0,
+      "effects": {
+        "affection": 10,
+        "happy": 3
+      },
+      "lines": [
+        "{name} leaned on BAKED. He leaned back. It's the Super Bowl of affection.",
+        "{name} hugged BAKED. He patted once. That's a lot.",
+        "{name} cuddled BAKED. He pretended to be asleep so it would last."
+      ],
+      "night_lines": [
+        "{name} leaned on sleeping BAKED. Structurally, it's perfect.",
+        "{name} hugged BAKED at night. He mumbled 'nice'."
+      ]
+    },
+    "rest": {
+      "label": "Blanket",
+      "emoji": "🛏️",
+      "points": 1,
+      "boss_damage": 0,
+      "effects": {
+        "energy": 25
+      },
+      "lines": [
+        "{name} put a blanket on BAKED. He's reached his final form.",
+        "{name} dimmed the lights for BAKED. He called it leadership.",
+        "{name} told BAKED to rest. Finally, some respect."
+      ],
+      "night_lines": [
+        "{name} added a blanket. BAKED is now mostly blanket.",
+        "{name} whispered goodnight. BAKED had a head start."
       ]
     }
   },
@@ -561,6 +619,27 @@
         "both_days": 3
       },
       "shared": true
+    },
+    "squeaky": {
+      "name": "Squeaky Clean",
+      "title": "Bath Attendant",
+      "need": {
+        "wash": 20
+      }
+    },
+    "hugger": {
+      "name": "Professional Hugger",
+      "title": "Hug Dealer",
+      "need": {
+        "cuddle": 30
+      }
+    },
+    "lullaby": {
+      "name": "Lullaby",
+      "title": "Lullaby Singer",
+      "need": {
+        "rest": 15
+      }
     }
   },
   "levels": [
@@ -655,6 +734,18 @@
       "🙏",
       "❤‍🔥",
       "😭"
+    ],
+    "cuddle": [
+      "🤗",
+      "🥰",
+      "😘"
+    ],
+    "wash": [
+      "🐳"
+    ],
+    "rest": [
+      "😴",
+      "🥱"
     ]
   },
   "text": {

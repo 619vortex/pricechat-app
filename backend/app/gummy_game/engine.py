@@ -39,6 +39,7 @@ def text(key: str, default: str) -> str:
 STATS = ("health", "food", "happy", "iq")
 DAY = 86400
 HOUR = 3600
+GENTLE_FLOOR = 15
 
 
 class Rnd:
@@ -203,6 +204,7 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
         was_night = False
         h = step / HOUR
         st = s["stats"]
+        before = st["health"]
         for k, per in RULES["decay_per_hour"].items():
             st[k] -= per * h
             _clamp(s, k)
@@ -213,12 +215,17 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
         if st["food"] > 60 and st["happy"] > 60:
             st["health"] += RULES["thriving_health_per_hour"] * h
         _clamp(s, "health")
+        if s.get("gentle"):  # the deeper Tamagotchi (pet.py): being left alone makes him poorly, never dead
+            st["health"] = max(st["health"], min(before, GENTLE_FLOOR))
         if st["health"] <= 0:
             _die(s, t, "food" if st["food"] <= 0 else "happy" if st["happy"] <= 0 else "health", out)
             continue
         if s["next_event_at"] is not None and t >= s["next_event_at"]:
             ev = RULES["events"]["market_" + market] if market in ("partying", "asleep") and rnd.next() < 0.5 else rnd.pick(RULES["events"]["list"])
+            before = s["stats"]["health"]
             _apply(s, ev["effects"])
+            if s.get("gentle"):
+                s["stats"]["health"] = max(s["stats"]["health"], min(before, GENTLE_FLOOR))
             _say(s, "📰 " + ev["text"])
             out.append("📰 " + ev["text"])
             _plan_event(s, t, rnd)
@@ -235,7 +242,10 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
             out.append(line)
         if s["boss"] and t >= s["boss"]["ends_at"]:
             b = _boss_def(s["boss"]["key"])
+            before = s["stats"]["health"]
             _apply(s, b["steal"])
+            if s.get("gentle"):
+                s["stats"]["health"] = max(s["stats"]["health"], min(before, GENTLE_FLOOR))
             stole = ", ".join(f"took {abs(v)} {k}" for k, v in b["steal"].items())
             line = RULES["boss"]["lose_line"].format(boss=b["name"], stole=stole)
             s["boss"] = None
