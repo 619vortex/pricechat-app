@@ -47,9 +47,11 @@ from typing import Any, Callable
 
 import httpx
 
+from pricechat_worker import ollama_guard
+
 log = logging.getLogger("intel")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 STOP = False
 
 PREFIX = "/api/intel-worker"
@@ -308,6 +310,7 @@ class Worker:
         self.cfg = cfg
         self.server = Server(cfg, server_http)
         self.ollama = Ollama(cfg, ollama_http)
+        self.guard = ollama_guard.Guard(cfg.ollama)
         self.sleep = sleep
         self.busy = False
         self.models: list[str] = []
@@ -324,6 +327,10 @@ class Worker:
         """One heartbeat (refreshes the installed-model list first). Raises httpx.HTTPError / TokenRefused."""
         with self._lock:
             self.models = self.ollama.models()
+            try:
+                self.guard.check(bool(self.models))  # starts or restarts Ollama when it stopped answering (2026-12-02)
+            except Exception:  # noqa: BLE001 - recovery never stops the heartbeat
+                log.exception("ollama guard")
             got = self.server.heartbeat(self.models, self.info())
             self.last_beat = time.monotonic()
             return got
@@ -343,7 +350,12 @@ class Worker:
             want = self.cfg.model if job.get("kind") in CHAT_KINDS else self.cfg.embed_model
             if not has_model(installed, want):
                 raise JobError(f"model {want} is not installed in Ollama" if installed else "ollama is not reachable")
-            result = do_job(job, self.ollama, self.cfg, timeout=max(5.0, left - 5.0))
+            try:
+                result = do_job(job, self.ollama, self.cfg, timeout=max(5.0, left - 5.0))
+            except httpx.TimeoutException:
+                self.guard.timed_out()
+                raise
+            self.guard.ok()
         except (JobError, httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             msg = str(exc) if isinstance(exc, JobError) else f"{type(exc).__name__}: {exc}"
             log.warning("job %s (%s) failed: %s", jid, job.get("kind"), msg)

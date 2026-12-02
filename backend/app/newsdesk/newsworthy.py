@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from app.newsdesk import checks
+from app.newsdesk import checks, vehicles
 
 # --- the event: what happened, to whom, where ------------------------------------------------------------------------------------------
 
@@ -409,7 +409,7 @@ def _consequence(title: str, summary: str, ev: Event) -> tuple[str, str]:
     pct = ev.pct or (pct_of(lead) if move else 0.0)
     # the move must be the SUBJECT's: "AERO falls 27%, lagging Bitcoin" is a small token's move, "Harvard keeps its Bitcoin ETF stake as fund
     # gains 42%" is nobody's market move, "Asia is building 73% of new nuclear capacity" is no move at all (replay 2026-11-15..18)
-    subject = subject_of(head)
+    subject = subject_of(vehicles.mask(head))  # "Bitcoin fund loses 16.5%" is the fund's return, not bitcoin's price (2026-12-02)
     if pct and not FORECAST.search(head) and not EVERGREEN.search(head):
         if INDEX.search(subject):
             if pct >= 4:

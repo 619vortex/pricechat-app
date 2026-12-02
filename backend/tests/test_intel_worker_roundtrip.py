@@ -29,7 +29,11 @@ def _load_worker() -> Any:
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
+    sys.path.insert(0, str(WORKER_FILE.parents[1]))  # its sibling module (ollama_guard)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(str(WORKER_FILE.parents[1]))
     return mod
 
 

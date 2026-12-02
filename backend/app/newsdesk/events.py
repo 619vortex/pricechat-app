@@ -242,17 +242,31 @@ def slot_label(t: datetime) -> str:
     return t.astimezone(DUBAI).strftime("%H:%M")
 
 
+SLOT_TRIES = 5  # releases refused everywhere in one slot before the desk stops trying (a systemic fault, not five bad stories)
+
+
+def refused_by_checks(ev: NdEvent) -> bool:
+    """Released, and then both platforms' own checks refused it: nothing went out and nothing will (owner, 2026-12-02: "Make the slot picker
+    continue through eligible stories if a candidate fails publication checks"). A delivery that failed, was missed or is uncertain is NOT
+    this: the next story would hit the same fault, and an uncertain post may be out."""
+    return ev.tg_status == "skipped" and ev.x_status == "skipped"
+
+
 def slot_filled(db: Session, t: datetime, p: Policy) -> NdEvent | None:
     """The event released for the slot starting at t (anything released from t until the next slot, or breaking news released just
-    before it as that slot's post: facts.slot_at)."""
+    before it as that slot's post: facts.slot_at). A story both platforms then refused doesn't fill it: the next eligible one is tried, at
+    most SLOT_TRIES."""
     later = [x for x in slot_times(t + timedelta(minutes=1), p, back_hours=0) if x > t]
     end = later[0] if later else t + timedelta(hours=4)
-    ev = db.scalar(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.released_at >= t, NdEvent.released_at < end).order_by(NdEvent.released_at).limit(1))
+    tried = list(db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.released_at >= t, NdEvent.released_at < end).order_by(NdEvent.released_at)))
+    ev = next((e for e in tried if not refused_by_checks(e)), None)
     if ev is not None:
         return ev
+    if len(tried) >= SLOT_TRIES:
+        return tried[0]
     early = db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.slot == "slot", NdEvent.released_at >= t - p.breaking_before_slot - timedelta(minutes=5),
                                              NdEvent.released_at < t))
-    return next((e for e in early if str((e.facts or {}).get("slot_at") or "") == t.isoformat()), None)
+    return next((e for e in early if str((e.facts or {}).get("slot_at") or "") == t.isoformat() and not refused_by_checks(e)), None)
 
 
 def aging(ev: NdEvent, now: datetime, p: Policy) -> float:
@@ -911,7 +925,8 @@ def _outage_story(ev: NdEvent) -> bool:
 
 def release(db: Session, now: datetime, p: Policy = POLICY) -> NdEvent | None:
     """At most one event per pass. The best candidate that fits the plan goes; the others say why they wait."""
-    out = list(db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.released_at >= now - timedelta(hours=24))))
+    out = [e for e in db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.released_at >= now - timedelta(hours=24)))
+           if not refused_by_checks(e)]  # a story that went out nowhere holds back no other (the gap, the asset, the subject)
     waiting = sorted(db.scalars(select(NdEvent).where(NdEvent.status == "candidate")), key=lambda e: (-e.virality, e.id))
     held = [e for e in waiting if held_market(db, e)]
     for e in held:  # a pause, or a move no second market confirmed: it waits (and expires); news goes on. Said on each one
@@ -1635,7 +1650,59 @@ async def alert_slots(db: Session, now: datetime, p: Policy) -> int:
                                            f"\n{(ev.headline or '')[:160]}\nCheck Admin > Terminal.", now=now)
     sent += await _alert_skip_run(db, now, p)
     sent += await _alert_important_lost(db, now)
+    sent += await _alert_publishing(db, now)
     return sent
+
+
+PUBLISH_FAILS = 2  # in a row before the owner is told
+OUT = {"telegram": ("delivered", "uncertain"), "x": ("published", "dry_run", "uncertain")}
+BROKE = ("failed", "missed")
+PUBLISH_KEY = "newsdesk:publishing"  # not a digest kind: told at once
+
+
+async def _alert_publishing(db: Session, now: datetime) -> int:
+    """Owner, 2026-12-02: "Alert me when ... publishing fails repeatedly". Three stories in a row went out nowhere on 12-01/12-02 and every
+    failure waited for the daily digest. PUBLISH_FAILS releases in a row that went out on no platform, or that one platform failed to
+    deliver: ONE message at once, and one when a post goes out again. Only finished releases count. Never raises."""
+    from app import alerts
+
+    try:
+        rows = list(db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.released_at >= now - timedelta(hours=24),
+                                                     NdEvent.tg_status.not_in(TG_WAITING), NdEvent.x_status.not_in(TG_WAITING))
+                               .order_by(NdEvent.released_at.desc()).limit(12)))
+        sent = 0
+
+        def run(bad: Any) -> list[NdEvent]:
+            got: list[NdEvent] = []
+            for e in rows:
+                if not bad(e):
+                    break
+                got.append(e)
+            return got
+
+        for key, what, bad in (
+                (f"{PUBLISH_KEY}:nowhere", "went out on neither platform", lambda e: e.tg_status not in OUT["telegram"] and e.x_status not in OUT["x"]
+                 and e.tg_status not in ("held", "deleted")),
+                (f"{PUBLISH_KEY}:telegram", "were not delivered to Telegram", lambda e: e.tg_status in BROKE),
+                (f"{PUBLISH_KEY}:x", "were not delivered to X", lambda e: e.x_status in BROKE)):
+            failing = run(bad)
+            is_open = alerts._is_open(db, key)
+            if len(failing) >= PUBLISH_FAILS and not is_open:
+                lines = [f"🚨 News Desk: {len(failing)} posts in a row {what}:"]
+                lines += [f"- {slot_label(_utc(e.released_at, now))} Dubai #{e.id} \"{(e.headline or e.title or '')[:80]}\": Telegram {e.tg_status}"
+                          f"{f' ({e.tg_note[:90]})' if e.tg_note else ''}; X {e.x_status}{f' ({e.x_note[:90]})' if e.x_note else ''}" for e in failing[:4]]
+                sent += await alerts.notify_owner(db, key, "\n".join(lines) + "\nCheck Admin > Terminal.", now=now, cooldown=False, open_=True)
+            elif rows and not failing and is_open:
+                e = rows[0]
+                if await alerts.notify_owner(db, f"{key}:recovered", f"✅ News Desk: posts go out again (#{e.id} \"{(e.headline or e.title or '')[:80]}\").",
+                                             now=now, cooldown=False):
+                    alerts._close(db, key)
+                    sent += 1
+        return sent
+    except Exception as e:  # noqa: BLE001 - an alert never breaks the lane that asked
+        logger.warning("newsdesk events: the publishing alert failed (%s)", type(e).__name__)
+        db.rollback()
+        return 0
 
 
 IMPORTANT = ("major", "significant")

@@ -264,7 +264,9 @@ DIGEST_HOUR_UTC = 5  # 09:00 Dubai
 DIGEST_MAX = 40
 DIGEST_KINDS = ("ops:slow_jobs", "ops:newsdesk_feeds", "ops:silence:newsdesk", "ops:silence:telegram", "newsdesk:slot:", "newsdesk:delivery:",
                 "newsdesk:skipped", "newsdesk:lost:", "validation:", "trending:source:", "brand:", "tiktok:", "vpn:traffic:", "job:")
-CRITICAL_JOBS = ("job:system.", "job:predictions.", "job:vpn.", "job:tradingos.", "job:tradingbot.", "job:members.verify", "job:workers.verify")
+CRITICAL_JOBS = ("job:system.", "job:predictions.", "job:vpn.", "job:tradingos.", "job:tradingbot.", "job:members.verify", "job:workers.verify",
+                 "job:newsdesk.tick",
+                 "job:newsdesk.telegram", "job:newsdesk.editor")  # owner, 2026-12-02: publishing or the editor failing repeatedly is told at once
 
 
 def is_digest(key: str) -> bool:

@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.newsdesk import newsworthy as nw
+from app.newsdesk import vehicles
 
 MAJOR, SIGNIFICANT, NOTABLE, NOISE = "major", "significant", "notable", "noise"
 ORDER = {MAJOR: 3, SIGNIFICANT: 2, NOTABLE: 1, NOISE: 0}
@@ -221,6 +222,7 @@ def _money_points(usd: float) -> float:
 def _move_points(head: str) -> tuple[float, str]:
     """A stated move of a market or a company, scaled by what is normal for that kind of asset (a 5% day is huge for the S&P, routine for a
     small token)."""
+    head = vehicles.mask(head)  # a fund's, an ETF's or a company's move is not its asset's (2026-12-02)
     if MILESTONE.search(head) and not nw.pct_of(head):
         return 18.0, "a record level in a major market"  # "Bitcoin claims $100,000 for the first time"
     if LEVEL.search(head) and (CRYPTO_MAJOR.search(head) or INDEX.search(head)) and not nw.pct_of(head):

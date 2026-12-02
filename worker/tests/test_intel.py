@@ -82,3 +82,59 @@ def test_growth_write_uses_the_chat_model_with_the_jobs_schema() -> None:
     assert seen[0]["format"] == schema and seen[0]["think"] is False and seen[0]["messages"][1]["content"] == "u"
     with pytest.raises(intel.JobError):
         intel.do_job({"id": 3, "kind": "growth.write", "user": "u"}, intel.Ollama(cfg, httpx.Client(transport=httpx.MockTransport(handler))), cfg, 10)
+
+
+class FakeGuard(intel.ollama_guard.Guard):
+    def __init__(self, up: bool) -> None:
+        self.t = 0.0
+        super().__init__("http://127.0.0.1:11434", clock=lambda: self.t)
+        self.enabled, self.up, self.did = True, up, []
+
+    def listening(self) -> bool:
+        return self.up
+
+    def stop(self) -> bool:
+        self.did.append("stop")
+        return True
+
+    def start(self) -> bool:
+        self.did.append("start")
+        return True
+
+
+def test_ollama_that_is_down_is_started_after_a_minute_then_backs_off() -> None:
+    g = FakeGuard(up=False)
+    got = []
+    for _ in range(40):  # 20 minutes of heartbeats, never coming back
+        got.append(g.check(False))
+        g.t += 30
+    assert got[:2] == ["", ""] and got[2] == "started"
+    assert g.did == ["start"] * 3  # at 1, 6 and 16 minutes: no restart loop
+    g.ok()
+    assert g.cooldown == intel.ollama_guard.COOLDOWN_S
+
+
+def test_a_blip_is_left_alone() -> None:
+    g = FakeGuard(up=False)
+    assert g.check(False) == ""
+    g.t += 30
+    assert g.check(True) == "" and g.down_since is None and g.did == []
+
+
+def test_a_hung_model_is_restarted_only_on_proof() -> None:
+    g = FakeGuard(up=True)
+    g.timed_out()
+    g.t += 100
+    g.timed_out()
+    assert g.check(True) == ""
+    g.ok()  # an answer in between clears it
+    for _ in range(3):
+        g.timed_out()
+        g.t += 100
+    assert g.check(True) == "restarted" and g.did == ["stop", "start"]
+
+
+def test_only_a_local_ollama_is_managed(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert intel.ollama_guard.Guard("http://10.0.0.5:11434").enabled is False
+    monkeypatch.setenv("INTEL_OLLAMA_GUARD", "off")
+    assert intel.ollama_guard.Guard("http://127.0.0.1:11434").enabled is False

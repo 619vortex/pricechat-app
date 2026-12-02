@@ -133,16 +133,19 @@ async def alert(db: Session, now: datetime, settings: Any, state: dict[str, Any]
 
     r = state.get("reliability") or {}
     out = _dt(r.get("outage_since"))
-    if not av.get("any") and out is not None and now - out >= ALERT_AFTER:
+    if out is not None and now - out >= ALERT_AFTER:  # no model, or one that answers heartbeats but not jobs (2026-12-02)
         if alerts._is_open(db, ALERT_KEY):
             return "open"
-        reason = "your PC is offline and " + ("there is no cloud fallback key" if not av.get("cloud_key") else "today's $1 cloud budget is used up")
-        text = (f"⚠️ AI editor: no model available for {int((now - out).total_seconds() // 60)} min ({reason}). {waiting} stories are waiting; "
+        if av.get("any"):
+            reason = f"a model is connected but not answering: {r.get('outage_why') or 'jobs are stuck'}"
+        else:
+            reason = "your PC is offline or its local model is down" + (" and today's $1 cloud budget is used up" if av.get("cloud_key") else "")
+        text = (f"⚠️ AI editor offline for {int((now - out).total_seconds() // 60)} min ({reason}). {waiting} stories are waiting; "
                 f"none are lost while they wait (up to 24 h). The 7-day evaluation restarts if this lasts over {int(OUTAGE_RESET.total_seconds() // 60)} min. "
-                "Fix: wake the PC, or add the \"Terminal AI editor\" key in Admin › Settings › API keys.")
+                "The PC worker restarts the local model by itself; if this message stays open, check that the PC is on and signed in.")
         sent = await alerts.notify_owner(db, ALERT_KEY, text, settings=settings, now=now, cooldown=False, open_=True)
         return "sent" if sent else "queued"
-    if av.get("any") and alerts._is_open(db, ALERT_KEY):
+    if av.get("any") and out is None and alerts._is_open(db, ALERT_KEY):
         if await alerts.notify_owner(db, f"{ALERT_KEY}:recovered", f"✅ AI editor: a model is available again ({'your PC' if av.get('pc') else 'the cloud fallback'}). "
                                      f"{waiting} stories are being decided now.", settings=settings, now=now, cooldown=False):
             alerts._close(db, ALERT_KEY)
