@@ -503,6 +503,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         return {"mode": "off"}
     if game_paused(db):
         return {"paused": True}
+    _passport_account(db, settings)
     mood = await _market_mood()
     row, v, rnd = load(db)
     today = engine.day_key(time.time())
@@ -623,6 +624,20 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         db.rollback()
         log.warning("comedy pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])
     return {"said": len(said), "edited": edited}
+
+
+def _passport_account(db: Session, settings: Any) -> None:
+    """His official Passport profile (and the XP rule, badges and missions), made once when his Passport mode is switched on."""
+    from app.members import gummy_passport
+
+    try:
+        if gummy_passport.mode(settings) != "off" and gummy_passport.account(db) is None:
+            gummy_passport.ensure(db, settings)
+            db.commit()
+            log.warning("%s Passport profile created", characters.current().name)
+    except Exception as exc:  # noqa: BLE001 - the game never waits for the Passport
+        db.rollback()
+        log.warning("%s Passport profile not created (%s: %s)", characters.current().name, type(exc).__name__, str(exc)[:160])
 
 
 async def _comedy(db: Session, client: Any, settings: Any) -> None:

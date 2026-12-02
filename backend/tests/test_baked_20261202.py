@@ -475,3 +475,20 @@ def test_admin_switches_change_one_character_only(db: Session) -> None:
     assert svc.controls(db)["comedy"] is True
     with pytest.raises(ValueError):
         brain.set_control(db, "money", True)
+
+
+def test_switching_the_passport_on_makes_each_profile_once(db: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config.settings import get_settings
+    from app.members import gummy_passport
+
+    for k in ("gummy_passport_mode", "baked_passport_mode", "gummy_life_mode", "baked_life_mode"):
+        monkeypatch.setattr(get_settings(), k, "live")
+    both_live(db)
+    for who in ("gummy", "baked"):
+        with characters.use(who):
+            svc._passport_account(db, get_settings())
+            first = gummy_passport.account(db)
+            svc._passport_account(db, get_settings())
+            assert gummy_passport.account(db).id == first.id
+        d = client.get(f"/api/members/public/{who.upper()}").json()
+        assert d["username"] == who.upper() and d["official"] is True and d["character"]["name"] == who.upper()
