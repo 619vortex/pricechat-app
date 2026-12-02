@@ -166,7 +166,7 @@ def care(g: dict[str, Any], now: float) -> list[str]:
 def _care_button(a: str, who: str, g: dict[str, Any], now: float, label: str = "", style: str = "") -> dict[str, str]:
     from app.gummy_game import pet
 
-    b = {**pet.button(g, a, now, "")} if pet.on(g) and a != "revive" else {"text": f"{engine.RULES['actions'][a]['emoji']} {engine.RULES['actions'][a]['label']}"}
+    b = {**pet.button(g, a, now, "")} if pet.on(g) and a not in ("revive", "feed") else {"text": f"{engine.RULES['actions'][a]['emoji']} {engine.RULES['actions'][a]['label']}"}
     b.pop("style", None)
     return {**b, "text": label + b["text"], "callback_data": f"{PREFIX}act:{who}:{a}", **({"style": style} if style else {})}
 

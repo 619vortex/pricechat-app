@@ -144,7 +144,7 @@ def _little(g: Grid, cx: int, y: int, who: str) -> None:
 
 def _scene(who: str, stage: int, cond: str, hearts: tuple[int, int, int], cared: bool, f: int) -> Grid:
     g = _grid(BLACK)
-    _bear(g, 0, who, stage, "happy" if cared and cond not in ("dead", "sleeping", "boss") else cond, f)
+    _bear(g, 0, who, stage, "happy" if cared and cond not in ("dead", "sleeping") else cond, f)
     _rect(g, 48, 0, W - 1, H - 1, DUSK)
     c = sprite.PINK if who == "gummy" else GREEN_AT + sprite.BODY
     name = who.upper()
