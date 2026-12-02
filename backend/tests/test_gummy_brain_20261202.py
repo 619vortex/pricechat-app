@@ -69,7 +69,8 @@ def test_the_card_is_a_picture() -> None:
 
 
 def test_brain_overview_and_overrides(db: Session, tmp_path: Any) -> None:
-    s = SimpleNamespace(gummy_life_mode="live", gummy_story_mode="shadow", gummy_wallet_mode="off", secrets_file=str(tmp_path / "none"))
+    s = SimpleNamespace(gummy_life_mode="live", gummy_story_mode="shadow", gummy_wallet_mode="off", secrets_file=str(tmp_path / "none"),
+                        members_public_url="https://example.test")
     ov = brain.overview(db, s)
     assert ov["modes"] == {"game": "live", "story": "shadow", "wallet": "off"} and len(ov["upcoming"]) == len(brain.SCHEDULE)
     brain.set_override(db, "job", "dj")
