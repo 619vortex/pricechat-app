@@ -113,3 +113,11 @@ def test_ta_usage_and_timeframe(db: Session, md: StudyMD) -> None:  # noqa: F811
 def test_ta_is_listed_and_throttled() -> None:
     assert "/ta" in bot.PUBLIC and "/ta" in bot.THROTTLED and "/ta" in bot.HEAVY and "/ta BTC" in bot.HELP
     assert any(c == "ta" for c, _ in bot.MENU_GROUP) and any(c == "ta" for c, _ in bot.MENU_PRIVATE)
+
+
+def test_plain_ta_without_the_slash() -> None:
+    f = bot.fc_command
+    assert f("TA BTC") == "/ta BTC" and f("ta btc") == "/ta btc" and f("Ta $wif 1h") == "/ta wif 1h" and f("TA KAS") == "/ta KAS"
+    assert f("ta gold") == "/ta gold"
+    for chat in ("ta", "ta mate", "ta for that", "TA BTC looks good today", "ta btc please", "data BTC"):
+        assert f(chat) is None, chat

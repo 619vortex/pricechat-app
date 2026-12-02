@@ -151,7 +151,7 @@ def coin_name(word: str) -> str:
 
 
 def fc_command(text: str) -> str | None:
-    """'SUI indicator' / 'sui rsi 1h' -> '/indicator ...' (just those words, so chat isn't caught). 'fc gold', 'FC bitcoin',
+    """'TA BTC' -> '/ta BTC'. 'SUI indicator' / 'sui rsi 1h' -> '/indicator ...' (just those words, so chat isn't caught). 'fc gold', 'FC bitcoin',
     'Fc $SOL 4h', 'fc $BTCUSDT 15m rsi' (another price bot's habit) -> '/fc ...', only when every word after the market is a
     timeframe, chart option or exchange word, so ordinary chat starting with "fc" is left alone. None for anything else."""
     from app.tradingos import chartcmd, tickers
@@ -160,6 +160,13 @@ def fc_command(text: str) -> str | None:
     if (2 <= len(words) <= 3 and words[1].lower() in INDICATOR_WORDS and tickers.parse_symbol(words[0]) is not None
             and (len(words) == 2 or chartcmd._timeframe(words[2].lower()))):
         return "/indicator " + " ".join([words[0].lstrip("$"), *words[2:]])
+    if 2 <= len(words) <= 3 and words[0].lower() == "ta":  # "TA BTC" / "ta sol 1h" (2026-12-02). "ta" is also a word ("ta mate"), so the
+        coin = words[1]  # coin must be $-marked, written in capitals, or a name we know
+        known = {*NAMES, *NAMES.values(), *HEADLINE}
+        if (tickers.parse_symbol(coin) is not None and (coin.startswith("$") or coin.isupper() or coin.upper() in known)
+                and (len(words) == 2 or chartcmd._timeframe(words[2].lower()))):
+            return "/ta " + " ".join([coin.lstrip("$"), *words[2:]])
+        return None
     if len(words) < 2 or len(words) > 7 or words[0].lower() != "fc":
         return None
     if tickers.parse_symbol(words[1]) is None:
