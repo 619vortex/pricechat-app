@@ -255,6 +255,10 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
             engine._apply(g, {"happy": like})
         if action == "feed":
             _feed(g, name, now, out, rnd)
+            from app.gummy_game import home
+
+            if home.on(g):
+                home.ate(g)
         if action == "rest":
             p["nap_until"] = max(float(p.get("nap_until") or 0), now + NAP_SECONDS) if g["stats"]["energy"] < 90 else p["nap_until"]
         elif napping(g, now) and not engine.is_night(now):
@@ -471,6 +475,10 @@ def need(g: dict[str, Any], now: float) -> tuple[str, str]:
     low = {"feed": st["food"], "wash": st["hygiene"], "rest": st["energy"] if not napping(g, now) else 100, "cuddle": st["affection"] + 10,
            "slap": st["happy"] + 5, "heal": st["health"] + 5}
     a = min(low, key=lambda k: low[k])
+    from app.gummy_game import home
+
+    if home.on(g) and g["home"]["trash"] >= home.FILTHY and low[a] >= 25:
+        return "", home.WANT[who]
     return (a, W.WANTS[who][a]) if low[a] < 50 else ("", W.CONTENT[who])
 
 
@@ -506,6 +514,11 @@ def buttons(g: dict[str, Any], now: float, prefix: str) -> list[list[dict[str, s
     want = need(g, now)[0]
     acts = [button(g, a, now, prefix, want) for a in actions(g, now)]
     rows = [acts[:3], acts[3:]]
+    from app.gummy_game import home
+
+    chores = home.buttons(g, prefix) if home.on(g) else []
+    if chores:
+        rows.append(chores)
     if egg_ready(g, now):
         n = len([x for x in g["pet"]["votes"] if now - x[2] <= GEN_WINDOW])
         rows.append([{"text": f"🥚 New egg {n}/{GEN_VOTES}", "callback_data": prefix + "egg", "style": "primary"}])
@@ -548,6 +561,10 @@ def caption(g: dict[str, Any], now: float) -> str:
         todo = [f"{engine.RULES['actions'][a]['emoji']}×{n - p['ill']['done'].get(a, 0)}" for a, n in ill["cure"].items() if p["ill"]["done"].get(a, 0) < n]
         lines.append(f"{ill['emoji']} <b>{ill['name'].capitalize()}</b>: cure it together {' '.join(todo)}")
 
+    from app.gummy_game import home
+
+    if home.on(g) and not g["dead"]:
+        lines.append(home.line(g))
     lines += [bars(st), f"🧠 IQ {engine.r0(st['iq'])} · {', '.join(personality(p))}"]
     if g["boss"]:
         b = g["boss"]
@@ -569,7 +586,7 @@ def caption(g: dict[str, Any], now: float) -> str:
 
 
 def look(g: dict[str, Any], now: float) -> str:
-    """What the picture shows: p/stage/condition/kiwi/outfit/visitor/branch/reaction/marks."""
+    """What the picture shows: p/stage/condition/kiwi/outfit/visitor/branch/reaction/marks, and /room while home.py is on."""
     p = g["pet"]
     cond = engine.condition(g, now)
     react = ""
@@ -603,13 +620,18 @@ def look(g: dict[str, Any], now: float) -> str:
             marks += "r"  # a little rain
     kiwi = "k" if now < float(g.get("kiwi_until") or 0) and not g["dead"] else ""
     vis = "v" if now < float(g.get("visitor_until") or 0) and not night and not g["dead"] else ""
-    return "/".join(["p", str(g["stage"]), cond, kiwi, outfit if not g["dead"] else "", vis, p["branch"] if g["stage"] >= 2 else "", react, marks])
+    from app.gummy_game import home
+
+    room = [home.code(g, now)] if home.on(g) else []
+    return "/".join(["p", str(g["stage"]), cond, kiwi, outfit if not g["dead"] else "", vis, p["branch"] if g["stage"] >= 2 else "", react, marks, *room])
 
 
 def public(g: dict[str, Any], now: float) -> dict[str, Any]:
     """For the website and the Passport profile."""
     p = g["pet"]
-    return {"stage_name": stage_name(g), "branch": p["branch"] or None, "generation": p["gen"], "age": age_years(g, now), "birthday": birthday(g, now),
+    from app.gummy_game import home
+
+    return {"home": home.public(g) if home.on(g) else None, "stage_name": stage_name(g), "branch": p["branch"] or None, "generation": p["gen"], "age": age_years(g, now), "birthday": birthday(g, now),
             "personality": personality(p), "needs": {k: round(g["stats"][k]) for k in NEEDS}, "napping": napping(g, now),
             "dream": W.DREAMS[p["dream"]["key"]]["text"] if p.get("dream") else None, "ill": W.ILLNESS[p["ill"]["key"]]["name"] if p["ill"] else None,
             "loves": [W.FOODS[f][1] for f, x in p["known"].items() if x["feel"] == "love"],

@@ -10,10 +10,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.gummy_game import characters, engine, pet
+from app.gummy_game import characters, engine, home, pet
 from app.gummy_game import pet_words as W
 
-PAGES = ("home", "care", "wear", "food", "album", "us", "top", "how", "x")
+PAGES = ("home", "room", "care", "wear", "food", "album", "us", "top", "how", "x")
 
 
 def start_word() -> str:
@@ -48,6 +48,9 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
         if g["dead"]:
             return f"{engine.text('dead', '💀 <b>DEAD</b>')}\nIt takes a few of you to bring him back.", [[_b(f"{engine.RULES['actions']['revive']['emoji']} Revive", "m:do:revive", "danger")], back]
         return text, [kb[:3], kb[3:6], kb[6:], back]
+    if name == "room" and home.on(g):
+        kb = home.buttons(g, who.prefix + "m:do:")
+        return home.page(g, who.name), [*([kb] if kb and not g["dead"] else []), back]
     if name == "wear":
         own = [k for k in W.OUTFITS if k in p["wardrobe"]]
         lines = [f"👗 <b>{who.name}'s wardrobe</b> · {len(own)} of {len(W.OUTFITS)}",
@@ -111,6 +114,7 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
         return (f"❓ <b>How it works</b>\n\nEverybody looks after the same {who.name}. What you do here happens in his group too.\n\n"
                 "🟢 A green button is what he wants most right now.\n🍽 His food changes every half hour. He has favourites: find them.\n"
                 "🧬 How you all treat him decides who he grows into.\n🩹 When he's ill, the cure takes more than one kind of care.\n"
+                + ("🏠 Keep his room tidy: sweep, water the plant, mend things together.\n" if home.on(g) else "") +
                 "🎭 Try different things. He has opinions about all of them.\n\nNothing falls at night, and being away never hurts him for good.", [back])
     from app.gummy_game import goals, league
 
@@ -131,7 +135,7 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
     if league.mode(settings) == "live":
         lines.append(league.short(db, now))
         row.append(_b("⚔️ League", "m:league"))
-    return "\n".join(lines), [[_b("🤲 Look after him", "m:care", "success")], *([row] if row else []), [_b("👗 Wardrobe", "m:wear"), _b("📖 Food diary", "m:food")],
+    return "\n".join(lines), [[_b("🤲 Look after him", "m:care", "success")], *([[_b("🏠 His room", "m:room")]] if home.on(g) else []), *([row] if row else []), [_b("👗 Wardrobe", "m:wear"), _b("📖 Food diary", "m:food")],
                               [_b("🖼 Album", "m:album"), _b("💗 You & him", "m:us")], [_b("🏆 Caretakers", "m:top"), _b("❓ How", "m:how")],
                               *([[_b("🐦 GUMMY's X", "m:x")]] if x_life.mode(settings) != "off" else [])]
 
@@ -170,9 +174,9 @@ async def handle(db: Session, client: Any, settings: Any, cq: dict[str, Any], ac
         await league.command(db, client, settings, chat["id"], False)
         return
     old = service.look(v["game"], now)
-    if show == "do" and len(parts) == 3 and parts[2] in (*pet.CARE, "revive"):
+    if show == "do" and len(parts) == 3 and parts[2] in (*pet.CARE, *home.CHORES, "revive"):
         await service.handle_callback(db, client, settings, {**cq, "data": characters.current().prefix + parts[2]})
-        show = "care"
+        show = "room" if parts[2] in home.CHORES else "care"
     elif show == "wear" and len(parts) == 3:
         if await service._not_your_team(db, client, settings, cq, uid, now):
             return

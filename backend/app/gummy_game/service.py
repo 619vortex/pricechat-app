@@ -154,10 +154,10 @@ def _buttons(game: dict[str, Any], now: float) -> list[list[dict[str, str]]]:
 
 def _gif(lk: str) -> bytes:
     if lk.startswith("p/"):
-        _, stage, cond, kiwi, outfit, vis, branch, react, marks = lk.split("/")
+        _, stage, cond, kiwi, outfit, vis, branch, react, marks, *room = lk.split("/")
         from app.gummy_game import art
 
-        return art.gif(int(stage), cond, kiwi == "k", outfit, characters.current().key, vis == "v", branch, react, marks)
+        return art.gif(int(stage), cond, kiwi == "k", outfit, characters.current().key, vis == "v", branch, react, marks, room[0] if room else "")
     parts = lk.split(":")
     return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k", parts[3] if len(parts) > 3 else "",
                       characters.current().key, len(parts) > 4)
@@ -401,6 +401,11 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     if await _not_your_team(db, client, settings, cq, uid, now):
         return
     row, v, rnd = load(db)
+    from app.gummy_game import home
+
+    if action in home.CHORES:
+        await _chore(db, client, settings, cq, action, uid, name, ps, rows, (row, v, rnd), now)
+        return
     from app.members.gummy_welcome import member_of_tg
 
     member = member_of_tg(db, uid) is not None
@@ -469,6 +474,45 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await _to_chat(db, client, [out["toast"]], out["announce"], settings)
         await flush(db, client)
     await _refresh_panel(db, client, settings, cq, uid, ps, v)
+
+
+async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], chore: str, uid: int, name: str, ps: dict[str, Any], rows: dict[str, Any],
+                 doc: tuple[Any, dict[str, Any], engine.Rnd], now: float) -> None:
+    """🧹 💧 🔧 his room (home.py): a tap like any other, for the same team, points and records."""
+    from app.gummy_game import ads, home, pet, teams
+    from app.members.gummy_welcome import member_of_tg
+
+    row, v, rnd = doc
+    if not home.on(v["game"]) or not pet.on(v["game"]):
+        await client.answer_callback(cq.get("id"), "Not yet.")
+        return
+    p = ps.setdefault(str(uid), engine.new_player(name))
+    p["name"] = name
+    p["member"] = member_of_tg(db, uid) is not None
+    p.setdefault("first_member", p["member"])
+    shown = f"{engine.RULES['member_badge']} {name}" if p["member"] else name
+    out = home.act(v["game"], p, str(uid), shown, chore, now, random.Random())
+    if not out["ok"]:
+        await client.answer_callback(cq.get("id"), out["toast"][:200])
+        return
+    extra: dict[str, list[str]] = {"toast": [], "announce": []}
+    pet._bond(v["game"], p, chore, now, extra)
+    _count(v, now, str(uid), chore, p, out)
+    side = teams.cared(db, settings, uid, now)
+    if side:
+        extra["toast"].insert(0, side)
+        extra["announce"].append(f"{teams.ICON[characters.current().key]} {name} joined TEAM {characters.current().name}.")
+    _store_players(db, ps, rows, {str(uid)})
+    save(db, row, v, rnd)
+    db.commit()
+    try:
+        ads.on_action(db, settings, uid, _private(cq))
+    except Exception as exc:  # noqa: BLE001 - counting never stops the game
+        db.rollback()
+        log.warning("ads count skipped (%s)", type(exc).__name__)
+    await client.answer_callback(cq.get("id"), " ".join([out["toast"], *extra["toast"]])[:200])
+    await _to_chat(db, client, [out["toast"]], out["announce"] + extra["announce"], settings)
+    await flush(db, client)
 
 
 async def _not_your_team(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, now: float) -> bool:
@@ -748,7 +792,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                 log.warning("%s Life message not posted in %s (%s: %s)", characters.current().name, chat, type(exc).__name__, str(exc)[:160])
                 return {"post_failed": type(exc).__name__}
     pet_said: list[str] = []
-    from app.gummy_game import pet
+    from app.gummy_game import home, pet
 
     on = str(characters.setting(settings, "pet_mode", "off")) == "live"
     if on and "pet" not in v["game"]:
@@ -759,12 +803,15 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         pet.ensure(v["game"], True, time.time(), totals)  # he is already somebody: what people did so far counts
     else:
         pet.ensure(v["game"], on, time.time())
+    home.ensure(v["game"], on and str(characters.setting(settings, "home_mode", "off")) == "live", time.time())
     if on:
         mood = None  # the pet is never linked to trading (owner, 2026-12-02)
     said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
     if on:
         try:
             pet_said = pet.tick(v["game"], time.time(), random.Random())
+            if home.on(v["game"]):
+                pet_said += home.tick(v["game"], time.time(), random.Random())
             said += pet_said
         except Exception as exc:  # noqa: BLE001 - the game never stops for it
             log.warning("pet pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])

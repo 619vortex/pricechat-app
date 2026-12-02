@@ -101,7 +101,7 @@ def _grad(top: RGB, bottom: RGB) -> Image.Image:
 
 
 @lru_cache(maxsize=24)
-def _room(who: str, night: bool, boss: bool, stage: int = 0, sky: str = "") -> Image.Image:
+def _room(who: str, night: bool, boss: bool, stage: int = 0, sky: str = "", home: bool = False) -> Image.Image:
     if night:
         top, bot = ((28, 28, 74), (62, 52, 116)) if who == "gummy" else ((18, 40, 60), (36, 74, 84))
     elif boss:
@@ -152,7 +152,7 @@ def _room(who: str, night: bool, boss: bool, stage: int = 0, sky: str = "") -> I
         c = tuple(int(v * 0.55) for v in c) if night else c
         p.e(192, 344, 150, 24, c)
         p.e(192, 344, 128, 18, None, tuple(min(255, v + 40) for v in c), 4)
-    if stage >= 2:  # a plant he's sure is judging him
+    if stage >= 2 and not home:  # a plant he's sure is judging him
         dark = 0.6 if night else 1
         for dx, dy, r in ((-14, 0, 14), (0, -16, 16), (14, -2, 14), (2, 2, 14)):
             p.e(34 + dx, 286 + dy, 8, r, tuple(int(v * dark) for v in (70, 160, 90)))
@@ -711,6 +711,10 @@ def _react(im: Image.Image, react: str, f: float, food: str = "donut") -> None:
             p.r(x, y, x + 7, y + 4 + 6 * abs(math.sin(2 * math.pi * t * 2 + i)), 1, (RED, TEA, YEL, PUR, GRN, PNK)[i % 6])
         for i, (x, y) in enumerate(((52, 96), (332, 92), (70, 210), (318, 216))):
             p.star(x, y, 13 + 5 * math.sin(2 * math.pi * t + i), turn=t * 72 + i * 20)
+    elif react in ("sweep", "pour", "mend"):
+        from app.gummy_game import home_art
+
+        home_art.react(p, react, f)
     elif react == "faint":
         for i in range(4):
             a = 2 * math.pi * (t + i / 4)
@@ -819,7 +823,8 @@ FACE: dict[str, tuple[str, str, str]] = {
 REACT: dict[str, tuple[str, str, str]] = {
     "eat": ("happy", "chew", "mouth"), "yum": ("heart", "open", "mouth"), "yuck": ("dizzy", "tongue", "hip"), "play": ("big", "open", "up"),
     "heal": ("happy", "smile", "down"), "read": ("open", "o", "book"), "gym": ("sly", "wavy", "up"), "wash": ("closed", "grin", "wave"),
-    "cuddle": ("happy", "smile", "hug"), "nap": ("closed", "o", "belly"), "zap": ("big", "o", "up"), "pose": ("sly", "grin", "hip"), "dance": ("happy", "grin", "up"), "cheer": ("happy", "open", "up"), "faint": ("dizzy", "wavy", "up")}
+    "cuddle": ("happy", "smile", "hug"), "nap": ("closed", "o", "belly"), "zap": ("big", "o", "up"), "pose": ("sly", "grin", "hip"), "dance": ("happy", "grin", "up"), "cheer": ("happy", "open", "up"), "faint": ("dizzy", "wavy", "up"),
+    "sweep": ("happy", "grin", "wave"), "pour": ("happy", "smile", "down"), "mend": ("happy", "o", "up")}
 BAKED_EYES = {"open": "half", "hungry": "half"}
 
 
@@ -902,17 +907,22 @@ def bear_layer(who: str, stage: int, cond: str, f: float, outfit: str = "", bran
 
 
 def frame(who: str, stage: int, cond: str, f: float, kiwi: bool = False, outfit: str = "", visitor: bool = False, branch: str = "", react: str = "",
-          marks: str = "") -> Image.Image:
-    """react may name a food (eat-pizza). Marks m and e are the early and late light, r is rain."""
+          marks: str = "", home: str = "") -> Image.Image:
+    """react may name a food (eat-pizza). Marks m and e are the early and late light, r is rain. home: his room as people keep it (home.code)."""
+    from app.gummy_game import home_art
+
+    room = home_art.parse(home) if home else None
     react, _, food = react.partition("-")
     sky = "m" if "m" in marks else "e" if "e" in marks else ""
     rain = "r" in marks
     marks = "".join(c for c in marks if c not in "mer")
     night, boss = cond == "sleeping", cond == "boss"
-    im = _room(who, night, boss, stage, sky).copy()
+    im = _room(who, night, boss, stage, sky, bool(room)).copy()
     _window(im, night, boss, sky, rain, f)
     if not rain:
         _air(im, night, boss, sky, stage, f)
+    if room:
+        home_art.back(im, who, room, night, f)
     lift = _motion(who, cond, react, marks, f)[2]
     sh = _layer()
     Pen(sh).e(192, 338, 104 - lift * 1.2, 15 - lift * 0.15, (40, 20, 50, int(90 - lift)))
@@ -927,6 +937,8 @@ def frame(who: str, stage: int, cond: str, f: float, kiwi: bool = False, outfit:
         im.alpha_composite(v, (int(W * S * 0.645), int(W * S * 0.52)))
     im.alpha_composite(bear_layer(who, stage, cond, f, outfit, branch, react, marks))
     _front(im, who, f, cond == "dead")
+    if room:
+        home_art.front(im, who, room, night, f)
     if react and react != "cheer":
         _react(im, react, f, food or "donut")
     if cond in ("sleeping", "napping") and not react and not any(c in "123456" for c in marks):
@@ -958,10 +970,10 @@ def encode(frames: list[Image.Image], ms: int) -> bytes:
     return buf.getvalue()
 
 
-@lru_cache(maxsize=48)
-def gif(stage: int, cond: str, kiwi: bool, outfit: str, who: str, visitor: bool, branch: str, react: str, marks: str) -> bytes:
+@lru_cache(maxsize=96)
+def gif(stage: int, cond: str, kiwi: bool, outfit: str, who: str, visitor: bool, branch: str, react: str, marks: str, home: str = "") -> bytes:
     ms = 80 if react else 130 if cond in ("sleeping", "napping", "dead") else 110 if who == "baked" else 100
-    return encode([frame(who, stage, cond, i * FRAMES / N, kiwi, outfit, visitor, branch, react, marks) for i in range(N)], ms)
+    return encode([frame(who, stage, cond, i * FRAMES / N, kiwi, outfit, visitor, branch, react, marks, home) for i in range(N)], ms)
 
 
 @lru_cache(maxsize=1)

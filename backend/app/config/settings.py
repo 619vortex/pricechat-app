@@ -293,6 +293,9 @@ class Settings(BaseSettings):
     gummy_x_mode: str = Field("off", pattern="^(off|shadow|live)$")  # GUMMY's own X account (app/gummy_game/x_life.py), apart from Price Chat's
     gummy_x_username: str = "gummyonsolana"  # the only account that can be connected there
     gummy_pet_mode: str = Field("off", pattern="^(off|live)$")
+    # the room they live in: rubbish, a plant, repairs, decorations (app/gummy_game/home.py, part of the pet): off | live
+    gummy_home_mode: str = Field("off", pattern="^(off|live)$")
+    baked_home_mode: str = Field("off", pattern="^(off|live)$")
     # GUMMY vs BAKED, the daily match (app/gummy_game/versus.py): off | live
     versus_mode: str = Field("off", pattern="^(off|live)$")
     # the GUMMY VS BAKED Tamagotchi League (app/gummy_game/league.py); while live it replaces versus and the old weekly match: off | live
