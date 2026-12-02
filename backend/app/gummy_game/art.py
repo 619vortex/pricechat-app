@@ -31,6 +31,7 @@ BRANCH: dict[str, dict[str, tuple[RGB, RGB, RGB]]] = {
 }
 OTHER = {"gummy": "baked", "baked": "gummy"}
 WHITE: RGB = (255, 255, 255)
+KEEP: tuple[RGB, ...] = ((84, 178, 98), (60, 128, 70), (142, 172, 84), (168, 140, 84), (220, 120, 80), (255, 206, 72), (236, 64, 82), (124, 88, 206), (72, 196, 206), (236, 170, 190))
 RED, YEL, PUR, TEA, PNK, GRN, GRY = (236, 64, 82), (255, 206, 72), (124, 88, 206), (72, 196, 206), (255, 140, 190), (86, 186, 96), (150, 156, 176)
 
 
@@ -960,10 +961,14 @@ def frame(who: str, stage: int, cond: str, f: float, kiwi: bool = False, outfit:
 def encode(frames: list[Image.Image], ms: int) -> bytes:
     """An animated GIF with one palette for all frames (no flicker between them)."""
     small = [f.resize((f.width // 4, f.height // 4)) for f in frames]
-    sheet = Image.new("RGB", (small[0].width * len(small), small[0].height))
+    keep = small[0].height // 12  # small things keep their own colours too (the plant, the rubbish): a strip of them in the sample
+    sheet = Image.new("RGB", (small[0].width * len(small), small[0].height + keep))
     for i, f in enumerate(small):
         sheet.paste(f, (i * small[0].width, 0))
-    pal = sheet.quantize(colors=128, method=Image.MEDIANCUT)
+    d, w = ImageDraw.Draw(sheet), sheet.width / len(KEEP)
+    for i, c in enumerate(KEEP):
+        d.rectangle([i * w, small[0].height, (i + 1) * w, sheet.height], fill=c)
+    pal = sheet.quantize(colors=160, method=Image.MEDIANCUT)
     out = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames]
     buf = io.BytesIO()
     out[0].save(buf, "GIF", save_all=True, append_images=out[1:], duration=ms, loop=0, disposal=1)

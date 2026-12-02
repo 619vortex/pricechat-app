@@ -96,9 +96,15 @@ def back(im: Image.Image, who: str, h: dict[str, Any], night: bool, f: float) ->
     if h["broken"] == "l":
         lay = _layer()
         p = Pen(lay)
-        p.l([(232, 0), (232, 30)], (60, 50, 70), 3)
-        p.e(232, 42, 11, 13, (120, 116, 110) if int(f) not in (2, 3, 5) else (255, 240, 170), (60, 50, 70), 2)
-        p.l([(226, 36), (238, 48)], (60, 50, 70), 2)
+        on = int(f) in (2, 3, 5)
+        x = 232 + 5 * math.sin(t)  # it swings
+        if on:
+            p.e(x, 42, 34, 34, (255, 240, 170, 60))
+        p.l([(232, 0), (x, 30)], (60, 50, 70), 3)
+        p.e(x, 42, 11, 13, (255, 240, 170) if on else (120, 116, 110), (60, 50, 70), 2)
+        p.l([(x - 6, 36), (x + 6, 48)], (60, 50, 70), 2)
+        for i in range(3 if on else 0):
+            p.l([(x - 8 + i * 8, 58), (x - 10 + i * 10, 64)], YEL, 2)
         im.alpha_composite(lay)
 
 
@@ -108,19 +114,29 @@ def front(im: Image.Image, who: str, h: dict[str, Any], night: bool, f: float) -
     t = _t(f)
     if h["broken"] == "p":
         p.e(338, 350, 44 + 2 * math.sin(t), 10, (110, 190, 240, 170))
+        for i in range(2):  # rings where the drops land
+            u = (f / FRAMES + i / 2) % 1
+            p.e(350, 351, 6 + 26 * u, 2 + 5 * u, None, (255, 255, 255, int(200 * (1 - u))), 1.6)
         p.e(330, 348, 16, 3, (255, 255, 255, 150))
     _plant(p, h["plant"], h["thirst"], f)
     for i in range(h["trash"]):
         x, y, k = SPOTS[i]
-        _rubbish(p, x, y, k, (i + 3 * h["mix"]) % 9, f)
+        # the paper, the noodles and the bag stir a little, each in its own time
+        _rubbish(p, x + (1.2 * math.sin(t + i * 1.9) if i % 2 else 0), y - 0.9 * max(0.0, math.sin(t + i * 2.4)), k, (i + 3 * h["mix"]) % 9, f)
+    if not h["trash"] and h["broken"] == "-" and h["thirst"] == 0 and not night:  # spotless: the floor gleams
+        for i, (x, y) in enumerate(((70, 364), (150, 372), (250, 370), (330, 360))):
+            s = max(0.0, math.sin(t + i * 1.6)) ** 3
+            if s > 0.05:
+                p.star(x, y, 3 + 7 * s, (255, 255, 255, int(230 * s)), n=4, inner=0.22)
     if h["trash"] >= 4:
         for i in range(2 + (h["trash"] - 4)):
             x, y = SPOTS[i % h["trash"]][:2]
-            a = 2 * t + i * 2.3
-            fx, fy = x + 20 * math.cos(a), y - 30 + 10 * math.sin(2 * a)
+            a = t + i * 2.3
+            fx, fy = x + 20 * math.cos(a) + 5 * math.sin(3 * a), y - 30 + 9 * math.sin(2 * a)
+            wing = 1.2 + 1.4 * abs(math.sin(4 * t + i))  # it beats
+            p.e(fx - 2.8, fy - 3, 3.2, wing, (255, 255, 255, 190))
+            p.e(fx + 2.8, fy - 3, 3.2, wing, (255, 255, 255, 190))
             p.e(fx, fy, 3, 2.4, (*INK, 255))
-            p.e(fx - 2.6, fy - 3, 3.2, 1.8, (255, 255, 255, 190))
-            p.e(fx + 2.6, fy - 3, 3.2, 1.8, (255, 255, 255, 190))
         for x, y, _ in SPOTS[:2]:  # the smell
             p.l([(x + 4 * math.sin(t + k * 0.9), y - 28 - k * 6) for k in range(5)], (140, 176, 70, 170), 3)
     if h["mouse"]:
@@ -128,8 +144,11 @@ def front(im: Image.Image, who: str, h: dict[str, Any], night: bool, f: float) -
         d = 1 if math.cos(t) >= 0 else -1
         m = (164, 158, 172)
         p.l([(x - d * 18, 376), (x - d * 30, 370 + 3 * math.sin(2 * t)), (x - d * 38, 376)], PNK, 3)
-        p.e(x, 372, 18, 11, m, INK, 2)
-        p.e(x + d * 16, 367, 10, 8, m, INK, 2)
+        hop = 2.4 * abs(math.sin(3 * t))
+        for s in (-8, 6):  # its feet
+            p.e(x + s + 3 * math.sin(6 * t + s), 382, 4, 2.4, PNK)
+        p.e(x, 372 - hop * 0.6, 18, 11, m, INK, 2)
+        p.e(x + d * 16, 367 - hop, 10, 8, m, INK, 2)
         p.e(x + d * 12, 358, 6, 6, (236, 170, 190), INK, 2)
         p.e(x + d * 19, 366, 1.8, 2, INK)
         p.e(x + d * 26, 369, 2, 2, PNK)
@@ -141,7 +160,7 @@ def _plant(p: Pen, size: int, thirst: int, f: float) -> None:
     """Bottom right of the window wall, in a pot: it droops when it's thirsty and flowers when it's loved."""
     x, y = 28.0, 300.0
     green = ((84, 178, 98), (142, 172, 84), (168, 140, 84))[thirst]
-    sway = 2 * math.sin(_t(f)) * (1 if thirst == 0 else 0.4)
+    sway = (3.2 * math.sin(_t(f)) + 0.8 * math.sin(2 * _t(f))) * (1 if thirst == 0 else 0.4)
     tall = (22, 38, 52, 60)[size]
     bend = (0, 10, 24)[thirst]
     tip = (x + sway + bend, y - tall + (0, 6, 22)[thirst])
@@ -150,7 +169,7 @@ def _plant(p: Pen, size: int, thirst: int, f: float) -> None:
         u = 0.35 + 0.6 * i / (1 + size)
         lx, ly = x + sway * u + bend * u * u, y - tall * u + (0, 4, 16)[thirst] * u
         for s in (-1, 1):
-            drop = (-6, 4, 14)[thirst]
+            drop = (-6, 4, 14)[thirst] + (1.6 if thirst == 0 else 0.6) * math.sin(_t(f) + i + s)  # the leaves breathe
             p.p([(lx, ly), (lx + s * 9, ly + drop - 7), (lx + s * 20, ly + drop), (lx + s * 9, ly + drop + 5)], green)
     if size >= 2 and thirst < 2:
         for i, (dx, dy) in enumerate(((0, 0), (-13, 16), (13, 20))[: 1 if size == 2 else 3]):

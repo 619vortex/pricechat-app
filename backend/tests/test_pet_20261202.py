@@ -495,9 +495,10 @@ def test_the_whole_funnel(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     both(db)
     ads.save_campaign(db, "tg1", "baked", "First", 50.0)
     bot = Bot()
+    monkeypatch.setattr(ads, "_is_in", lambda m: False)  # in neither group yet
     run(ads.start(db, bot, S, 9, 9, "ad_b_tg1"))
     anim = bot.last("send_animation")
-    assert anim[1][1][:6] == b"GIF89a" and "Choose your bear" in anim[1][2] and "TEAM BAKED" in anim[1][3][0][0]["text"]
+    assert anim[1][1][:6] == b"GIF89a" and "choose your bear" in anim[1][2] and "BAKED: " in anim[1][3][0][0]["text"]
     assert not re.search(r"token|GUMMY token|price|buy", anim[1][2], re.I)
     run(ads.handle_callback(db, bot, S, cb("tgad:pick:gummy")))
     run(ads.handle_callback(db, bot, S, cb("tgad:pick:baked")))

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import math
 from functools import lru_cache
 
 from app.gummy_game import sprite
@@ -13,21 +14,27 @@ P = [*sprite.PALETTE, (24, 20, 37), (44, 39, 66), (155, 188, 15), (139, 172, 15)
 BLACK, DUSK, LCD, LCD2, LCD3, LCD4, CREAM, PLUM = range(len(sprite.PALETTE), len(sprite.PALETTE) + 8)
 GREEN_AT = len(P)  # BAKED's colours sit after the shared ones
 P += [sprite.BAKED_COLORS.get(i, c) for i, c in enumerate(sprite.PALETTE)]
+PINK_A, PINK_B, PINK_C, GRN_A, GRN_B, GRN_C = range(len(P), len(P) + 6)  # the two corners of the choose screen: ray, ray, floor
+P += [(255, 178, 200), (255, 154, 184), (214, 74, 120), (196, 232, 168), (172, 216, 144), (84, 146, 74)]
 Grid = list[list[int]]
+SELECT_H = 72  # the choose screen is taller: a banner above the bears, their names below
 
 FONT = {"F": "111100110100100", "A": "010101111101101", "B": "110101110101110", "C": "011100100100011", "D": "110101101101110", "E": "111100110100111", "G": "011100101101011",
         "H": "101101111101101", "I": "111010010010111", "K": "101101110101101", "L": "100100100100111", "M": "101111111101101", "N": "110101101101101",
         "O": "010101101101010", "P": "110101110100100", "R": "110101110101101", "S": "011100010001110", "T": "111010010010010", "U": "101101101101111",
         "V": "101101101101010", "W": "101101111111101", "Y": "101101010010010", "!": "010010010000010", " ": "000000000000000"}
+# letters that need more than three columns
+WIDE = {"M": ["10001", "11011", "10101", "10001", "10001"], "W": ["10001", "10001", "10101", "11011", "10001"], "V": ["10001", "10001", "10001", "01010", "00100"],
+        "N": ["1001", "1101", "1011", "1001", "1001"]}
 HEART = [".xx.xx.", "xxxxxxx", "xxxxxxx", ".xxxxx.", "..xxx..", "...x..."]
 
 
-def _grid(c: int) -> Grid:
-    return [[c] * W for _ in range(H)]
+def _grid(c: int, h: int = H) -> Grid:
+    return [[c] * W for _ in range(h)]
 
 
 def _rect(g: Grid, x0: int, y0: int, x1: int, y1: int, c: int) -> None:
-    for y in range(max(0, y0), min(H, y1 + 1)):
+    for y in range(max(0, y0), min(len(g), y1 + 1)):
         for x in range(max(0, x0), min(W, x1 + 1)):
             g[y][x] = c
 
@@ -35,27 +42,39 @@ def _rect(g: Grid, x0: int, y0: int, x1: int, y1: int, c: int) -> None:
 def _dots(g: Grid, ox: int, oy: int, rows: list[str], c: int) -> None:
     for dy, row in enumerate(rows):
         for dx, ch in enumerate(row):
-            if ch != "." and 0 <= oy + dy < H and 0 <= ox + dx < W:
+            if ch != "." and 0 <= oy + dy < len(g) and 0 <= ox + dx < W:
                 g[oy + dy][ox + dx] = c
 
 
 def _text(g: Grid, x: int, y: int, s: str, c: int, k: int = 1) -> None:
-    for i, ch in enumerate(s):
-        for n, b in enumerate(FONT[ch]):
-            if b == "1":
-                _rect(g, x + (i * 4 + n % 3) * k, y + n // 3 * k, x + (i * 4 + n % 3) * k + k - 1, y + n // 3 * k + k - 1, c)
+    for ch in s:
+        rows = _glyph(ch)
+        for dy, row in enumerate(rows):
+            for dx, b in enumerate(row):
+                if b == "1":
+                    _rect(g, x + dx * k, y + dy * k, x + dx * k + k - 1, y + dy * k + k - 1, c)
+        x += (len(rows[0]) + 1) * k
+
+
+def _glyph(ch: str) -> list[str]:
+    return WIDE.get(ch) or [FONT[ch][i:i + 3] for i in range(0, 15, 3)]
 
 
 def _width(s: str, k: int = 1) -> int:
-    return (len(s) * 4 - 1) * k
+    return (sum(len(_glyph(ch)[0]) + 1 for ch in s) - 1) * k
 
 
-def _bear(g: Grid, ox: int, who: str, stage: int, cond: str, f: int) -> None:
+def _bear(g: Grid, ox: int, who: str, stage: int, cond: str, f: int, oy: int = 0, field: tuple[int, int, int] | None = None) -> None:
+    """field: (ray, ray, floor) instead of his room's wall and floor."""
     off = GREEN_AT if who == "baked" else 0
     for y, row in enumerate(sprite.frame(stage, cond, f, who=who)):
         for x, c in enumerate(row):
             if 0 <= ox + x < W:
-                g[y][ox + x] = c + off
+                if field and c in (sprite.WALL, sprite.FLOOR):
+                    ray = int((math.atan2(y - 24, x - 22) + math.pi) / (math.pi / 8) + f * 0.5) % 2
+                    g[oy + y][ox + x] = field[2] if c == sprite.FLOOR else field[ray]
+                else:
+                    g[oy + y][ox + x] = c + off
 
 
 def _encode(grids: list[Grid], ms: int) -> bytes:
@@ -63,24 +82,42 @@ def _encode(grids: list[Grid], ms: int) -> bytes:
 
     flat = [v for rgb in P for v in rgb] + [0] * (768 - 3 * len(P))
     ims = []
+    h = len(grids[0])
     for g in grids:
-        im = Image.new("P", (W, H))
+        im = Image.new("P", (W, h))
         im.putpalette(flat)
         im.putdata([v for row in g for v in row])
-        ims.append(im.resize((W * SCALE, H * SCALE), Image.Resampling.NEAREST))
+        ims.append(im.resize((W * SCALE, h * SCALE), Image.Resampling.NEAREST))
     out = io.BytesIO()
     ims[0].save(out, "GIF", save_all=True, append_images=ims[1:], duration=ms, loop=0, disposal=1)
     return out.getvalue()
 
 
 def _vs(f: int) -> Grid:
-    g = _grid(BLACK)
-    _bear(g, 0, "gummy", 1, "happy", f)
-    _bear(g, 48, "baked", 1, "happy", 1 - f)
-    _rect(g, 47, 0, 48, H - 1, BLACK)
-    _rect(g, 38, 17, 57, 30, BLACK)
-    _rect(g, 39, 18, 56, 29, sprite.YELLOW if f else sprite.WHITE)
-    _text(g, 41, 19, "VS", sprite.RED, 2)
+    """The choose screen of an arcade game: two corners, VS between them, the light goes from one name to the other."""
+    g = _grid(BLACK, SELECT_H)
+    b = f % 2
+    _bear(g, 0, "gummy", 0, "happy" if f < 2 else "ok", b, 11, (PINK_A, PINK_B, PINK_C))
+    _bear(g, 48, "baked", 0, "happy" if f >= 2 else "ok", 1 - b, 11, (GRN_A, GRN_B, GRN_C))
+    _text(g, (W - _width("CHOOSE YOUR BEAR")) // 2, 3, "CHOOSE YOUR BEAR", sprite.YELLOW if b else sprite.WHITE)
+    _rect(g, 0, 10, W - 1, 10, sprite.YELLOW)
+    for y in range(11, 59):  # a jagged line between the corners
+        x = 47 + ((y // 4) % 2) * 2 - 1
+        _rect(g, x, y, x + 1, y, BLACK)
+    _rect(g, 37, 25, 59, 42, BLACK)  # VS
+    _rect(g, 35, 28, 61, 39, BLACK)
+    _rect(g, 38, 26, 58, 41, sprite.YELLOW if b else sprite.WHITE)
+    _rect(g, 36, 29, 60, 38, sprite.YELLOW if b else sprite.WHITE)
+    _text(g, 40, 29, "V", sprite.RED, 2)
+    _text(g, 51, 29, "S", sprite.RED, 2)
+    for who, x0, lit, c in (("GUMMY", 1, f < 2, sprite.PINK), ("BAKED", 49, f >= 2, sprite.GREEN)):
+        _rect(g, x0, 60, x0 + 45, 70, c if lit else PLUM)
+        if lit:
+            _rect(g, x0 + 1, 61, x0 + 44, 69, BLACK)
+            _rect(g, x0 + 2, 62, x0 + 43, 68, c)
+            for i in range(3):  # the arrow
+                _rect(g, x0 + 4 + i + b, 63 + i, x0 + 4 + i + b, 67 - i, sprite.WHITE)
+        _text(g, x0 + 23 - _width(who) // 2 + 1, 63, who, sprite.WHITE)
     return g
 
 
@@ -88,7 +125,7 @@ def _save(f: int) -> Grid:
     g = _grid(BLACK)
     _bear(g, 0, "gummy", 0, "sick", f)
     _rect(g, 48, 0, W - 1, H - 1, DUSK)
-    _text(g, 54, 8, "GUMMY", sprite.PINK, 2)
+    _text(g, 72 - _width("GUMMY", 2) // 2, 8, "GUMMY", sprite.PINK, 2)
     for i in range(4):  # hearts left: one, and it blinks
         _dots(g, 53 + i * 10, 22, HEART, sprite.RED if i == 0 and f == 0 else PLUM)
     _rect(g, 53, 34, 91, 43, sprite.GREEN if f else sprite.YELLOW)
@@ -167,7 +204,7 @@ def first(concept: str) -> bytes:
     if concept == "retro":
         return _encode([_retro(f) for f in range(4)], 550)
     draw = _save if concept == "save" else _vs
-    return _encode([draw(0), draw(1)], 500)
+    return _encode([draw(f) for f in range(4 if concept == "vs" or draw is _vs else 2)], 450)
 
 
 @lru_cache(maxsize=256)

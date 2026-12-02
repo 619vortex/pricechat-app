@@ -606,6 +606,14 @@ def short(db: Session, now: float | None = None) -> str:
     return f"⚔️ {n['name']}: 🍬 {n['wins']['gummy']} – {n['wins']['baked']} 💚 · today {s['gummy']['total']:g} v {s['baked']['total']:g}"
 
 
+def lead(db: Session, now: float | None = None) -> str:
+    """Today's score and who's ahead, in words."""
+    x = live(db, now)
+    a, b = x["score"]["gummy"]["total"], x["score"]["baked"]["total"]
+    who = "level" if abs(a - b) < 0.05 else f"{'GUMMY' if a > b else 'BAKED'} leads by {abs(a - b):.1f}"
+    return f"⚔️ Today: GUMMY {a:g}, BAKED {b:g} · {who}"
+
+
 def board(db: Session, now: float | None = None) -> str:
     """The shared scoreboard (Telegram HTML), the same everywhere."""
     now = now or time.time()

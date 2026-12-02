@@ -128,7 +128,7 @@ def test_the_game_message_has_six_kinds_of_care_the_wanted_one_green_and_one_qui
     assert "❗" in pet.bars(g["stats"]) and "style" not in rows[-1][-1]
     cap = pet.caption(g, time.time())
     assert cap.count("<blockquote>") == cap.count("</blockquote>")
-    assert {b["style"] for b in ads._kb_pick()[0]} == {"danger", "success"}
+    assert {r[0]["style"] for r in ads._kb_pick(db)} == {"danger", "success"}
 
 
 def test_pictures_move_smoothly_loop_and_show_what_he_eats() -> None:

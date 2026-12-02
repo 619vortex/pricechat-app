@@ -469,7 +469,7 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
         have = min(n, g["done"].get(a, 0))
         lines.append(f"{'✅' if have >= n else '⬜'} {'▰' * have}{'▱' * (n - have)} {acts[a]['emoji']} {acts[a]['label']} {who.name} {have}/{n}")
     left = math.ceil(((g["day"] + 1) * 86400 + RESET_UTC_HOUR * 3600 - now) / 3600)
-    lines += ["", f"New goals at 07:00 Dubai (in {left} h). Missing a day costs nothing."]
+    lines += ["", f"New goals at 07:00 Dubai (in {left} h). Missing a day costs nothing.", "", *reward_lines(db, settings, p, uid, now)]
     m = gummy_welcome.member_of_tg(db, int(uid))
     rows: list[list[dict[str, str]]] = []
     todo = [a for a, n in g["need"].items() if g["done"].get(a, 0) < n]
@@ -486,8 +486,6 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
         lines.append(f"🎉 All done! Your {AMOUNT} {who.name} is ready." if t["open"] else f"🎉 All done! {t['why']}")
         if t["open"]:
             rows.append([{"text": f"🎁 CLAIM {AMOUNT} {who.name}", "callback_data": who.prefix + "claim", "style": "success"}])
-    else:
-        lines.append(f"🎁 Finish them all to unlock {AMOUNT} {who.name}.")
     if m is None:
         b = gummy_passport.kiwi_button(db, settings, int(uid)) or {"text": "🥝 Get a free Kiwi Passport", "url": f"{gummy_passport.SITE}/join?via=telegram&src=goals"}
         rows.append([b])
@@ -498,6 +496,27 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
             rows.append([{"text": f"💸 Withdraw {bal} {who.name}", "callback_data": who.prefix + "withdraw"}])
     rows.append([{"text": "☰ Menu", "callback_data": who.prefix + "menu"}])
     return "\n".join(lines), [r for r in rows if r]
+
+
+def reward_lines(db: Session, settings: Any, p: dict[str, Any], uid: str, now: float) -> list[str]:
+    """Who can get today's reward, as a list to tick off. Only what claim() and request_withdraw() check."""
+    from app.members import gummy_welcome
+
+    who, cfg = characters.current(), config(db)
+    if mode(settings) != "live":
+        return ["🎁 <b>Reward</b>", f"{who.name} has no reward at the moment. Playing is the point."]
+    m, t = gummy_welcome.member_of_tg(db, int(uid)), treasury(db, now, settings)
+    g = p.get("goals") or {}
+    done = g.get("day") == day_of(now) and bool(g.get("complete"))
+
+    def tick(ok: bool, text: str) -> str:
+        return f"{'✅' if ok else '⬜'} {text}"
+
+    return [f"🎁 <b>Reward: {AMOUNT} {who.name} a day</b>", tick(done, "All of today's goals done"),
+            tick(m is not None and _member_problem(db, m) is None, "A free Kiwi Passport linked to this Telegram account"),
+            tick(bool(t["open"]), "Claims open now" + ("" if t["open"] else f": {t['why']}")),
+            f"Withdraw from {cfg['min_withdraw']}, after playing on {cfg['min_play_days']} days, to the Solana wallet on your Passport.",
+            "Nothing to buy. Being away costs nothing."]
 
 
 async def open_panel(db: Session, client: Any, settings: Any, chat_id: int, uid: int) -> None:
