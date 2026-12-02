@@ -426,7 +426,7 @@ class TelegramIngestor:
         if len(parts) == 2 and parts[0] == "/start" and ads.START.match(parts[1]) and ads.mode() != "off":
             self._gw_starts.append((parsed.chat.chat_id, parsed.author_id, parts[1]))
             return True  # a Telegram Ads campaign link (answered after the commit); never stored as a message
-        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget", "gggoals", "bkgoals", "league"):
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget", "gggoals", "bkgoals", "ggmenu", "bkmenu", "league"):
             self._gw_starts.append((parsed.chat.chat_id, -parsed.author_id if parts[1].endswith("forget") else parsed.author_id, parts[1]))
             return True  # the GUMMY welcome card (answered after the commit); never stored as a message
         if len(parts) != 2 or parts[0] != "/start" or not parts[1].startswith(TELEGRAM_CODE_PREFIX):
@@ -729,6 +729,11 @@ class TelegramIngestor:
                             from app.gummy_game import goals
 
                             await goals.open_panel(self.db, self.client, settings, chat_id, user_id)
+                            continue
+                        if item[2].endswith("menu"):
+                            from app.gummy_game import menu
+
+                            await menu.open_menu(self.db, self.client, settings, chat_id, user_id)
                             continue
                         await story.friend_start(self.db, self.client, chat_id, abs(user_id), forget=item[2].endswith("forget"))
                     continue

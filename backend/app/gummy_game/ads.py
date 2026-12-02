@@ -135,7 +135,7 @@ def record_start(db: Session, uid: int, who: str, code: str) -> Any:
 
 
 def _kb_pick(first: str = "gummy") -> list[list[dict[str, str]]]:
-    return [[{"text": PICK_LABEL[w], "callback_data": f"{PREFIX}pick:{w}"} for w in (("baked", "gummy") if first == "baked" else ("gummy", "baked"))]]
+    return [[{"text": PICK_LABEL[w], "callback_data": f"{PREFIX}pick:{w}", "style": "danger" if w == "gummy" else "success"} for w in (("baked", "gummy") if first == "baked" else ("gummy", "baked"))]]
 
 
 def meet(db: Session, who: str) -> tuple[bytes, str, list[list[dict[str, str]]]]:

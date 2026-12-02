@@ -126,7 +126,7 @@ def test_foods_are_discovered_and_the_first_to_find_one_is_named() -> None:
     while pet.snack(t) != love:
         t += pet.SNACK_SECONDS
     out = tap(g, ps, "1", "feed", t)
-    assert g["pet"]["known"][love]["by"] == "N1" and g["pet"]["react"]["k"] == "yum" and any("first" in x for x in out["toast"])
+    assert g["pet"]["known"][love]["by"] == "N1" and g["pet"]["react"]["k"] == "yum-" + love and any("first" in x for x in out["toast"])
     assert len(set(pet.tastes(g["pet"]))) == 4
 
 

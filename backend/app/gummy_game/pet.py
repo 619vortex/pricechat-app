@@ -240,7 +240,10 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
         return out
     p["react"] = {"k": REACT[action], "until": now + REACT_SECONDS}
     p["bosses"] += sum(1 for x in announced if x.startswith("🏆"))
+    grew = len(out["announce"])
     _evolved(g, out["announce"])
+    if len(out["announce"]) > grew:
+        p["react"]["k"] = "cheer"
     if action in CARE and not g["dead"]:
         p["care"][action] += 1
         p["since"][action] += 1
@@ -276,13 +279,14 @@ def _feed(g: dict[str, Any], name: str, now: float, out: dict[str, list[str]], r
     feel = tastes(p).get(food, "fine")
     if feel == "love":
         engine._apply(g, {"happy": 8})
-        p["react"]["k"] = "yum"
+        p["react"]["k"] = "yum-" + food
         out["toast"].append(W.LOVES[who].format(food=label))
     elif feel == "yuck":
         engine._apply(g, {"happy": -2})
-        p["react"]["k"] = "yuck"
+        p["react"]["k"] = "yuck-" + food
         out["toast"].append(W.HATES[who].format(food=label))
     else:
+        p["react"]["k"] = "eat-" + food
         out["toast"].append(f"{emoji} {label}. {rnd.choice(W.FINE[who])}")
     if feel != "fine" and food not in p["known"]:
         p["known"][food] = {"feel": feel, "by": name}
@@ -311,6 +315,7 @@ def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, 
         return
     g["pet"]["ill"] = None
     g["pet"]["cures"] += 1
+    g["pet"]["react"] = {"k": "cheer", "until": now + REACT_SECONDS}
     engine._apply(g, {"health": 8, "happy": 8})
     line = W.CURED[_who()].format(names=", ".join(ill["by"][:5]), ill=W.ILLNESS[ill["key"]]["name"])
     engine._say(g, line)
@@ -395,7 +400,19 @@ def dress(g: dict[str, Any], name: str, now: float) -> tuple[bool, str]:
         return False, f"He just got changed. Again in {math.ceil((DRESS_GAP - (now - p['worn_at'])) / 60)} min."
     opts = [*p["wardrobe"], ""]
     i = opts.index(p["worn"]) if p["worn"] in opts else -1
-    p["worn"], p["worn_at"] = opts[(i + 1) % len(opts)], now
+    return wear(g, name, opts[(i + 1) % len(opts)], now)
+
+
+def wear(g: dict[str, Any], name: str, key: str, now: float) -> tuple[bool, str]:
+    """One outfit from the wardrobe ("" = none), for everyone to see. (changed?, toast)"""
+    p = g["pet"]
+    if key and key not in p["wardrobe"]:
+        return False, "That one isn't unlocked yet."
+    if key == p["worn"]:
+        return False, "He's wearing that already." if key else "He isn't wearing anything."
+    if now - float(p.get("worn_at") or 0) < DRESS_GAP:
+        return False, f"He just got changed. Again in {math.ceil((DRESS_GAP - (now - p['worn_at'])) / 60)} min."
+    p["worn"], p["worn_at"] = key, now
     p["react"] = {"k": "pose", "until": now + REACT_SECONDS}
     me = characters.current().name
     line = f"👗 {name} dressed {me} in {W.OUTFITS[p['worn']]['name']}." if p["worn"] else f"👗 {name} undressed {me}. He's a bear. It's fine."
@@ -458,7 +475,7 @@ def need(g: dict[str, Any], now: float) -> tuple[str, str]:
 
 
 def actions(g: dict[str, Any], now: float) -> list[str]:
-    """The five care buttons that fit this moment, always in the same order."""
+    """The six care buttons that fit this moment, always in the same order."""
     p, st = g["pet"], g["stats"]
     score = {"feed": 100 - st["food"] + 15, "heal": max(0, 75 - st["health"]) * 2, "wash": 100 - st["hygiene"], "cuddle": 105 - st["affection"],
              "rest": 100 - st["energy"], "slap": 100 - st["happy"], "educate": 30, "exercise": 30 if st["energy"] > 35 else 0}
@@ -479,30 +496,37 @@ def actions(g: dict[str, Any], now: float) -> list[str]:
     hour = math.floor(now / engine.HOUR)
     for i, a in enumerate(CARE):  # a little rotation, so every kind of care comes round
         score[a] += 18 * ((hour + i * 3) % 5 == 0)
-    best = sorted(CARE, key=lambda a: (-score[a], CARE.index(a)))[:5]
+    best = sorted(CARE, key=lambda a: (-score[a], CARE.index(a)))[:6]
     return [a for a in CARE if a in best]
 
 
 def buttons(g: dict[str, Any], now: float, prefix: str) -> list[list[dict[str, str]]]:
     if g["dead"]:
         return engine.buttons(g, prefix)
-    rules = engine.RULES["actions"]
-    p = g["pet"]
-
-    def b(a: str) -> dict[str, str]:
-        emoji, label = (W.FOODS[snack(now)] if a == "feed" else (rules[a]["emoji"], rules[a]["label"]))
-        return {"text": f"{emoji} {label}", "callback_data": prefix + a}
-
-    acts = [b(a) for a in actions(g, now)]
-    extra = []
+    want = need(g, now)[0]
+    acts = [button(g, a, now, prefix, want) for a in actions(g, now)]
+    rows = [acts[:3], acts[3:]]
     if egg_ready(g, now):
-        n = len([x for x in p["votes"] if now - x[2] <= GEN_WINDOW])
-        extra.append({"text": f"🥚 New egg {n}/{GEN_VOTES}", "callback_data": prefix + "egg"})
-    elif p["wardrobe"]:
-        extra.append({"text": "👗 Dress", "callback_data": prefix + "dress"})
-    return [acts[:3], acts[3:] + extra,
-            [{"text": f"🤝 You & {characters.current().name}", "callback_data": prefix + "me"}, {"text": "🏆 Top", "callback_data": prefix + "top"},
-             {"text": "❓", "callback_data": prefix + "help"}]]
+        n = len([x for x in g["pet"]["votes"] if now - x[2] <= GEN_WINDOW])
+        rows.append([{"text": f"🥚 New egg {n}/{GEN_VOTES}", "callback_data": prefix + "egg", "style": "primary"}])
+    return [*rows, [{"text": "☰ More", "callback_data": prefix + "menu"}]]
+
+
+def button(g: dict[str, Any], a: str, now: float, prefix: str, want: str = "") -> dict[str, str]:
+    """One care button: green is what he wants most, red fights the boss (Telegram colours; older apps show them plain)."""
+    r = engine.RULES["actions"][a]
+    emoji, label = W.FOODS[snack(now)] if a == "feed" else (r["emoji"], r["label"])
+    style = "danger" if g["boss"] and a in ("slap", "exercise", "educate") else "success" if a == want else ""
+    return {"text": f"{emoji} {label}", "callback_data": prefix + a, **({"style": style} if style else {})}
+
+
+def bars(st: dict[str, float]) -> str:
+    """His six needs, two to a line; an empty one is marked."""
+    def one(icon: str, k: str) -> str:
+        n = max(0, min(5, engine.r0(st[k] / 100 * 5)))
+        return f"{icon} <code>{'▰' * n}{'▱' * (5 - n)}</code>{'❗' if st[k] < 25 else ' '}"
+
+    return "\n".join(f"{one(*a)} {one(*b)}" for a, b in ((("❤️", "health"), ("🍔", "food")), (("😊", "happy"), ("🧼", "hygiene")), (("⚡", "energy"), ("💗", "affection"))))
 
 
 def caption(g: dict[str, Any], now: float) -> str:
@@ -524,12 +548,7 @@ def caption(g: dict[str, Any], now: float) -> str:
         todo = [f"{engine.RULES['actions'][a]['emoji']}×{n - p['ill']['done'].get(a, 0)}" for a, n in ill["cure"].items() if p["ill"]["done"].get(a, 0) < n]
         lines.append(f"{ill['emoji']} <b>{ill['name'].capitalize()}</b>: cure it together {' '.join(todo)}")
 
-    def bar(v: float) -> str:
-        n = max(0, min(6, engine.r0(v / 100 * 6)))
-        return "▰" * n + "▱" * (6 - n)
-
-    lines += [f"❤️ {bar(st['health'])} 🍔 {bar(st['food'])}", f"😊 {bar(st['happy'])} 🧼 {bar(st['hygiene'])}",
-              f"⚡ {bar(st['energy'])} 💗 {bar(st['affection'])}", f"🧠 IQ {engine.r0(st['iq'])} · {', '.join(personality(p))}"]
+    lines += [bars(st), f"🧠 IQ {engine.r0(st['iq'])} · {', '.join(personality(p))}"]
     if g["boss"]:
         b = g["boss"]
         bd = engine._boss_def(b["key"])
@@ -545,8 +564,7 @@ def caption(g: dict[str, Any], now: float) -> str:
     else:
         lines.append("✨ Fully grown")
     if g["feed"]:
-        lines.append("")
-        lines += [engine._esc(x)[:170] for x in g["feed"]]
+        lines.append("<blockquote>" + "\n".join(engine._esc(x[:150]) for x in g["feed"]) + "</blockquote>")
     return "\n".join(lines)
 
 
@@ -578,6 +596,11 @@ def look(g: dict[str, Any], now: float) -> str:
             marks += "K"  # won yesterday's League day
         if p.get("dream") and (night or napping(g, now)) and not react:
             marks += W.DREAMS[p["dream"]["key"]]["mark"]
+    if not night:
+        h = int(engine.hour_of(now))
+        marks += "m" if h < 10 else "e" if h >= 17 else ""  # the light in the room (Dubai time)
+        if (engine.day_key(now) * 7 + h // 4 * 3) % 11 == 0:
+            marks += "r"  # a little rain
     kiwi = "k" if now < float(g.get("kiwi_until") or 0) and not g["dead"] else ""
     vis = "v" if now < float(g.get("visitor_until") or 0) and not night and not g["dead"] else ""
     return "/".join(["p", str(g["stage"]), cond, kiwi, outfit if not g["dead"] else "", vis, p["branch"] if g["stage"] >= 2 else "", react, marks])

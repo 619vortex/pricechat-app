@@ -686,7 +686,7 @@ def keyboard(db: Session) -> list[list[dict[str, str]]]:
     for c in characters.ALL.values():
         row = db.get(ExSetting, c.state_key)
         link = ((row.value or {}).get("msg") or {}).get("link") if row is not None else None
-        play.append({"text": f"{c.emoji} TEAM {c.name}", "url": link or c.links["telegram"]})
+        play.append({"text": f"{c.emoji} TEAM {c.name}", "url": link or c.links["telegram"], "style": "danger" if c.key == "gummy" else "success"})
     b = [{"text": t, "callback_data": PREFIX + k} for k, t in TABS.items()]
     return [b[:2], b[2:], play]
 

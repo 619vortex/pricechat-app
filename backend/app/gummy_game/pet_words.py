@@ -68,10 +68,12 @@ TRAIT_LINES: dict[str, dict[str, list[str]]] = {
 IDLE: dict[str, list[tuple[str, str]]] = {
     "gummy": [("faint", "🎭 GUMMY fainted dramatically, checked who was watching, and fainted again."), ("play", "🎭 GUMMY raced his own IV pole. The pole won."),
               ("pose", "🎭 GUMMY rehearsed his last words. They're now eleven pages."), ("read", "🎭 GUMMY read his own chart and gasped at the plot."),
-              ("cuddle", "🎭 GUMMY hugged a pillow and asked it to be honest.")],
+              ("cuddle", "🎭 GUMMY hugged a pillow and asked it to be honest."), ("dance", "🎭 GUMMY danced with the drip stand. They're very close now."),
+               ("dance", "🎭 GUMMY did his big number. He took eleven bows.")],
     "baked": [("faint", "🎭 BAKED slid off the couch. He lives there now."), ("pose", "🎭 BAKED changed position. Photographers were not told."),
               ("eat", "🎭 BAKED found a crumb from last week. Vintage, he says."), ("read", "🎭 BAKED read one page of a book and called it a series."),
-              ("play", "🎭 BAKED pushed a ball off the couch and watched it consider its life.")],
+              ("play", "🎭 BAKED pushed a ball off the couch and watched it consider its life."),
+               ("dance", "🎭 BAKED danced. One shoulder. Then he sat down."), ("dance", "🎭 BAKED heard a song he likes and almost stood up.")],
 }
 ILLNESS: dict[str, dict[str, Any]] = {
     "sticky": {"name": "sticky fever", "emoji": "🍯", "cure": {"wash": 2, "heal": 1}, "mark": "s",

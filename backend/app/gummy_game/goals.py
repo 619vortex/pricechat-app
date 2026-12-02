@@ -467,7 +467,7 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
     lines = [f"🎯 <b>Your {who.name} goals today</b> · {done}/{total}", ""]
     for a, n in g["need"].items():
         have = min(n, g["done"].get(a, 0))
-        lines.append(f"{'✅' if have >= n else '⬜'} {acts[a]['emoji']} {acts[a]['label']} {who.name} {have}/{n}")
+        lines.append(f"{'✅' if have >= n else '⬜'} {'▰' * have}{'▱' * (n - have)} {acts[a]['emoji']} {acts[a]['label']} {who.name} {have}/{n}")
     left = math.ceil(((g["day"] + 1) * 86400 + RESET_UTC_HOUR * 3600 - now) / 3600)
     lines += ["", f"New goals at 07:00 Dubai (in {left} h). Missing a day costs nothing."]
     m = gummy_welcome.member_of_tg(db, int(uid))
@@ -485,7 +485,7 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
         t = treasury(db, now, settings)
         lines.append(f"🎉 All done! Your {AMOUNT} {who.name} is ready." if t["open"] else f"🎉 All done! {t['why']}")
         if t["open"]:
-            rows.append([{"text": f"🎁 CLAIM {AMOUNT} {who.name}", "callback_data": who.prefix + "claim"}])
+            rows.append([{"text": f"🎁 CLAIM {AMOUNT} {who.name}", "callback_data": who.prefix + "claim", "style": "success"}])
     else:
         lines.append(f"🎁 Finish them all to unlock {AMOUNT} {who.name}.")
     if m is None:
@@ -496,6 +496,7 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
         lines.append(f"🥝 Passport balance: <b>{bal} {who.name}</b> (withdraw from {config(db)['min_withdraw']})")
         if mode(settings) == "live" and bal >= int(config(db)["min_withdraw"]):
             rows.append([{"text": f"💸 Withdraw {bal} {who.name}", "callback_data": who.prefix + "withdraw"}])
+    rows.append([{"text": "☰ Menu", "callback_data": who.prefix + "menu"}])
     return "\n".join(lines), [r for r in rows if r]
 
 

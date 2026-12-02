@@ -130,6 +130,9 @@ def _buttons(game: dict[str, Any], now: float) -> list[list[dict[str, str]]]:
     from app.gummy_game import league
 
     top = [{"text": "🎯 My goals", "callback_data": prefix + "goals"}] if goals.mode() != "off" and not game["dead"] else []
+    if pet.on(game) and not game["dead"]:  # one quiet row under his care: goals, the League, everything else
+        lg = [{"text": "⚔️ League", "callback_data": prefix + "league"}] if league.mode() == "live" else []
+        return [*rows[:-1], [*([{**top[0], "text": "🎯 Goals"}] if top else []), *lg, *rows[-1]]]
     if league.mode() == "live":
         rows = rows[:-1] + [[*top, {"text": "⚔️ League", "callback_data": prefix + "league"}], rows[-1]]
     elif top:
@@ -146,6 +149,13 @@ def _gif(lk: str) -> bytes:
     parts = lk.split(":")
     return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k", parts[3] if len(parts) > 3 else "",
                       characters.current().key, len(parts) > 4)
+
+
+async def gif(lk: str) -> bytes:
+    """The picture, drawn off the event loop (it takes a second or two the first time)."""
+    import asyncio
+
+    return await asyncio.to_thread(_gif, lk)
 
 
 async def _market_mood() -> str | None:
@@ -227,6 +237,15 @@ async def flush(db: Session, client: Any, force: bool = False) -> bool:
         return False
     now = time.time()
     lk = look(v["game"], now)
+    if lk != msg.get("look") and (force or now - msg.get("edited", 0) >= EDIT_GAP):
+        db.commit()
+        await gif(lk)  # drawn first (and kept), so no tap is lost between reading the game and saving it
+        db.expire_all()
+        row, v, rnd = load(db)
+        msg, now = v.get("msg"), time.time()
+        if not msg or not msg.get("id"):
+            return False
+        lk = look(v["game"], now)
     changed = msg.get("dirty") or v["game"]["rev"] != msg.get("rev") or lk != msg.get("look") or now - msg.get("edited", 0) >= REFRESH
     if not changed and not force:
         return False
@@ -341,8 +360,18 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await client.answer_callback(cq.get("id"), PET_HELP.replace("GUMMY", characters.current().name)[:200] if pet.on(hv["game"]) else engine.help_text(), alert=True)
         return
     ps, rows = players(db)
-    from app.gummy_game import goals
+    from app.gummy_game import goals, menu
 
+    if action == "menu":  # the private menu: the person opens it themselves
+        _, mv, _ = load(db)
+        here = _private(cq)
+        await client.answer_callback(cq.get("id"), "" if pet.on(mv["game"]) else "Not yet.", **({"url": menu.open_url(db)} if pet.on(mv["game"]) and not here else {}))
+        if here:
+            await menu.open_menu(db, client, settings, cq["message"]["chat"]["id"], uid)
+        return
+    if action.startswith("m:"):
+        await menu.handle(db, client, settings, cq, action, uid, name)
+        return
     if action in ("goals", "goalsnew", "claim", "withdraw"):
         await _goal_button(db, client, settings, cq, action, uid, name, ps, rows, now)
         return
@@ -430,7 +459,7 @@ async def _refresh_panel(db: Session, client: Any, settings: Any, cq: dict[str, 
     """A care button tapped in the player's own goals panel (private chat): the panel shows the new progress."""
     from app.gummy_game import goals
 
-    if not _private(cq) or goals.mode(settings) == "off" or str(uid) not in ps:
+    if not _private(cq) or goals.mode(settings) == "off" or str(uid) not in ps or (cq.get("message") or {}).get("animation"):
         return
     msg = cq["message"]
     text, btns = goals.panel(db, settings, v["game"], ps[str(uid)], str(uid), time.time())
