@@ -169,7 +169,20 @@ def check_post(text: str, *, source_text: str, source_names: list[str], breaking
     add("tickers", not unsupported, f"Tickers the sources don't establish: {', '.join(unsupported)} (a company's name never brings its token or stock)")
     cut = dangling(t)
     add("complete", not cut, f"A sentence ends mid-thought: “…{cut}.” (a shortened headline lost its last word)")
+    open_ = unclosed(t)
+    add("cut_off", not open_, f"The text was cut off by its source: {open_}")
     return Result(all(c["passed"] for c in checks), checks)
+
+
+def unclosed(text: str) -> str:
+    """Why the story reads as cut off by its source, or "" (QA 2026-12-03, Telegram 259: a feed's 140-character title ended
+    "...outside ST. Petersburg. (Russia has not Offi" and went out as it was): a bracket or a curly quote opened and never closed."""
+    story = story_of(text or "")
+    for a, b in (("(", ")"), ("[", "]"), ("“", "”")):
+        if story.count(a) > story.count(b):
+            tail = story[story.rfind(a):].strip()
+            return f"“{tail[:60]}” is never closed"
+    return ""
 
 
 # a sentence can't end on a negation, an article, a conjunction or a linking word (production audit 2026-12-01, TG88: "...an attack both U.S.
