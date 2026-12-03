@@ -423,15 +423,31 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         name = f"{engine.RULES['member_badge']} {name}"
     from app.gummy_game import league
 
+    from app.gummy_game import strategy
+
     playing = league.mode(settings) == "live"
+    smode = strategy.mode(settings) if playing else "off"  # the strategic League (LEAGUE_STRATEGY): preview counts beside the game, live is the game
+    if playing:
+        strategy.equalize(v["game"], smode == "live")
     ticked = engine.tick(v["game"], now, rnd) if playing else []  # first, so only what the tap itself gives is softened
     before, times = dict(v["game"]["stats"]), league.done_today(v, str(uid), action, now) if playing else 0
+    seen = (league.look(db, v, before, action, now) if smode != "off" and action in league.CARE and not v["game"]["dead"] and not engine.is_night(now)
+            else None)
     out = engine.act(v["game"], ps, str(uid), name, action, now, rnd)
     out["announce"] = ticked + out["announce"]
+    note = ""
     if out["ok"] and playing and action in league.CARE and not v["game"]["dead"]:
+        strat_live = seen is not None and smode == "live"
+        if strat_live:
+            strategy.unpunish(v["game"], before, seen)  # a wasted tap gives nothing extra and isn't punished
         if not any(x.startswith("🤗") for x in out["announce"]):  # a group hug is everybody's
-            league.soften(v["game"], before, times, action)
-        out["announce"] += league.on_care(v, str(uid), action, now)
+            league.soften(v["game"], before, times, action, seen["factor"] if strat_live else 1.0, strategic=strat_live)
+        if strat_live:
+            strategy.charge(v["game"], action)  # energy is the shared budget
+        out["announce"] += league.on_care(v, str(uid), action, now, seen["useful"] if seen is not None else None, smode == "live")
+        if seen is not None and (smode == "live" or league._owner(db, uid)):  # the private answer; in preview the owner's only
+            r = v["league"][str(engine.day_key(now))]
+            note = ("" if smode == "live" else "🧪 ") + strategy.feedback(r, before, v["game"]["stats"], action, seen, now)
     if out["ok"]:
         if member:  # the cosmetic ability: a kiwi sticker on GUMMY's picture for everyone to see
             v["game"]["kiwi_until"] = now + engine.RULES["kiwi_sticker_minutes"] * 60
@@ -467,7 +483,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         except Exception as exc:  # noqa: BLE001 - counting never stops the game
             db.rollback()
             log.warning("ads count skipped (%s)", type(exc).__name__)
-    text = out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
+    text = (note + "\n" if note else "") + out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
     if out.get("wait"):  # says what they can do meanwhile, and stays until they close it
         can = engine.ready(ps[str(uid)], pet.actions(v["game"], now) if pet.on(v["game"]) else [a for a in engine.RULES["actions"] if a != "revive"], now)
         text += f"\nReady now: {can}" if can else "\nEverything is resting. Others can still help."
@@ -815,6 +831,9 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     home.ensure(v["game"], on and str(characters.setting(settings, "home_mode", "off")) == "live", time.time())
     if on:
         mood = None  # the pet is never linked to trading (owner, 2026-12-02)
+    from app.gummy_game import strategy
+
+    strategy.equalize(v["game"], strategy.mode(settings) == "live")  # equal bears while the strategic League is live; off: their own drain
     said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
     if on:
         try:

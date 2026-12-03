@@ -215,8 +215,9 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
         h = step / HOUR
         st = s["stats"]
         before = st["health"]
+        equal = s.get("equal_decay") or {}  # the strategic League's equal bears (strategy.py); never set outside it
         for k, per in RULES["decay_per_hour"].items():
-            st[k] -= per * h
+            st[k] -= equal.get(k, per) * h
             _clamp(s, k)
         if st["food"] <= 0:
             st["health"] -= RULES["starving_health_per_hour"] * h

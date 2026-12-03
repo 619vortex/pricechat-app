@@ -15,7 +15,11 @@ Sizes are fair: averages and team moments don't grow with a group, people are pe
 
 Monday to Sunday is a season: most days won is champion; equal days, more points; equal points, a draw. The bears keep everything between
 seasons. A day's winner wears the crown until the next result. A champion gets an outfit only champions have, and a trophy on his Passport.
-Results are kept for good (table gg_league). The personal daily goals and their fixed 1 token have nothing to do with who wins."""
+Results are kept for good (table gg_league). The personal daily goals and their fixed 1 token have nothing to do with who wins.
+
+LEAGUE_STRATEGY (off | preview | live, strategy.py) adds the strategic rules (owner, 2026-12-03): team-wide freshness, energy as the budget,
+useful care, a daily plan voted by each team, a new 100 (wellbeing 30, balance 15, teamwork 25, taking part 10, challenge 20) and equal bears.
+Off, everything here is as it was."""
 
 from __future__ import annotations
 
@@ -31,10 +35,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.gummy_game import characters, duo, engine, versus
+from app.gummy_game import characters, duo, engine, strategy, versus
 
 log = logging.getLogger(__name__)
 KEY = "gg_league"
+VOTES_KEY = "gg_league_votes"  # the daily plan votes (strategy), apart from KEY so the minute job never writes over a vote
 PREFIX = "lg:"
 CARE = versus.CARE
 WEIGHT = (1.0, 0.5, 0.25)
@@ -106,8 +111,8 @@ def _rec(v: dict[str, Any], day: int) -> dict[str, Any]:
     return days[str(day)]
 
 
-def sample(v: dict[str, Any], now: float) -> None:
-    """Once a minute while he's awake: his needs (dead counts as nothing)."""
+def sample(v: dict[str, Any], now: float, strat: bool = False) -> None:
+    """Once a minute while he's awake: his needs (dead counts as nothing). strat: also the hourly wellbeing (strategy)."""
     if engine.is_night(now):
         return
     g, r = v["game"], _rec(v, engine.day_key(now))
@@ -117,6 +122,8 @@ def sample(v: dict[str, Any], now: float) -> None:
         r["sum"][k] = round(r["sum"][k] + st[k], 1)
     r["weak"] = round(r["weak"] + min(st.values()), 1)
     r["steady"] += 1 if 50 <= st["food"] <= 90 else 0
+    if strat:
+        strategy.sample(r, g["stats"], g["dead"], now)
 
 
 def done_today(v: dict[str, Any], uid: str, action: str, now: float) -> int:
@@ -125,38 +132,62 @@ def done_today(v: dict[str, Any], uid: str, action: str, now: float) -> int:
     return int(((r.get("care") or {}).get(uid) or {}).get(action) or 0)
 
 
-def soften(g: dict[str, Any], before: dict[str, float], times: int, action: str) -> None:
-    """After a tap the engine accepted: what it gave him shrinks with every repeat (diminishing returns), and it costs him something."""
-    f = GAIN[min(times, len(GAIN) - 1)]
+def soften(g: dict[str, Any], before: dict[str, float], times: int, action: str, extra: float = 1.0, strategic: bool = False) -> None:
+    """After a tap the engine accepted: what it gave him shrinks with every repeat (diminishing returns), and it costs him something.
+    extra: the strategic factor (team freshness, too tired, not sleepy), on top of the person's own repeats.
+    strategic: the strategic League is live; its energy costs (strategy.ENERGY_COST) replace the energy trade-offs here (owner, 2026-12-03:
+    "Cuddles should cost one energy in total")."""
+    f = GAIN[min(times, len(GAIN) - 1)] * extra
     for k, was in before.items():
         d = g["stats"].get(k, 0) - was
         if d > 0 and f < 1:
             g["stats"][k] = engine.r2(was + d * f)
     for k, d in TRADEOFF.get(action, {}).items():
+        if strategic and k == "energy":
+            continue
         was = g["stats"][k]
         g["stats"][k] = engine.r2(max(min(was, engine.GENTLE_FLOOR), was + d))  # a cost never takes a need below the gentle floor
 
 
-def on_care(v: dict[str, Any], uid: str, action: str, now: float) -> list[str]:
-    """A care tap that counted. Returns what to say (a team moment)."""
+def on_care(v: dict[str, Any], uid: str, action: str, now: float, useful: bool | None = None, show: bool = False) -> list[str]:
+    """A care tap that counted. Returns what to say (a team moment).
+    useful: the strategic verdict (None while LEAGUE_STRATEGY is off); only useful taps make the strategic team moments.
+    show: strategy is live, so its team moments are the ones announced."""
     if action not in CARE or engine.is_night(now):
         return []
     r = _rec(v, engine.day_key(now))
     mine = r["care"].setdefault(uid, {})
     mine[action] = mine.get(action, 0) + 1
-    if mine[action] > len(WEIGHT) or r["inm"].get(uid, 0) >= TEAM_MAX_EACH:
+    said: list[str] = []
+    if useful is not None:
+        strategy.record(r, uid, action, now, useful)
+        if useful and mine[action] <= len(WEIGHT):
+            n, people = _moment(r.setdefault("s", {"window": [], "moments": 0, "inm": {}}), uid, action, now)
+            if n and n <= strategy.TEAM_FULL:
+                said = [f"🤝 Team moment {n}/{strategy.TEAM_FULL}: {people} people, useful care, one bear."]
+    if mine[action] > len(WEIGHT):
+        return said if show else []
+    n, people = _moment(r, uid, action, now)
+    if show:
+        return said
+    if not n or n > TEAM_FULL:
         return []
-    r["window"] = [x for x in r["window"] if now - x[0] <= TEAM_SECONDS] + [[now, uid, action]]
-    if not _matched(r["window"]):
-        return []
-    people = {x[1] for x in r["window"]}
+    return [f"🤝 Team moment {n}/{TEAM_FULL}: {people} people, different care, one bear."]
+
+
+def _moment(box: dict[str, Any], uid: str, action: str, now: float) -> tuple[int, int]:
+    """(the team moment this tap completed, 0 if none; how many people were in it). box: window, moments, inm."""
+    if box["inm"].get(uid, 0) >= TEAM_MAX_EACH:
+        return 0, 0
+    box["window"] = [x for x in box["window"] if now - x[0] <= TEAM_SECONDS] + [[now, uid, action]]
+    if not _matched(box["window"]):
+        return 0, 0
+    people = {x[1] for x in box["window"]}
     for u in people:
-        r["inm"][u] = r["inm"].get(u, 0) + 1
-    r["window"] = []
-    r["moments"] += 1
-    if r["moments"] > TEAM_FULL:
-        return []
-    return [f"🤝 Team moment {r['moments']}/{TEAM_FULL}: {len(people)} people, different care, one bear."]
+        box["inm"][u] = box["inm"].get(u, 0) + 1
+    box["window"] = []
+    box["moments"] += 1
+    return box["moments"], len(people)
 
 
 def _matched(window: list[list[Any]]) -> bool:
@@ -226,16 +257,98 @@ def day_facts(v: dict[str, Any], members: int, day: int) -> dict[str, Any]:
             "eff": {a: round(x, 2) for a, x in eff.items()}, "samples": r["n"]}
 
 
+def day_facts_s(v: dict[str, Any], members: int, day: int, plan: str | None, voters: set[str] | list[str]) -> dict[str, Any]:
+    """The strategic day (strategy.py): wellbeing, balance, useful-only team moments, taking part (care or a vote), challenge with the plan bonus."""
+    r = (v.get("league") or {}).get(str(day)) or _empty()
+    eff = effective(r["care"])
+    s = r.get("s") or {"moments": 0}
+    people = len(set(r["care"]) | {str(u) for u in voters})
+    return {"wellbeing": strategy.wellbeing(r), "balance": balance(eff), "moments": s["moments"], "team_full": strategy.TEAM_FULL,
+            "team": round(100 * min(s["moments"], strategy.TEAM_FULL) / strategy.TEAM_FULL, 1),
+            "people": round(1000 * people / members, 4) if members else 0.0, "caretakers": people, "anyone": len(r["care"]), "voters": len(voters),
+            "members": members, "challenge": strategy.with_bonus(challenge_value(challenge(day)["key"], r, eff), r, plan), "plan": plan,
+            "useful": sum((r.get("useful") or {}).values()), "helpers": len(r.get("useful_by") or {}), "taps": int(r.get("taps") or 0),
+            "eff": {a: round(x, 2) for a, x in eff.items()}, "samples": r["n"]}
+
+
+def rounds_of(x: dict[str, Any]) -> dict[str, tuple[int, str, str]]:
+    """The rounds a score (or a day's facts) is made of: the strategic ones carry wellbeing."""
+    return strategy.ROUNDS if "wellbeing" in x else ROUNDS
+
+
 def score(facts_: dict[str, dict[str, Any]]) -> dict[str, dict[str, float]]:
     best = max(f["people"] for f in facts_.values()) or 1.0
     out = {}
     for who, f in facts_.items():
-        pts = {k: round(w * (f["people"] / best if k == "people" else f[k] / 100), 1) for k, (w, _, _) in ROUNDS.items()}
+        pts = {k: round(w * (f["people"] / best if k == "people" else f[k] / 100), 1) for k, (w, _, _) in rounds_of(f).items()}
         out[who] = {**pts, "total": round(sum(pts.values()), 1)}
     return out
 
 
-def facts(db: Session, day: int, mine: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+# --- the daily plan (strategy) ------------------------------------------------------------------------------------------------------------------
+
+
+def votes(db: Session) -> dict[str, Any]:
+    """{plan day: {team: {Telegram id: plan}}}: the votes cast the day before it."""
+    return _state(db, VOTES_KEY)
+
+
+def plan_of(vs: dict[str, Any], who: str, day: int) -> str:
+    return strategy.winner((vs.get(str(day)) or {}).get(who), day, challenge(day)["key"])
+
+
+def voters_of(vs: dict[str, Any], who: str, day: int) -> set[str]:
+    """Who voted on this day (for tomorrow's plan)."""
+    return set(((vs.get(str(day + 1)) or {}).get(who) or {}).keys())
+
+
+def vote(db: Session, settings: Any, uid: int, plan: str, now: float) -> str:
+    """🗳️ a vote for tomorrow's plan, for the voter's own team: one per Telegram account, changeable until midnight Dubai."""
+    from app.gummy_game import teams
+
+    sm = strategy.mode(settings)
+    if sm == "off" or (sm == "preview" and not _owner(db, uid)):
+        return "Not yet."
+    if not strategy.vote_open(now):
+        return "🗳️ Voting for tomorrow's plan opens at 09:00 Dubai, after the results."
+    side = teams.team(db, uid)
+    if side not in characters.ALL:
+        return "🗳️ Look after your bear once to join a team, then vote for its plan."
+    day = engine.day_key(now) + 1
+    offer = strategy.offered(day, challenge(day)["key"])
+    if plan not in offer:
+        return "That plan isn't on offer tomorrow."
+    vs = votes(db)
+    box = vs.setdefault(str(day), {}).setdefault(side, {})
+    was = box.get(str(uid))
+    box[str(uid)] = plan
+    for k in [k for k in vs if int(k) < day - 3]:
+        vs.pop(k)
+    _save(db, vs, VOTES_KEY)
+    db.commit()
+    p, t = strategy.PLANS[plan], strategy.tally(box, offer)
+    so_far = ", ".join(f"{strategy.PLANS[x]['name']} {n}" for x, n in t.items())
+    verb = "You changed your vote to" if was and was != plan else "You voted"
+    return f"🗳️ TEAM {side.upper()}: {verb} {p['emoji']} {p['name']} for tomorrow ({so_far}). You can change it until midnight."[:200]
+
+
+def _owner(db: Session, tg_id: Any) -> bool:
+    from app.members.gummy_welcome import is_owner_tg
+
+    try:
+        return int(tg_id or 0) > 0 and is_owner_tg(db, int(tg_id))
+    except Exception:  # noqa: BLE001 - no owner chat linked: nobody sees the preview
+        return False
+
+
+def look(db: Session, v: dict[str, Any], stats: dict[str, float], action: str, now: float) -> dict[str, Any]:
+    """Before a care tap (strategy preview or live): its worth and whether it's useful, with today's plan for this bear."""
+    day = engine.day_key(now)
+    return strategy.look(_rec(v, day), stats, action, now, plan_of(votes(db), characters.current().key, day))
+
+
+def facts(db: Session, day: int, mine: dict[str, Any] | None = None, vs: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """vs (the plan votes): the strategic day; None: the day as it was."""
     from app.models.exchange import ExSetting
 
     members = duo.state(db).get("members") or {}
@@ -246,32 +359,45 @@ def facts(db: Session, day: int, mine: dict[str, Any] | None = None) -> dict[str
         else:
             row = db.get(ExSetting, c.state_key)
             v = dict(row.value or {}) if row is not None else {}
-        out[c.key] = day_facts(v, int(members.get(c.key) or 0), day)
+        if vs is None:
+            out[c.key] = day_facts(v, int(members.get(c.key) or 0), day)
+        else:
+            out[c.key] = day_facts_s(v, int(members.get(c.key) or 0), day, plan_of(vs, c.key, day), voters_of(vs, c.key, day))
     return out
 
 
-def live(db: Session, now: float | None = None, mine: dict[str, Any] | None = None) -> dict[str, Any]:
+def live(db: Session, now: float | None = None, mine: dict[str, Any] | None = None, settings: Any = None) -> dict[str, Any]:
+    """Today's score. While strategy is live it is the strategic one; in preview the strategic one is beside it, under "preview"."""
     day = engine.day_key(now or time.time())
-    f = facts(db, day, mine)
-    return {"day": day, "challenge": challenge(day), "facts": f, "score": score(f)}
+    sm = strategy.mode(settings)
+    vs = votes(db) if sm != "off" else None
+    f = facts(db, day, mine, vs if sm == "live" else None)
+    x: dict[str, Any] = {"day": day, "challenge": challenge(day), "facts": f, "score": score(f), "strategy": sm}
+    if vs is not None:
+        x["plans"] = {w: plan_of(vs, w, day) for w in NAMES}
+        x["tomorrow"] = {w: strategy.tally(((vs.get(str(day + 1)) or {}).get(w)) or {}, strategy.offered(day + 1, challenge(day + 1)["key"])) for w in NAMES}
+    if sm == "preview":
+        pf = facts(db, day, mine, vs)
+        x["preview"] = {"facts": pf, "score": score(pf)}
+    return x
 
 
 # --- the records -------------------------------------------------------------------------------------------------------------------------------
 
 
-def _state(db: Session) -> dict[str, Any]:
+def _state(db: Session, key: str = KEY) -> dict[str, Any]:
     import copy
 
     from app.models.exchange import ExSetting
 
-    row = db.get(ExSetting, KEY, populate_existing=True)
+    row = db.get(ExSetting, key, populate_existing=True)
     return copy.deepcopy(dict(row.value or {})) if row is not None else {}
 
 
-def _save(db: Session, st: dict[str, Any]) -> None:
+def _save(db: Session, st: dict[str, Any], key: str = KEY) -> None:
     from app.models.exchange import ExSetting
 
-    db.merge(ExSetting(key=KEY, value=st, updated_at=utcnow()))
+    db.merge(ExSetting(key=key, value=st, updated_at=utcnow()))
     db.flush()
 
 
@@ -349,21 +475,29 @@ def trophies(db: Session, who: str) -> list[dict[str, Any]]:
 def advice(who: str, x: dict[str, Any]) -> tuple[str, str]:
     """(round, the next best move): the round with the most points left for him, read from today's real numbers."""
     f, s = x["facts"][who], x["score"][who]
+    R, strat = rounds_of(s), "wellbeing" in s
     if f["anyone"] == 0:
-        return "people", "Nobody has looked after him yet today. Two different kinds of care count you in."
-    room = {k: ROUNDS[k][0] - s[k] for k in ROUNDS}
+        return "people", ("Nobody has looked after him yet today. Any care, or a vote for tomorrow's plan, counts you in." if strat else
+                          "Nobody has looked after him yet today. Two different kinds of care count you in.")
+    room = {k: R[k][0] - s[k] for k in R}
     k = max(room, key=lambda r: room[r])
     if k == "challenge":
-        return k, x["challenge"]["plan"]
+        plan = f.get("plan")
+        return k, x["challenge"]["plan"] + (f" Today's plan is {strategy.PLANS[plan]['name']}: {strategy.PLANS[plan]['words']} work fully four times an hour."
+                                             if strat and plan in strategy.PLANS else "")
     if k == "balance":
         low = min(CARE, key=lambda a: (f["eff"][a], CARE.index(a)))
         with characters.use(who):
             return k, f"{engine.RULES['actions'][low]['label']} is the care he's had least of today. Do that one."
     if k == "team":
-        left = max(0, TEAM_FULL - f["moments"])
-        return k, f"Three people, three different kinds of care, within twenty minutes. Agree who does what: {left} team moments left to win."
+        left = max(0, f.get("team_full", TEAM_FULL) - f["moments"])
+        kinds = "different useful kinds of care" if strat else "different kinds of care"
+        return k, f"Three people, three {kinds}, within twenty minutes. Agree who does what: {left} team moments left to win."
     if k == "people":
-        return k, "Bring one more caretaker. Two different kinds of care count them in."
+        return k, ("Bring one more caretaker. Any care, or a vote for tomorrow's plan, counts them in." if strat else
+                   "Bring one more caretaker. Two different kinds of care count them in.")
+    if k == "wellbeing":
+        return k, "Keep every bar up, hour after hour: his best ten hours count. Fix the lowest one first."
     return k, ("Find his lowest bar and fix it: health is read every minute." if k == "health" else
                "Favourite foods, play and cuddles: his mood is read every minute.")
 
@@ -382,7 +516,7 @@ TRAIL = {
 
 
 def gap_round(me: str, x: dict[str, Any]) -> tuple[str, float]:
-    gap = {k: x["score"][me][k] - x["score"][_other(me)][k] for k in ROUNDS}
+    gap = {k: x["score"][me][k] - x["score"][_other(me)][k] for k in rounds_of(x["score"][me])}
     k = max(gap, key=lambda r: abs(gap[r]))
     return k, gap[k]
 
@@ -391,7 +525,8 @@ def troll(me: str, x: dict[str, Any]) -> str | None:
     k, gap = gap_round(me, x)
     if abs(gap) < 1:
         return None
-    words = {**(versus.LEAD if gap > 0 else versus.TRAIL)[me], **(LEAD if gap > 0 else TRAIL)[me]}[k]
+    words = {**(versus.LEAD if gap > 0 else versus.TRAIL)[me], **(LEAD if gap > 0 else TRAIL)[me],
+             **(strategy.LEAD if gap > 0 else strategy.TRAIL)[me]}[k]
     return "😏 " + words.format(me=f"{round(x['facts'][me][k], 1):g}", them=f"{round(x['facts'][_other(me)][k], 1):g}")
 
 
@@ -399,12 +534,20 @@ SEASON_WIN = {"gummy": "I'd like to thank my drip.", "baked": "I won in my sleep
 SEASON_LOSE = {"gummy": "I demand a recount and a blanket.", "baked": "Congratulations. I'm still on the couch, so who really won."}
 
 
-def day_line(me: str, d: Any) -> str:
+def day_line(me: str, d: Any, plan: str | None = None) -> str:
+    """plan: today's plan for this bear (strategy live): said in the same line, with yesterday's useful care (never raw taps)."""
     s = d.data["score"]
     head = f"{NAMES['gummy']} {s['gummy']['total']:g} v {s['baked']['total']:g} {NAMES['baked']}"
     if d.winner is None:
-        return f"🏆 League: yesterday was a draw. {head}. Nobody wears the crown, and they're both looking at it."
-    return f"🏆 League: {d.winner.upper()} won the day and wears the crown! {head}. “{(versus.WIN if d.winner == me else versus.LOSE)[me]}”"
+        line = f"🏆 League: yesterday was a draw. {head}. Nobody wears the crown, and they're both looking at it."
+    else:
+        line = f"🏆 League: {d.winner.upper()} won the day and wears the crown! {head}. “{(versus.WIN if d.winner == me else versus.LOSE)[me]}”"
+    f = d.data.get("facts") or {}
+    if all("useful" in (f.get(w) or {}) for w in NAMES):
+        line += " ✅ Useful care: " + " v ".join(f"{NAMES[w]} {f[w]['useful']} from {f[w]['helpers']} {'person' if f[w]['helpers'] == 1 else 'people'}" for w in NAMES) + "."
+    if plan in strategy.PLANS:
+        line += f" 🗳️ Today's plan for {me.upper()}: {strategy.plan_line(plan)}. Vote for tomorrow's in /league until midnight."
+    return line
 
 
 def season_line(me: str, s: Any) -> str:
@@ -433,7 +576,8 @@ def build(me: str, x: dict[str, Any]) -> dict[str, Any]:
     a, b = x["score"][me]["total"], x["score"][them]["total"]
     user = "\n".join([
         f"{me.upper()} is {'ahead of' if a > b else 'behind' if a < b else 'level with'} {them.upper()} in today's care match.",
-        f"{{v1}} = {me.upper()}'s score, {{v2}} = {them.upper()}'s score, {{v3}} = {me.upper()}'s {ROUNDS[k][2]}, {{v4}} = {them.upper()}'s {ROUNDS[k][2]}.",
+        f"{{v1}} = {me.upper()}'s score, {{v2}} = {them.upper()}'s score, {{v3}} = {me.upper()}'s {rounds_of(x['score'][me])[k][2]}, "
+        f"{{v4}} = {them.upper()}'s {rounds_of(x['score'][me])[k][2]}.",
         f"What his caretakers should do next (true, keep its meaning): {re.sub(r": [0-9]+ team moments left to win", "", advice(me, x)[1])}",
         "Write two short sentences in his voice: first a friendly dig at the other bear about the score, using one or two placeholders; then that advice, said his way."])
     return {"system": f"{VOICE[me]} {RULES}", "user": user, "schema": story.SCHEMA, "text": user, "pc_only": True, "league": True,
@@ -488,7 +632,8 @@ def tick(db: Session, settings: Any, v: dict[str, Any], now: float | None = None
     """This bear's side. Mutates v (the caller saves it)."""
     out: dict[str, list[str]] = {"feed": [], "big": []}
     now = now or time.time()
-    sample(v, now)
+    sm = strategy.mode(settings)
+    sample(v, now, sm != "off")
     if not duo.active(db, settings):
         return out
     me, day, h = characters.current().key, engine.day_key(now), engine.hour_of(now)
@@ -498,25 +643,27 @@ def tick(db: Session, settings: Any, v: dict[str, Any], now: float | None = None
         st["first_week"] = week_of(day) + (0 if (day + 3) % 7 == 0 else 1)  # season 1 starts on a Monday; until then it's the pre-season
     for slot in SAY_HOURS:
         if slot - 1 <= h < slot:  # an hour ahead: his line is asked of the PC
-            ask(db, st, me, live(db, now, v), f"{day}:{slot}")
+            ask(db, st, me, live(db, now, v, settings), f"{day}:{slot}")
     hour = next((x for x in reversed(SAY_HOURS) if h >= x), None)
     if hour is not None and h < 23 and v.get("league_said") != [day, hour]:
         v["league_said"] = [day, hour]
-        x = live(db, now, v)
+        x = live(db, now, v, settings)
         if any(f["anyone"] for f in x["facts"].values()):
             line, dig = ai_line(db, st, f"{day}:{hour}:{me}"), troll(me, x)
             out["feed"] += ["😏 " + line] if line else ([dig] if dig else []) + ["🧠 " + advice(me, x)[1]]
     if h >= RESULT_HOUR:
-        _results(db, st, v, me, day, out)
+        _results(db, st, v, me, day, out, sm)
     if repr(st) != before:
         _save(db, st)
     return out
 
 
-def _results(db: Session, st: dict[str, Any], v: dict[str, Any], me: str, day: int, out: dict[str, list[str]]) -> None:
+def _results(db: Session, st: dict[str, Any], v: dict[str, Any], me: str, day: int, out: dict[str, list[str]], sm: str = "off") -> None:
+    """sm: LEAGUE_STRATEGY; live: yesterday is scored by the strategic rules, and today's plan is said with the result."""
     last = st.get("last") or {}
+    vs = votes(db) if sm == "live" else None
     if last.get("day") != day - 1:
-        f = facts(db, day - 1, v)
+        f = facts(db, day - 1, v, vs)
         if not all(x["samples"] for x in f.values()) or not any(x["anyone"] for x in f.values()):
             last = {"day": day - 1, "said": []}  # it wasn't running yesterday, or nobody played: no result to say
         else:
@@ -542,7 +689,7 @@ def _results(db: Session, st: dict[str, Any], v: dict[str, Any], me: str, day: i
     if d is not None:
         until = engine.DAY * (day + 1) + (RESULT_HOUR - engine.RULES["night"]["tz_offset_hours"]) * engine.HOUR  # until the next result
         g["league_crown"] = until if d.winner == me else 0
-        out["big"].append(day_line(me, d))
+        out["big"].append(day_line(me, d, plan_of(vs, me, day) if vs is not None else None))
     s = next((x for x in rows(db, "season") if x.ref == last["season"]), None) if last.get("season") is not None else None
     if s is not None:
         out["big"].append(season_line(me, s))
@@ -614,44 +761,103 @@ def lead(db: Session, now: float | None = None) -> str:
     return f"⚔️ Today: GUMMY {a:g}, BAKED {b:g} · {who}"
 
 
-def board(db: Session, now: float | None = None) -> str:
-    """The shared scoreboard (Telegram HTML), the same everywhere."""
+def _rows(s: dict[str, Any], c: dict[str, str]) -> list[str]:
+    return [f"{icon} {s['gummy'][k]:g} v {s['baked'][k]:g} <i>of {w}</i> · {c['name'] if k == 'challenge' else word}" for k, (w, icon, word) in rounds_of(s["gummy"]).items()]
+
+
+def _plans_lines(x: dict[str, Any], now: float) -> list[str]:
+    """Today's plan for each team and, from the results to midnight, the votes for tomorrow's (strategy)."""
+    out = ["🗳️ Today's plan: " + " · ".join(f"{NAMES[w]} {strategy.PLANS[x['plans'][w]]['emoji']} {strategy.PLANS[x['plans'][w]]['name']}" for w in NAMES)]
+    if strategy.vote_open(now):
+        out.append("Tomorrow's plan, votes so far: " + " | ".join(
+            f"{NAMES[w]} " + ", ".join(f"{strategy.PLANS[p]['name']} {n}" for p, n in x["tomorrow"][w].items()) for w in NAMES))
+    return out
+
+
+def board(db: Session, now: float | None = None, settings: Any = None, owner: bool = False) -> str:
+    """The shared scoreboard (Telegram HTML), the same everywhere. owner: the owner's private view, with the strategy preview."""
     now = now or time.time()
-    x = live(db, now)
+    x = live(db, now, settings=settings)
     s, f, n, c = x["score"], x["facts"], season_now(db, x["day"]), x["challenge"]
     out = [f"⚔️ <b>GUMMY VS BAKED · {n['name']}</b>", f"Days won: 🍬 <b>{n['wins']['gummy']}</b> – <b>{n['wins']['baked']}</b> 💚",
            f"<b>Today: {s['gummy']['total']:g} v {s['baked']['total']:g}</b> of 100 · {_left(now)} left", ""]
-    out += [f"{icon} {s['gummy'][k]:g} v {s['baked'][k]:g} <i>of {w}</i> · {c['name'] if k == 'challenge' else word}" for k, (w, icon, word) in ROUNDS.items()]
+    out += _rows(s, c)
     from app.gummy_game import teams
 
     size = teams.sizes(db, now)
+    full = f["gummy"].get("team_full", TEAM_FULL)
     out += ["", f"🚩 Teams this season: 🍬 {size['gummy']} – {size['baked']} 💚",
             f"{c['emoji']} <b>{c['name']}</b>: {c['rule']}",
-            f"🤝 Team moments {min(f['gummy']['moments'], TEAM_FULL)} v {min(f['baked']['moments'], TEAM_FULL)} of {TEAM_FULL}"]
+            f"🤝 Team moments {min(f['gummy']['moments'], full)} v {min(f['baked']['moments'], full)} of {full}"]
+    if x["strategy"] == "live":
+        out += [*_plans_lines(x, now), "✅ Useful care today: " + " v ".join(f"{NAMES[w]} {f[w]['useful']}" for w in NAMES)]
+    elif x["strategy"] == "preview" and owner:
+        out += ["", *preview_lines(x, now)]
     return "\n".join(out)
+
+
+def preview_lines(x: dict[str, Any], now: float) -> list[str]:
+    """What the owner alone sees while LEAGUE_STRATEGY is preview: today under the strategic rules, counted beside the real game."""
+    p, pf, c = x["preview"]["score"], x["preview"]["facts"], x["challenge"]
+    return ["🧪 <b>Strategy preview</b> (only you see this; the game and the groups are unchanged)",
+            f"<b>New score: {p['gummy']['total']:g} v {p['baked']['total']:g}</b> of 100", *_rows(p, c),
+            f"🤝 Useful team moments {min(pf['gummy']['moments'], strategy.TEAM_FULL)} v {min(pf['baked']['moments'], strategy.TEAM_FULL)} of {strategy.TEAM_FULL}",
+            "✅ Useful care: " + " v ".join(f"{NAMES[w]} {pf[w]['useful']} of {pf[w]['taps']} taps" for w in NAMES),
+            "👥 Taking part: " + " v ".join(f"{NAMES[w]} {pf[w]['caretakers']} ({pf[w]['voters']} voted)" for w in NAMES),
+            *_plans_lines(x, now)]
 
 
 def compact(db: Session, now: float | None = None) -> str:
     """The board under a picture (the ads onboarding)."""
     x = live(db, now)
     s, n = x["score"], season_now(db, x["day"])
+    R = rounds_of(s["gummy"])
     lines = [f"⚔️ <b>{n['name']}: 🍬 {n['wins']['gummy']} – {n['wins']['baked']} 💚 · today {s['gummy']['total']:g} v {s['baked']['total']:g}</b>"]
-    lines += [" · ".join(f"{ROUNDS[k][1]} {s['gummy'][k]:g} v {s['baked'][k]:g}" for k in ks) for ks in (("health", "happy", "balance"), ("team", "people", "challenge"))]
+    groups = (("wellbeing", "balance", "team"), ("people", "challenge")) if R is strategy.ROUNDS else (("health", "happy", "balance"), ("team", "people", "challenge"))
+    lines += [" · ".join(f"{R[k][1]} {s['gummy'][k]:g} v {s['baked'][k]:g}" for k in ks) for ks in groups]
     return "\n".join([*lines, f"{x['challenge']['emoji']} Today: {x['challenge']['name']}"])
 
 
-def rules_text() -> str:
+SEASON_RULES = ("<b>One team each.</b> Your first care picks your side, GUMMY or BAKED, until the season ends on Sunday. On Monday you may change sides before your first care.\n")
+END_RULES = ("Most days won Monday to Sunday is champion (then points). The day's winner wears the crown. The champion gets an outfit and a Passport trophy. "
+             "The bears keep everything between seasons.\nYour own daily goals and their fixed reward don't depend on who wins. Nothing can be bought, bet or traded for points.")
+
+
+def rules_text(strategic: bool | None = None) -> str:
+    """strategic: the rules while LEAGUE_STRATEGY is live (None: read the setting)."""
+    if strategic is None:
+        strategic = strategy.mode() == "live"
+    if strategic:
+        return strategy_rules() + "\n\n" + SEASON_RULES + "\n" + END_RULES
     return ("📜 <b>How the League is scored</b>\n\nA day is 100 points, counted 07:00 to midnight Dubai, while the bears are awake.\n"
             "❤️ 15 average health · 😊 15 average happiness\n⚖️ 20 balanced care: the 8 kinds, spread evenly\n"
             "🤝 20 teamwork: 3 people doing 3 different kinds within 20 minutes is a team moment. 8 are full marks, at most 3 per person.\n"
             "👥 10 people: caretakers who did 2 kinds, per 1,000 members, so a small group has the same chance\n🎯 20 the day's challenge\n\n"
-            "<b>One team each.</b> Your first care picks your side, GUMMY or BAKED, until the season ends on Sunday. On Monday you may change sides before your first care.\n"
+            + SEASON_RULES +
             "<b>No button spam.</b> Your 1st tap of a kind counts 1, the 2nd a half, the 3rd a quarter, then nothing. What it gives him shrinks too.\n"
             "<b>Every care costs.</b> Snacks make him dirty, workouts tire him, play and lessons wear him out, medicine and baths annoy him, cuddles take energy, "
-            "bedtimes make him hungry.\n\n"
-            "Most days won Monday to Sunday is champion (then points). The day's winner wears the crown. The champion gets an outfit and a Passport trophy. "
-            "The bears keep everything between seasons.\nYour own daily goals and their fixed reward don't depend on who wins. Nothing can be bought, bet or traded for points.")
+            "bedtimes make him hungry.\n\n" + END_RULES)
 
+
+def strategy_rules() -> str:
+    """The strategic rules in plain words (strategy.py)."""
+    plans = ", ".join(f"{p['emoji']} {p['name']} ({p['words']})" for p in strategy.PLANS.values())
+    return ("📜 <b>How the League is scored</b>\n\nA day is 100 points, counted 07:00 to midnight Dubai, while the bears are awake.\n"
+            "💖 30 wellbeing: his health, happiness and lowest need, hour by hour. His best 10 hours count.\n"
+            "⚖️ 15 balanced care: the 8 kinds, spread evenly\n"
+            "🤝 25 teamwork: 3 people doing 3 different useful kinds within 20 minutes. 4 are full marks, at most 3 per person.\n"
+            "👥 10 taking part: everyone who gave care or voted, per 1,000 members\n🎯 20 the day's challenge\n\n"
+            "<b>Fresh care works best.</b> Each kind works fully 3 times an hour for the whole team, then 60%, 35%, 20%, 10%. "
+            "Your own repeats shrink too.\n"
+            "<b>Energy is the budget.</b> Snacks, medicine and cuddles cost energy. Under 25 energy he's too tired: care gives half until "
+            "somebody tucks him in. A tuck-in when he isn't sleepy (above 70) does little.\n"
+            "<b>Useful care counts.</b> A tap that does nothing (stale, too tired, full, not sleepy) isn't punished, but it isn't useful. "
+            "Your private reply says which, and what to do instead.\n"
+            f"<b>Pick tomorrow's plan.</b> After the 09:00 results, vote until midnight: {plans}. One vote each, change it any time. "
+            "Most votes wins; a tie goes to the plan that suits the challenge. The plan's two kinds work fully 4 times an hour, and the challenge "
+            "counts 10% more if a third of the useful care was in them.\n"
+            "<b>Equal bears.</b> Both get hungry, bored, dirty and tired at the same speed.\n"
+            "<b>Every care costs.</b> Snacks make him dirty, workouts tire him, play and lessons wear him out, medicine and baths annoy him, bedtimes make him hungry.")
 
 def schedule_text(day: int) -> str:
     names = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -675,14 +881,15 @@ def history_text(db: Session) -> str:
     return "\n".join(out)
 
 
-def advice_text(db: Session, now: float) -> str:
-    x, st = live(db, now), _state(db)
+def advice_text(db: Session, now: float, settings: Any = None) -> str:
+    x, st = live(db, now, settings=settings), _state(db)
     slot = next((h for h in reversed(SAY_HOURS) if engine.hour_of(now) >= h), None)
     out = ["🧠 <b>Next best move</b>"]
     for w in ("gummy", "baked"):
         k, t = advice(w, x)
+        R = rounds_of(x["score"][w])
         line = ai_line(db, st, f"{x['day']}:{slot}:{w}") if slot else None
-        out += ["", f"<b>{NAMES[w]}</b> · most to win: {ROUNDS[k][1]} {x['challenge']['name'] if k == 'challenge' else ROUNDS[k][2]}", escape(t, quote=False)]
+        out += ["", f"<b>{NAMES[w]}</b> · most to win: {R[k][1]} {x['challenge']['name'] if k == 'challenge' else R[k][2]}", escape(t, quote=False)]
         said = line or (troll(w, x) or "").removeprefix("😏 ")
         if said:
             out.append(f"<i>“{escape(said, quote=False)}”</i>")
@@ -692,7 +899,8 @@ def advice_text(db: Session, now: float) -> str:
 TABS = {"board": "🔄 Score", "advice": "🧠 Advice", "rules": "📜 Rules", "plan": "📅 Challenges", "past": "🏛️ Records"}
 
 
-def keyboard(db: Session) -> list[list[dict[str, str]]]:
+def keyboard(db: Session, vote_day: int | None = None) -> list[list[dict[str, str]]]:
+    """vote_day: the day the plan vote is for (strategy): a row of its three plans first."""
     from app.models.exchange import ExSetting
 
     play = []
@@ -701,17 +909,31 @@ def keyboard(db: Session) -> list[list[dict[str, str]]]:
         link = ((row.value or {}).get("msg") or {}).get("link") if row is not None else None
         play.append({"text": f"{c.emoji} TEAM {c.name}", "url": link or c.links["telegram"], "style": "danger" if c.key == "gummy" else "success"})
     b = [{"text": t, "callback_data": PREFIX + k} for k, t in TABS.items()]
-    return [b[:2], b[2:], play]
+    vote_row = [[{"text": f"🗳️ {strategy.PLANS[p]['emoji']} {strategy.PLANS[p]['name']}", "callback_data": f"{PREFIX}vote:{p}"}
+                 for p in strategy.offered(vote_day, challenge(vote_day)["key"])]] if vote_day is not None else []
+    return [*vote_row, b[:2], b[2:], play]
 
 
-def page(db: Session, tab: str, now: float) -> str:
+def _vote_day(db: Session, settings: Any, chat_id: Any, now: float) -> int | None:
+    """Tomorrow, when this chat gets the plan vote buttons: everywhere while strategy is live, the owner's private chat in preview."""
+    sm = strategy.mode(settings)
+    if not strategy.vote_open(now) or sm == "off" or (sm == "preview" and not _owner(db, chat_id)):
+        return None
+    return engine.day_key(now) + 1
+
+
+def page(db: Session, tab: str, now: float, settings: Any = None, owner: bool = False) -> str:
+    """owner: the owner's private chat (the strategy preview is shown there only)."""
+    sm = strategy.mode(settings)
     if tab == "rules":
-        return rules_text()
+        if sm == "preview" and owner:
+            return rules_text(False) + "\n\n🧪 <b>Preview, only you see this: the strategic rules</b>\n\n" + strategy_rules()
+        return rules_text(sm == "live")
     if tab == "plan":
         return schedule_text(engine.day_key(now))
     if tab == "past":
         return history_text(db)
-    return advice_text(db, now) if tab == "advice" else board(db, now)
+    return advice_text(db, now, settings) if tab == "advice" else board(db, now, settings, owner)
 
 
 GROUP_GAP, GROUP_LIFE = 300, 15  # /league in a group: at most every 5 minutes per group, and it deletes itself after 15
@@ -739,11 +961,12 @@ async def command(db: Session, client: Any, settings: Any, chat_id: int, group: 
     if not group:
         from app.gummy_game import teams  # in a private chat the chat is the person
 
+        owner = strategy.mode(settings) == "preview" and _owner(db, chat_id)
         mine, free = teams.team(db, chat_id), teams.can_choose(db, chat_id, now)
-        text = board(db, now) + ("\n\n🚩 <b>Choose your team.</b> You can only play for one, until Sunday." if free else f"\n\n{teams.ICON[mine or 'gummy']} You're TEAM {(mine or '').upper()}.")
+        text = board(db, now, settings, owner) + ("\n\n🚩 <b>Choose your team.</b> You can only play for one, until Sunday." if free else f"\n\n{teams.ICON[mine or 'gummy']} You're TEAM {(mine or '').upper()}.")
         pick = [[{"text": f"🚩 {c.emoji} I'm TEAM {c.name}", "callback_data": f"{PREFIX}join:{c.key}", "style": "danger" if c.key == "gummy" else "success"}
                  for c in characters.ALL.values()]] if free else []
-        await client.send_message(chat_id, text, [*pick, *keyboard(db)], html=True)
+        await client.send_message(chat_id, text, [*pick, *keyboard(db, _vote_day(db, settings, chat_id, now))], html=True)
         return True
     st = _state(db)
     if not bears_group(db, chat_id) or now - float((st.get("shown") or {}).get(str(chat_id)) or 0) < GROUP_GAP:
@@ -755,7 +978,7 @@ async def command(db: Session, client: Any, settings: Any, chat_id: int, group: 
     from app.tradingos import autodelete
 
     with autodelete.keep():  # our own clean-up time
-        sent = await client.send_message(chat_id, board(db, now), keyboard(db), html=True, silent=True, reply_to=reply_to)
+        sent = await client.send_message(chat_id, board(db, now, settings), keyboard(db, _vote_day(db, settings, chat_id, now)), html=True, silent=True, reply_to=reply_to)
     if (sent or {}).get("message_id"):
         db.add(TsAutoDelete(chat_id=int(chat_id), message_id=int(sent["message_id"]), delete_at=utcnow() + timedelta(minutes=GROUP_LIFE)))
         db.commit()
@@ -764,11 +987,12 @@ async def command(db: Session, client: Any, settings: Any, chat_id: int, group: 
 
 async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str, Any]) -> None:
     tab, msg = str(cq.get("data") or "")[len(PREFIX):], cq.get("message") or {}
-    if tab.startswith("join:"):
+    if tab.startswith("join:") or tab.startswith("vote:"):
         from app.gummy_game import teams
 
         uid = int((cq.get("from") or {}).get("id") or 0)
-        await client.answer_callback(cq.get("id"), teams.choose(db, settings, uid, tab[5:], time.time()) if uid else "", alert=True)
+        said = (teams.choose(db, settings, uid, tab[5:], time.time()) if tab.startswith("join:") else vote(db, settings, uid, tab[5:], time.time())) if uid else ""
+        await client.answer_callback(cq.get("id"), said, alert=True)
         if not uid or not msg:
             return
         tab = "board"
@@ -776,11 +1000,12 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await client.answer_callback(cq.get("id"), "")
     if mode(settings) != "live" or tab not in TABS or not msg:
         return
+    now, chat = time.time(), msg["chat"]["id"]
+    owner = strategy.mode(settings) == "preview" and _owner(db, chat)
     try:
-        await client.edit_message_text(msg["chat"]["id"], msg["message_id"], page(db, tab, time.time()), html=True, buttons=keyboard(db))
+        await client.edit_message_text(chat, msg["message_id"], page(db, tab, now, settings, owner), html=True, buttons=keyboard(db, _vote_day(db, settings, chat, now)))
     except Exception:  # noqa: BLE001 - nothing new to show
         pass
-
 
 def view(db: Session) -> dict[str, Any]:
     x = live(db)
