@@ -67,6 +67,7 @@ MARK_TOLERANCE = 0.004  # the traded price must sit within 0.4% of the oracle
 HOLD_FOR = timedelta(minutes=30)
 COOLDOWN = timedelta(hours=6)
 GROWTH = 1.5  # a repeat within the cooldown must be this much bigger
+LIVE_SINCE_FIRST = datetime(2026, 12, 3, 10, 54, tzinfo=timezone.utc).timestamp()  # production went live then (the first live pass, 10:54 UTC)
 MAX_PER_ASSET_DAY = 3
 MAJOR_MULTIPLE = 2.0
 LANE_GAP = timedelta(minutes=15)  # between two non-major lane posts
@@ -426,10 +427,13 @@ def confirm(first: list[Move], prices: dict[str, dict[str, float]]) -> tuple[lis
 def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[list[Move], list[tuple[Move, str]]]:
     """Duplicates out: one post per asset per COOLDOWN unless it has grown by half; at most MAX_PER_ASSET_DAY a day."""
     last = state.get("last") or {}
+    since = float(state.get("live_since") or 0)  # alerts before the lane went live reached only the owner's DM: they don't count
     keep, drop = [], []
     for m in moves:
         prev = last.get(m.inst.key)
-        today = [x for x in (state.get("posted") or {}).get(m.inst.key, []) if x >= _ts(now - timedelta(days=1))]
+        if prev and prev["at"] < since:
+            prev = None
+        today = [x for x in (state.get("posted") or {}).get(m.inst.key, []) if x >= max(_ts(now - timedelta(days=1)), since)]
         if len(today) >= MAX_PER_ASSET_DAY and not m.major:
             drop.append((m, f"{len(today)} posts on {m.inst.name} in 24 hours"))
             continue
@@ -625,7 +629,8 @@ def card(g: list[Move], now: datetime, spark: list[float] | None = None, series:
         hi_i = max(range(len(pts)), key=lambda i: pts[i][1])
         lo_i = min(range(len(pts)), key=lambda i: pts[i][1])
         for i, above in ((hi_i, True), (lo_i, False)):
-            if i == len(pts) - 1 or abs(Y(pts[i][1]) - Y(ref)) < 16:  # the price now, or the start line already says it
+            near_now = abs(Y(pts[i][1]) - Y(pts[-1][1])) < 30 and X(pts[i][0]) > x1 - 200
+            if i == len(pts) - 1 or near_now or abs(Y(pts[i][1]) - Y(ref)) < 16:  # the price pill or the start line already says it
                 continue
             px, py = X(pts[i][0]), Y(pts[i][1])
             c.d.ellipse(((px - 4) * SS, (py - 4) * SS, (px + 4) * SS, (py + 4) * SS), fill=SOFT)
@@ -700,6 +705,10 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
         out["skipped"] = "no prices from Hyperliquid"
         return out
     record(state, prices, now)
+    if m == "live":  # 2026-12-03: the morning's preview alerts (owner DM only) blocked the BTC crash on the channel as "already posted"
+        state.setdefault("live_since", LIVE_SINCE_FIRST if now.timestamp() >= LIVE_SINCE_FIRST else _ts(now))
+    else:
+        state.pop("live_since", None)
     active = [k for k, i in INSTRUMENTS.items() if not paused(state, i, now)]
     budget = [3]  # calibrations per pass (each reads up to 3 candle series)
     first, problems = await asyncio.to_thread(measure, state, reader, prices, now, budget, active)
