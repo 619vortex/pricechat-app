@@ -130,6 +130,13 @@ def _mention(db: Session, it: RdItem, now: datetime) -> None:
             db.add(RdMention(item_id=it.id, entity_id=e.id, at=it.at))
 
 
+def _community_reuse() -> bool:
+    """Community Radar findings (Telegram topics and members' questions) feed the PC's embeddings and prompts only with COMMUNITY_AI_REUSE=on."""
+    from app.community import ai_consent
+
+    return ai_consent.reuse_on()
+
+
 def ingest(db: Session, now: datetime) -> dict[str, int]:
     st, s = _state(db, now)
     got = Counter()
@@ -179,7 +186,7 @@ def ingest(db: Session, now: datetime) -> dict[str, int]:
             got["signal"] += 1
     for fd in db.scalars(select(TmFinding).where(TmFinding.id > int(s.get("finding", 0))).order_by(TmFinding.id).limit(INGEST_LIMIT)):
         s["finding"] = fd.id
-        if fd.status == "rejected" or fd.kind in ("weekly", "original", "outcome", "research"):  # outcome, research: the radar's own (claims, research)
+        if fd.status == "rejected" or fd.kind in ("weekly", "original", "outcome", "research") or (fd.kind == "radar" and not _community_reuse()):  # outcome, research: the radar's own (claims, research)
             continue
         keys = ent.entities_of(f"{fd.subject} {fd.headline}", {"subject": fd.subject, **(fd.facts or {})})
         if _add(db, f"finding:{fd.id}", now, kind="finding", lane=fd.kind[:16], source="Terminal", tier=1 if fd.kind != "radar" else 3, title=fd.headline[:300],
@@ -188,8 +195,10 @@ def ingest(db: Session, now: datetime) -> dict[str, int]:
             got["finding"] += 1
     # Community Radar: one item per topic and day while it is busy (tier 3: what members say is a lead, never a fact)
     day = now.strftime("%Y%m%d")
-    for t in db.scalars(select(CommunityTopic).where(CommunityTopic.last_seen_at >= now - timedelta(days=1), CommunityTopic.canonical_id.is_(None),
-                                                     CommunityTopic.count_24h >= 5)):
+    from app.community import ai_consent
+
+    for t in (db.scalars(select(CommunityTopic).where(CommunityTopic.last_seen_at >= now - timedelta(days=1), CommunityTopic.canonical_id.is_(None),
+                                                      CommunityTopic.count_24h >= 5)) if ai_consent.reuse_on() else []):  # COMMUNITY_AI_REUSE
         keys = ent.entities_of(f"{t.name} {' '.join(t.keywords or [])}")
         if _add(db, f"community:{t.id}:{day}", now, kind="community", lane=str(t.trend)[:16], source="Community", tier=3, title=t.name[:300], url=None,
                 at=_utc(t.last_seen_at) or now, sector=ent.sector_of(keys), entities=keys, facts={"topic": t.id, "count_24h": t.count_24h}):

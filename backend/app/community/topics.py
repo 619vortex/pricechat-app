@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import StructuredOutputError, complete_structured
+from app.community import ai_consent
 from app.community.formatting import format_messages
 from app.community.tuning import CommunityTuning
 from app.community.vectors import from_blob, load_vectors, normalise, to_blob
@@ -178,7 +179,7 @@ def _representatives(db: Session, topic: CommunityTopic) -> None:
     ids = list(
         db.scalars(
             select(TelegramMessage.id)
-            .where(TelegramMessage.topic_id == topic.id)
+            .where(TelegramMessage.topic_id == topic.id, ai_consent.clause())
             .order_by(TelegramMessage.sent_at.desc())
             .limit(300)
         )
@@ -221,13 +222,16 @@ async def name_topics(db: Session, router: ModelRouter, limit: int = 10) -> int:
         recent = list(
             db.scalars(
                 select(TelegramMessage)
-                .where(TelegramMessage.topic_id == topic.id)
+                .where(TelegramMessage.topic_id == topic.id, ai_consent.clause())
                 .order_by(TelegramMessage.sent_at.desc())
                 .limit(8)
             )
         )
-        reps = list(db.scalars(select(TelegramMessage).where(TelegramMessage.id.in_(ids)))) if ids else []
+        reps = list(db.scalars(select(TelegramMessage).where(TelegramMessage.id.in_(ids), ai_consent.clause()))) if ids else []
         messages = list({m.id: m for m in [*reps, *recent]}.values())
+        if not messages:  # nobody in it consented (Telegram's terms): the topic keeps its keyword name, no model reads it
+            topic.needs_naming = False
+            continue
         text, _ = format_messages(messages, char_budget=5000, max_chars_each=300)
         try:
             parsed, _, route = await complete_structured(router, "telegram.topic_naming", NAMING_SYSTEM, f"Messages:\n{text}", _TopicName)
