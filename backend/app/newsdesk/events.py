@@ -1183,6 +1183,16 @@ def _release(db: Session, ev: NdEvent, d: "importance.Decision", now: datetime, 
     return ev
 
 
+SIGNIFICANT_BREAKING_PER_DAY = 4  # owner, 2026-12-03: significant verified news breaks on both platforms (a few a day, majors uncounted)
+
+
+def _significant_breaks() -> bool:
+    """NEWSDESK_SIGNIFICANT_BREAKING=on: a SIGNIFICANT story confirmed by two outlets is posted at once (owner, 2026-12-03). off: only majors."""
+    from app.config.settings import get_settings
+
+    return str(getattr(get_settings(), "newsdesk_significant_breaking", "off")) == "on"
+
+
 def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], waiting: list[NdEvent]) -> NdEvent | None:
     """Schedule "slots", with importance first (owner, 2026-11-23):
     1. a MAJOR market move on a priority asset goes now (its own lane, _release_market_major);
@@ -1235,8 +1245,12 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
         if ev.kind not in ("news", "update") or not d.verified or _age(ev, now) > p.breaking_max_age.total_seconds() / 60:
             continue
         if d.tier != importance.MAJOR:
-            _note_breaking_miss(ev, f"{d.tier}, not major: it takes the next slot (only a verified major event breaks)", now)
-            continue
+            # owner, 2026-12-03 URGENT: "Publish significant verified breaking news on both Telegram and X." A SIGNIFICANT story confirmed by two
+            # outlets breaks too, at most SIGNIFICANT_BREAKING_PER_DAY a day and 2 in six hours; anything less takes the next slot.
+            if not (_significant_breaks() and d.tier == importance.SIGNIFICANT and len(outlets_of(ev)) >= 2
+                    and breaking_today < SIGNIFICANT_BREAKING_PER_DAY and six_h < 2):
+                _note_breaking_miss(ev, f"{d.tier}, not major: it takes the next slot", now)
+                continue
         held = "" if gap_ok else f"under {int(p.min_gap.total_seconds() // 60)} minutes since the last post"
         held = held or major_burst(out, now)  # never a daily count (owner, 2026-11-24)
         if held:

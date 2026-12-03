@@ -327,3 +327,24 @@ def test_live_levels_replace_non_major_percent_posts_on_their_markets(db: Sessio
     _tick(db, lane_preview, Reader([{"ETH": 1552}, {"ETH": 1552}], {"ETH": 1600}), TUE + timedelta(hours=1), bot)  # -3%: not as a percent
     assert len(bot.sent) == 1
     assert any(x["what"] == "levels format" and x["asset"] == "ETH" for x in ml.state_row(db).state["log"])
+
+
+
+import pytest as _pt_budget
+
+
+@_pt_budget.fixture(autouse=True)
+def _pre_news_first_budget(monkeypatch):
+    """These tests check the lane's detection, pauses, previews and grouping under the limits they were written for; the news-first budget
+    (owner, 2026-12-03: ~3 routine alerts a day, gathered, no quick reversals) is tested in test_news_first_20261203.py."""
+    from datetime import timedelta as _td
+
+    from app.newsdesk import marketlane as _ml
+
+    monkeypatch.setattr(_ml, "GATHER", _td(0))
+    monkeypatch.setattr(_ml, "ROUTINE_PER_DAY", 999)
+    monkeypatch.setattr(_ml, "MAJOR_EXTRA_PER_DAY", 999)
+    monkeypatch.setattr(_ml, "ROUTINE_GAP", _ml.LANE_GAP)
+    monkeypatch.setattr(_ml, "MAJOR_GAP", _td(0))
+    monkeypatch.setattr(_ml, "MAX_PER_ASSET_DAY", 3)
+    monkeypatch.setattr(_ml, "REVERSAL_QUIET", _td(0))

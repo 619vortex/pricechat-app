@@ -251,15 +251,15 @@ def test_a_statistic_waits_for_approval_and_is_rechecked(db: Session, preview: A
 
 
 POSTED = [  # the channel's posts, Nov 20-29, and whether the market-first filter keeps them
-    ("politics", "Ukraine claims drone strikes that sank Russian warship off Libya", False),
+    ("politics", "Ukraine claims drone strikes that sank Russian warship off Libya", True),  # 2026-12-03: in scope
     ("politics", "FAA probes Amazon delivery drone crash in Michigan near Detroit", True),  # Amazon: a company
     ("politics", "At least 30 killed as fuel tanker crash ignites large fire on Cairo highway", False),
-    ("politics", "Ukraine attacks Russian military base, says five planes struck", False),
+    ("politics", "Ukraine attacks Russian military base, says five planes struck", True),  # 2026-12-03: in the approved news scope, no market link needed
     ("politics", "Middle East latest: Two Italians killed in Iranian drone attack in Kuwait", False),
-    ("politics", "Two staff killed in Israeli strike on Gaza medical clinic, MSF says", False),
-    ("politics", "Ukrainian Mothership That Launched Benghazi Sea Drone Attacks Hunted By Russia: Report", False),
-    ("politics", "At least 9 reported killed across Ukraine, while Russia downs near-record number of drones", False),
-    ("politics", "Mecca pact allies condemn 'Heinous' Houthi attacks on Saudi Arabia", False),
+    ("politics", "Two staff killed in Israeli strike on Gaza medical clinic, MSF says", True),  # 2026-12-03: in the approved news scope, no market link needed
+    ("politics", "Ukrainian Mothership That Launched Benghazi Sea Drone Attacks Hunted By Russia: Report", True),  # 2026-12-03: in the approved news scope, no market link needed
+    ("politics", "At least 9 reported killed across Ukraine, while Russia downs near-record number of drones", True),  # 2026-12-03: in the approved news scope, no market link needed
+    ("politics", "Mecca pact allies condemn 'Heinous' Houthi attacks on Saudi Arabia", True),  # 2026-12-03: in the approved news scope, no market link needed
     ("politics", "Four More Ships Attacked as Iran Widens Hormuz Crackdown to Tugboats", True),
     ("politics", "Attack on Saudi's Jazan refinery kills one person, disrupts operations", True),
     ("politics", "Senate Investigates Vance's Alleged Role in Venezuela Oil Deal", True),
@@ -274,7 +274,7 @@ def _news(cat: str, head: str, **kw: Any) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize("cat,head,keep", POSTED)
-def test_politics_needs_a_market_link(cat: str, head: str, keep: bool) -> None:
+def test_news_needs_the_channel_scope_not_a_market_link(cat: str, head: str, keep: bool) -> None:
     assert (tgformat.news_problem(None, _news(cat, head), TUE) == "") is keep
 
 
@@ -282,7 +282,9 @@ def test_major_global_events_and_round_ups() -> None:
     major = _news("politics", "Earthquake kills hundreds in capital", facts={"major": "major: people killed (score 88; size +40)"}, evidence="official")
     assert tgformat.news_problem(None, major, TUE) == ""
     hard = _news("politics", "Ukraine claims drone strikes that sank Russian warship off Libya", facts={"major": "hard geopolitical event (geopolitics: drone)"})
-    assert "no market link" in tgformat.news_problem(None, hard, TUE)  # the desk's wider "hard geopolitical event" isn't a major global one
+    assert tgformat.news_problem(None, hard, TUE) == ""  # owner 2026-12-03: geopolitics is in the channel's scope without a market link
+    gossip = _news("politics", "Pop star's divorce from footballer turns ugly", facts={})
+    assert "outside the channel's news scope" in tgformat.news_problem(None, gossip, TUE)
     assert tgformat.news_problem(None, _news("politics", "Saudi national charged in OpenAI bugging to be released on $1M bond"), TUE) == ""  # OpenAI: a company
     assert tgformat.news_problem(None, _news("politics", "Russia and Ukraine's drone war sends optical fibre prices soaring"), TUE) == ""
     pod = _news("politics", "Iranian drone attack hits Kuwait, Hatta opens hydroelectric plant",
@@ -376,3 +378,24 @@ def test_a_held_political_story_is_replaced_by_the_best_verified_financial_one(d
     assert tgformat.substitute(db, TUE).id == good.id
     assert tgformat.substitute(db, TUE, {good.id}).headline.startswith("Coinbase")
     assert good.x_status == "pending" and good.status == "candidate"  # choosing it changes nothing for X
+
+
+
+import pytest as _pt_budget
+
+
+@_pt_budget.fixture(autouse=True)
+def _pre_news_first_budget(monkeypatch):
+    """These tests check the lane's detection, pauses, previews and grouping under the limits they were written for; the news-first budget
+    (owner, 2026-12-03: ~3 routine alerts a day, gathered, no quick reversals) is tested in test_news_first_20261203.py."""
+    from datetime import timedelta as _td
+
+    from app.newsdesk import marketlane as _ml
+
+    monkeypatch.setattr(_ml, "GATHER", _td(0))
+    monkeypatch.setattr(_ml, "ROUTINE_PER_DAY", 999)
+    monkeypatch.setattr(_ml, "MAJOR_EXTRA_PER_DAY", 999)
+    monkeypatch.setattr(_ml, "ROUTINE_GAP", _ml.LANE_GAP)
+    monkeypatch.setattr(_ml, "MAJOR_GAP", _td(0))
+    monkeypatch.setattr(_ml, "MAX_PER_ASSET_DAY", 3)
+    monkeypatch.setattr(_ml, "REVERSAL_QUIET", _td(0))

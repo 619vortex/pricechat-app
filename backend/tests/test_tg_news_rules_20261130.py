@@ -26,7 +26,7 @@ HIPPO = "Russian tourist killed in South Africa hippo attack"
 @pytest.mark.parametrize("cat", ["world", "politics", "news", ""])
 def test_the_hippo_story_has_no_place_on_a_markets_channel(cat: str) -> None:
     ev = _news(cat, HIPPO, summary="A Russian tourist died after a hippo attacked her near a lodge in South Africa, police said.")
-    assert tgformat.news_problem(None, ev, TUE).startswith("no market link")
+    assert "a human-interest incident" in tgformat.news_problem(None, ev, TUE)  # 2026-12-03: blocked by the news scope, not a market-link rule
 
 
 def test_switch_on_its_own_or_with_the_whole_market_first(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,7 +58,7 @@ async def test_an_irrelevant_released_story_is_skipped_on_telegram_only(client: 
     await lane.tick(db, get_settings(), tg, now + timedelta(seconds=30))
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert tg.sent == [] and ev.tg_status == "skipped" and "no market link" in (ev.tg_note or "")
+    assert tg.sent == [] and ev.tg_status == "skipped" and "outside the channel's news scope" in (ev.tg_note or "")
     assert ev.x_status == "pending"  # X isn't touched by the Telegram rules
 
 
@@ -110,7 +110,7 @@ async def test_x_skips_a_story_with_no_market_link(db: Session, monkeypatch: pyt
     await desk.deliver_x(db, desk.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(seconds=30))
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert ev.x_status == "skipped" and (ev.x_note or "").startswith("financial relevance: no market link")
+    assert ev.x_status == "skipped" and "outside the channel's news scope" in (ev.x_note or "")
 
 
 async def test_x_rule_off_leaves_x_as_it_was(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:

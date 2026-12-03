@@ -44,6 +44,14 @@ def _strength(text: str, words: dict[str, float]) -> float:
     return rank._strength(text, words)
 
 
+# A human-interest incident with an animal (owner, 2026-11-30, Telegram 245: "Russian tourist killed in South Africa hippo attack"): a curiosity,
+# whatever nationality is named. Never "bear" or "bull" (markets) and never a story about an outbreak (bird flu is a world story).
+ANIMAL_INCIDENT = re.compile(r"\b(hippos?|sharks?|crocodiles?|alligators?|lions?|tigers?|leopards?|elephants?|snakes?|pythons?|cobras?|"
+                             r"gorillas?|monkeys?|baboons?|dogs?|pit bulls?|cows?|horses?|zoo)\b.{0,40}\b(attack\w*|maul\w*|bit(?:e|ten)|kill\w*|"
+                             r"gored|trampl\w*|escap\w*)\b|\b(attack\w*|maul\w*|kill\w*|gored|trampl\w*)\b.{0,20}\bby an? (hippo|shark|crocodile|"
+                             r"alligator|lion|tiger|leopard|elephant|snake|dog|bull)\b", re.I)
+
+
 def classify(title: str, summary: str = "") -> dict[str, Any]:
     """{"ok", "category", "reason", "strength"}. ok False: the reason says which exclusion (clickbait, rumour, gossip, crime, sport or
     entertainment, not in scope)."""
@@ -64,6 +72,8 @@ def classify(title: str, summary: str = "") -> dict[str, Any]:
         return {"ok": False, "category": None, "reason": f"excluded: not reported news ({m.group(0)!r}: opinion, listicle or explainer)", "strength": 0.0}
     if rank.quote_led(t):
         return {"ok": False, "category": None, "reason": "excluded: a quotation, not a reported event", "strength": 0.0}
+    if m := ANIMAL_INCIDENT.search(t):
+        return {"ok": False, "category": None, "reason": f"excluded: a human-interest incident ({m.group(0)!r})", "strength": 0.0}
 
     cat, strength = rank.classify(t, summary or "")
     best = FROM_TRENDING.get(cat or "", None)

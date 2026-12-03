@@ -709,8 +709,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
     async def market_lane(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import marketlane
 
-        if s.terminal_market_first == "off":
-            raise JobSkipped("TERMINAL_MARKET_FIRST is off")
+        if marketlane.mode(s) == "off":
+            raise JobSkipped("market alerts are off (TERMINAL_MARKET_ALERTS / TERMINAL_MARKET_FIRST)")
         if not s.telegram_configured:
             raise JobSkipped("Telegram bot token not set")
         client = make_client(s)

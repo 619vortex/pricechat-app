@@ -68,7 +68,14 @@ HOLD_FOR = timedelta(minutes=30)
 COOLDOWN = timedelta(hours=6)
 GROWTH = 1.5  # a repeat within the cooldown must be this much bigger
 LIVE_SINCE_FIRST = datetime(2026, 12, 3, 10, 54, tzinfo=timezone.utc).timestamp()  # production went live then (the first live pass, 10:54 UTC)
-MAX_PER_ASSET_DAY = 3
+MAX_PER_ASSET_DAY = 1  # owner, 2026-12-03 (news-first): one alert per market a day; a major move that doubles it may still extend it
+# owner, 2026-12-03 URGENT: "Limit routine market alerts to approximately three per day. Combine correlated movements."
+ROUTINE_PER_DAY = 3  # non-major alerts in 24 hours
+MAJOR_EXTRA_PER_DAY = 2  # major moves on top of those (a crash day still gets told, briefly)
+ROUTINE_GAP = timedelta(hours=2)  # between two routine alerts
+MAJOR_GAP = timedelta(minutes=45)  # before a major alert after any alert
+REVERSAL_QUIET = timedelta(hours=12)  # a move back the other way within this is not posted unless major and at least as big
+GATHER = timedelta(minutes=10)  # a first move waits this long so moves of the same market class and direction go out as one post
 MAJOR_MULTIPLE = 2.0
 LANE_GAP = timedelta(minutes=15)  # between two non-major lane posts
 DAILY_TARGET = 12  # owner: 10-12 quality posts a day on the channel (lane + news); majors are never held by it
@@ -240,7 +247,9 @@ def state_row(db: Session) -> NdTelegramSettings:
 
 
 def mode(settings: Any) -> str:
-    return str(getattr(settings, "terminal_market_first", "off") or "off")
+    """The lane's switch: TERMINAL_MARKET_ALERTS when set (owner 2026-12-03: market alerts apart from market-first), else TERMINAL_MARKET_FIRST."""
+    own = str(getattr(settings, "terminal_market_alerts", "") or "")
+    return own if own else str(getattr(settings, "terminal_market_first", "off") or "off")
 
 
 def _ts(x: datetime) -> float:
@@ -437,6 +446,9 @@ def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[lis
         if len(today) >= MAX_PER_ASSET_DAY and not m.major:
             drop.append((m, f"{len(today)} posts on {m.inst.name} in 24 hours"))
             continue
+        if prev and (prev["pct"] > 0) != m.up and _ts(now) - prev["at"] < REVERSAL_QUIET.total_seconds()                 and not (m.major and abs(m.pct) >= abs(prev["pct"])):
+            drop.append((m, f"a move back within {int(REVERSAL_QUIET.total_seconds() // 3600)} h of the {prev['pct']:+.1f}% post on {m.inst.name}"))
+            continue
         if prev and _ts(now) - prev["at"] < COOLDOWN.total_seconds():
             same_way = (prev["pct"] > 0) == m.up
             if same_way and abs(m.pct) < GROWTH * abs(prev["pct"]):
@@ -449,6 +461,28 @@ def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[lis
                 continue
         keep.append(m)
     return keep, drop
+
+
+def _budget(state: dict[str, Any], now: datetime, major: bool) -> str:
+    """Why the lane may not post now ("" = it may): ROUTINE_PER_DAY routine alerts a day plus MAJOR_EXTRA_PER_DAY majors, ROUTINE_GAP between
+    routine alerts, MAJOR_GAP before a major one (owner, 2026-12-03: a news channel with a few market alerts)."""
+    if "lane_posts" not in state:  # first pass after the change: the lane's own post times so far count as routine
+        state["lane_posts"] = [[t, False] for t in sorted({t for ts in (state.get("posted") or {}).values() for t in ts})]
+    day = [p for p in state.get("lane_posts") or [] if p[0] >= _ts(now - timedelta(days=1))]
+    routine = sum(1 for p in day if not p[1])
+    majors = sum(1 for p in day if p[1])
+    lp = state.get("last_post_at")
+    if major:
+        if majors >= MAJOR_EXTRA_PER_DAY:
+            return f"{majors} major market alerts in 24 hours, the limit"
+        if lp and _ts(now) - lp < MAJOR_GAP.total_seconds():
+            return f"another market alert under {int(MAJOR_GAP.total_seconds() // 60)} minutes ago"
+        return ""
+    if routine >= ROUTINE_PER_DAY:
+        return f"{routine} routine market alerts in 24 hours, the limit"
+    if lp and _ts(now) - lp < ROUTINE_GAP.total_seconds():
+        return f"another market alert under {int(ROUTINE_GAP.total_seconds() // 3600)} hours ago"
+    return ""
 
 
 def group(moves: list[Move]) -> list[list[Move]]:
@@ -777,21 +811,33 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
         for mv in [x for x in moves if not x.major and x.inst.key in lv_keys]:
             _log(state, now, "levels format", asset=mv.inst.key, pct=round(mv.pct, 2), why="announced as a price level instead")
         moves = [x for x in moves if x.major or x.inst.key not in lv_keys]
+    gather = dict(state.get("gather") or {})
+    seen_groups: set[str] = set()
     for g in group(moves):
         lead = g[0]
         major = any(x.major for x in g)
-        if not major:  # owner, 2026-11-29: significant moves come before posting quotas; news gives way to them (telegram.over_limit)
-            lp = state.get("last_post_at")
-            if lp and _ts(now) - lp < LANE_GAP.total_seconds():
-                _log(state, now, "spacing", asset=lead.inst.key, pct=round(lead.pct, 2), why="another market alert under 15 minutes ago")
-                continue
+        gk = f"{lead.inst.cls}:{'up' if lead.up else 'down'}"
+        seen_groups.add(gk)
+        # owner, 2026-12-03 (news-first): about three routine alerts a day, a couple more only for major moves; correlated moves combined
+        why = _budget(state, now, major)
+        if why:
+            _log(state, now, "budget", asset=lead.inst.key, pct=round(lead.pct, 2), why=why)
+            continue
+        if gk not in gather:
+            gather[gk] = _ts(now)
+        if _ts(now) - gather[gk] < GATHER.total_seconds():
+            _log(state, now, "gathering", asset=lead.inst.key, pct=round(lead.pct, 2), why=f"waiting {int(GATHER.total_seconds() // 60)} min for related moves")
+            continue
+        gather.pop(gk, None)
         sent = await _publish(db, settings, client, state, g, now, reader=reader)
         if sent is not None:
             out["sent"].append(sent)
             state["last_post_at"] = _ts(now)
+            state["lane_posts"] = [p for p in state.get("lane_posts") or [] if p[0] >= _ts(now - timedelta(days=1))] + [[_ts(now), bool(major)]]
             for x in g:
                 state.setdefault("last", {})[x.inst.key] = {"at": _ts(now), "pct": x.pct, "window": x.window}
                 state.setdefault("posted", {})[x.inst.key] = [t for t in state.get("posted", {}).get(x.inst.key, []) if t >= _ts(now - timedelta(days=1))] + [_ts(now)]
+    state["gather"] = {k: v for k, v in gather.items() if k in seen_groups}
     if lvm != "off":
         try:
             out["levels"] = await _levels(db, settings, client, state, reader, lv_first, second, now)

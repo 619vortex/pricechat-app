@@ -344,6 +344,12 @@ class Settings(BaseSettings):
     # off: as before. preview: market alerts and the new-format copy of each channel post go to the owner's chat; the channel is unchanged.
     # live: the market lane posts to the channel, news needs a market link, one branded format, no link previews, no public source lists.
     terminal_market_first: str = Field("off", pattern="^(off|preview|live)$")
+    # owner, 2026-12-03 URGENT ("restore news-first; disable MARKET_FIRST; about three routine market alerts a day, correlated moves combined"):
+    # the market lane's own switch, apart from market-first. "" = follow TERMINAL_MARKET_FIRST (as before); off | preview | live.
+    terminal_market_alerts: str = Field("", pattern="^(|off|preview|live)$")
+    # owner, 2026-12-03 URGENT: "Publish significant verified breaking news on both Telegram and X." on: a SIGNIFICANT story confirmed by two
+    # outlets goes at once (at most 4 a day, 2 in six hours) instead of waiting for the next slot. off: only MAJOR events break (11-23 rule).
+    newsdesk_significant_breaking: str = Field("off", pattern="^(off|on)$")
     # owner, 2026-11-30 (hippo post, Telegram 245): the market-first NEWS rules and format live on the channel on their own, without the market
     # lane posting (TERMINAL_MARKET_FIRST stays preview for the lane). Telegram only.
     terminal_tg_news_rules: str = Field("off", pattern="^(off|live)$")

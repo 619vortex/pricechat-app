@@ -105,7 +105,14 @@ def news_problem(db: Session | None, ev: NdEvent, now: datetime, major: str = ""
     if ROUNDUP.search(ev.title or "") or ROUNDUP.search(ev.headline or "") or any(ROUNDUP_URL.search(u) for u in links[:1]):
         return "a podcast, live blog or round-up, not one story"
     if (ev.category or "") not in FINANCIAL and not market_link(ev) and not is_major(ev, major):
-        return f"no market link ({ev.category or 'news'}): a markets channel posts politics, war and disasters only when they move a market or are major global events"
+        # owner, 2026-12-03 URGENT ("restore broad, interesting news coverage... don't introduce more rigid filters"): a story no longer needs a
+        # market link. It needs to be in the scope the owner approved for Telegram Pulse (world, geopolitics, economics, crypto, technology,
+        # AI, science, business), which leaves out gossip, rumours, clickbait, crime with no wider consequence, sport and curiosities.
+        from app.pulse import scope
+
+        sc = scope.classify(ev.headline or ev.title or "", ev.summary or "")
+        if not sc["ok"]:
+            return f"outside the channel's news scope ({ev.category or 'news'}): {sc['reason']}"
     if db is not None and (rep := repeat_of(db, ev.headline or ev.title or "", now)):
         return rep
     return ""

@@ -40,8 +40,8 @@ def _ev(headline: str, summary: str, category: str = "politics") -> NdEvent:
 def test_message_252_has_no_market_link() -> None:
     ev = _ev("Israeli settlers target churches in attacks on Palestinian villages",
              "US ambassador to Israel condemns attacks on churches in Taybeh and Aboud near Ramallah in the occupied West Bank.")  # production
-    assert tgformat.market_link(ev) == ""
-    assert tgformat.news_problem(None, ev, NOW).startswith("no market link")
+    assert tgformat.market_link(ev) == ""  # "West Bank" is not a market (the 12-01 fix stands)
+    assert tgformat.news_problem(None, ev, NOW) == ""  # owner 2026-12-03: in the channel's news scope (geopolitics) without a market link
 
 
 @pytest.mark.parametrize("summary", [

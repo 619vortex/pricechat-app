@@ -24,3 +24,24 @@ def test_a_channel_post_still_blocks_a_repeat() -> None:
              "live_since": (NOW - timedelta(hours=1)).timestamp()}
     keep, drop = ml.screen(state, [_move(-13.0)], NOW)
     assert not keep and "already posted" in drop[0][1]
+
+
+
+import pytest as _pt_budget
+
+
+@_pt_budget.fixture(autouse=True)
+def _pre_news_first_budget(monkeypatch):
+    """These tests check the lane's detection, pauses, previews and grouping under the limits they were written for; the news-first budget
+    (owner, 2026-12-03: ~3 routine alerts a day, gathered, no quick reversals) is tested in test_news_first_20261203.py."""
+    from datetime import timedelta as _td
+
+    from app.newsdesk import marketlane as _ml
+
+    monkeypatch.setattr(_ml, "GATHER", _td(0))
+    monkeypatch.setattr(_ml, "ROUTINE_PER_DAY", 999)
+    monkeypatch.setattr(_ml, "MAJOR_EXTRA_PER_DAY", 999)
+    monkeypatch.setattr(_ml, "ROUTINE_GAP", _ml.LANE_GAP)
+    monkeypatch.setattr(_ml, "MAJOR_GAP", _td(0))
+    monkeypatch.setattr(_ml, "MAX_PER_ASSET_DAY", 3)
+    monkeypatch.setattr(_ml, "REVERSAL_QUIET", _td(0))

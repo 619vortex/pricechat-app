@@ -23,7 +23,7 @@ from typing import Any
 from urllib.parse import quote as urlquote
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -31,7 +31,7 @@ from app.db.singleton import get_or_create
 from app.config.settings import Settings
 from app.db.base import utcnow
 from app.models.newsdesk import NdEvent, NdStory, NdTelegramPost, NdTelegramSettings
-from app.newsdesk import brief, chaos, checks, engine, events, livedata, moves, sources, writer
+from app.newsdesk import brief, chaos, checks, engine, events, livedata, marketlane, moves, sources, writer
 from app.security import credentials
 from app.telegram.errors import TelegramError, TelegramRateLimitError, TelegramRequestError, TelegramUnavailableError
 
@@ -89,7 +89,9 @@ def rejected(story: NdStory) -> str | None:
 def over_limit(db: Session, s: NdTelegramSettings, now: datetime, slot: str = "regular", major: bool = False) -> str | None:
     """The lane's own safety limits. A scheduled slot (the desk's six a day) is held to the schedule's own count, so the old 3-4 a day
     setting can't silently drop slots; between any two posts there are still MIN_GAP minutes."""
-    day = int(db.scalar(select(func.count()).select_from(NdTelegramPost).where(NdTelegramPost.status.in_(COUNTED), NdTelegramPost.created_at >= now - timedelta(days=1))) or 0)
+    # owner, 2026-12-03 (news-first): market alerts have their own small budget (marketlane) and never use up the news posts' count or spacing
+    news_only = or_(NdTelegramPost.writer.is_(None), NdTelegramPost.writer.notlike("market-lane%"))
+    day = int(db.scalar(select(func.count()).select_from(NdTelegramPost).where(NdTelegramPost.status.in_(COUNTED), news_only, NdTelegramPost.created_at >= now - timedelta(days=1))) or 0)
     plan = events.policy(engine.settings_row(db).state or {})
     if slot == "slot":
         cap = max(s.max_per_day, len(plan.slot_hours) + 1)
@@ -106,7 +108,7 @@ def over_limit(db: Session, s: NdTelegramSettings, now: datetime, slot: str = "r
         cap = max(cap, marketlane.DAILY_TARGET)
     if day >= cap:
         return f"{day} posts in 24 hours, the limit"
-    last = _aware(db.scalar(select(func.max(NdTelegramPost.created_at)).where(NdTelegramPost.status.in_(COUNTED))), now)
+    last = _aware(db.scalar(select(func.max(NdTelegramPost.created_at)).where(NdTelegramPost.status.in_(COUNTED), news_only)), now)
     gap = timedelta(minutes=s.gap_minutes) if slot == "regular" else MIN_GAP
     if major:  # a verified major event (events.major_breaking) doesn't wait out the spacing; the daily cap above still holds
         gap = timedelta(0)
@@ -557,7 +559,7 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
     news_rules = tgformat.news_rules_live(settings)  # 2026-11-30: the news filter and format, also without the lane live
     queue = list(due[:3])
     for ev in queue:
-        if market_first == "live":  # owner, 2026-11-29: markets go on their own lane (only when the lane itself posts)
+        if marketlane.mode(settings) == "live":  # markets go on their own lane (only when the lane itself posts; owner 2026-11-29, 12-03)
             if events.market_post(ev) and not (ev.facts or {}).get("lane"):
                 events.mark(ev, "telegram", "skipped", "market-first: the market lane covers market moves on Telegram")
                 db.commit()
