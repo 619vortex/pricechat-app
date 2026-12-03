@@ -439,6 +439,10 @@ class Settings(BaseSettings):
     # The AI editor (owner, 2026-11-29; app/terminal/editor): the model decides what is worth publishing, deterministic rules verify. off |
     # shadow (records what it would publish and when; News Desk and Trending publish as before). Publishing authority is not wired yet.
     terminal_editor: str = Field("off", pattern="^(off|shadow)$")
+    # Reader learning (owner, 2026-12-03; app/newsdesk/readers): lessons from the owner's Telegram Statistics imports. off | shadow (computed,
+    # validated on the older/newer halves and reported; no effect on any decision) | live (kept lessons add a small, bounded preference among
+    # already-eligible slot stories and are shown to the AI editor). Never a filter, never above the accuracy and verification gates.
+    editor_reader_learning: str = Field("shadow", pattern="^(off|shadow|live)$")
     job_editor_seconds: int = Field(60, ge=30)
     # The AI editor's publishing pipeline (owner, 2026-11-30: "behind a disabled switch ... No autonomous publishing until approved. Keep X
     # untouched"; app/terminal/edpublish): off | telegram. Even "telegram" is refused for the first 7 days of shadow. There is no X option.

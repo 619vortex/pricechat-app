@@ -661,6 +661,16 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             out["x_growth"] = f"failed: {type(e).__name__}"
         return out
 
+    async def reader_learning(ctx: JobContext) -> dict[str, Any]:
+        """Reader learning (app/newsdesk/readers): lessons from the owner's imported Telegram Statistics, re-checked daily. No reads, no AI."""
+        if s.editor_reader_learning == "off":
+            raise JobSkipped("EDITOR_READER_LEARNING is off")
+        from app.newsdesk import readers
+
+        out = readers.learn(ctx.db, ctx.now, s)
+        ctx.db.commit()
+        return out
+
     async def x_learning_report(ctx: JobContext) -> dict[str, Any]:
         """X engagement learning: read-only, stored snapshots only (no X reads, no AI calls)."""
         if s.x_learning_report != "on":
@@ -930,6 +940,10 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 21600, radar_catalysts, initial_delay_seconds=240, timeout_seconds=90),
         JobSpec("newsdesk.viral_discovery", "Terminal: Viral Radar discovery", "Targeted X searches only on the radar's most valuable live subjects (max 3 a day, top 3 authors, a same-day re-read of the leader): off until the owner turns on VIRAL_RADAR_READS; own caps ($0.50/day, $8/month), $10 of the month kept for the X experiment and posting, the posting reserve",
                 3600, viral_discovery, initial_delay_seconds=300, timeout_seconds=120),
+        JobSpec("newsdesk.reader_learning", "Readers: what they enjoy", "Lessons from the Telegram Statistics numbers you import (Terminal › AI Editor › "
+                "Readers): posts compared at equal age within their week, each lesson kept only while it would have ranked newer posts better; "
+                "shadow reports only, live adds a small ranking preference (EDITOR_READER_LEARNING). Nothing read, nothing spent",
+                86400, reader_learning, initial_delay_seconds=300, timeout_seconds=120),
         JobSpec("newsdesk.x_learning", "X: engagement learning", "What gets engagement on Price Chat's X posts (topic, headline, names, "
                 "discussion, records, picture, time) at equal ages, distribution vs content, and the AI editor's shadow pattern weights. "
                 "Stored snapshots only, nothing spent, publishing unchanged", 86400, x_learning_report, initial_delay_seconds=240, timeout_seconds=300),

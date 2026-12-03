@@ -229,3 +229,31 @@ class NdStoryline(IdMixin, TimestampMixin, Base):
     lead_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # first X Intelligence lead (unverified)
     lead_by: Mapped[str] = mapped_column(String(80), default="", server_default="", nullable=False)
     confirmed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # first reliable outlet or official source after the lead
+
+
+class NdReaderReading(IdMixin, TimestampMixin, Base):
+    """One reading of one channel post's numbers, typed or pasted by the owner from Telegram's own Statistics (migration 0148,
+    app/newsdesk/readers.py). Nothing here is collected automatically: the owner is the only source (source='owner')."""
+
+    __tablename__ = "nd_reader_readings"
+    __table_args__ = (UniqueConstraint("message_id", "read_at", name="uq_nd_reader_readings_msg_at"), Index("ix_nd_reader_readings_msg", "message_id"))
+
+    message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)  # the channel post (nd_telegram_posts.message_id)
+    views: Mapped[int] = mapped_column(Integer, nullable=False)
+    forwards: Mapped[int | None] = mapped_column(Integer)  # Telegram calls them shares
+    reactions: Mapped[int | None] = mapped_column(Integer)
+    read_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)  # when the numbers were true (the owner's "as of", else the import time)
+    source: Mapped[str] = mapped_column(String(12), default="owner", nullable=False)
+    import_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class NdReaderImport(IdMixin, TimestampMixin, Base):
+    """One manual import: the pasted text as it came, what it stored, and an optional screenshot kept only to be shown back for transcribing."""
+
+    __tablename__ = "nd_reader_imports"
+
+    text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    stored: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    problems: Mapped[list[Any]] = mapped_column(JSON, default=list, nullable=False)
+    shot: Mapped[bytes | None] = mapped_column(LargeBinary)
+    shot_type: Mapped[str | None] = mapped_column(String(32))

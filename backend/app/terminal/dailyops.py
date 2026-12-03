@@ -99,6 +99,13 @@ def _pictures(db: Session, now: datetime) -> list[str]:
     return L
 
 
+def _readers(db: Session, now: datetime, settings: Any) -> list[str]:
+    """What the owner's imported Telegram Statistics taught (app/newsdesk/readers): lessons learnt and dropped."""
+    from app.newsdesk import readers
+
+    return readers.report_lines(db, now, settings)
+
+
 def _reconnect(db: Session, now: datetime) -> list[str]:
     from app.community import reconnect
     from app.models.reconnect import KrTag
@@ -156,14 +163,14 @@ def _production(db: Session, now: datetime, settings: Any) -> list[str]:
     return L
 
 
-SECTIONS = ("intel", "research", "viral", "pictures", "reconnect", "predictions", "production")
+SECTIONS = ("intel", "research", "viral", "pictures", "readers", "reconnect", "predictions", "production")
 
 
 def message(db: Session, now: datetime, settings: Any) -> str:
     day = (now - timedelta(days=1)).date().isoformat()
     L = [f"📡 Terminal · {day} → today · intelligence and performance", ""]
     build = {"intel": lambda: _intel(db, now, settings), "research": lambda: _research(db, now), "viral": lambda: _viral(db, now, settings),
-             "pictures": lambda: _pictures(db, now), "reconnect": lambda: _reconnect(db, now),
+             "pictures": lambda: _pictures(db, now), "readers": lambda: _readers(db, now, settings), "reconnect": lambda: _reconnect(db, now),
              "predictions": lambda: _predictions(db, now), "production": lambda: _production(db, now, settings)}
     names = list(SECTIONS)
     from app.pulse import modes as _pulse_modes

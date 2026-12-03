@@ -534,6 +534,75 @@ def editor_label(decision_id: int, payload: EditorLabelInput, db: DbSession) -> 
         raise HTTPException(404, "No such decision") from e
 
 
+# --- reader learning (owner, 2026-12-03; app/newsdesk/readers): the owner's Telegram Statistics, typed or pasted -----------------------
+
+
+class ReadersImportInput(StrictInput):
+    text: str = Field("", max_length=20000)
+    read_at: str | None = Field(None, max_length=32)  # when the numbers were true (UTC, ISO); default now
+    preview: bool = False
+    screenshot: str | None = Field(None, max_length=6_000_000)  # a data: URL, kept only to be shown back for transcribing
+
+
+@router.get("/readers")
+def readers_view(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Terminal › AI Editor › Readers: the last learning pass, the lessons with their evidence, recent imports."""
+    from app.newsdesk import readers
+
+    return readers.view(db, runtime.settings)
+
+
+@router.post("/readers/import")
+def readers_import(payload: ReadersImportInput, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """One manual import of post numbers (views, shares, reactions). preview=true parses and matches without storing."""
+    import base64
+    import binascii
+    import re
+    from datetime import datetime, timezone
+
+    from app.newsdesk import readers
+
+    when = None
+    if payload.read_at:
+        try:
+            when = datetime.fromisoformat(payload.read_at.strip().replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(422, "The time must look like 2026-12-03T18:00.") from None
+        when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    shot, shot_type = None, None
+    if payload.screenshot:
+        m = re.fullmatch(r"data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)", payload.screenshot.strip())
+        if not m:
+            raise HTTPException(422, "The screenshot must be a PNG, JPEG or WebP image.")
+        try:
+            shot, shot_type = base64.b64decode(m.group(2)), m.group(1)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "The screenshot couldn't be read.") from None
+    if not payload.text.strip() and shot is None:
+        raise HTTPException(422, "Paste the numbers, or attach a screenshot to transcribe later.")
+    now = utcnow()
+    if when is not None and when > now:
+        raise HTTPException(422, "That time is in the future.")
+    try:
+        return readers.import_text(db, payload.text, now, read_at=when, shot=shot, shot_type=shot_type, preview=payload.preview,
+                                   settings=runtime.settings)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.get("/readers/imports/{import_id}/shot")
+def readers_shot(import_id: int, db: DbSession) -> dict[str, Any]:
+    """The screenshot attached to one import, shown back so its numbers can be typed in."""
+    import base64
+
+    from app.newsdesk import readers
+
+    got = readers.shot(db, import_id)
+    if got is None:
+        raise HTTPException(404, "No screenshot on that import.")
+    return {"image": f"data:{got[1]};base64,{base64.b64encode(got[0]).decode()}"}
+
+
 # --- the market lane (owner, 2026-11-29: market-first; app/newsdesk/marketlane) ------------------------------------------------------
 
 
