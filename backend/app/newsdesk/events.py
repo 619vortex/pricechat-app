@@ -163,6 +163,50 @@ def held_score(ev: NdEvent, now: datetime, p: Policy) -> float:
         return max(float(ev.virality), peak - p.hold_decay * (age - interval) / 60)
     return float(ev.virality)
 RELEASED = "released"
+
+
+# Owner, 2026-12-03: "fix the terminal according to the previous trending posts". The channel's best stretch (11-10..11-19) followed sagas
+# readers knew, chapter by chapter: the Nvidia CEO scandal, the $6.3B Binance hack, the Anthropic IPO. The size test (importance.judge)
+# refuses a chapter with no figure, casualty or completed market event ("Nvidia's Huang faces US Congress grilling", "US subpoenas Nvidia"),
+# so every chapter after 11-24 was missed. A chapter qualifies as NOTABLE (a slot, never breaking) when the channel has told the saga at
+# least SAGA_MIN_POSTS times in SAGA_DAYS, two outlets carry it and the headline states a concrete step, not an opinion about the saga.
+SAGA_DAYS, SAGA_MIN_POSTS = 30, 2
+SAGA_NAMES = re.compile(importance.MEGA.pattern[:-3] + r"|huang|jensen huang|musk|elon musk|saylor|cz|changpeng zhao|sbf|bankman-fried|"
+                        r"do kwon|justin sun|zuckerberg|altman|sam altman|bezos|dimon|buffett|powell|lutnick|bessent|kraken|robinhood|bybit|okx|"
+                        r"hyperliquid|ftx|grayscale|ripple|mercado bitcoin)\b", re.I)
+SAGA_STEP = re.compile(r"\b(testif\w*|subpoena\w*|grill\w*|hearings?|faces? (?:us |u\.s\. )?(?:congress|senate|lawmakers|questions|charges|trial|"
+                       r"lawsuits?|probes?|investigations?)|(?:counter)?sues|sued|lawsuits?|charged|charges|indict\w*|arrest\w*|extradit\w*|resign\w*|"
+                       r"steps? down|ousted|fired|(?:opens?|launch\w*|pursue\w*|expands?|widens?|ends?|drops?|closes?) (?:an? |its |the )?(?:\w+ )?"
+                       r"(?:probe|investigation|case)|raid\w*|fined|fines?|settle\w*|rul(?:es|ing)|court (?:orders?|blocks?)|judge (?:orders?|blocks?|"
+                       r"rules)|bann?(?:ed|s)|freez\w*|frozen|seiz\w*|approv\w*|reject\w*|block(?:s|ed)|recall\w*|acquir\w*|buys|to buy|merg(?:es|ed|"
+                       r"er (?:agreed|approved|deal|agreement))|files? for|delist\w*|halts?|suspend\w*|admits?|confirms?|pleads?|guilty|sentenc\w*|"
+                       r"returns? (?:as|to)|reinstat\w*|cleared|recover\w*|return\w* \$)\b", re.I)
+SAGA_DOUBT = re.compile(r"\b(could|may|might|considering|weighs|mulls|possible|reportedly|rumou?r\w*|alleges?|allegedly|opinion|analysis|"
+                        r"what (?:to|we) know|explainer)\b|\?$", re.I)
+
+
+def _saga_names(text: str) -> set[str]:
+    out = {m.group(0).lower() for m in SAGA_NAMES.finditer(text or "")}
+    return {"nvidia" if n in ("huang", "jensen huang") else "binance" if n in ("cz", "changpeng zhao") else n for n in out}
+
+
+def saga_chapter(db: Session, ev: NdEvent, now: datetime) -> str:
+    """"" unless `ev` is the next concrete chapter of a saga the channel has been telling; else the saga's name and the step."""
+    head = ev.title or ev.headline or ""
+    if ev.kind != "news" or len(outlets_of(ev)) < 2 or SAGA_DOUBT.search(head):
+        return ""
+    step = SAGA_STEP.search(head)
+    names = _saga_names(head)
+    if not step or not names:
+        return ""
+    told = db.execute(select(NdEvent.title, NdEvent.headline).where(NdEvent.status == RELEASED, NdEvent.id != ev.id,
+                                                                     NdEvent.kind.in_(("news", "update")),
+                                                                     NdEvent.released_at >= now - timedelta(days=SAGA_DAYS))).all()
+    for name in sorted(names):
+        n = sum(1 for t, h in told if name in _saga_names(f"{t or ''} {h or ''}"))
+        if n >= SAGA_MIN_POSTS:
+            return f"the next chapter of the {name.title()} story we have told {n} times ({step.group(0)})"
+    return ""
 FAMILIES = ({"hack", "scam", "failure"}, {"controversy"})  # Bybaz hacked, then Bybaz halts withdrawals: one story
 ESCALATE = re.compile(r"\b(lazarus|north korea\w*|behind the|blamed?|attribut\w+|(?:reopen|resum)\w* withdrawals|outflows|refund\w*|arrest\w*|charged|indict\w*|bankrupt\w*|insolven\w*|(?:halt|paus|suspend|freez)\w* (?:all )?withdrawals|seiz\w+|frozen|confirms?|confirmed|"
                       r"recover\w*|returns? (?:the )?funds|delist\w*|sentenc\w*|guilty|shut(?:s|ting)? down|collaps\w*|liquidat\w+|depeg\w*|steps? down|stepped down|resign\w*|ousted|fired|launder\w*|"
@@ -1119,6 +1163,8 @@ def review(db: Session, waiting: list[NdEvent], now: datetime, p: Policy, out: l
         if ev.kind == "update" and d.tier == importance.NOISE and (ev.facts or {}).get("development"):
             # a material development of a story we told (events.development measured it) is worth telling, at least as notable
             d = importance.Decision(importance.NOTABLE, importance.TIER_AT[-1][1], f"notable: an update ({(ev.facts or {})['development']})", d.facts, d.parts, d.verified)
+        if d.tier == importance.NOISE and (saga := saga_chapter(db, ev, now)):
+            d = importance.Decision(importance.NOTABLE, importance.TIER_AT[-1][1], f"notable: {saga}", d.facts, d.parts, True)
         if d.tier == importance.NOISE:
             importance.record(ev, d, "judge", "refused", now)
             continue
