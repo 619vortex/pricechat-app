@@ -425,3 +425,15 @@ def test_the_real_pc_worker_answers_a_radar_job_end_to_end(client: TestClient, d
     narratives.name(db, utcnow(), on)
     db.refresh(n)
     assert n.named_by == "pc" and n.title == "Bitcoin ETF exodus"
+
+
+import pytest as _pytest_reads
+
+
+@_pytest_reads.fixture(autouse=True)
+def _preview_reads_on(monkeypatch):
+    """These tests measure against the Telegram benchmark desks (stored tb_posts). Production keeps the reads paused
+    (TELEGRAM_PREVIEW_READS=off, owner 2026-12-03); the paused behaviour is tested in test_coverage_restore_20261203.py."""
+    from app.terminal import benchmark as _bench
+
+    monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)

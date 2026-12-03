@@ -74,7 +74,10 @@ def _covered(db: Session, title: str, strong: list[str], since: datetime) -> dic
 
 
 def competitors_missing(db: Session, now: datetime) -> list[dict[str, Any]]:
-    """On-record stories of the last 24 hours (two or more sources, or a primary source) that no benchmark desk carried."""
+    """On-record stories of the last 24 hours (two or more sources, or a primary source) that no benchmark desk carried. Empty while the
+    Telegram reads are paused: "no desk carried it" can't be known then (desks_paused() says so)."""
+    if desks_paused(db, now):
+        return []
     since = now - timedelta(hours=24)
     out = []
     for t in db.scalars(select(RdThread).where(RdThread.last_at >= since).order_by(RdThread.last_at.desc()).limit(200)):
@@ -97,6 +100,16 @@ def competitors_missing(db: Session, now: datetime) -> list[dict[str, Any]]:
                     "url": best.url, "state": t.state, "value": v["score"], "value_level": v["level"], "why_it_matters": v["reasons"], "class": cls})
     out.sort(key=lambda m: -m["value"])
     return out[:20]
+
+
+def desks_paused(db: Session, now: datetime) -> str | None:
+    """The reason competitor gaps can't be measured now (Telegram reads paused, the desk data stops before now), else None."""
+    from app.terminal import benchmark as bench
+
+    if bench.desks_unknown(db, now):
+        return ("Paused: the benchmark desks are Telegram channels, not read since Telegram reads were paused (TELEGRAM_PREVIEW_READS=off); "
+                "no story is called missed by competitors meanwhile.")
+    return None
 
 
 def going_viral(db: Session, now: datetime) -> list[dict[str, Any]]:
@@ -141,7 +154,7 @@ def build(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
     gaps = competitors_missing(db, now)
     b = {"at": now.isoformat(), "changed": changed(db, now), "accelerating": accelerating(db, now),
          "missing": [m for m in gaps if m["class"] == "exclusive"][:8], "ignored": [m for m in gaps if m["class"] == "ignored"][:8],
-         "viral": going_viral(db, now), "watch": watch(db, now), "ready": ready(db, now, settings)}
+         "viral": going_viral(db, now), "watch": watch(db, now), "ready": ready(db, now, settings), "desks_paused": desks_paused(db, now)}
     from app.radar import top
 
     b["top"] = top.rank(db, now, b["missing"])
@@ -155,7 +168,9 @@ def summary(b: dict[str, Any]) -> list[str]:
         s.append(f"{len(b['changed'])} real developments in 24 hours; first: {b['changed'][0]['text'][:140]}")
     if b["accelerating"]:
         s.append("Accelerating: " + "; ".join(f"{n['title'][:70]} ({n['level']})" for n in b["accelerating"][:3]))
-    if b["missing"]:
+    if b.get("desks_paused"):
+        s.append("Competitor gaps: paused (the benchmark desks are Telegram data; Telegram reads are paused)")
+    elif b["missing"]:
         s.append(f"{len(b['missing'])} exclusive{'' if len(b['missing']) == 1 else 's'} no benchmark desk has carried; top: {b['missing'][0]['title'][:100]}")
     if b["viral"]:
         v = b["viral"][0]

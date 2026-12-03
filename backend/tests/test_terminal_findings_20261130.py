@@ -298,3 +298,15 @@ def test_week_in_numbers_on_sunday_from_official_announcements(db: Session) -> N
     assert findings.weekly(db, sunday) == 1 and findings.weekly(db, sunday + timedelta(hours=2)) == 0  # once a week
     w = rows(db, kind="weekly")[0]
     assert w.headline == "The week in numbers: 1 listings, 1 delistings, 1 8-K filings" and findings.out(w)["publishable"]
+
+
+import pytest as _pytest_reads
+
+
+@_pytest_reads.fixture(autouse=True)
+def _preview_reads_on(monkeypatch):
+    """These tests measure against the Telegram benchmark desks (stored tb_posts). Production keeps the reads paused
+    (TELEGRAM_PREVIEW_READS=off, owner 2026-12-03); the paused behaviour is tested in test_coverage_restore_20261203.py."""
+    from app.terminal import benchmark as _bench
+
+    monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)

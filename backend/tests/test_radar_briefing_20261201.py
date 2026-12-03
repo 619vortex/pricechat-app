@@ -75,3 +75,15 @@ def test_the_api(client: TestClient, db: Session, s: Any) -> None:
     _day(db, s)
     r = client.get("/api/terminal/radar/briefing").json()
     assert set(r) >= {"changed", "accelerating", "missing", "viral", "watch", "ready", "summary"} and isinstance(r["summary"], list)
+
+
+import pytest as _pytest_reads
+
+
+@_pytest_reads.fixture(autouse=True)
+def _preview_reads_on(monkeypatch):
+    """These tests measure against the Telegram benchmark desks (stored tb_posts). Production keeps the reads paused
+    (TELEGRAM_PREVIEW_READS=off, owner 2026-12-03); the paused behaviour is tested in test_coverage_restore_20261203.py."""
+    from app.terminal import benchmark as _bench
+
+    monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)
