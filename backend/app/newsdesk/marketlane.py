@@ -519,23 +519,18 @@ def headline(g: list[Move], now: datetime) -> str:
     return f"{label(lead.inst)} {verb} {abs(lead.pct):.1f}% {window_words(lead, now)}"
 
 
+def lane_name(inst: Inst) -> str:
+    """The instrument as the one-line caption names it: "Bitcoin"; a trade.xyz perpetual is "Hyperliquid's Gold perp" (never the asset)."""
+    return f"Hyperliquid's {label(inst)}" if perp(inst) else inst.name
+
+
 def caption(g: list[Move], now: datetime) -> tuple[str, str]:
-    """(html, plain). Only what was measured: name, move, price, window, the multiple of a typical day; nothing else."""
+    """(html, plain). Owner, 2026-12-03: one factual sentence (asset, change, timeframe, price), then the signature; the card shows the rest."""
+    from app.newsdesk import moveline
+
     lead = g[0]
-    head = headline(g, now)
-    tag = "BREAKING: " if lead.major else ""
-    body = f"{where(lead.inst, price_text(lead.inst, lead.price))}, {pct_text(lead.pct)} {window_words(lead, now)}."
-    if lead.typical and lead.window in ("24h", "day") and lead.typical > 0 and abs(lead.pct) / lead.typical >= 2:
-        body += f" That is {abs(lead.pct) / lead.typical:.1f} times a typical day over the last 90 days."
-    if lead.extension:
-        body += " The move has grown since our last alert."
-    if tracks(lead.inst):
-        body += " " + tracks(lead.inst)
-    also = [f"{label(m.inst)} {pct_text(m.pct)} ({price_text(m.inst, m.price)})" for m in g[1:]]
-    extra = f"Also: {', '.join(also)}." if also else ""
-    plain = "\n".join(x for x in (f"{tag}{head}", body, extra, "", SIGN) if x is not None)
-    htm = "\n".join(x for x in (f"{_esc(tag)}<b>{_esc(head)}</b>", _esc(body), _esc(extra), "", SIGN) if x is not None)
-    return htm.replace("\n\n\n", "\n\n"), plain.replace("\n\n\n", "\n\n")
+    when = "today" if lead.window == "day" else window_words(lead, now)
+    return moveline.telegram(moveline.sentence(lane_name(lead.inst), lead.pct, when, price_text(lead.inst, lead.price)), SIGN)
 
 
 def card(g: list[Move], now: datetime, spark: list[float] | None = None) -> bytes:

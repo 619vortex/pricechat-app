@@ -776,6 +776,13 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
     src = f"{source_text_of(ev, rows)} {line}"
     allowed = [x_.url for x_ in links]
     names = [x_.name for x_ in links if x_.kind != "pricechat"] or outlets_of(ev)[:1]
+    from app.newsdesk import moveline
+
+    if (one := moveline.desk_line(ev, "telegram")):  # owner, 2026-12-03: a price move is one sentence on both platforms, in every style
+        x = moveline.desk_line(ev, "x")
+        html, plain = moveline.telegram(one)
+        checked = one
+        names = []  # the chart names its data source; the sentence carries no source line
     rx = checks.check_post(x, source_text=src, source_names=names, breaking=breaking, links=allowed)
     rt = checks.check_post(checked, source_text=src, source_names=names, breaking=breaking, links=allowed, max_len=TG_CAPTION_LIMIT)  # the story, not the signature
     all_checks = [{**c_, "platform": "x"} for c_ in rx.checks] + [{**c_, "platform": "telegram"} for c_ in rt.checks]

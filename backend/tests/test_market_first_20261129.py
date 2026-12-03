@@ -132,9 +132,10 @@ def test_a_verified_move_goes_to_the_owner_in_preview_and_never_to_x(db: Session
     out = _run(db, preview, r, bot=bot)
     assert len(out["sent"]) == 1 and bot.sent[0]["chat"] == "6359691272"
     cap = bot.sent[0]["caption"]
-    assert cap.startswith("🔎 PREVIEW") and "<b>S&amp;P 500 perp falls 2.1% since yesterday's close</b>" in cap
-    assert "Hyperliquid's S&amp;P 500 perpetual is at 6,850.00, −2.1% since yesterday's close." in cap and cap.rstrip().endswith("@thepricechat")
-    assert "It tracks the S&amp;P 500 but isn't the official index level." in cap  # owner: never mistaken for the official level
+    assert cap.startswith("🔎 PREVIEW") and cap.rstrip().endswith("@thepricechat")
+    # owner, 2026-12-03: one sentence; "Hyperliquid's ... perp" keeps it from being mistaken for the official level
+    assert "Hyperliquid's S&amp;P 500 perp falls 2.1% today to 6,850.00.\n\n@thepricechat" in cap
+    assert "typical day" not in cap and "It tracks" not in cap and "<b>" not in cap
     assert "Source" not in cap and "<a href" not in cap
     ev = db.scalars(select(NdEvent).where(NdEvent.topic == "lane")).one()
     assert ev.status == "lane" and ev.x_status == "tg_only" and ev.tg_status == "preview"
@@ -170,10 +171,10 @@ def test_repeats_wait_unless_the_move_grows_and_majors_skip_quotas(db: Session, 
     db.commit()
     t = TUE + timedelta(hours=1)
     _run(db, preview, FakeReader({"xyz:GOLD": 3600.0}, {"xyz:GOLD": 3530.0}, now=t), now=t, bot=bot)  # -1.9% in 24 h: significant
-    assert len(bot.sent) == 2 and "<b>Gold perp falls 1.9% in 24 hours</b>" in bot.sent[-1]["caption"]
-    assert "It tracks the spot price but isn't an official benchmark price." in bot.sent[-1]["caption"]
+    assert len(bot.sent) == 2 and "Hyperliquid's Gold perp falls 1.9% in 24 hours to $3,530.00." in bot.sent[-1]["caption"]
     _run(db, preview, FakeReader({"xyz:CL": 80.0}, {"xyz:CL": 72.0}, now=t + timedelta(minutes=20)), now=t + timedelta(minutes=20), bot=bot)  # -10%: major
-    assert len(bot.sent) == 3 and "BREAKING: <b>WTI crude perp plunges 10.0% in 24 hours</b>" in bot.sent[-1]["caption"]
+    assert len(bot.sent) == 3 and "Hyperliquid's WTI crude perp falls 10.0% in 24 hours to $72.00." in bot.sent[-1]["caption"]
+    assert "BREAKING" not in bot.sent[-1]["caption"]
 
 
 def test_pauses_are_independent_and_the_stop_holds_everything(db: Session, preview: Any) -> None:
@@ -201,12 +202,12 @@ def test_one_post_per_class_and_direction(db: Session, preview: Any) -> None:
     _run(db, preview, r, bot=bot)
     assert len(bot.sent) == 1
     cap = bot.sent[0]["caption"]
-    assert "<b>S&amp;P 500 perp falls 2.9% since yesterday's close</b>" in cap and "Also: Nvidia perp −10.0% ($135.00), Tesla perp −7.0% ($372.00)." in cap
+    assert "Hyperliquid's S&amp;P 500 perp falls 2.9% today to 6,800.00." in cap and "Also:" not in cap  # the others are on the card
     # crypto keeps its name, but says where the price is from
     bot2 = Bot()
     later = TUE + timedelta(minutes=20)  # past the lane gap after the S&P post
     _run(db, preview, FakeReader({"BTC": 60000.0}, {"BTC": 56500.0}, now=later), now=later, bot=bot2)
-    assert "<b>Bitcoin falls 5.8% in " in bot2.sent[0]["caption"] and "Bitcoin is at $56,500 on Hyperliquid" in bot2.sent[0]["caption"]
+    assert "Bitcoin falls 5.8% in 4 hours to $56,500." in bot2.sent[0]["caption"]
     assert "perp" not in bot2.sent[0]["caption"]
 
 

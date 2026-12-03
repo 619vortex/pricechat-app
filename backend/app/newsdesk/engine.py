@@ -627,6 +627,11 @@ def x_words(ev: NdEvent, b: Any, shown: list[dict[str, Any]], named: list[str], 
     from app.newsdesk import network
 
     f = ev.facts or {}
+    from app.newsdesk import moveline
+
+    one = moveline.desk_line(ev, "x")  # owner, 2026-12-03: a price move is one sentence on X too, also when X writes from fresh figures
+    if one:
+        return checks.one_cashtag(one), [], f"{f.get('told') or ev.title} {ev.headline} {' '.join(b.tickers)}", []
     pkg = network.stored(ev) if package else None
     if pkg and pkg.get("x_text"):
         links = [str(x.get("url")) for x in pkg.get("links") or [] if x.get("url")]
