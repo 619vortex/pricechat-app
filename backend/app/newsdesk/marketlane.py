@@ -533,38 +533,122 @@ def caption(g: list[Move], now: datetime) -> tuple[str, str]:
     return moveline.telegram(moveline.sentence(lane_name(lead.inst), lead.pct, when, price_text(lead.inst, lead.price)), SIGN)
 
 
-def card(g: list[Move], now: datetime, spark: list[float] | None = None) -> bytes:
-    """The Price Chat market card: the lead market's move, price and window, the others in the post below; prices from Hyperliquid."""
-    from app.predictions.cards import BG, GREEN, LINE, MUTED, RAISE, RED, SOFT, TEXT, _anton, _brand, _C, _inter  # noqa: F401
+CHART_BARS = {"1h": ("1m", timedelta(hours=1)), "4h": ("5m", timedelta(hours=4)), "24h": ("15m", timedelta(hours=24))}
+
+
+def chart_series(reader: Any, m: Move, now: datetime) -> list[tuple[float, float]]:
+    """(unix seconds, price) for the card: the window's own Hyperliquid candles from the reference to now, the live price last. A "day"
+    move runs from the previous close. [] when the candles can't be read (the card then uses the lane's own 5-minute readings)."""
+    interval, span = CHART_BARS.get(m.window, ("15m", now - m.ref_at if m.ref_at else timedelta(hours=8)))
+    start = min(now - span, m.ref_at) if m.ref_at else now - span
+    try:
+        rows = reader.candles(m.inst.coin, interval, start, now) if reader is not None else []
+    except Exception:  # noqa: BLE001 - a picture never stops an alert
+        rows = []
+    pts = [(r["t"] / 1000, float(r["o"])) for r in rows[:1]] + [(r["T"] / 1000, float(r["c"])) for r in rows]
+    pts = [p for p in pts if p[1] > 0]
+    if len(pts) < 8:
+        return []
+    return pts + [(_ts(now), m.price)]
+
+
+def _fmt_t(t: float, span: float) -> str:
+    d = datetime.fromtimestamp(t, timezone.utc)
+    return f"{d:%d %b %H:%M}" if span > 20 * 3600 else f"{d:%H:%M}"
+
+
+def card(g: list[Move], now: datetime, spark: list[float] | None = None, series: list[tuple[float, float]] | None = None) -> bytes:
+    """The Price Chat market card (owner, 2026-12-03: "let the chart speak for itself"): name, move and price on top, then the window's
+    real price path across the card, filled, with where it started, its high and low, and the price now. Prices from Hyperliquid."""
+    from PIL import Image, ImageDraw
+
+    from app.predictions.cards import GREEN, LINE, MUTED, RED, SOFT, SS, TEXT, _brand, _C, _inter
 
     lead = g[0]
     w, h = 1280, 720
     c = _C(w, h)
     col = GREEN if lead.up else RED
-    c.glow(w * 0.86, h * 0.1, 320, col, 52)
+    c.glow(w * 0.9, h * 0.05, 300, col, 40)
     pad = 64
-    _brand(c, pad, 56, f"{'Major move' if lead.major else 'Market move'} · {CLASSES[lead.inst.cls]}")
-    c.text((w - pad, 70), f"{now:%d %b %Y · %H:%M} UTC", _inter(18, "SemiBold"), MUTED, anchor="ra")
+    _brand(c, pad, 48, f"{'Major move' if lead.major else 'Market move'} · {CLASSES[lead.inst.cls]}")
+    c.text((w - pad, 60), f"{now:%d %b %Y · %H:%M} UTC", _inter(18, "SemiBold"), MUTED, anchor="ra")
     name = label(lead.inst).upper()
-    c.text((pad, 120), name, c.fit(name, w - 2 * pad, 96, 48), TEXT)
+    nf = c.fit(name, w * 0.5, 72, 40)
+    c.text((pad, 104), name, nf, TEXT)
     big = pct_text(lead.pct)
-    c.text((pad, 212), big, c.fit(big, w * 0.56, 150, 80), col)
-    c.text((pad, 398), f"{price_text(lead.inst, lead.price)}  ·  {window_words(lead, now)}", _inter(32, "Bold"), SOFT)
-    if spark and len(spark) >= 8:
-        lo, hi = min(spark), max(spark)
-        x0, y0, x1, y1 = w * 0.62, 250, w - pad, 430
-        pts = [(x0 + (x1 - x0) * i / (len(spark) - 1), y1 - (y1 - y0) * ((v - lo) / (hi - lo) if hi > lo else 0.5)) for i, v in enumerate(spark)]
-        c.d.line([(x * 2, y * 2) for x, y in pts], fill=col, width=8, joint="curve")
-    y = 462
-    for m in g[1:4]:
-        c.rect((pad, y, pad + 520, y + 42), RAISE, r=14, outline=LINE, width=2)
-        c.text((pad + 18, y + 9), f"{label(m.inst)}  {pct_text(m.pct)}", _inter(22, "Bold"), GREEN if m.up else RED)
-        y += 50
-    c.d.line((pad * 2, (h - 70) * 2, (w - pad) * 2, (h - 70) * 2), fill=LINE, width=4)
-    c.text((pad, h - 52), "Price Chat Terminal", _inter(18, "Bold"), TEXT)
-    c.text((pad, h - 28), "Verified market move · not financial advice", _inter(14, "Medium"), MUTED)
+    bf = c.fit(big, w * 0.42, 118, 70)
+    c.text((pad, 178), big, bf, col)
+    c.text((w - pad, 112), price_text(lead.inst, lead.price), c.fit(price_text(lead.inst, lead.price), w * 0.4, 72, 40), TEXT, anchor="ra")
+    c.text((w - pad, 200), window_words(lead, now), _inter(28, "Bold"), SOFT, anchor="ra")
+    others = "   ".join(f"{label(m.inst)} {pct_text(m.pct)}" for m in g[1:4])
+    if others:
+        c.text((w - pad, 244), others, _inter(20, "Bold"), MUTED, anchor="ra")
+
+    pts = list(series or [])
+    if len(pts) < 8 and spark and len(spark) >= 8:
+        pts = [(float(i), v) for i, v in enumerate(spark)]
+    x0, x1, y0, y1 = pad, w - pad - 120, 330, 610
+    if len(pts) >= 8:
+        t0, t1 = pts[0][0], pts[-1][0]
+        vals = [v for _, v in pts]
+        lo, hi = min(vals), max(vals)
+        padv = (hi - lo) * 0.08 or hi * 0.001
+        lo_, hi_ = lo - padv, hi + padv
+        X = lambda t: x0 + (x1 - x0) * ((t - t0) / (t1 - t0) if t1 > t0 else 0)  # noqa: E731
+        Y = lambda v: y1 - (y1 - y0) * (v - lo_) / (hi_ - lo_)  # noqa: E731
+        xy = [(X(t) * SS, Y(v) * SS) for t, v in pts]
+        for frac in (0.0, 0.5, 1.0):  # faint grid
+            gy = (y0 + (y1 - y0) * frac) * SS
+            c.d.line((x0 * SS, gy, x1 * SS, gy), fill=(20, 26, 23), width=SS)
+        # the area under the path: the move's colour fading to the ground
+        mask = Image.new("L", c.img.size, 0)
+        ImageDraw.Draw(mask).polygon(xy + [(xy[-1][0], y1 * SS), (xy[0][0], y1 * SS)], fill=255)
+        fade = Image.new("L", c.img.size, 0)
+        fd = ImageDraw.Draw(fade)
+        for yy in range(int(y0 * SS), int(y1 * SS)):
+            fd.line((0, yy, c.img.width, yy), fill=int(70 * (1 - (yy - y0 * SS) / ((y1 - y0) * SS))))
+        from PIL import ImageChops
+
+        layer = Image.new("RGB", c.img.size, col)
+        c.img.paste(layer, (0, 0), ImageChops.multiply(mask, fade))
+        c.d = ImageDraw.Draw(c.img)
+        # where it started: a dashed line at the reference price
+        ref = lead.ref if lo_ <= lead.ref <= hi_ else pts[0][1]
+        ry = Y(ref) * SS
+        xx = x0 * SS
+        while xx < x1 * SS:
+            c.d.line((xx, ry, min(xx + 10 * SS, x1 * SS), ry), fill=MUTED, width=SS)
+            xx += 18 * SS
+        c.text((x1 + 14, Y(ref)), price_text(lead.inst, ref), _inter(17, "SemiBold"), MUTED, anchor="lm")
+        c.d.line(xy, fill=col, width=4 * SS, joint="curve")
+        # high and low of the window
+        hi_i = max(range(len(pts)), key=lambda i: pts[i][1])
+        lo_i = min(range(len(pts)), key=lambda i: pts[i][1])
+        for i, above in ((hi_i, True), (lo_i, False)):
+            if i == len(pts) - 1 or abs(Y(pts[i][1]) - Y(ref)) < 16:  # the price now, or the start line already says it
+                continue
+            px, py = X(pts[i][0]), Y(pts[i][1])
+            c.d.ellipse(((px - 4) * SS, (py - 4) * SS, (px + 4) * SS, (py + 4) * SS), fill=SOFT)
+            c.text((min(max(px, x0 + 50), x1 - 50), py - 12 if above else py + 12), f"{'High' if above else 'Low'} {price_text(lead.inst, pts[i][1])}",
+                   _inter(16, "SemiBold"), SOFT, anchor="md" if above else "ma")
+        # the price now: a dot and a pill at the right edge
+        ex, ey = X(pts[-1][0]), Y(pts[-1][1])
+        c.glow(ex, ey, 22, col, 120)
+        c.d = ImageDraw.Draw(c.img)
+        c.d.ellipse(((ex - 7) * SS, (ey - 7) * SS, (ex + 7) * SS, (ey + 7) * SS), fill=col)
+        pf = _inter(18, "Bold")
+        txt = price_text(lead.inst, lead.price)
+        pw = c.tw(txt, pf) + 22
+        c.rect((x1 + 10, ey - 17, x1 + 10 + pw, ey + 17), col, r=9)
+        c.text((x1 + 10 + pw / 2, ey), txt, pf, (5, 7, 6), anchor="mm")
+        if series:
+            span = t1 - t0
+            c.text((x0, y1 + 14), _fmt_t(t0, span), _inter(15, "Medium"), MUTED)
+            c.text((x1, y1 + 14), "now", _inter(15, "Medium"), MUTED, anchor="ra")
+    c.d.line((pad * SS, (h - 62) * SS, (w - pad) * SS, (h - 62) * SS), fill=LINE, width=2 * SS)
+    c.text((pad, h - 40), "Price Chat Terminal", _inter(17, "Bold"), TEXT, anchor="lm")
     c.text((w - pad, h - 40), "Hyperliquid perpetual prices, not official exchange prices" if any(perp(m.inst) for m in g) else "Prices: Hyperliquid",
-           _inter(14, "Medium"), MUTED, anchor="rm")
+           _inter(15, "Medium"), MUTED, anchor="rm")
     return c.png()
 
 
@@ -647,7 +731,7 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
             if lp and _ts(now) - lp < LANE_GAP.total_seconds():
                 _log(state, now, "spacing", asset=lead.inst.key, pct=round(lead.pct, 2), why="another market alert under 15 minutes ago")
                 continue
-        sent = await _publish(db, settings, client, state, g, now)
+        sent = await _publish(db, settings, client, state, g, now, reader=reader)
         if sent is not None:
             out["sent"].append(sent)
             state["last_post_at"] = _ts(now)
@@ -690,9 +774,10 @@ def _event(db: Session, g: list[Move], now: datetime, htm: str, plain: str) -> N
     return ev
 
 
-async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime) -> dict[str, Any] | None:
+async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime, reader: Any = None) -> dict[str, Any] | None:
     htm, plain = caption(g, now)
-    png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))))
+    series = await asyncio.to_thread(chart_series, reader, g[0], now)
+    png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))), series)
     try:
         ev = _event(db, g, now, htm, plain)
         db.commit()
