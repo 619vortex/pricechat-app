@@ -726,6 +726,28 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             raise JobSkipped("TERMINAL_BENCHMARK is off")
         return await bench.tick(ctx.db, ctx.now)
 
+    async def pulse(ctx: JobContext) -> dict[str, Any]:
+        from app.pulse import engine as pulse_engine
+        from app.pulse import modes as pulse_modes
+
+        if pulse_modes.mode(s) == "off":
+            raise JobSkipped("PULSE_MODE is off")
+        return await pulse_engine.tick(ctx.db, s, ctx.now)  # no Telegram client: shadow and approval never send from here
+
+    async def pulse_metrics(ctx: JobContext) -> dict[str, Any]:
+        from app.pulse import metrics as pulse_m
+        from app.pulse import modes as pulse_modes
+
+        if not pulse_modes.own_metrics(s):
+            raise JobSkipped("PULSE_OWN_METRICS is off (until the Telegram terms question is clarified)")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram bot token not set")
+        client = make_client(s)
+        try:
+            return await pulse_m.tick(ctx.db, s, client, ctx.now, runtime.telegram_account)
+        finally:
+            await client.aclose()
+
     async def editor(ctx: JobContext) -> dict[str, Any]:
         from app.terminal import editor as ed
 
@@ -920,6 +942,12 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         # the Terminal benchmark (app/terminal/benchmark): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
         JobSpec("newsdesk.benchmark", "Terminal: benchmark", "Other news desks' public Telegram posts compared with ours: missed stories, delays, stories we broke first (reads t.me public previews only; off until TERMINAL_BENCHMARK=on)",
                 s.job_benchmark_seconds, benchmark, initial_delay_seconds=150, timeout_seconds=120),
+        # Telegram Pulse (app/pulse): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs them with no env change; PULSE_MODE and
+        # PULSE_OWN_METRICS gate them (both off by default)
+        JobSpec("newsdesk.pulse", "Telegram Pulse", "Trending Topics, Radar early themes, News Desk events the Terminal skipped and your /pulse submissions as one ranking: scope, verification (2 independent outlets or a primary source), our own draft through every gate and an adaptive limit. Shadow records what WOULD be published; approval waits for you. Never publishes on its own (off until PULSE_MODE)",
+                s.job_pulse_seconds, pulse, initial_delay_seconds=260, timeout_seconds=180),
+        JobSpec("newsdesk.pulse_metrics", "Telegram Pulse: own channel", "Our channel's subscriber count (hourly), reaction totals, views when PULSE_OWN_VIEWS, snapshots at 1/6/24/72 h (off until PULSE_OWN_METRICS)",
+                s.job_pulse_metrics_seconds, pulse_metrics, initial_delay_seconds=280, timeout_seconds=120),
         JobSpec("newsdesk.editor", "Terminal: AI editor (shadow)", "The model decides which stories are worth publishing; deterministic checks verify; records what it would publish and when (never posts; off until TERMINAL_EDITOR=shadow)",
                 s.job_editor_seconds, editor, initial_delay_seconds=200, timeout_seconds=50),
         JobSpec("newsdesk.editor_signals", "Terminal: AI editor primary signals", "SEC 8-K filings, exchange announcements and listings (OKX, Bybit, Upbit, Binance, Coinbase, Hyperliquid) and market moves, anomalies, records and cross-asset patterns from the market lane's readings, fed to the AI editor (never posts; off until TERMINAL_EDITOR=shadow)",

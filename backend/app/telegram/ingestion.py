@@ -178,8 +178,9 @@ class TelegramIngestor:
             await self._predictions_pin_lines()
             await self._poll_answers([u["poll_answer"] for u in access_updates if "poll_answer" in u])
             await self._gummy_reactions([u["message_reaction"] for u in access_updates if "message_reaction" in u])
+            await self._pulse_reaction_counts([u["message_reaction_count"] for u in access_updates if "message_reaction_count" in u])
             await self._private_group([u for u in access_updates if "callback_query" not in u and "poll_answer" not in u
-                                       and "message_reaction" not in u])
+                                       and "message_reaction" not in u and "message_reaction_count" not in u])
             from app.members.auth import TELEGRAM_CONFIRM_PREFIX
 
             cbs = [u["callback_query"] for u in access_updates if "callback_query" in u]
@@ -226,6 +227,10 @@ class TelegramIngestor:
                     continue
                 if isinstance(update, dict) and "message_reaction" in update:
                     access_updates.append(update)  # GUMMY Life: a reaction on the game message (handled after the commit); never stored
+                    report.ignored_other += 1
+                    continue
+                if isinstance(update, dict) and "message_reaction_count" in update:
+                    access_updates.append(update)  # Telegram Pulse: reaction totals on our channel's posts (after the commit); never stored
                     report.ignored_other += 1
                     continue
                 if isinstance(update, dict) and "poll_answer" in update:
@@ -304,6 +309,13 @@ class TelegramIngestor:
             from app.tradingos.bot import fc_command
 
             fc = fc_command(parsed.text)  # "fc gold": a plain-text price request, as another price bot takes them
+        if (person and not fc and parsed.chat.chat_type == "private" and not parsed.edited and parsed.text.strip()
+                and not parsed.text.strip().startswith("/") and self._pulse_awaiting(parsed.author_id)):
+            # Telegram Pulse: the owner sent a bare /pulse, so this next private message is the headline or link (answered after the commit)
+            self._commands.append((parsed.chat.chat_id, parsed.author_id, "/pulse " + parsed.text.strip()[:400], False,
+                                   getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))
+            report.ignored_other += 1
+            return
         if person and (fc or parsed.text.strip().startswith("/")):
             from app.tradingos.bot import PUBLIC, is_ours
 
@@ -391,6 +403,14 @@ class TelegramIngestor:
         if (isinstance(parsed, ParsedMessage) and parsed.chat.chat_type in ("group", "supergroup") and parsed.author_id and not parsed.author_is_bot
                 and not parsed.automatic_forward and not parsed.channel_post and not parsed.as_group and not parsed.as_channel and not parsed.edited):
             self._gw_msgs.append((parsed.chat.chat_id, parsed.author_id, parsed.message_id, parsed.text))  # GUMMY Welcome (after the commit)
+
+    def _pulse_awaiting(self, user_id: int) -> bool:
+        try:
+            from app.pulse import command as pulse_command
+
+            return pulse_command.awaiting(self.db, int(user_id), utcnow())
+        except Exception:  # noqa: BLE001 - never stops a message from being handled
+            return False
 
     def _member_sign_in(self, parsed: object) -> bool:
         """'/start pc_<code>' sent privately to the bot from a Price Chat website sign-in link. Only who pressed Start
@@ -688,6 +708,31 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("%s reaction not handled (%s)", c.name, type(exc).__name__)
 
+    async def _pulse_reaction_counts(self, counts: list[dict]) -> None:
+        """Telegram Pulse (app/pulse/metrics): anonymous reaction totals on our announcement channel's posts, only while PULSE_OWN_METRICS
+        is on. Never raises; the GUMMY game's message_reaction updates are a different type and never come here."""
+        if not counts:
+            return
+        from app.config.settings import get_settings
+        from app.pulse import modes
+
+        if not modes.own_metrics(get_settings()):
+            return
+        from app.members.telegram_missions import channel_handle
+        from app.pulse import metrics as pulse_metrics
+
+        try:
+            handle = channel_handle(self.db)
+        except Exception:  # noqa: BLE001
+            self.db.rollback()
+            handle = None
+        for c in counts:
+            try:
+                pulse_metrics.on_reaction_count(self.db, c, handle, utcnow())
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Pulse reaction count not stored (%s)", type(exc).__name__)
+
     async def _gummy_welcome(self) -> None:
         """GUMMY Welcome (app/members/gummy_welcome.py): the card for t.me/<bot>?start=gw, and the chance of an invite after a
         meaningful group message (every limit is checked there). Inert while GUMMY_WELCOME_MODE is off."""
@@ -772,6 +817,16 @@ class TelegramIngestor:
         from app.community import reconnect
 
         for chat_id, user_id, text, group, msg_id, chat_username, author in pending:
+            from app.pulse import command as pulse_command
+
+            if not group and pulse_command.is_ours(text):  # Telegram Pulse: the owner's /pulse (anyone else: the bot's usual answer)
+                try:
+                    if await pulse_command.handle(self.db, self.client, psettings, chat_id, user_id, text, group, utcnow()):
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Pulse command not answered (%s)", type(exc).__name__)
+                    continue
             from app.gummy_game import characters
             from app.gummy_game import service as gummy_life
 

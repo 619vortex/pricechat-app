@@ -165,7 +165,15 @@ def message(db: Session, now: datetime, settings: Any) -> str:
     build = {"intel": lambda: _intel(db, now, settings), "research": lambda: _research(db, now), "viral": lambda: _viral(db, now, settings),
              "pictures": lambda: _pictures(db, now), "reconnect": lambda: _reconnect(db, now),
              "predictions": lambda: _predictions(db, now), "production": lambda: _production(db, now, settings)}
-    for name in SECTIONS:
+    names = list(SECTIONS)
+    from app.pulse import modes as _pulse_modes
+
+    if _pulse_modes.mode(settings) != "off":  # Telegram Pulse (owner, 2026-12-03): a short section only while PULSE_MODE is not off
+        from app.pulse import view as _pulse_view
+
+        build["pulse"] = lambda: _pulse_view.report_lines(db, now, settings)
+        names.insert(names.index("production"), "pulse")
+    for name in names:
         try:
             part = build[name]()
         except Exception as e:  # noqa: BLE001

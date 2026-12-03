@@ -37,6 +37,19 @@ ALLOWED_UPDATES = ["message", "edited_message", "channel_post", "edited_channel_
                    "callback_query",  # callback_query: the ENTER / REJECT / AUTO buttons on Trading OS signal cards
                    "poll_answer",  # Predictions' native polls (non-anonymous): each vote, change and retraction
                    "message_reaction"]  # GUMMY Life: an emoji reaction on the game message is a tap (the bot is an admin there)
+PULSE_UPDATES = ["message_reaction_count"]  # Telegram Pulse: anonymous reaction totals on our channel's posts (app/pulse/metrics)
+
+
+def allowed_updates() -> list[str]:
+    """ALLOWED_UPDATES, plus message_reaction_count only while PULSE_OWN_METRICS is on (owner, 2026-12-03: off until the Telegram terms
+    question is clarified, so Telegram isn't even asked for them)."""
+    from app.config.settings import get_settings
+
+    try:
+        on = str(getattr(get_settings(), "pulse_own_metrics", "off") or "off").lower() == "on"
+    except Exception:  # noqa: BLE001
+        on = False
+    return ALLOWED_UPDATES + PULSE_UPDATES if on else list(ALLOWED_UPDATES)
 
 
 TEXT_LIMIT, CAPTION_LIMIT = 4096, 1024  # Telegram's limits, in UTF-16 units of the text it shows (after the HTML is parsed)
@@ -128,7 +141,7 @@ class TelegramBotClient:
         return await self._call("getMe")
 
     async def get_updates(self, offset: int | None, timeout: int = 0, limit: int = 100) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {"timeout": timeout, "limit": limit, "allowed_updates": ALLOWED_UPDATES}
+        params: dict[str, Any] = {"timeout": timeout, "limit": limit, "allowed_updates": allowed_updates()}
         if offset is not None:
             params["offset"] = offset
         # Long polling: allow the HTTP request to outlive Telegram's own wait.

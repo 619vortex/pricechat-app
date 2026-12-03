@@ -50,7 +50,7 @@ function expectedSection(path: string): string {
   const starts = (x: string) => p === x || p.startsWith(x + "/");
   if (p === "/" || ["/approvals", "/analytics", "/affiliate"].some(starts)) return "overview";
   if (["/content", "/brand-manager", "/short-market", "/brain", "/knowledge"].some(starts)) return "content";
-  if (["/publishing", "/x", "/youtube", "/website", "/trading-os"].some(starts)) return "publishing";
+  if (["/publishing", "/x", "/youtube", "/website", "/trading-os", "/telegram-pulse"].some(starts)) return "publishing";
   if (["/terminal", "/world-monitor"].some(starts)) return "terminal";
   if (["/community", "/members", "/predictions", "/reconnect", "/rank-rewards", "/workers", "/trading-bot", "/telegram", "/invite-bot", "/invite-manager", "/growth", "/telegram-trading", "/gummy-brain", "/baked-brain", "/telegram-ads"].some(starts)) return "community";
   if (["/system", "/settings", "/api-keys", "/activity", "/vpn", "/kalshi", "/realm", "/intelligence", "/vortex", "/finance"].some(starts)) return "system";

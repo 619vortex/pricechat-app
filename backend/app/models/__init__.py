@@ -121,3 +121,4 @@ from app.models.reconnect import KrMemberStatus, KrOptOut, KrSettings, KrTag  # 
 from app.models.gummy_welcome import GwEvent, GwOptOut, SolWallet, SolWalletChallenge  # noqa: E402,F401  (GUMMY Welcome 0139)
 from app.models.gummy_life import BkPlayer, GgLeague, GgPlayer, GgReward, TgAdUser  # noqa: E402,F401  (GUMMY Life Support 0141)
 from app.models.finance import FinCost, FinWallet  # noqa: E402,F401  (Admin › Finance 0140)
+from app.models.pulse import PlCandidate, PlDecision, PlPost, PlState, PlSubscriber  # noqa: E402,F401  (Telegram Pulse 0146)

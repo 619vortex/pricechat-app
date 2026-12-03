@@ -403,6 +403,16 @@ class Settings(BaseSettings):
     # ~1 request a minute in all) and compares their coverage with ours. Never posts, never reads X. off: nothing runs; on: it measures.
     terminal_benchmark: str = Field("off", pattern="^(off|on)$")
     job_benchmark_seconds: int = Field(300, ge=120)
+    # Telegram Pulse (owner, 2026-12-03; app/pulse). PULSE_MODE: off | shadow (records what WOULD be published, never sends) | approval
+    # (drafts wait for the owner; only an explicit approval sends). No automatic mode. PULSE_OWN_METRICS (subscriber and reaction counts
+    # of our channel through the Bot API) and PULSE_OWN_VIEWS (views / forwards of our own posts through the Telethon account): off until
+    # the Telegram terms question is clarified (owner, 2026-12-03). PULSE_TG_SIGNALS: other channels' engagement, not built (placeholder).
+    pulse_mode: str = Field("off", pattern="^(off|shadow|approval)$")
+    pulse_own_metrics: str = Field("off", pattern="^(off|on)$")
+    pulse_own_views: str = Field("off", pattern="^(off|on)$")
+    pulse_tg_signals: str = Field("off", pattern="^(off|on)$")
+    job_pulse_seconds: int = Field(300, ge=120)
+    job_pulse_metrics_seconds: int = Field(900, ge=300)
     # The AI editor (owner, 2026-11-29; app/terminal/editor): the model decides what is worth publishing, deterministic rules verify. off |
     # shadow (records what it would publish and when; News Desk and Trending publish as before). Publishing authority is not wired yet.
     terminal_editor: str = Field("off", pattern="^(off|shadow)$")
