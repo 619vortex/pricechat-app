@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
+import { ReadersSection } from "./ReadersSection";
 
 /** Terminal › Settings › AI Editor (owner, 2026-11-29: "Make AI the editorial decision-maker, with deterministic verification and safety
  *  rules ... Start in shadow mode"). The editor's record: coverage of Watcher.Guru's stories against the rules, accuracy from what
@@ -194,6 +195,8 @@ export function EditorTab() {
             <ul className="t2-plain">{data.lessons.map((l, i) => <li key={i}><span className="t2-meta">{l.kind === "missed" ? "Held back" : "Too loose"} · {l.beat} · {l.n} cases</span> {l.text}</li>)}</ul>)}
         </>)}
       </section>
+
+      <ReadersSection />
 
       <section className="t2-section">
         <h4>Publishing authority</h4>

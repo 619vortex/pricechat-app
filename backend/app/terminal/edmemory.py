@@ -40,6 +40,7 @@ REACTIVATE = 0.35
 RETIRE_AFTER = 12  # decisions in scope that saw the lesson before it is judged
 MIN_ERRORS = {"missed": 2, "noise": 3, "original": 2}
 PROMPT_LESSONS = 6
+READER_LESSONS = 3
 EMBED_PER_TICK = 30
 SIM_EXAMPLE = 0.55  # combined similarity needed for a past decision to count as similar
 Z = 1.645  # 90% one-sided
@@ -242,7 +243,7 @@ def refresh_lessons(db: Session, now: datetime) -> dict[str, int]:
     for d in recent:
         for sc in _scopes(d):
             groups.setdefault(sc, []).append(d)
-    have = {lz.key: lz for lz in db.scalars(select(EdLesson))}
+    have = {lz.key: lz for lz in db.scalars(select(EdLesson).where(EdLesson.kind != "readers"))}
     counts: Counter[str] = Counter()
     for sc, ds in groups.items():
         for kind in ("missed", "noise", "original"):
@@ -266,7 +267,7 @@ def refresh_lessons(db: Session, now: datetime) -> dict[str, int]:
                 _activate(lz, rows, sc, now)
                 counts["reactivated"] += 1
     for lz in have.values():
-        if lz.status != "active":
+        if lz.status != "active" or lz.kind == "readers":  # readers' lessons are validated by app/newsdesk/readers on their own record
             continue
         sc = next(iter((lz.scope or {}).items()), ("beat", "other"))
         saw = [d for d in rows if lz.id in ((d.facts or {}).get("lessons") or []) and _in_scope(d, sc)]
@@ -308,12 +309,16 @@ def for_prompt(db: Session, d: EdDecision | None = None, limit: int = PROMPT_LES
         sc = next(iter((lz.scope or {}).items()), ("", ""))
         return (0 if tuple(sc) in mine else 1, -lz.confidence)
     act.sort(key=rank)
-    out, orig = [], 0
+    out, orig, readers = [], 0, 0
     for lz in act:
         if lz.kind == "original":
             if orig >= 2:
                 continue
             orig += 1
+        if lz.kind == "readers":  # what readers enjoy (app/newsdesk/readers, live only): at most READER_LESSONS, after the story's own scope
+            if readers >= READER_LESSONS:
+                continue
+            readers += 1
         out.append(lz)
         if len(out) >= limit:
             break
@@ -326,4 +331,4 @@ def view(db: Session) -> list[dict[str, Any]]:
              "evidence": lz.evidence_n, "errors": lz.errors_n, "shown": lz.shown, "before": (lz.stats or {}).get("before"),
              "after": (lz.stats or {}).get("after"), "effect": (lz.stats or {}).get("effect"), "verdict": (lz.stats or {}).get("verdict"),
              "activated_at": _aware(lz.activated_at).isoformat() if lz.activated_at else None, "retire_reason": lz.retire_reason}
-            for lz in rows if lz.text]
+            for lz in rows if lz.text and not (lz.kind == "readers" and lz.status == "candidate")]

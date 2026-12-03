@@ -1088,7 +1088,7 @@ def review(db: Session, waiting: list[NdEvent], now: datetime, p: Policy, out: l
     importance). Each refusal is recorded on the event with its reason (facts.decisions; ev.why). Returns the eligible ones with their
     verdicts, best first: tier, then score (+ the priority subjects' bonus and a strong angle, - the diversity penalty)."""
     from app.config.settings import get_settings
-    from app.newsdesk import tgformat
+    from app.newsdesk import readers, tgformat
 
     covered = editorial.coverage(db, now)
     keep: list[tuple[NdEvent, importance.Decision]] = []
@@ -1130,6 +1130,7 @@ def review(db: Session, waiting: list[NdEvent], now: datetime, p: Policy, out: l
     def order(x: tuple[NdEvent, importance.Decision]) -> tuple[int, float, int]:
         ev, d = x
         bonus = (p.priority_bonus if priority(ev, p) else 0) + float((ev.facts or {}).get("angle_bonus") or 0)
+        bonus += readers.rank_bonus(db, ev)  # what readers enjoy (app/newsdesk/readers): +/-4 at most, ranking only, 0 unless live
         return (-d.rank, -(d.score + bonus - editorial.diversity(ev, covered, now)[0]), ev.id)
 
     return sorted(keep, key=order)
