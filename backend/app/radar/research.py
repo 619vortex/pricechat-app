@@ -185,6 +185,10 @@ def gap(db: Session, r: RdResearch) -> dict[str, Any]:
         return {}
 
     hit = _covered(db, r.claim, list(r.subject or []), _utc(r.opened_at) - timedelta(hours=24))  # type: ignore[operator]
+    from app.terminal import benchmark as bench
+
+    if not hit and bench.desks_unknown(db, datetime.now(timezone.utc)):  # Telegram reads paused: unknown, never "no desk covered it"
+        return {"covered": None, "paused": bench.PAUSED}
     return {"covered": bool(hit), "by": hit.get("source") if hit else None, "at": hit.get("at") if hit else None}
 
 

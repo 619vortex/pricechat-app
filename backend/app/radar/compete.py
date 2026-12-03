@@ -56,6 +56,15 @@ def head_to_head(db: Session, now: datetime, days: int = 7) -> dict[str, Any]:
     from app.terminal import benchmark as bench
 
     since = now - timedelta(days=days)
+    if not bench.reads_on():  # paused (Telegram's terms): the desks' posts are Telegram data and stop at the pause; never shown as current
+        ours = bench.published(db, since, now)
+        ovals = [value.score(o["titles"][0])["score"] for o in ours]
+        return {"days": days, "paused": bench.PAUSED, "desks": [],
+                "ours": {"posts": len(ours), "relevant_pct": _pct(sum(1 for v in ovals if v >= 40), len(ovals)),
+                         "value_median": round(statistics.median(ovals), 1) if ovals else None},
+                "originality": {"exclusives": [], "ignored_by_desks": [], "exclusive_n": 0, "ignored_n": 0},
+                "notes": ["Head to head compares the Telegram desks' own posts: paused with the Telegram reads (TELEGRAM_PREVIEW_READS=off). "
+                          "Coverage, speed and accuracy against independent outlets are in the Benchmark above."]}
     rows = list(db.scalars(select(TbPost).where(TbPost.posted_at >= since).order_by(TbPost.posted_at)))
     cache = list(db.scalars(select(RdItem).where(RdItem.at >= since - timedelta(days=1), RdItem.kind.in_(("news", "update", "signal")))))
     by: dict[str, list[TbPost]] = defaultdict(list)

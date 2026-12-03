@@ -63,3 +63,15 @@ def test_two_denials_of_the_same_report_agree() -> None:
     b = it("SpaceX says Washington Post report on Starlink and Iran is 'patently false'", False)
     assert contradictions.candidates(a, b) is None
     _ = timedelta
+
+
+import pytest as _pytest_reads
+
+
+@_pytest_reads.fixture(autouse=True)
+def _preview_reads_on(monkeypatch):
+    """These tests measure against the Telegram benchmark desks (stored tb_posts). Production keeps the reads paused
+    (TELEGRAM_PREVIEW_READS=off, owner 2026-12-03); the paused behaviour is tested in test_coverage_restore_20261203.py."""
+    from app.terminal import benchmark as _bench
+
+    monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)

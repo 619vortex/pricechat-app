@@ -18,6 +18,11 @@ Per competitor post (settled after SETTLE hours, until then re-checked every pas
   pending          too new to judge (we may still publish)
 Our own published posts that no benchmark desk carried within a day are "only us".
 
+2026-12-03 (owner): reading t.me/s previews is paused for Telegram's terms (TELEGRAM_PREVIEW_READS=off, the default). While paused
+nothing is read from the desks, and the same measurements run against independent outlets from our own feeds instead
+(app/terminal/reference.py: stories two or more different owners carried); dashboard() shows that reference, and every "no desk carried
+it" conclusion elsewhere says "paused" for the time after the stored desk data ends (desks_unknown()).
+
 The learning loop (proposals()): every settled miss is put down to one cause (source gap by subject, the gate that held it, slot wait,
 detection lag) and each cause with enough cases becomes a proposal with a metric, its baseline and a target. The owner accepts or
 rejects it in the Terminal; accepted proposals keep their baseline and show the metric since. Nothing changes a rule by itself.
@@ -158,6 +163,36 @@ def subject_of(headline: str) -> str:
 
 
 PAUSED = "paused: Telegram terms (TELEGRAM_PREVIEW_READS=off)"
+# While the reads are paused the Terminal measures itself against independent outlets instead (app/terminal/reference.py): stories
+# that two or more outlets with different owners carried, read from the News Desk's own feeds.
+REFERENCE = "outlets"
+REFERENCE_NAME = "Independent outlets"
+
+
+def desk_name(source: str) -> str:
+    return REFERENCE_NAME if source == REFERENCE else COMPETITORS.get(source, {}).get("name", source)
+
+
+def post_url(r: Any) -> str:
+    """Where a reference story or a desk post can be read: the outlet's own article for the reference, the desk's post otherwise."""
+    return getattr(r, "url", None) or f"https://t.me/{r.source}/{r.message_id}"
+
+
+def desks_until(db: Session) -> datetime | None:
+    """While Telegram reads are paused: when the stored benchmark-desk data ends (its newest post; the epoch when there is none). None
+    while reads are on (the data is current)."""
+    if reads_on():
+        return None
+    from sqlalchemy import func
+
+    return _utc(db.scalar(select(func.max(TbPost.posted_at)))) or datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def desks_unknown(db: Session, until: datetime) -> bool:
+    """Whether "no benchmark desk carried it" can't be said for a window ending at `until`: the reads are paused and the desk data stops
+    before then. Callers then say "paused" instead of concluding that nobody posted it."""
+    end = desks_until(db)
+    return end is not None and (_utc(until) or until) > end
 
 
 def reads_on(settings: Any = None) -> bool:
@@ -608,7 +643,7 @@ def proposals(rows: list[TbPost], decided: dict[str, Any], min_cases: int = 2) -
             continue
         pid = hashlib.sha1(f"{kind}:{key}".encode()).hexdigest()[:10]
         title, finding, metric, action = PROPOSAL_TEXT[kind]
-        desks = Counter(COMPETITORS.get(r.source, {}).get("name", r.source) for r in rs)
+        desks = Counter(desk_name(r.source) for r in rs)
         desk = " / ".join(d for d, _ in desks.most_common(2))
         if kind == "source_gap":
             base_n = sum(1 for r in scope if (r.features or {}).get("subject") == key)
@@ -625,8 +660,8 @@ def proposals(rows: list[TbPost], decided: dict[str, Any], min_cases: int = 2) -
         out.append({"id": pid, "kind": kind, "key": key, "title": title.format(key=key), "finding": finding.format(n=len(rs), key=key, desk=desk),
                     "action": action.format(n=len(rs), key=key), "metric": metric.format(key=key), "unit": unit, "baseline": d.get("baseline", baseline),
                     "now": baseline, "target": d.get("target", target), "cases": len(rs), "status": d.get("status", "open"), "decided_at": d.get("at"),
-                    "examples": [{"desk": COMPETITORS.get(r.source, {}).get("name", r.source), "at": _utc(r.posted_at).isoformat(),  # type: ignore[union-attr]
-                                  "headline": r.headline[:160], "url": f"https://t.me/{r.source}/{r.message_id}", "why": (r.match or {}).get("why")}
+                    "examples": [{"desk": desk_name(r.source), "at": _utc(r.posted_at).isoformat(),  # type: ignore[union-attr]
+                                  "headline": r.headline[:160], "url": post_url(r), "why": (r.match or {}).get("why")}
                                  for r in sorted(rs, key=lambda r: r.posted_at, reverse=True)[:4]]})
     return out
 
@@ -640,7 +675,7 @@ def leads(rows: list[TbPost], now: datetime, hours: int = 6) -> list[dict[str, A
             continue
         m = r.match or {}
         sources = m.get("sources") or []
-        desk = COMPETITORS.get(r.source, {}).get("name", r.source)
+        desk = desk_name(r.source)
         if m.get("official") or len(sources) >= 2:
             state, note = "confirmed", f"Our own sources have it ({', '.join(sources[:3])}): it can be written as our report."
         elif sources:
@@ -648,13 +683,17 @@ def leads(rows: list[TbPost], now: datetime, hours: int = 6) -> list[dict[str, A
         else:
             state, note = "unverified", f"Only {desk} so far: find the primary source; until then a post would need \"via {desk}\"."
         out.append({"desk": desk, "at": at.isoformat(), "age_min": round((now - at).total_seconds() / 60), "headline": r.headline,
-                    "url": f"https://t.me/{r.source}/{r.message_id}", "state": state, "note": note, "why_not_ours": m.get("why") or (m.get("event") or {}).get("why")})
+                    "url": post_url(r), "state": state, "note": note, "why_not_ours": m.get("why") or (m.get("event") or {}).get("why")})
     return out[:25]
 
 
 def dashboard(db: Session, now: datetime, days: int = 7) -> dict[str, Any]:
     from app.models.exchange import ExSetting
 
+    if not reads_on():  # paused: the same dashboard against independent outlets; desk data is never shown as current
+        from app.terminal import reference
+
+        return reference.dashboard(db, now, days)
     since = now - timedelta(days=days)
     rows = list(db.scalars(select(TbPost).where(TbPost.posted_at >= since).order_by(TbPost.posted_at)))
     by_src: dict[str, list[TbPost]] = defaultdict(list)
@@ -677,8 +716,8 @@ def dashboard(db: Session, now: datetime, days: int = 7) -> dict[str, Any]:
 
     def item(r: TbPost) -> dict[str, Any]:
         m = r.match or {}
-        return {"desk": COMPETITORS.get(r.source, {}).get("name", r.source), "at": _utc(r.posted_at).isoformat(),  # type: ignore[union-attr]
-                "headline": r.headline, "url": f"https://t.me/{r.source}/{r.message_id}", "outcome": r.outcome, "subject": (r.features or {}).get("subject"),
+        return {"desk": desk_name(r.source), "at": _utc(r.posted_at).isoformat(),  # type: ignore[union-attr]
+                "headline": r.headline, "url": post_url(r), "outcome": r.outcome, "subject": (r.features or {}).get("subject"),
                 "delay_min": m.get("delay_min"), "lead_min": m.get("lead_min"), "seen_min": m.get("seen_min"), "why": m.get("why"),
                 "ours": m.get("ours"), "judge": m.get("judge")}
 
@@ -744,6 +783,10 @@ async def tick(db: Session, now: datetime, client: httpx.AsyncClient | None = No
             await client.aclose()
     counts = compare(db, now)
     state["last_pass"] = {"at": now.isoformat(), "read": read, "outcomes": counts}
+    if not reads_on():  # paused: measure against independent outlets (our own feeds) instead
+        from app.terminal import reference
+
+        state["last_pass"]["reference"] = reference.tick(db, now)
     st.value, st.updated_at = state, now
     db.commit()
     logger.info("terminal benchmark pass: read=%s outcomes=%s", {k: (v if isinstance(v, str) else v.get("new")) for k, v in read.items()}, counts)

@@ -574,6 +574,10 @@ def settle_exclusive(db: Session, now: datetime) -> int:
         at = _utc(r.decided_at) or _utc(r.found_at) or now
         if now - at < timedelta(hours=24):
             continue
+        from app.terminal import benchmark as bench
+
+        if bench.desks_unknown(db, at + timedelta(hours=24)):  # Telegram reads paused: left unsettled, never "exclusive" by default
+            continue
         words = _words(r.subject.split(",")[0], "") or tuple(w.lower() for w in re.findall(r"[A-Za-z]{4,}", r.headline)[:3])
         posts = db.scalars(select(TbPost).where(TbPost.posted_at >= at - timedelta(hours=24), TbPost.posted_at <= at + timedelta(hours=24)))
         r.exclusive = not any(_hit(p.headline or p.text or "", words) for p in posts)
@@ -604,7 +608,11 @@ def originality(db: Session, now: datetime | None = None, days: int = 7) -> dict
             x["exclusive"] += int(bool(r.exclusive))
         if r.kind == "unexplained":
             x["unexplained"] += 1
+    from app.terminal import benchmark as bench
+
+    until = bench.desks_until(db)
     return {"days": days, "by_kind": by, "published": len(pub), "settled": len(settled), "exclusive": excl,
+            "paused": f"{bench.PAUSED}: findings after {until:%d %b %H:%M} UTC stay unsettled" if until else None,
             "score": round(excl / len(settled), 3) if settled else None, "daily": [{"day": k, **v} for k, v in sorted(daily.items(), reverse=True)],
             "note": "Exclusive = no benchmark desk (Watcher.Guru, Whale Alert, Wu Blockchain, Cointelegraph) carried the subject within 24 h. "
                     "Separate from the AI editor's labels, which it never changes."}

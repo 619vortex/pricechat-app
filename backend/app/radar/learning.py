@@ -110,7 +110,11 @@ def briefing_hits(db: Session, now: datetime) -> dict[str, Any]:
             since = datetime.fromisoformat(m["first_at"]) if m.get("first_at") else now - timedelta(days=30)
             if any(lexical(p.headline, title) >= 0.3 for p in db.scalars(select(TbPost).where(TbPost.posted_at >= since).limit(2000))):
                 followed += 1
-    return {"flagged": flagged, "desks_followed": followed}
+    from app.terminal import benchmark as bench
+
+    paused = bench.desks_until(db)
+    return {"flagged": flagged, "desks_followed": followed,
+            "desks_data_until": paused.isoformat() if paused else None}  # paused: "followed" only counts desk posts up to then
 
 
 def missed(db: Session, now: datetime, days: int = 30) -> list[dict[str, Any]]:

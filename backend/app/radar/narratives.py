@@ -151,6 +151,10 @@ def competitor(db: Session, n: RdNarrative, now: datetime) -> dict[str, Any]:
     disc, seen = _utc(n.discovered_at), _utc(n.first_at)
     if first is None:
         settled = now - disc >= SETTLE  # type: ignore[operator]
+        from app.terminal import benchmark as bench
+
+        if settled and bench.desks_unknown(db, now):  # Telegram reads paused: "no desk covered it" can't be known; checked again later
+            return {"outcome": "paused", "checked_at": now.isoformat(), "why": bench.PAUSED}
         return {"outcome": "not_covered" if settled else "pending", "checked_at": now.isoformat()}
     at = _utc(first.posted_at)
     out = {"source": first.source, "headline": first.headline[:200], "at": at.isoformat(), "message_id": first.message_id,  # type: ignore[union-attr]
@@ -285,6 +289,6 @@ def scoreboard(db: Session, now: datetime, days: int = 30) -> dict[str, Any]:
     covered = c["ahead"] + c["saw_first"] + c["behind"]
     leads = sorted(int((n.competitor or {})["discovery_lead_min"]) for n in rows if (n.competitor or {}).get("outcome") == "ahead")
     return {"days": days, "narratives": len(rows), "ahead": c["ahead"], "saw_first": c["saw_first"], "behind": c["behind"],
-            "not_covered": c["not_covered"], "pending": c["pending"],
+            "not_covered": c["not_covered"], "pending": c["pending"], "paused": c["paused"],
             "ahead_pct": round(100 * c["ahead"] / covered, 1) if covered else None,
             "median_lead_min": leads[len(leads) // 2] if leads else None}

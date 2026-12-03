@@ -10,11 +10,13 @@ stops the others; health is in the Terminal):
 - SEC EDGAR: the "latest filings" 8-K feed (sec.gov's public Atom page, the same plain User-Agent the News Desk already uses for sec.gov).
   Kept only for companies our readers follow (WATCH_COMPANIES) and material items (MATERIAL_ITEMS); item 9.01 alone never counts.
 - Exchange announcements from the exchanges' own public channels: Upbit's notices API (new trading support / end of trading; Korean
-  titles turned into a plain English line from the ticker and markets only), Binance's announcement API (new listings), and for Bybit
-  and OKX, whose APIs refuse Railway's US servers (Bybit 403, OKX 400 on 2026-11-30), their official announcement channels' public
-  Telegram previews (t.me/s/Bybit_Announcements, 373K subscribers; t.me/s/OKXAnnouncements, 914K; both linked from the exchanges' own
-  sites): the page Telegram serves to anyone, read the same way as the Terminal benchmark. Only listing, delisting, suspension and halt
-  posts count (TG_EVENT); promotions and campaigns never do.
+  titles turned into a plain English line from the ticker and markets only), Binance's announcement API (new listings), Bybit's
+  announcement API (GET api.bybit.com/v5/announcements/index: title, description, type {key, title}, tags, url, dateTimestamp,
+  publishTime) and OKX's (GET www.okx.com/api/v5/support/announcements: data[].details[] with annType, title, url, pTime), both public,
+  keyless and documented. Each is read three times a pass (the latest list, the new-listings list and the delistings list) at the
+  source's own INTERVAL. Only listing, delisting, suspension and halt notices count (EXCHANGE_EVENT); promotions and campaigns never do.
+  2026-12-03: these replace the exchanges' Telegram channels (t.me/s previews), which are no longer read at all (Telegram's terms; owner).
+  Both APIs refused Railway's US servers on 2026-11-30 (Bybit 403, OKX 400); a refusal shows in the source's health, there is no fallback.
 - Listings we detect ourselves: a new base asset in Coinbase Exchange's public product list, a new Hyperliquid perpetual (main and xyz).
   The first read of each list is the baseline: nothing already listed is ever reported as new.
 
@@ -79,8 +81,14 @@ ITEM = re.compile(r"Item\s+(\d\.\d\d)\s*:\s*([^<\n]+)", re.I)
 SEC_TITLE = re.compile(r"^8-K(?:/A)?\s+-\s+(.+?)\s+\((\d{10})\)\s+\(Filer\)", re.I)
 
 # --- exchanges ------------------------------------------------------------------------------------------------------------------------
-TG_CHANNELS = {"bybit": ("Bybit_Announcements", "Bybit"), "okx": ("OKXAnnouncements", "OKX")}  # official channels (see the module doc)
-TG_EVENT = re.compile(r"\b(listing|will list|to list|lists|delist(s|ing|ed)?|suspen(d|ds|sion)|halt(s|ed)?|(spot|futures|perpetual|margin) trading is now live|"
+BYBIT_ANN = "https://api.bybit.com/v5/announcements/index?locale=en-US&limit=20"
+OKX_ANN = "https://www.okx.com/api/v5/support/announcements"
+# per pass: the latest notices of every kind (halts and suspensions live there), then the listing and delisting lists, which the latest
+# list's campaigns and network upgrades can push out of the first page
+ANN_FEEDS = {"bybit": (BYBIT_ANN, BYBIT_ANN + "&type=new_crypto", BYBIT_ANN + "&type=delistings"),
+             "okx": (OKX_ANN, OKX_ANN + "?annType=announcements-new-listings", OKX_ANN + "?annType=announcements-delistings")}
+BYBIT_SKIP_TYPES = {"latest_activities"}  # Bybit's "Latest Campaigns"
+EXCHANGE_EVENT = re.compile(r"\b(listing|will list|to list|lists|delist(s|ing|ed)?|suspen(d|ds|sion)|halt(s|ed)?|(spot|futures|perpetual|margin) trading is now live|"
                       r"now (live|available) for (spot|futures|perpetual) trading|launch(es)? .{0,40}(perpetual|spot|futures))\b", re.I)
 UPBIT_ANN = "https://api-manager.upbit.com/api/v1/announcements?os=web&page=1&per_page=20&category=trade"
 BINANCE_ANN = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20"
@@ -94,7 +102,7 @@ NOISE = re.compile(r"\b(campaign|competition|airdrop|giveaway|rewards?|promo|lau
 
 # per-source minimum interval (seconds); the job itself runs every SIGNALS_SECONDS
 INTERVAL = {"sec": 120, "okx": 180, "bybit": 300, "upbit": 180, "binance": 300, "coinbase": 900, "hyperliquid": 900}
-SOURCE_NAMES = {"sec": "SEC EDGAR", "okx": "OKX (official channel)", "bybit": "Bybit (official channel)", "upbit": "Upbit", "binance": "Binance", "coinbase": "Coinbase",
+SOURCE_NAMES = {"sec": "SEC EDGAR", "okx": "OKX (announcements API)", "bybit": "Bybit (announcements API)", "upbit": "Upbit", "binance": "Binance", "coinbase": "Coinbase",
                 "hyperliquid": "Hyperliquid"}
 
 # --- market intelligence --------------------------------------------------------------------------------------------------------------
@@ -199,20 +207,77 @@ def sec_signal(f: dict[str, Any]) -> dict[str, Any] | None:
 
 # ================================================================== exchanges
 
-def channel_signals(page: str, channel: str, exchange: str) -> list[dict[str, Any]]:
-    """Listing / delisting / suspension posts from an exchange's official channel preview (app/terminal/benchmark.parse_preview)."""
-    from app.terminal import benchmark as bench
+def exchange_kind(title: str) -> str | None:
+    """listing | delisting | suspension for an exchange notice that is one (EXCHANGE_EVENT), None for anything else (campaigns, promotions,
+    network upgrades, guides)."""
+    if not title or NOISE.search(title) or not EXCHANGE_EVENT.search(title):
+        return None
+    return "delisting" if re.search(r"delist", title, re.I) else "suspension" if re.search(r"suspen|halt", title, re.I) else "listing"
 
+
+TICKER_PAREN = re.compile(r"\(([A-Z0-9]{2,15})\)")
+TICKER_PAIR = re.compile(r"\b([A-Z0-9]{2,15})[/-](?:USDT|USDC|USD|EUR|BTC)\b")
+TICKER_CONTRACT = re.compile(r"\b([A-Z0-9]{2,15}?)(?:USDT|USDC|PERP|USD)\b")
+
+
+def ticker_of(title: str) -> str | None:
+    """The asset a notice is about, when the title names one: "(EGLD)", "SLX/USDT", "YINNUSDT". None for "Delist 2 Token(s)"."""
+    for rx in (TICKER_PAREN, TICKER_PAIR, TICKER_CONTRACT):
+        m = rx.search(title or "")
+        if m and m.group(1) not in ("USDT", "USDC", "USD"):
+            return m.group(1)
+    return None
+
+
+def _ms(v: Any) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(int(v) / 1000, timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _article(url: str) -> str:
+    """A stable id from a notice's URL (the last path part), so the same notice in two of the lists is one signal."""
+    return (url or "").rstrip("/").rsplit("/", 1)[-1][:120]
+
+
+def bybit_signals(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bybit's /v5/announcements/index reply -> listing / delisting / suspension signals. retCode other than 0 is an error."""
+    if payload.get("retCode") != 0:
+        raise ValueError(f"Bybit retCode {payload.get('retCode')}: {str(payload.get('retMsg'))[:60]}")
     out = []
-    for p in bench.parse_preview(page, channel):
-        head = bench.headline_of(p["text"])
-        if not head or NOISE.search(head) or not TG_EVENT.search(head):
+    for a in ((payload.get("result") or {}).get("list") or []):
+        title = re.sub(r"\s+", " ", str(a.get("title") or "")).strip()
+        typ = (a.get("type") or {}).get("key") or ""
+        kind = None if typ in BYBIT_SKIP_TYPES else exchange_kind(title)
+        at = _ms(a.get("publishTime")) or _ms(a.get("dateTimestamp"))
+        url = str(a.get("url") or "")
+        if not kind or at is None or not url:
             continue
-        kind = "delisting" if re.search(r"delist", head, re.I) else "suspension" if re.search(r"suspen|halt", head, re.I) else "listing"
-        link = next((u for u in p.get("links") or [] if exchange.lower() in u.lower()), None)
-        out.append({"key": f"tg:{channel}:{p['message_id']}", "title": f"{exchange}: {head}", "url": link or f"https://t.me/{channel}/{p['message_id']}",
-                    "at": p["posted_at"], "facts": {"exchange": exchange, "type": kind, "channel": channel, "message_id": p["message_id"]}})
+        out.append({"key": f"bybit:{_article(url)}", "title": f"Bybit: {title}", "url": url, "at": at,
+                    "facts": {"exchange": "Bybit", "type": kind, "ticker": ticker_of(title), "category": typ, "tags": list(a.get("tags") or [])[:6]}})
     return out
+
+
+def okx_signals(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """OKX's /api/v5/support/announcements reply -> listing / delisting / suspension signals. code other than "0" is an error."""
+    if str(payload.get("code")) != "0":
+        raise ValueError(f"OKX code {payload.get('code')}: {str(payload.get('msg'))[:60]}")
+    out = []
+    for page in payload.get("data") or []:
+        for a in page.get("details") or []:
+            title = re.sub(r"\s+", " ", str(a.get("title") or "")).strip()
+            kind = exchange_kind(title)
+            at = _ms(a.get("pTime"))
+            url = str(a.get("url") or "")
+            if not kind or at is None or not url:
+                continue
+            out.append({"key": f"okx:{_article(url)}", "title": f"OKX: {title}", "url": url, "at": at,
+                        "facts": {"exchange": "OKX", "type": kind, "ticker": ticker_of(title), "category": a.get("annType")}})
+    return out
+
+
+ANN_PARSERS = {"bybit": (bybit_signals, "Bybit"), "okx": (okx_signals, "OKX")}
 
 
 def upbit_signals(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -472,22 +537,35 @@ async def read_sources(db: Session, client: httpx.AsyncClient, now: datetime, st
                 found.append({**s, "kind": "filing", "source": "SEC EDGAR", "src": "sec"})
         _health(state, "sec", now, None, len(filings))
 
-    async def channel(src: str) -> None:
-        from app.terminal import benchmark as bench
+    async def announcements(src: str) -> None:
+        """The exchange's own announcement API: its lists one after the other (a few requests per INTERVAL), one signal per notice."""
+        parse, exchange = ANN_PARSERS[src]
+        from app.config.settings import get_settings
 
-        handle, exchange = TG_CHANNELS[src]
-        page, err = await bench.fetch(client, handle)
-        if err:
-            return _health(state, src, now, err)
-        got = channel_signals(page or "", handle, exchange)
-        found.extend({**s, "kind": "exchange", "source": exchange, "src": src} for s in got)
+        if str(getattr(get_settings(), "exchange_notice_apis", "off")) != "on":  # licence not cleared (growth/sources: OKX personal
+            return _health(state, src, now, "paused: API licence not cleared (EXCHANGE_NOTICE_APIS=off)")  # non-commercial, Bybit not permitted)
+        got: dict[str, dict[str, Any]] = {}
+        errors: list[str] = []
+        for url in ANN_FEEDS[src]:
+            text, err = await _get(client, url)
+            if err:
+                errors.append(err)
+                continue
+            try:
+                for s in parse(json.loads(text)):
+                    got.setdefault(s["key"], s)
+            except (ValueError, TypeError, AttributeError) as e:
+                errors.append(str(e)[:80] if isinstance(e, ValueError) and str(e).startswith(exchange) else f"unexpected reply ({type(e).__name__})")
+        found.extend({**s, "kind": "exchange", "source": exchange, "src": src} for s in got.values())
+        if errors:  # a list that failed is reported even when another answered
+            return _health(state, src, now, f"{len(errors)} of {len(ANN_FEEDS[src])} lists failed: {errors[0]}")
         _health(state, src, now, None, len(got))
 
     async def okx() -> None:
-        await channel("okx")
+        await announcements("okx")
 
     async def bybit() -> None:
-        await channel("bybit")
+        await announcements("bybit")
 
     async def upbit() -> None:
         text, err = await _get(client, UPBIT_ANN)

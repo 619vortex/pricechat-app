@@ -36,8 +36,17 @@ def test_reads_on_only_when_switched_on() -> None:
     assert not bench.reads_on(SimpleNamespace(telegram_preview_reads="off"))
 
 
-def test_ai_editor_gets_no_benchmark_data_while_paused() -> None:
+def test_ai_editor_gets_no_benchmark_data_while_paused(db) -> None:
+    """Desk posts stored before the pause are never used; while paused the editor's hits come only from independent outlets (our own
+    feeds: app/terminal/reference, tested in test_coverage_restore_20261203.py), and there are none here."""
+    from datetime import datetime, timezone
+
+    from app.models.benchmark import TbPost
     from app.terminal import editor
 
-    assert editor.benchmark_hits(None, "Bitcoin falls under $60,000", __import__("datetime").datetime.now()) == []  # type: ignore[arg-type]
+    now = datetime.now(timezone.utc)
+    db.add(TbPost(source="WatcherGuru", message_id=1, text="JUST IN: Bitcoin falls under $60,000", headline="Bitcoin falls under $60,000",
+                  posted_at=now, features={}, outcome="pending", match={}))
+    db.commit()
+    assert editor.benchmark_hits(db, "Bitcoin falls under $60,000", now) == []
     assert editor._bench_on() is False

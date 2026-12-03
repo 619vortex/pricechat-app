@@ -330,6 +330,9 @@ def track(db: Session, now: datetime, settings: Any = None) -> dict[str, int]:
                     narr = {"id": n.id, "title": n.title, "at": _utc(n.discovered_at).isoformat()}  # type: ignore[union-attr]
                     break
         move = _move(db, strong, start, end, now)  # type: ignore[arg-type]
+        from app.terminal import benchmark as bench
+
+        desks_paused = comp is None and bench.desks_unknown(db, end)  # type: ignore[arg-type]
         reasons = []
         if len(outlets) >= USEFUL_MAJORS:
             reasons.append(f"{len(outlets)} major outlets followed ({', '.join(outlets[:4])})")
@@ -343,13 +346,15 @@ def track(db: Session, now: datetime, settings: Any = None) -> dict[str, int]:
         lead = round((min(firsts) - start).total_seconds() / 60) if firsts else None  # type: ignore[operator]
         w.outcome = {"checked_at": now.isoformat(), "majors_after": len(majors), "outlets_after": outlets, "first_major_at": first_major.isoformat() if first_major else None,
                      "competitor": comp, "narrative": narr, "move": move, "lead_min": lead, "reasons": reasons,
+                     "competitor_check": "paused: benchmark desks not read (Telegram terms)" if desks_paused else "checked",
                      "developments": [{"key": i.key, "title": i.title, "source": i.source, "tier": i.tier, "at": _utc(i.at).isoformat()} for i in later[:20]]}  # type: ignore[union-attr]
         if reasons:
             w.status, w.settled_at = "useful", now
             done["useful"] += 1
         elif now - start >= HORIZON:  # type: ignore[operator]
             w.status, w.settled_at = "noise", now
-            w.outcome = {**w.outcome, "reasons": [f"nothing followed within {HORIZON.days} days"]}
+            w.outcome = {**w.outcome, "reasons": [f"nothing followed within {HORIZON.days} days"
+                                                  + (" (benchmark desks not checked: Telegram reads paused)" if desks_paused else "")]}
             done["noise"] += 1
     db.commit()
     return dict(done)

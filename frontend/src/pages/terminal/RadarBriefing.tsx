@@ -13,7 +13,7 @@ type Gap = { thread: number; title: string; sources: string[]; first_at: string 
   value_level?: string; why_it_matters?: string[] };
 export type Briefing = { at: string; summary: string[]; changed: Line[]; top?: TopItem[]; ignored?: Gap[];
   accelerating: { narrative: number; title: string; level: string; confidence: number; momentum: string | null; state: string; latest: string | null; latest_key: string | null; first_at: string | null }[];
-  missing: Gap[];
+  missing: Gap[]; desks_paused?: string | null;
   viral: { post: number; handle: string; url: string; text: string; kind: string; score: number; verification: string; small_account: boolean }[];
   watch: Line[]; ready: { kind: string; id: number; text: string; finding_kind?: string; publishable: boolean; waiting_for: string[] }[] };
 
@@ -82,11 +82,12 @@ export function BriefingView({ onOpen, onNarrative }: { onOpen: (key: string) =>
               <span className="t2-meta"> · {n.level} confidence{n.momentum === "rising" ? " · rising" : ""} · since {when(n.first_at)}</span>
               {n.latest && <div className="t2-fine">Latest: {n.latest_key ? <button className="t2-link" onClick={() => onOpen(n.latest_key!)}>{n.latest}</button> : n.latest}</div>}</li>))}</ul>
         </Q>
-        <Q n={3} title="Exclusives competitors are missing" empty={data.missing.length === 0}>
+        <Q n={3} title="Exclusives competitors are missing" empty={data.missing.length === 0 && !data.desks_paused}>
+          {data.desks_paused && <p className="t2-meta">{data.desks_paused}</p>}
           <ul className="rd-plain-list">{data.missing.map((m) => (
             <li key={m.thread}><button className="t2-link" onClick={() => onOpen(m.key)}>{m.title}</button><span className="t2-meta"> · {m.sources.join(", ")} · since {when(m.first_at)}</span>
               {m.why_it_matters && m.why_it_matters.length > 0 && <div className="t2-fine">Why it matters: {m.why_it_matters.slice(0, 2).join("; ")}</div>}</li>))}</ul>
-          <p className="t2-fine">On the record, valuable to traders, and not carried by any benchmark desk.</p>
+          {!data.desks_paused && <p className="t2-fine">On the record, valuable to traders, and not carried by any benchmark desk.</p>}
           {data.ignored && data.ignored.length > 0 && (
             <details className="rd-ignored"><summary className="t2-meta">{data.ignored.length} more the desks ignored (little market value)</summary>
               <ul className="rd-plain-list">{data.ignored.map((m) => <li key={m.thread}><button className="t2-link" onClick={() => onOpen(m.key)}>{m.title}</button></li>)}</ul>

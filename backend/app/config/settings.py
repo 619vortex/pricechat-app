@@ -406,6 +406,9 @@ class Settings(BaseSettings):
     # pending clarification of Telegram's terms ("Telegram additionally prohibits data scraping ..."). off: no t.me/s request is made, and the
     # AI editor's prompts and lessons carry no benchmark-desk data. on: as before.
     telegram_preview_reads: str = Field("off", pattern="^(off|on)$")
+    # OKX and Bybit announcement APIs for the Terminal's exchange signals. off (default, 2026-12-03): their API terms are not cleared for
+    # commercial use (app/growth/sources: OKX "personal, non-commercial only", Bybit "not permitted"); the owner decides. on: read them.
+    exchange_notice_apis: str = Field("off", pattern="^(off|on)$")
     job_benchmark_seconds: int = Field(300, ge=120)
     # Telegram Pulse (owner, 2026-12-03; app/pulse). PULSE_MODE: off | shadow (records what WOULD be published, never sends) | approval
     # (drafts wait for the owner; only an explicit approval sends). No automatic mode. PULSE_OWN_METRICS (subscriber and reaction counts
