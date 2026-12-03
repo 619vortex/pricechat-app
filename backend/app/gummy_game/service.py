@@ -441,7 +441,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         if strat_live:
             strategy.unpunish(v["game"], before, seen)  # a wasted tap gives nothing extra and isn't punished
         if not any(x.startswith("🤗") for x in out["announce"]):  # a group hug is everybody's
-            league.soften(v["game"], before, times, action, seen["factor"] if strat_live else 1.0)
+            league.soften(v["game"], before, times, action, seen["factor"] if strat_live else 1.0, strategic=strat_live)
         if strat_live:
             strategy.charge(v["game"], action)  # energy is the shared budget
         out["announce"] += league.on_care(v, str(uid), action, now, seen["useful"] if seen is not None else None, smode == "live")

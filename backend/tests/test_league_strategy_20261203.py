@@ -385,3 +385,19 @@ def test_the_rules_people_read_are_the_strategic_rules_when_live() -> None:
         assert p["name"] in t
     assert "60%, 35%, 20%, 10%" in t and "Under 25 energy" in t and "same speed" in t
     assert league.rules_text(False) == league.rules_text()  # off: the rules as they were
+
+
+def test_cuddle_costs_one_energy_in_total_only_when_strategic():
+    """Owner, 2026-12-03: "Cuddles should cost one energy in total"; the live game (strategy off) keeps the League's own 3."""
+    from app.gummy_game import league, strategy
+
+    def run(strategic):
+        g = {"stats": {"energy": 60.0, "affection": 50.0, "happy": 50.0}}
+        before = dict(g["stats"])
+        league.soften(g, before, 0, "cuddle", strategic=strategic)
+        if strategic:
+            strategy.charge(g, "cuddle")
+        return 60.0 - g["stats"]["energy"]
+
+    assert run(True) == 1.0
+    assert run(False) == 3.0

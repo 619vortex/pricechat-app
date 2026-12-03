@@ -132,15 +132,19 @@ def done_today(v: dict[str, Any], uid: str, action: str, now: float) -> int:
     return int(((r.get("care") or {}).get(uid) or {}).get(action) or 0)
 
 
-def soften(g: dict[str, Any], before: dict[str, float], times: int, action: str, extra: float = 1.0) -> None:
+def soften(g: dict[str, Any], before: dict[str, float], times: int, action: str, extra: float = 1.0, strategic: bool = False) -> None:
     """After a tap the engine accepted: what it gave him shrinks with every repeat (diminishing returns), and it costs him something.
-    extra: the strategic factor (team freshness, too tired, not sleepy), on top of the person's own repeats."""
+    extra: the strategic factor (team freshness, too tired, not sleepy), on top of the person's own repeats.
+    strategic: the strategic League is live; its energy costs (strategy.ENERGY_COST) replace the energy trade-offs here (owner, 2026-12-03:
+    "Cuddles should cost one energy in total")."""
     f = GAIN[min(times, len(GAIN) - 1)] * extra
     for k, was in before.items():
         d = g["stats"].get(k, 0) - was
         if d > 0 and f < 1:
             g["stats"][k] = engine.r2(was + d * f)
     for k, d in TRADEOFF.get(action, {}).items():
+        if strategic and k == "energy":
+            continue
         was = g["stats"][k]
         g["stats"][k] = engine.r2(max(min(was, engine.GENTLE_FLOOR), was + d))  # a cost never takes a need below the gentle floor
 
