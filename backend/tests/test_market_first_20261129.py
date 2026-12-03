@@ -133,8 +133,8 @@ def test_a_verified_move_goes_to_the_owner_in_preview_and_never_to_x(db: Session
     assert len(out["sent"]) == 1 and bot.sent[0]["chat"] == "6359691272"
     cap = bot.sent[0]["caption"]
     assert cap.startswith("🔎 PREVIEW") and cap.rstrip().endswith("@thepricechat")
-    # owner, 2026-12-03: one sentence; "Hyperliquid's ... perp" keeps it from being mistaken for the official level
-    assert "Hyperliquid's S&amp;P 500 perp falls 2.1% today to 6,850.00.\n\n@thepricechat" in cap
+    # owner, 2026-12-03: one wire sentence; "on Hyperliquid" keeps it from being mistaken for the official level
+    assert "S&amp;P 500 falls 2.1% today to 6,850.00 on Hyperliquid.\n\n@thepricechat" in cap
     assert "typical day" not in cap and "It tracks" not in cap and "<b>" not in cap
     assert "Source" not in cap and "<a href" not in cap
     ev = db.scalars(select(NdEvent).where(NdEvent.topic == "lane")).one()
@@ -171,9 +171,9 @@ def test_repeats_wait_unless_the_move_grows_and_majors_skip_quotas(db: Session, 
     db.commit()
     t = TUE + timedelta(hours=1)
     _run(db, preview, FakeReader({"xyz:GOLD": 3600.0}, {"xyz:GOLD": 3530.0}, now=t), now=t, bot=bot)  # -1.9% in 24 h: significant
-    assert len(bot.sent) == 2 and "Hyperliquid's Gold perp falls 1.9% in 24 hours to $3,530.00." in bot.sent[-1]["caption"]
+    assert len(bot.sent) == 2 and "Gold falls 1.9% in 24 hours to $3,530.00 on Hyperliquid." in bot.sent[-1]["caption"]
     _run(db, preview, FakeReader({"xyz:CL": 80.0}, {"xyz:CL": 72.0}, now=t + timedelta(minutes=20)), now=t + timedelta(minutes=20), bot=bot)  # -10%: major
-    assert len(bot.sent) == 3 and "Hyperliquid's WTI crude perp falls 10.0% in 24 hours to $72.00." in bot.sent[-1]["caption"]
+    assert len(bot.sent) == 3 and "WTI crude plunges 10.0% in 24 hours to $72.00 on Hyperliquid." in bot.sent[-1]["caption"]
     assert "BREAKING" not in bot.sent[-1]["caption"]
 
 
@@ -202,7 +202,7 @@ def test_one_post_per_class_and_direction(db: Session, preview: Any) -> None:
     _run(db, preview, r, bot=bot)
     assert len(bot.sent) == 1
     cap = bot.sent[0]["caption"]
-    assert "Hyperliquid's S&amp;P 500 perp falls 2.9% today to 6,800.00." in cap and "Also:" not in cap  # the others are on the card
+    assert "S&amp;P 500 falls 2.9% today to 6,800.00 on Hyperliquid." in cap and "Also:" not in cap  # the others are on the card
     # crypto keeps its name, but says where the price is from
     bot2 = Bot()
     later = TUE + timedelta(minutes=20)  # past the lane gap after the S&P post

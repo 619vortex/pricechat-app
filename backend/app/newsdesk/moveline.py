@@ -19,9 +19,20 @@ def pct(p: float) -> str:
     return f"{abs(p):.1f}%" if abs(p) >= 0.95 else f"{abs(p):.2f}%"
 
 
-def sentence(name: str, change: float, when: str, price: str) -> str:
-    """The whole caption: asset, direction, size, timeframe, price. Plain verbs only: the size says how big it is."""
-    return f"{name} {'rises' if change > 0 else 'falls'} {pct(change)} {when} to {price}."
+STRONG = 2.0  # a move at least this many times its asset's own line is "surges"/"plunges" (marketlane.MAJOR_MULTIPLE, desk ratio)
+
+
+def verb(change: float, ratio: float = 0.0) -> str:
+    """Owner, 2026-12-03: "rises, falls, surges or plunges appropriately": the strong verb only for an outsized move for that asset."""
+    if ratio >= STRONG:
+        return "surges" if change > 0 else "plunges"
+    return "rises" if change > 0 else "falls"
+
+
+def sentence(name: str, change: float, when: str, price: str, ratio: float = 0.0, venue: str = "") -> str:
+    """The whole caption, as a wire headline: asset, verb, size, timeframe, price, and where the price is from when it isn't the asset's
+    own market ("Gold rises 3.0% in 24 hours to $3,746.70 on Hyperliquid")."""
+    return f"{name} {verb(change, ratio)} {pct(change)} {when} to {price}{f' on {venue}' if venue else ''}."
 
 
 def _money(symbol: str, v: float) -> str:
@@ -48,7 +59,7 @@ def desk_line(ev: Any, platform: str) -> str:
     when = WINDOW_WORDS[window]
     if window == "day" and str(f.get("session") or "") == "close":
         when = "on the day"
-    return sentence(name, float(lead["change"]), when, _money(symbol, float(lead["price"])))
+    return sentence(name, float(lead["change"]), when, _money(symbol, float(lead["price"])), float(f.get("ratio") or 0))
 
 
 def telegram(line: str, sign: str = "@thepricechat") -> tuple[str, str]:

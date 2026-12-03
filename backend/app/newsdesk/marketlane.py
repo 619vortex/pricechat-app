@@ -523,18 +523,16 @@ def headline(g: list[Move], now: datetime) -> str:
     return f"{label(lead.inst)} {verb} {abs(lead.pct):.1f}% {window_words(lead, now)}"
 
 
-def lane_name(inst: Inst) -> str:
-    """The instrument as the one-line caption names it: "Bitcoin"; a trade.xyz perpetual is "Hyperliquid's Gold perp" (never the asset)."""
-    return f"Hyperliquid's {label(inst)}" if perp(inst) else inst.name
-
-
 def caption(g: list[Move], now: datetime) -> tuple[str, str]:
-    """(html, plain). Owner, 2026-12-03: one factual sentence (asset, change, timeframe, price), then the signature; the card shows the rest."""
+    """(html, plain). Owner, 2026-12-03: one wire-style sentence (asset, rises/falls or surges/plunges, change, timeframe, price), then the
+    signature. Outside crypto the price is a Hyperliquid perpetual's, so the sentence says where it is from ("... to $3,746.70 on
+    Hyperliquid") instead of "Hyperliquid's Gold perp"; the card's footer says it is a perpetual."""
     from app.newsdesk import moveline
 
     lead = g[0]
     when = "today" if lead.window == "day" else window_words(lead, now)
-    return moveline.telegram(moveline.sentence(lane_name(lead.inst), lead.pct, when, price_text(lead.inst, lead.price)), SIGN)
+    venue = "Hyperliquid" if perp(lead.inst) else ""
+    return moveline.telegram(moveline.sentence(lead.inst.name, lead.pct, when, price_text(lead.inst, lead.price), lead.ratio, venue), SIGN)
 
 
 CHART_BARS = {"1h": ("1m", timedelta(hours=1)), "4h": ("5m", timedelta(hours=4)), "24h": ("15m", timedelta(hours=24))}
@@ -561,113 +559,118 @@ def _fmt_t(t: float, span: float) -> str:
     return f"{d:%d %b %H:%M}" if span > 20 * 3600 else f"{d:%H:%M}"
 
 
+def _ticks(lo: float, hi: float, n: int = 4) -> list[float]:
+    """About n round price levels between lo and hi (1, 2, 2.5 or 5 times a power of ten apart)."""
+    import math
+
+    span = hi - lo
+    if span <= 0:
+        return [lo]
+    raw = span / n
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(s * mag for s in (1, 2, 2.5, 5, 10) if s * mag >= raw)
+    first = math.ceil(lo / step) * step
+    return [first + i * step for i in range(int((hi - first) / step) + 1)]
+
+
 def card(g: list[Move], now: datetime, spark: list[float] | None = None, series: list[tuple[float, float]] | None = None) -> bytes:
-    """The Price Chat market card, v3 (owner, 2026-12-03: "improve the graphics, it looks awful"). Built to read on a phone, where
-    Telegram shows it about 800 px wide: the asset's logo and name, the move huge, the price, then the window's real price path big and
-    bold with a glow, its start line and the price now. Nothing small that matters. Prices from Hyperliquid."""
-    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    """The Price Chat Terminal market card, v4: one template for every market (owner, 2026-12-03: "one premium, recognizable identity";
+    "recognizable asset icons, consistent typography, larger charts, clear price labels and minimal branding; no excessive glow, empty
+    space or clutter"). Header: the asset's icon and name, the window; the price and the move on the right. Then the window's real price
+    path across the full width with a price scale, the start line and the price now. One footer line. Prices from Hyperliquid."""
+    from PIL import Image, ImageChops, ImageDraw
 
     from app.predictions.cards import GREEN, MUTED, RED, SOFT, SS, TEXT, _anton, _C, _inter, _logo
 
     lead = g[0]
     w, h = 1280, 720
     c = _C(w, h)
-    col = GREEN if lead.up else RED
-    dark = tuple(int(v * 0.16) for v in col)
-
-    # ground: near-black, washed with the move's colour from the bottom right
-    ground = Image.new("RGB", c.img.size, (6, 8, 9))
-    wash = Image.new("L", c.img.size, 0)
-    wd = ImageDraw.Draw(wash)
-    for i in range(0, c.img.height, 4):
-        wd.line((0, i, c.img.width, i), fill=int(255 * (i / c.img.height) ** 1.6))
-    ground.paste(Image.new("RGB", c.img.size, dark), (0, 0), wash)
-    c.img.paste(ground, (0, 0))
+    up = lead.up
+    col = GREEN if up else RED
+    BG, PANEL, GRID = (9, 11, 13), (14, 17, 20), (30, 35, 39)
+    c.img.paste(Image.new("RGB", c.img.size, BG), (0, 0))
     c.d = ImageDraw.Draw(c.img)
-    c.glow(w * 0.78, h * 0.62, 360, col, 34)
+    pad = 56
 
-    pad = 60
-    # header: logo, name, window chip; the brand on the right
+    # header: icon + name + window on the left; price + move on the right
     try:
-        _logo(c, lead.inst.key, pad + 34, 78, 34)
+        _logo(c, lead.inst.key, pad + 36, 86, 36)
     except Exception:  # noqa: BLE001 - an asset without artwork still gets its card
-        c.d.ellipse(((pad) * SS, 44 * SS, (pad + 68) * SS, 112 * SS), fill=col)
+        c.d.ellipse((pad * SS, 50 * SS, (pad + 72) * SS, 122 * SS), fill=PANEL)
     c.d = ImageDraw.Draw(c.img)
-    name = label(lead.inst).upper()
-    c.text((pad + 88, 78), name, c.fit(name, w * 0.5, 64, 36), TEXT, anchor="lm")
-    c.text((w - pad, 66), "PRICE CHAT", _anton(30), TEXT, anchor="rm")
-    c.text((w - pad, 98), f"{now:%d %b · %H:%M} UTC", _inter(19, "SemiBold"), MUTED, anchor="rm")
-
-    # the move: arrow + percentage, huge; the price under it; the window as a chip
-    big = f"{abs(lead.pct):.1f}%" if abs(lead.pct) >= 0.95 else f"{abs(lead.pct):.2f}%"
-    bf = c.fit(big, 380, 160, 90)
-    ax, ay, s = pad + 34, 238, 30  # the arrow, drawn (fonts lack a clean triangle)
-    tri = [(ax - s, ay - s * 0.55), (ax + s, ay - s * 0.55), (ax, ay + s * 0.75)] if not lead.up else \
-          [(ax - s, ay + s * 0.55), (ax + s, ay + s * 0.55), (ax, ay - s * 0.75)]
-    c.d.polygon([(x * SS, y * SS) for x, y in tri], fill=col)
-    c.text((pad + 82, 238), big, bf, col, anchor="lm")
+    name = lead.inst.name.upper()
+    c.text((pad + 92, 70), name, c.fit(name, 560, 60, 34), TEXT, anchor="lm")
+    span_words = {"1h": "Last hour", "4h": "Last 4 hours", "24h": "Last 24 hours", "day": "Today"}.get(lead.window, window_words(lead, now))
+    sub = f"{CLASSES[lead.inst.cls]}  ·  {span_words}"
+    c.text((pad + 94, 116), sub, _inter(22, "SemiBold"), MUTED, anchor="lm")
     price = price_text(lead.inst, lead.price)
-    c.text((pad, 400), price, c.fit(price, 440, 76, 44), TEXT, anchor="lm")
-    win = window_words(lead, now)
-    win = win[0].upper() + win[1:]
-    wf = _inter(24, "Bold")
-    ww = c.tw(win, wf) + 36
-    c.rect((pad, 452, pad + ww, 494), (*[int(v * 0.35) for v in col],), r=21)
-    c.text((pad + ww / 2, 473), win, wf, TEXT, anchor="mm")
-    others = [m for m in g[1:4]]
-    for i, m in enumerate(others):
-        c.text((pad, 536 + i * 34), f"{label(m.inst)}  {pct_text(m.pct)}", _inter(24, "Bold"), GREEN if m.up else RED)
+    c.text((w - pad, 70), price, c.fit(price, 470, 60, 34), TEXT, anchor="rm")
+    move = f"{'▲' if up else '▼'} {pct_text(lead.pct).lstrip('+−-')}"
+    mf = _inter(26, "Bold")
+    mw = c.tw(move, mf) + 30
+    c.rect((w - pad - mw, 98, w - pad, 136), tuple(int(v * 0.22) for v in col), r=10)
+    c.text((w - pad - mw / 2, 117), move, mf, col, anchor="mm")
 
-    # the chart: the right 62% of the card, big and bold
+    # the chart panel
+    px0, py0, px1, py1 = pad, 166, w - pad, 640
+    c.rect((px0, py0, px1, py1), PANEL, r=18)
+    x0, x1, y0, y1 = px0 + 24, px1 - 118, py0 + 34, py1 - 46
     pts = list(series or [])
     if len(pts) < 8 and spark and len(spark) >= 8:
         pts = [(float(i), v) for i, v in enumerate(spark)]
-    x0, x1, y0, y1 = 590, w - pad - 10, 190, 600
     if len(pts) >= 8:
         t0, t1 = pts[0][0], pts[-1][0]
         vals = [v for _, v in pts]
-        lo, hi = min(vals), max(vals)
-        padv = (hi - lo) * 0.1 or hi * 0.001
+        lo, hi = min(vals + [lead.ref]), max(vals + [lead.ref])
+        padv = (hi - lo) * 0.08 or hi * 0.001
         lo_, hi_ = lo - padv, hi + padv
         X = lambda t: x0 + (x1 - x0) * ((t - t0) / (t1 - t0) if t1 > t0 else 0)  # noqa: E731
         Y = lambda v: y1 - (y1 - y0) * (v - lo_) / (hi_ - lo_)  # noqa: E731
+        tf = _inter(17, "Medium")
+        ny = Y(pts[-1][1])
+        sy = Y(lead.ref)
+        if abs(sy - ny) < 34:  # the start tag steps away from the price-now tag instead of covering it
+            sy = ny + (34 if sy >= ny else -34)
+        for tv in _ticks(lo_, hi_):  # price scale on the right, faint grid; no scale label under a tag
+            ty = Y(tv)
+            if y0 - 2 <= ty <= y1 + 2:
+                c.d.line((x0 * SS, ty * SS, x1 * SS, ty * SS), fill=GRID, width=SS)
+                if abs(ty - sy) > 32 and abs(ty - ny) > 32:
+                    c.text((x1 + 16, ty), price_text(lead.inst, tv), tf, MUTED, anchor="lm")
         xy = [(X(t) * SS, Y(v) * SS) for t, v in pts]
-        # area: the colour fading down to nothing
         mask = Image.new("L", c.img.size, 0)
-        ImageDraw.Draw(mask).polygon(xy + [(xy[-1][0], (y1 + 60) * SS), (xy[0][0], (y1 + 60) * SS)], fill=255)
+        ImageDraw.Draw(mask).polygon(xy + [(xy[-1][0], y1 * SS), (xy[0][0], y1 * SS)], fill=255)
         fade = Image.new("L", c.img.size, 0)
         fd = ImageDraw.Draw(fade)
-        top = min(y for _, y in xy)
-        for yy in range(int(top), int((y1 + 60) * SS), 2):
-            fd.line((0, yy, c.img.width, yy), fill=int(110 * (1 - (yy - top) / ((y1 + 60) * SS - top)) ** 1.3))
-        edge = Image.new("L", c.img.size, 255)  # the fill fades in from the left: no hard edge where the path starts
-        ed = ImageDraw.Draw(edge)
-        for i in range(int(120 * SS)):
-            ed.line((x0 * SS + i, 0, x0 * SS + i, c.img.height), fill=int(255 * i / (120 * SS)))
-        ed.rectangle((0, 0, x0 * SS, c.img.height), fill=0)
-        c.img.paste(Image.new("RGB", c.img.size, col), (0, 0), ImageChops.multiply(ImageChops.multiply(mask, fade), edge))
-        # glow under the line, then the line
-        glow = Image.new("RGBA", c.img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(glow).line(xy, fill=(*col, 150), width=16 * SS, joint="curve")
-        glow = glow.filter(ImageFilter.GaussianBlur(12 * SS))
-        c.img.paste(glow, (0, 0), glow)
+        top = int(min(y for _, y in xy))
+        for yy in range(top, int(y1 * SS), 2):
+            fd.line((0, yy, c.img.width, yy), fill=int(70 * (1 - (yy - top) / (y1 * SS - top))))
+        c.img.paste(Image.new("RGB", c.img.size, col), (0, 0), ImageChops.multiply(mask, fade))
         c.d = ImageDraw.Draw(c.img)
-        ref = lead.ref if lo_ <= lead.ref <= hi_ else pts[0][1]
-        ry, xx = Y(ref) * SS, x0 * SS
+        ry, xx = Y(lead.ref) * SS, x0 * SS  # where the window started
         while xx < x1 * SS:
-            c.d.line((xx, ry, min(xx + 12 * SS, x1 * SS), ry), fill=(90, 98, 94), width=2 * SS)
-            xx += 22 * SS
-        c.d.line(xy, fill=col, width=6 * SS, joint="curve")
+            c.d.line((xx, ry, min(xx + 10 * SS, x1 * SS), ry), fill=(105, 112, 108), width=2 * SS)
+            xx += 18 * SS
+        c.d.line(xy, fill=col, width=5 * SS, joint="curve")
+        sf = _inter(17, "Bold")
+        stxt = price_text(lead.inst, lead.ref)
+        sw = c.tw(stxt, sf) + 20
+        c.rect((x1 + 8, sy - 15, x1 + 8 + sw, sy + 15), (58, 63, 66), r=8)  # the start price: a grey tag on the scale
+        c.text((x1 + 8 + sw / 2, sy), stxt, sf, TEXT, anchor="mm")
         ex, ey = X(pts[-1][0]), Y(pts[-1][1])
-        c.d.ellipse(((ex - 13) * SS, (ey - 13) * SS, (ex + 13) * SS, (ey + 13) * SS), fill=(*[int(v * 0.45) for v in col],))
-        c.d.ellipse(((ex - 8) * SS, (ey - 8) * SS, (ex + 8) * SS, (ey + 8) * SS), fill=TEXT)
-        lf = _inter(20, "SemiBold")
-        below = lead.up  # the label goes on the side away from the path: under the start line for a rise, over it for a fall
-        c.text((x0, Y(ref) + 14 if below else Y(ref) - 14), f"Start  {price_text(lead.inst, ref)}", lf, SOFT, anchor="la" if below else "ld")
-    # footer
-    c.text((pad, h - 40), "@thepricechat", _inter(21, "Bold"), SOFT, anchor="lm")
-    src = "Hyperliquid perpetual · not the official price" if any(perp(m.inst) for m in g) else "Data: Hyperliquid"
-    c.text((w - pad, h - 40), src, _inter(19, "Medium"), MUTED, anchor="rm")
+        c.d.ellipse(((ex - 7) * SS, (ey - 7) * SS, (ex + 7) * SS, (ey + 7) * SS), fill=col, outline=TEXT, width=2 * SS)
+        pf = _inter(18, "Bold")
+        pw = c.tw(price, pf) + 20
+        c.rect((x1 + 8, ey - 16, x1 + 8 + pw, ey + 16), col, r=8)  # the price now, on the scale
+        c.text((x1 + 8 + pw / 2, ey), price, pf, BG, anchor="mm")
+        if series:
+            c.text((x0, py1 - 22), _fmt_t(t0, t1 - t0) + " UTC", _inter(16, "Medium"), MUTED, anchor="lm")
+            c.text((x1, py1 - 22), "Now", _inter(16, "Medium"), MUTED, anchor="rm")
+    others = "    ".join(f"{m.inst.name} {pct_text(m.pct)}" for m in g[1:4])
+    # footer: one line
+    c.text((pad, 682), "PRICE CHAT TERMINAL", _anton(22), TEXT, anchor="lm")
+    right = (f"{others}    " if others else "") + ("Hyperliquid perpetual" if perp(lead.inst) else "Hyperliquid") + f"  ·  {now:%d %b %H:%M} UTC"
+    c.text((w - pad, 682), right, _inter(17, "Medium"), MUTED, anchor="rm")
     return c.png()
 
 
