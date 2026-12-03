@@ -300,6 +300,8 @@ class Settings(BaseSettings):
     versus_mode: str = Field("off", pattern="^(off|live)$")
     # the GUMMY VS BAKED Tamagotchi League (app/gummy_game/league.py); while live it replaces versus and the old weekly match: off | live
     league_mode: str = Field("off", pattern="^(off|live)$")
+    # the strategic League rules (app/gummy_game/strategy.py), only while league_mode is live: off | preview (counted, shown to the owner only) | live
+    league_strategy: str = Field("off", pattern="^(off|preview|live)$")
     # the Telegram Ads onboarding funnel (app/gummy_game/ads.py): off | preview (only the owner's Telegram) | live
     tg_ads_mode: str = Field("off", pattern="^(off|preview|live)$")
     # daily care goals (app/gummy_game/goals.py): off | prepare (goals, no claims) | live (claims while the treasury is funded and verified)

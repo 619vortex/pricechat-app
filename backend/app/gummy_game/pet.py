@@ -159,8 +159,9 @@ def tick(g: dict[str, Any], now: float, rnd: random.Random) -> list[str]:
         if mid < float(p.get("nap_until") or 0):
             _add(g, "energy", 40 * h)
         else:
+            equal = g.get("equal_decay") or {}  # the strategic League's equal bears (strategy.py)
             for k, d in DECAY[_who()].items():
-                _add(g, k, -d * h, FLOOR[k])
+                _add(g, k, -equal.get(k, d) * h, FLOOR[k])
         if p["ill"] and mid >= p["ill"]["until"]:
             engine._say(g, W.SLEPT_OFF[_who()].format(ill=W.ILLNESS[p["ill"]["key"]]["name"]))
             p["ill"] = None
