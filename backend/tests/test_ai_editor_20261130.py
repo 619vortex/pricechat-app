@@ -60,22 +60,23 @@ UPBIT = {"success": True, "data": {"notices": [
     {"listed_at": "2026-11-30T23:30:00+09:00", "id": 6901, "title": "이니시아(INIT) 신규 거래지원 안내 (KRW, BTC, USDT 마켓)"},
     {"listed_at": "2026-11-30T23:10:00+09:00", "id": 6900, "title": "이니시아(INIT) 거래 유의 종목 지정 기간 연장 안내"},
     {"listed_at": "2026-11-30T22:10:00+09:00", "id": 6899, "title": "웨이브(WAVES) 거래지원 종료 안내"}]}}
-def tg_page(channel: str, posts: list[tuple[int, str, datetime, str]]) -> str:
-    """A t.me/s preview page in Telegram's markup (as read 2026-11-30)."""
-    out = []
-    for mid, text, at, link in posts:
-        out.append(f'<div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message" data-post="{channel}/{mid}">'
-                   f'<div class="tgme_widget_message_text js-message_text" dir="auto">{text}' + (f'<br/><a href="{link}">More</a>' if link else "") + '</div>'
-                   f'<a class="tgme_widget_message_date"><time datetime="{at.isoformat()}">x</time></a></div></div>')
-    return "<html>" + "".join(out) + "</html>"
+def _ms(t: datetime) -> int:
+    return int(t.timestamp() * 1000)
 
 
-BYBIT_TG = tg_page("Bybit_Announcements", [
-    (10200, "Ready to climb the leaderboard and earn up to 350 USDT every week?", NOW - timedelta(hours=2), ""),
-    (10201, "New TradFi Perpetual Contract Listing: NVDUSDT, DISUSDT, SNDQUSDT", NOW - timedelta(minutes=10), "")])
-OKX_TG = tg_page("OKXAnnouncements", [
-    (900, "Get a share of 50K USDG in rewards when you trade ANTx on our DEX.", NOW - timedelta(hours=3), "https://web3.okx.com/ul/x"),
-    (901, "xANT/USDC spot trading is now live on OKX.", NOW - timedelta(minutes=20), "https://www.okx.com/help/okx-to-list-xant")])
+# the exchanges' own announcement APIs (2026-12-03: replace their Telegram channels), in the shapes read on 2026-12-03
+BYBIT_API = {"retCode": 0, "retMsg": "OK", "result": {"total": 2, "list": [
+    {"title": "Ready to climb the leaderboard and earn up to 350 USDT every week?", "description": "", "tags": ["Campaign"],
+     "type": {"key": "latest_activities", "title": "Latest Campaigns"}, "url": "https://announcements.bybit.com/en-US/article/leaderboard--art10200/",
+     "dateTimestamp": _ms(NOW - timedelta(hours=2)), "publishTime": _ms(NOW - timedelta(hours=2))},
+    {"title": "New listing: Listing of NVDUSDT on Bybit TradFi Perpetual on Nov 30, 2026, 3:30PM UTC", "description": "", "tags": ["Derivatives"],
+     "type": {"key": "new_crypto", "title": "New Listings"}, "url": "https://announcements.bybit.com/en-US/article/new-listing-nvdusdt--art10201/",
+     "dateTimestamp": _ms(NOW - timedelta(minutes=10)), "publishTime": _ms(NOW - timedelta(minutes=10))}]}}
+OKX_API = {"code": "0", "msg": "", "data": [{"totalPage": "1", "details": [
+    {"annType": "announcements-others", "title": "Get a share of 50K USDG in rewards when you trade ANTx on our DEX.",
+     "url": "https://www.okx.com/help/antx-rewards", "pTime": str(_ms(NOW - timedelta(hours=3)))},
+    {"annType": "announcements-new-listings", "title": "OKX to list xANT/USDC for spot trading", "url": "https://www.okx.com/help/okx-to-list-xant",
+     "pTime": str(_ms(NOW - timedelta(minutes=20)))}]}]}
 
 
 def settings(**kw):
@@ -95,11 +96,11 @@ def test_sec_8k_only_watched_companies_and_material_items() -> None:
 
 
 def test_exchange_announcements_listings_only_no_campaigns_and_upbit_in_plain_english() -> None:
-    by = sg.channel_signals(BYBIT_TG, "Bybit_Announcements", "Bybit")
-    assert [s["title"] for s in by] == ["Bybit: New TradFi Perpetual Contract Listing: NVDUSDT, DISUSDT, SNDQUSDT"]  # the leaderboard promo is noise
-    assert by[0]["url"] == "https://t.me/Bybit_Announcements/10201" and by[0]["facts"]["type"] == "listing"
-    okx = sg.channel_signals(OKX_TG, "OKXAnnouncements", "OKX")
-    assert [s["title"] for s in okx] == ["OKX: xANT/USDC spot trading is now live on OKX."] and okx[0]["url"] == "https://www.okx.com/help/okx-to-list-xant"
+    by = sg.bybit_signals(BYBIT_API)
+    assert [s["title"] for s in by] == ["Bybit: New listing: Listing of NVDUSDT on Bybit TradFi Perpetual on Nov 30, 2026, 3:30PM UTC"]  # the promo is noise
+    assert by[0]["url"].startswith("https://announcements.bybit.com/") and by[0]["facts"]["type"] == "listing" and by[0]["facts"]["ticker"] == "NVD"
+    okx = sg.okx_signals(OKX_API)
+    assert [s["title"] for s in okx] == ["OKX: OKX to list xANT/USDC for spot trading"] and okx[0]["url"] == "https://www.okx.com/help/okx-to-list-xant"
     up = sg.upbit_signals(UPBIT)
     assert [s["title"] for s in up] == ["Upbit adds INIT trading (KRW,BTC,USDT markets)", "Upbit to end WAVES trading"]
     assert up[0]["at"] == datetime(2026, 11, 30, 14, 30, tzinfo=UTC)
@@ -168,10 +169,12 @@ def mock_transport() -> httpx.MockTransport:
         u = str(req.url)
         if "sec.gov" in u:
             return httpx.Response(200, text=SEC_ATOM)
-        if "t.me/s/Bybit_Announcements" in u:
-            return httpx.Response(200, text=BYBIT_TG)
-        if "t.me/s/OKXAnnouncements" in u:
-            return httpx.Response(200, text=OKX_TG)
+        if "t.me" in u:
+            raise AssertionError(f"no Telegram read: {u}")
+        if "api.bybit.com/v5/announcements" in u:
+            return httpx.Response(200, json=BYBIT_API)
+        if "okx.com/api/v5/support/announcements" in u:
+            return httpx.Response(200, json=OKX_API)
         if "upbit" in u:
             return httpx.Response(200, json=UPBIT)
         if "binance" in u:
