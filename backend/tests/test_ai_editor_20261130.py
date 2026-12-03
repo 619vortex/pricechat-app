@@ -540,3 +540,14 @@ def test_the_report_goes_to_the_owner_once_a_day(db: Session, monkeypatch: pytes
     assert asyncio.run(edreport.tick(db, at, settings(), state)) == "sent"
     assert asyncio.run(edreport.tick(db, at + timedelta(hours=2), settings(), state)) == "refreshed"
     assert len(sent) == 1 and sent[0][0] == f"editor:report:{(NOW - timedelta(days=1)).date()}" and "shadow (nothing posted)" in sent[0][1] and "3 decisions to judge" in sent[0][1]
+
+
+import pytest as _pytest_reads
+
+
+@_pytest_reads.fixture(autouse=True)
+def _preview_reads_on(monkeypatch):
+    """These tests exercise t.me/s reading (faked transport); production keeps it paused (TELEGRAM_PREVIEW_READS=off, owner 2026-12-03)."""
+    from app.terminal import benchmark as _bench
+
+    monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)

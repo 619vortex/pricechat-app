@@ -229,3 +229,14 @@ def test_job_is_skipped_while_off(client: TestClient) -> None:
     names = {s.name for s in build_jobs(client.app.state.runtime)}
     assert "newsdesk.benchmark" in names  # under newsdesk.: production's SCHEDULER_ONLY_JOBS runs it with no env change
     assert client.post("/api/jobs/newsdesk.benchmark/run").json()["status"] == "skipped"
+
+
+import pytest as _pytest_reads
+
+
+@_pytest_reads.fixture(autouse=True)
+def _preview_reads_on(monkeypatch):
+    """These tests exercise t.me/s reading (faked transport); production keeps it paused (TELEGRAM_PREVIEW_READS=off, owner 2026-12-03)."""
+    from app.terminal import benchmark as _bench
+
+    monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)

@@ -361,6 +361,8 @@ def market_move(db: Session, asset: str | None, since: datetime, until: datetime
 def benchmark_hits(db: Session, title: str, at: datetime) -> list[dict[str, Any]]:
     from app.terminal import benchmark as bench
 
+    if not bench.reads_on():  # paused (TELEGRAM_PREVIEW_READS=off): no Telegram-derived data in the model's prompts or lessons
+        return []
     rows = list(db.scalars(select(TbPost).where(TbPost.posted_at >= at - timedelta(hours=12), TbPost.posted_at <= at + timedelta(hours=12))))
     idx = bench.Index([{"at": _utc(r.posted_at), "titles": [r.headline], "ref": r} for r in rows])
     out = []
@@ -369,6 +371,12 @@ def benchmark_hits(db: Session, title: str, at: datetime) -> list[dict[str, Any]
         out.append({"desk": bench.COMPETITORS.get(r.source, {}).get("name", r.source), "source": r.source, "at": _utc(r.posted_at).isoformat(),  # type: ignore[union-attr]
                     "min": round(((_utc(r.posted_at) or at) - at).total_seconds() / 60)})
     return out
+
+
+def _bench_on() -> bool:
+    from app.terminal import benchmark as bench
+
+    return bench.reads_on()
 
 
 def _words(t: str) -> set[str]:
@@ -421,7 +429,7 @@ def pack(db: Session, d: EdDecision, now: datetime, state: dict[str, Any]) -> di
         "sources": [{"name": m.get("name"), "official": int(m.get("tier", 2)) == 0, "min_after_first": round(((_utc(datetime.fromisoformat(m["at"])) or first) - first).total_seconds() / 60)}
                     for m in (d.sources or [])[:8] if m.get("at")],
         "confirmed": d.confirmed_at is not None, "confirmed_by": (d.facts or {}).get("confirmed_by", ""),
-        "benchmark": benchmark_hits(db, d.title, first)[:4],
+        "benchmark": benchmark_hits(db, d.title, first)[:4], "benchmark_on": _bench_on(),
         "market": move,
         "our_recent": [o["titles"][0][:120] for o in ours[:10]],
         "today": {"would_publish": int((state.get("today") or {}).get(now.date().isoformat(), 0))},
@@ -497,7 +505,7 @@ def prompt(p: dict[str, Any]) -> str:
     lines.append(f"Independently confirmed: {'yes, ' + p['confirmed_by'] if p['confirmed'] else 'not yet'}")
     if p["benchmark"]:
         lines.append("Benchmark desks: " + "; ".join(f"{b['desk']} posted it {abs(b['min'])} min {'after' if b['min'] >= 0 else 'before'} we first saw it" for b in p["benchmark"]))
-    else:
+    elif p.get("benchmark_on", True):
         lines.append("Benchmark desks: none has posted it")
     if p.get("primary"):
         lines.append(f"Primary source: {p['primary']}")

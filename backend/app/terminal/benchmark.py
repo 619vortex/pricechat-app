@@ -157,7 +157,21 @@ def subject_of(headline: str) -> str:
     return "other"
 
 
+PAUSED = "paused: Telegram terms (TELEGRAM_PREVIEW_READS=off)"
+
+
+def reads_on(settings: Any = None) -> bool:
+    """Whether t.me/s previews may be read at all (TELEGRAM_PREVIEW_READS; owner, 2026-12-03: paused pending Telegram's terms)."""
+    if settings is None:
+        from app.config.settings import get_settings
+
+        settings = get_settings()
+    return str(getattr(settings, "telegram_preview_reads", "off")) == "on"
+
+
 async def fetch(client: httpx.AsyncClient, channel: str, before: int | None = None) -> tuple[str | None, str | None]:
+    if not reads_on():
+        return None, PAUSED
     url = PREVIEW.format(channel=channel) + (f"?before={before}" if before else "")
     try:
         r = await client.get(url, headers={"User-Agent": UA, "Accept": "text/html"}, follow_redirects=False, timeout=15.0)
