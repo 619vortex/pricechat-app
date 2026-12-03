@@ -540,6 +540,10 @@ async def read_sources(db: Session, client: httpx.AsyncClient, now: datetime, st
     async def announcements(src: str) -> None:
         """The exchange's own announcement API: its lists one after the other (a few requests per INTERVAL), one signal per notice."""
         parse, exchange = ANN_PARSERS[src]
+        from app.config.settings import get_settings
+
+        if str(getattr(get_settings(), "exchange_notice_apis", "off")) != "on":  # licence not cleared (growth/sources: OKX personal
+            return _health(state, src, now, "paused: API licence not cleared (EXCHANGE_NOTICE_APIS=off)")  # non-commercial, Bybit not permitted)
         got: dict[str, dict[str, Any]] = {}
         errors: list[str] = []
         for url in ANN_FEEDS[src]:

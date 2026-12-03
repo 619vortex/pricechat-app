@@ -554,3 +554,6 @@ def _preview_reads_on(monkeypatch):
     from app.terminal import benchmark as _bench
 
     monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)
+    from app.config.settings import get_settings as _gs
+
+    monkeypatch.setattr(_gs(), "exchange_notice_apis", "on")  # the API readers are tested; production keeps them off (licences)

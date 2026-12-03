@@ -287,3 +287,46 @@ def test_competitor_measures_say_paused_instead_of_nobody_posted_it(db: Session)
                                                          "desks_paused": briefing.desks_paused(db, NOW)})[0]
     h = compete.head_to_head(db, NOW, 7)
     assert h["desks"] == [] and h["paused"] == bench.PAUSED and "paused" in h["notes"][0]
+
+
+
+import pytest as _pt
+
+
+@_pt.fixture(autouse=True)
+def _exchange_apis_on(request, monkeypatch):
+    """These tests exercise the API readers; production keeps them off until the owner clears the licences (EXCHANGE_NOTICE_APIS)."""
+    if "stays_off" not in request.node.name:
+        from app.config.settings import get_settings
+
+        monkeypatch.setattr(get_settings(), "exchange_notice_apis", "on")
+
+
+def test_exchange_apis_stays_off_by_default_and_make_no_request() -> None:
+    import asyncio
+
+    import httpx
+
+    from app.config.settings import get_settings
+    from app.terminal import signals
+
+    assert get_settings().exchange_notice_apis == "off"
+
+    class Refuse(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            raise AssertionError(f"no request while off: {request.url}")
+
+    state: dict = {"health": {}}
+
+    async def go() -> None:
+        async with httpx.AsyncClient(transport=Refuse()) as client:
+            from datetime import datetime, timezone
+            await signals.read_sources(None, client, datetime.now(timezone.utc), state)  # type: ignore[arg-type]
+
+    try:
+        asyncio.run(go())
+    except AssertionError as e:
+        assert "okx" not in str(e) and "bybit" not in str(e), e
+    for src in ("okx", "bybit"):
+        if src in state["health"]:
+            assert "licence" in state["health"][src]["error"]
