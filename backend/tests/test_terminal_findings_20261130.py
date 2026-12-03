@@ -154,6 +154,7 @@ def test_growth_originals_are_mirrored_read_only(db: Session) -> None:
     assert d.status == "pending"  # the X experiment's draft is never changed
 
 
+@pytest.mark.usefixtures("all_consented")  # COMMUNITY_AI_REUSE on (off by default: tests/test_community_ai_consent_20261203.py)
 def test_community_radar_is_internal_and_never_publishable(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.models.community import CommunityTopic
 
