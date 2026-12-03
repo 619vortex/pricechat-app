@@ -864,6 +864,15 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("League command not answered (%s)", type(exc).__name__)
                     continue
+            from app.community import ai_consent
+
+            if ai_consent.is_ours(text, psettings):  # Community AI consent: /aiconsent (COMMUNITY_AI_CONSENT=on), /aiwithdraw (always answered)
+                try:
+                    await ai_consent.handle_command(self.db, self.client, psettings, chat_id, user_id, text, group, msg_id, author)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("AI consent command not answered (%s)", type(exc).__name__)
+                continue
             if reconnect.is_ours(text):  # Kiwi Reconnect: /reconnect_off, /reconnect_on (always answered: opting out never depends on a mode)
                 try:
                     await reconnect.handle_command(self.db, self.client, chat_id, user_id, text, group, msg_id, author)
@@ -941,6 +950,15 @@ class TelegramIngestor:
                 except Exception as exc:  # noqa: BLE001
                     self.db.rollback()
                     logger.warning("GUMMY welcome button not handled (%s)", type(exc).__name__)
+                continue
+            from app.community import ai_consent
+
+            if str(cq.get("data") or "").startswith(ai_consent.PREFIX):  # Community AI consent: Allow / No thanks (only the asker)
+                try:
+                    await ai_consent.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("AI consent button not handled (%s)", type(exc).__name__)
                 continue
             if str(cq.get("data") or "").startswith(reconnect.PREFIX):  # Kiwi Reconnect: "Don't tag me"
                 try:

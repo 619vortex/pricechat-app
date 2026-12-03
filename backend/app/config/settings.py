@@ -372,6 +372,14 @@ class Settings(BaseSettings):
     # owner, 2026-11-30: Community Radar's embeddings: local (the configured embedding provider) or pc (the owner's PC AI worker over the
     # intel channel, after every other job: app/community/pc_embedder)
     community_embedder: str = Field("local", pattern="^(local|pc)$")
+    # 2026-12-03, Telegram's terms (app/community/ai_consent.py): AI reads OTHER people's group messages only with their per-chat
+    # consent, always (no setting turns that gate off). community_ai_consent: on = members can give it (/aiconsent shows the wording and
+    # an Allow button); off = nobody can (/aiwithdraw always works). community_ai_reuse: on = chat-derived AI data may be used OUTSIDE its
+    # chat (memory extraction into the agent's knowledge, content opportunities and their ranking, Telegram x X cross-signals, the
+    # community lines in X opportunities / replies / drafts, preference learning on topics, the Intelligence Radar's community items).
+    # off (default) = none of that. Turn it on only after the consent wording (ai_consent.VERSION) covers that use.
+    community_ai_consent: str = Field("off", pattern="^(off|on)$")
+    community_ai_reuse: str = Field("off", pattern="^(off|on)$")
     # owner, 2026-12-01: the Intelligence Radar (app/radar): off, or shadow = remember, thread, find narratives and contradictions (job
     # newsdesk.radar; AI on the owner's PC only, after the AI editor). Internal: nothing it finds is ever published.
     radar_mode: str = Field("off", pattern="^(off|shadow)$")
