@@ -540,3 +540,9 @@ def test_dashboard_route_shows_modes_measurements_and_recommended(client: Any, d
     assert client.post(f"/api/pulse/candidates/{top['id']}/approve", json={}).status_code == 409
     sub = client.post("/api/pulse/submit", json={"text": "https://t.me/x/1"})
     assert sub.status_code == 200 and sub.json()["ok"] is False  # a Telegram link alone: never opened, a headline is asked for
+
+
+def test_shadow_drafts_never_call_the_paid_model_by_default() -> None:
+    from app.config.settings import get_settings
+
+    assert get_settings().pulse_model_drafts == "off"

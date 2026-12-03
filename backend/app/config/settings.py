@@ -415,6 +415,8 @@ class Settings(BaseSettings):
     pulse_own_metrics: str = Field("off", pattern="^(off|on)$")
     pulse_own_views: str = Field("off", pattern="^(off|on)$")
     pulse_tg_signals: str = Field("off", pattern="^(off|on)$")
+    # Pulse drafts by the paid model writer (Anthropic). off (default, owner 2026-12-03 "no additional spending"): the free rules writer.
+    pulse_model_drafts: str = Field("off", pattern="^(off|on)$")
     job_pulse_seconds: int = Field(300, ge=120)
     job_pulse_metrics_seconds: int = Field(900, ge=300)
     # The AI editor (owner, 2026-11-29; app/terminal/editor): the model decides what is worth publishing, deterministic rules verify. off |

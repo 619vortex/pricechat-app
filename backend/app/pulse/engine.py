@@ -353,7 +353,8 @@ async def redraft(db: Session, settings: Any, c: PlCandidate, now: datetime) -> 
     """The proposed headline. Before verification: the rules writer (free). Once verified: the model writer within its daily cap."""
     from app.pulse import draft
 
-    use_model = bool(c.verified) and _model_drafts_today(db, now) < MODEL_DRAFTS_PER_DAY
+    # owner 2026-12-03: "No additional spending": the paid model writer only when PULSE_MODEL_DRAFTS=on; otherwise the rules writer
+    use_model = str(getattr(settings, "pulse_model_drafts", "off")) == "on" and bool(c.verified) and _model_drafts_today(db, now) < MODEL_DRAFTS_PER_DAY
     d = await draft.make(settings, c, use_model=use_model)
     if d.get("writer") == "model":
         _count_model_draft(db, now)
