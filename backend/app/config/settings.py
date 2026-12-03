@@ -402,6 +402,10 @@ class Settings(BaseSettings):
     # The Terminal benchmark (owner, 2026-11-29; app/terminal/benchmark): reads other desks' PUBLIC Telegram previews (t.me/s, no login,
     # ~1 request a minute in all) and compares their coverage with ours. Never posts, never reads X. off: nothing runs; on: it measures.
     terminal_benchmark: str = Field("off", pattern="^(off|on)$")
+    # Reading Telegram's public web previews (t.me/s: the benchmark desks, the OKX and Bybit announcement channels). Owner, 2026-12-03: paused
+    # pending clarification of Telegram's terms ("Telegram additionally prohibits data scraping ..."). off: no t.me/s request is made, and the
+    # AI editor's prompts and lessons carry no benchmark-desk data. on: as before.
+    telegram_preview_reads: str = Field("off", pattern="^(off|on)$")
     job_benchmark_seconds: int = Field(300, ge=120)
     # The AI editor (owner, 2026-11-29; app/terminal/editor): the model decides what is worth publishing, deterministic rules verify. off |
     # shadow (records what it would publish and when; News Desk and Trending publish as before). Publishing authority is not wired yet.

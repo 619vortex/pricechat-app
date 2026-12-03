@@ -330,26 +330,28 @@ def _subject(g: list[dict[str, Any]]) -> str:
     return "Markets are"
 
 
+def _named(x: dict[str, Any]) -> str:
+    """The item's phrase with a perp named as the market itself ("Gold falls under $3,460"); where the price is from is said once, after."""
+    inst = ml.INSTRUMENTS[x["key"]]
+    return x["phrase"].replace(ml.label(inst), inst.name, 1) if ml.perp(inst) else x["phrase"]
+
+
 def compose(g: list[dict[str, Any]]) -> tuple[str, str]:
     """(html, plain). One market: the headline and its 24-hour change; two: "A as B"; three or more: "<markets> are dumping" and a line each.
-    Perps carry the lane's tracking sentence."""
+    Owner, 2026-12-03: perps are identified clearly without long captions, like every market alert: "... on Hyperliquid", once."""
     insts = [ml.INSTRUMENTS[x["key"]] for x in g]
+    venue = " on Hyperliquid" if any(ml.perp(i) for i in insts) else ""
     lines: list[str] = []
     if len(g) == 1:
-        head = f"JUST IN: {g[0]['phrase']}"
+        head = f"JUST IN: {_named(g[0])}{venue}"
         c = g[0].get("chg24")
         if c is not None and abs(c) >= 0.05:
             lines.append(f"{'Up' if c > 0 else 'Down'} {abs(c):.1f}% in 24 hours.")
     elif len(g) < BUNDLE_MIN:
-        head = f"JUST IN: {g[0]['phrase']} as {g[1]['phrase']}"
+        head = f"JUST IN: {_named(g[0])} as {_named(g[1])}{venue}"
     else:
         head = f"JUST IN: {_subject(g)} {'rallying' if g[0]['up'] else 'dumping'}"
-        lines.extend(x["phrase"] for x in g)
-    perps = [i for i in insts if ml.perp(i)]
-    if len(perps) == 1 and len(g) == 1:
-        lines.append(ml.tracks(perps[0]))
-    elif perps:
-        lines.append("Perp prices are Hyperliquid's: they track these markets but aren't official prices.")
+        lines.extend(_named(x) + (" on Hyperliquid" if ml.perp(ml.INSTRUMENTS[x["key"]]) else "") for x in g)
     esc = (lambda s: html.escape(s, quote=False))
     body = "\n".join(lines)
     plain = f"{head}\n" + (f"\n{body}\n" if body else "") + f"\n{ml.SIGN}"
@@ -357,40 +359,20 @@ def compose(g: list[dict[str, Any]]) -> tuple[str, str]:
     return htm, plain
 
 
-def card(g: list[dict[str, Any]], now: datetime) -> bytes:
-    """The level card (the channel posts need a picture): the lead market, the level it crossed, its price and 24-hour change."""
-    from app.predictions.cards import GREEN, LINE, MUTED, RAISE, RED, SOFT, TEXT, _brand, _C, _inter
-
+def card(g: list[dict[str, Any]], now: datetime, series: list[tuple[float, float]] | None = None) -> bytes:
+    """The level card on the one market-alert template (marketlane.v4_card, owner 2026-12-03): the last 24 hours, the level crossed as the
+    reference line (in the move's colour: it is the story), the price now; other markets that crossed with it in the footer."""
     lead = g[0]
     inst = ml.INSTRUMENTS[lead["key"]]
-    w, h = 1280, 720
-    c = _C(w, h)
-    col = GREEN if lead["up"] else RED
-    c.glow(w * 0.86, h * 0.1, 320, col, 52)
-    pad = 64
-    _brand(c, pad, 56, f"Price level · {ml.CLASSES[inst.cls]}")
-    c.text((w - pad, 70), f"{now:%d %b %Y · %H:%M} UTC", _inter(18, "SemiBold"), MUTED, anchor="ra")
-    name = ml.label(inst).upper()
-    c.text((pad, 120), name, c.fit(name, w - 2 * pad, 96, 48), TEXT)
-    big = f"{'ABOVE' if lead['up'] else 'UNDER'} {money(inst, lead['level'], STEPS.get(inst.key))}"
-    c.text((pad, 212), big, c.fit(big, w - 2 * pad, 150, 80), col)
-    sub = money(inst, lead["price"], None if lead["price"] >= 1 else 0.0001)
-    if lead.get("chg24") is not None:
-        sub += f"  ·  {ml.pct_text(lead['chg24'])} in 24 hours"
-    c.text((pad, 398), sub, _inter(32, "Bold"), SOFT)
-    y = 462
-    for x in g[1:4]:
-        i = ml.INSTRUMENTS[x["key"]]
-        c.rect((pad, y, pad + 620, y + 42), RAISE, r=14, outline=LINE, width=2)
-        c.text((pad + 18, y + 9), f"{ml.label(i)}  {'above' if x['up'] else 'under'} {money(i, x['level'], STEPS.get(i.key))}", _inter(22, "Bold"),
-               GREEN if x["up"] else RED)
-        y += 50
-    c.d.line((pad * 2, (h - 70) * 2, (w - pad) * 2, (h - 70) * 2), fill=LINE, width=4)
-    c.text((pad, h - 52), "Price Chat Terminal", _inter(18, "Bold"), TEXT)
-    c.text((pad, h - 28), "Verified price level · not financial advice", _inter(14, "Medium"), MUTED)
-    c.text((w - pad, h - 40), "Hyperliquid perpetual prices, not official exchange prices" if any(ml.perp(ml.INSTRUMENTS[x["key"]]) for x in g)
-           else "Prices: Hyperliquid", _inter(14, "Medium"), MUTED, anchor="rm")
-    return c.png()
+    lv = money(inst, lead["level"], STEPS.get(inst.key))
+    badge = f"{'▲ Above' if lead['up'] else '▼ Under'} {lv}"
+    pts = list(series or [])
+    start = ml._fmt_t(pts[0][0], pts[-1][0] - pts[0][0]) + " UTC" if len(pts) >= 8 else ""
+    others = "    ".join(f"{ml.INSTRUMENTS[x['key']].name} {'above' if x['up'] else 'under'} {money(ml.INSTRUMENTS[x['key']], x['level'], STEPS.get(x['key']))}"
+                         for x in g[1:4])
+    return ml.v4_card(inst, now, up=bool(lead["up"]), price=float(lead["price"]), badge=badge,
+                      sub=f"{ml.CLASSES[inst.cls]}  ·  Price level  ·  Last 24 hours", pts=pts if len(pts) >= 8 else [], ref=float(lead["level"]),
+                      ref_tag=lv, ref_strong=True, start_label=start, others=others, empty_text=badge)
 
 
 __all__ = ["BUFFER", "HOLD", "MOMENTUM", "weak", "QUIET", "STEPS", "Context", "beyond", "compose", "context", "due", "enqueue", "first_reading", "grid_cross",

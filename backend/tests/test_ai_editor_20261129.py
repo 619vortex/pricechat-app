@@ -174,3 +174,14 @@ def test_the_job_is_registered_and_skipped_while_off(client: TestClient) -> None
 
     assert "newsdesk.editor" in {s.name for s in build_jobs(client.app.state.runtime)}
     assert client.post("/api/jobs/newsdesk.editor/run").json()["status"] == "skipped"
+
+
+import pytest as _pytest_reads
+
+
+@_pytest_reads.fixture(autouse=True)
+def _preview_reads_on(monkeypatch):
+    """These tests use benchmark-desk posts; production keeps t.me/s reads and their use paused (TELEGRAM_PREVIEW_READS=off, owner 2026-12-03)."""
+    from app.terminal import benchmark as _bench
+
+    monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)

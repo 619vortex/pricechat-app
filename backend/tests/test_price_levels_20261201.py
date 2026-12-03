@@ -207,13 +207,16 @@ def test_a_sideways_market_never_posts_alone_but_rides_along() -> None:
 
 
 def test_perps_are_named_as_perps_never_as_the_official_price() -> None:
+    # owner, 2026-12-03: perps identified clearly without long captions: "... on Hyperliquid", once, like every market alert
     _, plain = pl.compose([_it(GOLD, 3460, False, 3449, -1.2)])
-    assert plain.startswith("JUST IN: Gold perp falls under $3,460") and "Gold falls" not in plain
-    assert "It tracks the spot price but isn't an official benchmark price." in plain
+    assert plain.startswith("JUST IN: Gold falls under $3,460 on Hyperliquid\n") and "perp" not in plain and "official" not in plain
     _, plain = pl.compose([_it(SPX, 7000, False, 6975, -1.0)])
-    assert plain.startswith("JUST IN: S&P 500 perp falls under 7,000") and "isn't the official index level" in plain
+    assert plain.startswith("JUST IN: S&P 500 falls under 7,000 on Hyperliquid\n")
     _, plain = pl.compose([_it(GOLD, 3460, False, 3449, -1.2), _it(SPX, 7000, False, 6975, -1.0), _it(BTC, 58000, False, 57800, -3)])
-    assert plain.startswith("JUST IN: Markets are dumping") and "Gold perp falls under" in plain and "aren't official prices" in plain
+    assert plain.startswith("JUST IN: Markets are dumping") and "Gold falls under $3,460 on Hyperliquid" in plain
+    assert "Bitcoin falls under $58,000\n" in plain  # crypto is its own market: no venue
+    _, plain = pl.compose([_it(BTC, 60000, False, 59700, -2.3)])
+    assert "Hyperliquid" not in plain
     s = get_settings()
     assert pl.keys_for(s) == ["BTC", "ETH", "SOL", "XRP"]  # perps are off by default: crypto only
     assert all(ml.perp(ml.INSTRUMENTS[k]) for k in pl.PERPS) and not any(ml.perp(ml.INSTRUMENTS[k]) for k in pl.CRYPTO)
@@ -312,8 +315,8 @@ def test_perps_stay_out_unless_switched_on(db: Session, lane_preview: Any, monke
     _tick(db, lane_preview, Reader([{"xyz:GOLD": 3480}], {"xyz:GOLD": 3480}), TUE + timedelta(minutes=4), bot)
     _tick(db, lane_preview, Reader([{"xyz:GOLD": 3455}, {"xyz:GOLD": 3454}], {"xyz:GOLD": 3480}), TUE + timedelta(minutes=6), bot)
     _tick(db, lane_preview, Reader([{"xyz:GOLD": 3454}], {"xyz:GOLD": 3480}), TUE + timedelta(minutes=12), bot)
-    assert len(bot.sent) == 1 and "<b>JUST IN: Gold perp falls under $3,460</b>" in bot.sent[0]["caption"]
-    assert "isn't an official benchmark price" in bot.sent[0]["caption"]
+    assert len(bot.sent) == 1 and "<b>JUST IN: Gold falls under $3,460 on Hyperliquid</b>" in bot.sent[0]["caption"]
+    assert "official" not in bot.sent[0]["caption"]  # owner, 2026-12-03: "on Hyperliquid" names a perp; no long tracking sentence
 
 
 def test_live_levels_replace_non_major_percent_posts_on_their_markets(db: Session, lane_preview: Any, monkeypatch: pytest.MonkeyPatch) -> None:

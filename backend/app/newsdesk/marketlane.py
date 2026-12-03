@@ -554,6 +554,17 @@ def chart_series(reader: Any, m: Move, now: datetime) -> list[tuple[float, float
     return pts + [(_ts(now), m.price)]
 
 
+def level_series(reader: Any, inst: Inst, price: float, now: datetime) -> list[tuple[float, float]]:
+    """The last 24 hours (15-minute Hyperliquid candles) and the live price, for a price-level card; [] when unreadable."""
+    try:
+        rows = reader.candles(inst.coin, "15m", now - timedelta(hours=24), now) if reader is not None else []
+    except Exception:  # noqa: BLE001 - a picture never stops an alert
+        rows = []
+    pts = [(r["t"] / 1000, float(r["o"])) for r in rows[:1]] + [(r["T"] / 1000, float(r["c"])) for r in rows]
+    pts = [p for p in pts if p[1] > 0]
+    return pts + [(_ts(now), price)] if len(pts) >= 8 else []
+
+
 def _fmt_t(t: float, span: float) -> str:
     d = datetime.fromtimestamp(t, timezone.utc)
     return f"{d:%d %b %H:%M}" if span > 20 * 3600 else f"{d:%H:%M}"
@@ -577,7 +588,7 @@ SPAN_WORDS = {"1h": "Last hour", "4h": "Last 4 hours", "24h": "Last 24 hours", "
 
 
 def v4_card(inst: Inst, now: datetime, *, up: bool, price: float, badge: str, sub: str, pts: list[tuple[float, float]], ref: float | None,
-            ref_tag: str = "", ref_strong: bool = False, start_label: str = "", others: str = "", src: str = "") -> bytes:
+            ref_tag: str = "", ref_strong: bool = False, start_label: str = "", others: str = "", src: str = "", empty_text: str = "", end_label: str = "Now") -> bytes:
     """The one Price Chat Terminal card (owner, 2026-12-03: "one premium, recognizable identity" for every market alert: moves, price
     levels and statistics). Header: the asset's icon and name, a sub-line; the price and a coloured badge on the right. Then a chart panel
     across the full width with a price scale, a dashed reference line with its tag (the start of the window, or the level crossed), and
@@ -612,6 +623,9 @@ def v4_card(inst: Inst, now: datetime, *, up: bool, price: float, badge: str, su
     px0, py0, px1, py1 = pad, 166, w - pad, 640
     c.rect((px0, py0, px1, py1), PANEL, r=18)
     x0, x1, y0, y1 = px0 + 24, px1 - 118, py0 + 34, py1 - 46
+    if len(pts) < 2 and empty_text:  # no price path to draw (candles unreadable): the statement itself, large, in the panel
+        ef = c.fit(empty_text, x1 - x0, 120, 48)
+        c.text(((px0 + px1) / 2, (py0 + py1) / 2), empty_text, ef, col, anchor="mm")
     if len(pts) >= 2:
         t0, t1 = pts[0][0], pts[-1][0]
         vals = [v for _, v in pts] + ([ref] if ref else [])
@@ -662,7 +676,7 @@ def v4_card(inst: Inst, now: datetime, *, up: bool, price: float, badge: str, su
         c.text((x1 + 8 + pw / 2, ey), ptxt, pf, BG, anchor="mm")
         if start_label:
             c.text((x0, py1 - 22), start_label, _inter(16, "Medium"), MUTED, anchor="lm")
-            c.text((x1, py1 - 22), "Now", _inter(16, "Medium"), MUTED, anchor="rm")
+            c.text((x1, py1 - 22), end_label, _inter(16, "Medium"), MUTED, anchor="rm")
     c.text((pad, 682), "PRICE CHAT TERMINAL", _anton(22), TEXT, anchor="lm")
     right = (f"{others}    " if others else "") + (src or ("Hyperliquid perpetual" if perp(inst) else "Hyperliquid")) + f"  ·  {now:%d %b %H:%M} UTC"
     c.text((w - pad, 682), right, _inter(17, "Medium"), MUTED, anchor="rm")
@@ -935,18 +949,21 @@ async def _levels(db: Session, settings: Any, client: Any, state: dict[str, Any]
         out["crossed"].append(it["phrase"])
         _log(state, now, f"level {pl.enqueue(lv, it)}", asset=key, level=level, up=up, text=it["phrase"])
     for g in pl.due(lv, now):
-        sent = await _publish_levels(db, settings, client, state, g, now)
+        sent = await _publish_levels(db, settings, client, state, g, now, reader=reader)
         if sent is not None:
             pl.mark_posted(lv, g, now)
             out["sent"].append(sent)
     return out
 
 
-async def _publish_levels(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
+async def _publish_levels(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[dict[str, Any]], now: datetime,
+                          reader: Any = None) -> dict[str, Any] | None:
     from app.newsdesk import pricelevels as pl
 
     htm, plain = pl.compose(g)
-    png = pl.card(g, now)
+    lead = INSTRUMENTS[g[0]["key"]]
+    series = await asyncio.to_thread(level_series, reader, lead, float(g[0]["price"]), now)
+    png = pl.card(g, now, series)
     head = plain.split("\n")[0]
     key = f"level:{'+'.join(x['key'] for x in g)}:{g[0]['level']:g}:{'up' if g[0]['up'] else 'down'}:{now:%Y%m%d%H%M}"[:200]
     ev = NdEvent(key=key, kind="market", title=head[:300], headline=head[:300], summary=plain[:2000], topic="lane", label="", evidence="two readings",
@@ -1061,37 +1078,49 @@ def draft_stats(db: Session, state: dict[str, Any], reader: Any, now: datetime, 
 
 
 def stat_caption(ev: NdEvent) -> tuple[str, str]:
+    """The statistic as drafted, worded like every market alert (owner, 2026-12-03): a perp is "Gold on Hyperliquid", once, without the
+    separate tracking sentence. The figures are the drafted ones (approve_stat re-checks them before this is posted)."""
     st = (ev.facts or {}).get("stat") or {}
     head, body = str(st.get("headline") or ev.headline), str(st.get("body") or ev.summary)
+    inst = INSTRUMENTS.get(str((ev.facts or {}).get("asset")))
+    if inst is not None and perp(inst):
+        if tracks(inst):
+            body = body.replace(" " + tracks(inst), "").strip()
+        body = body.replace(f"Hyperliquid's {inst.name} perpetual", f"{inst.name} on Hyperliquid")
+        head = head.replace(label(inst), inst.name, 1)
     return f"<b>{_esc(head)}</b>\n{_esc(body)}\n\n{SIGN}", f"{head}\n{body}\n\n{SIGN}"
 
 
-def stat_card(ev: NdEvent, now: datetime) -> bytes:
-    from app.predictions.cards import GREEN, MUTED, RED, SOFT, TEXT, _brand, _C, _inter
-
+def stat_card(ev: NdEvent, now: datetime, closes: list[tuple[date, float]] | None = None) -> bytes:
+    """A statistic on the one market-alert template (v4_card): the market's recent session closes, the close the statistic starts from as
+    the reference (the day before a record day, the first day of a streak), the latest close as the price."""
     st = (ev.facts or {}).get("stat") or {}
     inst = INSTRUMENTS.get(str((ev.facts or {}).get("asset")))
-    up = (st.get("pct") or 0) >= 0 if st.get("type") == "biggest" else "up" in str(st.get("headline"))
-    col = GREEN if up else RED
-    w, h = 1280, 720
-    c = _C(w, h)
-    c.glow(w * 0.86, h * 0.1, 320, col, 46)
-    pad = 64
-    _brand(c, pad, 56, f"Statistic · {CLASSES.get(inst.cls, '') if inst else ''}")
-    big = pct_text(float(st["pct"])) if st.get("type") == "biggest" else f"{st.get('sessions')} IN A ROW"
-    c.text((pad, 130), (label(inst) if inst else "").upper(), c.fit((label(inst) if inst else "").upper(), w - 2 * pad, 90, 44), TEXT)
-    c.text((pad, 220), big, c.fit(big, w - 2 * pad, 150, 80), col)
-    lines = c.wrap(str(st.get("body") or ""), _inter(28, "SemiBold"), w - 2 * pad)
-    y = 420
-    for ln in lines[:3]:
-        c.text((pad, y), ln, _inter(28, "SemiBold"), SOFT)
-        y += 40
-    c.d.line((pad * 2, (h - 70) * 2, (w - pad) * 2, (h - 70) * 2), fill=(32, 44, 38), width=4)
-    c.text((pad, h - 52), "Price Chat Terminal", _inter(18, "Bold"), TEXT)
-    c.text((pad, h - 28), "Verified statistic · not financial advice", _inter(14, "Medium"), MUTED)
-    c.text((w - pad, h - 40), "Hyperliquid perpetual session closes, not official prices" if inst and perp(inst) else "Data: Hyperliquid session closes",
-           _inter(14, "Medium"), MUTED, anchor="rm")
-    return c.png()
+    if inst is None:
+        inst = next(iter(INSTRUMENTS.values()))
+    biggest = st.get("type") == "biggest"
+    up = (st.get("pct") or 0) >= 0 if biggest else " up " in f" {st.get('headline')} "
+    rows = [(d, v) for d, v in (closes or []) if v > 0]
+    day = str(st.get("day") or "")
+    upto = [r for r in rows if r[0].isoformat() <= day] if day else rows
+    shown = upto[-60:]
+    pts = [(datetime.combine(d, time(21, 0), tzinfo=timezone.utc).timestamp(), v) for d, v in shown]
+    if biggest:
+        badge = badge_pct(up, float(st.get("pct") or 0))
+        ref = shown[-2][1] if len(shown) >= 2 else None
+        ref_tag = "Prev close"
+    else:
+        n = int(st.get("sessions") or 0)
+        badge = f"{'▲' if up else '▼'} {n} in a row"
+        ref = shown[-(n + 1)][1] if n and len(shown) > n else None
+        ref_tag = "Streak start"
+    head = str(st.get("headline") or "")
+    sub = f"{CLASSES.get(inst.cls, '')}  ·  " + (head.split(": ", 1)[1][:1].upper() + head.split(": ", 1)[1][1:] if ": " in head else "Statistic")
+    price = shown[-1][1] if shown else 0.0
+    day_word = (lambda d: f"{d.day} {d:%b}")
+    return v4_card(inst, now, up=up, price=price, badge=badge, sub=sub, pts=pts if len(pts) >= 8 else [], ref=ref, ref_tag=ref_tag,
+                   start_label=day_word(shown[0][0]) if shown else "", end_label=(f"Close {day_word(shown[-1][0])}" if shown else "Now"), src=("Hyperliquid perpetual" if perp(inst) else "Hyperliquid") + " · session closes",
+                   empty_text=badge)
 
 
 async def approve_stat(db: Session, settings: Any, client: Any, ev: NdEvent, now: datetime, reader: Any = None) -> dict[str, Any]:
@@ -1117,7 +1146,7 @@ async def approve_stat(db: Session, settings: Any, client: Any, ev: NdEvent, now
         db.commit()
         return {"ok": False, "why": ev.tg_note}
     htm, plain = stat_caption(ev)
-    png = stat_card(ev, now)
+    png = stat_card(ev, now, closes)
     if mode(settings) != "live":
         chat = alerts.owner_chat(db)
         if not chat or client is None:
