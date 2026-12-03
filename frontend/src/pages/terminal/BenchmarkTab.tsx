@@ -21,7 +21,11 @@ type Proposal = { id: string; kind: string; key: string; title: string; finding:
 export type Benchmark = { mode: string; days: number; rule: string; primary: string; desks: Desk[];
   ours: { published: number; stories: number; telegram: number; x: number; style: Style };
   missed: Story[]; first: Story[]; later: Story[]; only_us: { at: string; where: string; title: string; url?: string | null }[];
-  daily: ({ day: string } & Record<string, number | string>)[]; leads: Lead[]; proposals: Proposal[]; last_pass?: { at: string } | null };
+  daily: ({ day: string } & Record<string, number | string>)[]; leads: Lead[]; proposals: Proposal[]; last_pass?: { at: string } | null;
+  /** set while Telegram reads are paused (2026-12-03): the reference is independent outlets from our own feeds */
+  paused?: string; paused_desks?: string[];
+  reference?: { name: string; rule: string; computed_at?: string | null; stories: number; source_gap: string };
+  accuracy?: { outlet_corrections: number; ours: Record<string, number>; ours_total: number } };
 
 const t = (iso: string | null | undefined) => (iso ? iso.slice(5, 16).replace("T", " ") : "—");
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${v}%`);
@@ -34,7 +38,7 @@ const SEGMENTS: [string, string, string][] = [["covered", "We covered", "var(--t
 type H2HDesk = { channel: string; name: string; posts: number; relevant_pct: number | null; value_median: number | null; radar_had_it_pct: number | null;
   radar_lead_median_min: number | null; radar_ahead_pct: number | null; deleted: number; edited: number; corrections_pct: number | null };
 type H2HItem = { title: string; at: string; url?: string | null; value: number; why: string[] };
-type H2H = { days: number; desks: H2HDesk[]; ours: { posts: number; relevant_pct: number | null; value_median: number | null };
+type H2H = { days: number; paused?: string; desks: H2HDesk[]; ours: { posts: number; relevant_pct: number | null; value_median: number | null };
   originality: { exclusives: H2HItem[]; ignored_by_desks: H2HItem[]; exclusive_n: number; ignored_n: number }; notes: string[] };
 
 /** Head to head (2026-12-01): relevance to traders, radar speed, genuine exclusives, corrections; one value score for every desk and for us. */
@@ -42,6 +46,11 @@ export function HeadToHead({ days }: { days: number }) {
   const { data, failure, reload } = useApi(() => request<H2H>(`/terminal/benchmark/head-to-head?days=${days}`), 120_000);
   useEffect(() => { void reload(); }, [days, reload]);
   if (!data || !Array.isArray(data.desks)) return <p className="t2-meta">{failure ? "Couldn't load the head-to-head." : "Loading…"}</p>;
+  if (data.paused) return (
+    <section className="t2-section" aria-label="Head to head">
+      <h4>Head to head</h4>
+      <p className="t2-meta">Paused: {data.notes.join(" ")}</p>
+    </section>);
   return (
     <section className="t2-section" aria-label="Head to head">
       <h4>Head to head</h4>
@@ -93,8 +102,12 @@ export function BenchmarkTab() {
           {[1, 7, 30].map((n) => <button key={n} className={`t2-chip ${days === n ? "on" : ""}`} aria-pressed={days === n} onClick={() => setDays(n)}>{n === 1 ? "24 h" : `${n} days`}</button>)}
           <button className="t2-btn" disabled={data.mode !== "on" || !!busy} onClick={() => void act("read", "/terminal/benchmark/read")}>Read now</button>
         </div>
-        <p className="t2-fine">Reads the public Telegram pages of {data.desks.map((d) => d.name).join(", ")} (no login, about one request a minute). Delays use
-          each post's own Telegram time. No X reads: the X pilot is untouched. {data.rule}</p>
+        {data.paused && data.reference ? (
+          <p className="t2-fine" data-testid="benchmark-paused">Telegram desks ({(data.paused_desks ?? []).join(", ")}) are {data.paused}: nothing is read from them.
+            Measured against {data.reference.name} instead ({data.reference.stories} stories): {data.reference.rule} Source gaps: {data.reference.source_gap}.</p>
+        ) : (
+          <p className="t2-fine">Reads the public Telegram pages of {data.desks.map((d) => d.name).join(", ")} (no login, about one request a minute). Delays use
+            each post's own Telegram time. No X reads: the X pilot is untouched. {data.rule}</p>)}
         {err && <p className="t2-error" role="alert">{err}</p>}
       </section>
 
@@ -107,6 +120,7 @@ export function BenchmarkTab() {
             <div className="t2-counter"><span className="t2-counter-n">{s.missed}</span><span className="t2-counter-l">missed ({s.outcomes.seen_not_posted ?? 0} seen and held, {s.outcomes.not_seen ?? 0} never seen)</span></div>
             <div className="t2-counter"><span className="t2-counter-n">{mins(s.delay_median_min)}</span><span className="t2-counter-l">median delay when they were first</span></div>
           </div>
+          {data.accuracy && <div className="t2-row"><span>Corrections</span><strong>outlets {data.accuracy.outlet_corrections} · ours {data.accuracy.ours_total}</strong></div>}
           {data.daily.length > 0 && (
             <figure className="bm-daily" aria-label="In-scope stories per day">
               <div className="bm-legend">{SEGMENTS.map(([k, label, c]) => <span key={k}><i style={{ background: c }} />{label}</span>)}</div>
@@ -190,11 +204,11 @@ export function BenchmarkTab() {
         <h4>Stories we broke first ({data.first.length}) and had alone ({data.only_us.length})</h4>
         <ul className="t2-plain">
           {data.first.map((m) => <li key={m.url}><span className="t2-meta">{mins(m.lead_min)} ahead of {m.desk}</span> {m.ours?.title ?? m.headline}</li>)}
-          {data.only_us.slice(0, 15).map((o) => <li key={o.at + o.title}><span className="t2-meta">{t(o.at)} · {o.where} · no benchmark desk carried it</span> {o.url ? <a href={o.url} target="_blank" rel="noreferrer">{o.title}</a> : o.title}</li>)}
+          {data.only_us.slice(0, 15).map((o) => <li key={o.at + o.title}><span className="t2-meta">{t(o.at)} · {o.where} · {data.paused ? "not carried by two independent outlets" : "no benchmark desk carried it"}</span> {o.url ? <a href={o.url} target="_blank" rel="noreferrer">{o.title}</a> : o.title}</li>)}
         </ul>
       </section>
 
-      {primary && (
+      {primary && !data.paused && (
         <section className="t2-section">
           <h4>Style: ours vs {primary.name}</h4>
           <div className="t2-scroll"><table className="t2-table">

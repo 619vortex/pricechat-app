@@ -4,6 +4,7 @@ decisions actually improve each day.").
 
 day_report(D): the stories first seen on UTC day D, judged by what happened (editor.label: desks, market, the owner):
 - coverage: of Watcher.Guru's in-scope stories that day, how many the editor would have released (and how many the rules published);
+  while Telegram reads are paused (2026-12-03), of the in-scope stories two or more independent outlets carried (app/terminal/reference);
 - missed: stories that mattered and it held back, and Watcher.Guru stories no source of ours carried;
 - false positives: its publish calls that didn't matter;
 - original discoveries: released before any benchmark desk (first) or carried by no desk (exclusive), and they mattered;
@@ -118,7 +119,8 @@ def day_report(db: Session, day: date, now: datetime, state: dict[str, Any] | No
         "stories": len(rows), "decided": len(decided), "judged": len(judged), "released": sum(1 for d in rows if d.would_publish_at),
         "quality": {"agreement_pct": _pct(sum(1 for d in judged if d.correct), len(judged)), "precision_pct": _pct(tp, len(pub)),
                     "recall_pct": _pct(tp, len(rel)), "f1": f1, "right": sum(1 for d in judged if d.correct)},
-        "coverage": {"wg_in_scope": cov["wg_in_scope"], "editor": cov["ai"], "editor_pct": cov["ai_pct"], "rules": cov["rules"], "rules_pct": cov["rules_pct"]},
+        "coverage": {"reference": cov.get("reference", "Watcher.Guru"), "wg_in_scope": cov["wg_in_scope"], "editor": cov["ai"], "editor_pct": cov["ai_pct"],
+                     "rules": cov["rules"], "rules_pct": cov["rules_pct"]},
         "missed": {"held_back": len(held), "never_seen": cov.get("unseen", 0), "examples": [t(d) for d in held[:5]] + [x["headline"][:120] for x in cov.get("unseen_examples", [])[:3]]},
         "false_positives": {"n": len(fp), "of": len(pub), "examples": [t(d) for d in fp[:5]]},
         "originals": {"first": len(firsts), "exclusive": len(excl), "examples": [t(d) for d in (firsts + excl)[:5]],
@@ -130,7 +132,8 @@ def day_report(db: Session, day: date, now: datetime, state: dict[str, Any] | No
         "breaking_refused": sum(1 for d in rows if (d.facts or {}).get("breaking_refused")),
         "stale_blocked": sum(1 for d in rows if (d.floor_reason or "").startswith("stale")),
         "missed_why": [{"title": t(d), "why": (d.why or "")[:120], "outcome": ((d.outcome or {}).get("summary") or "")[:100]} for d in held[:3]]
-        + [{"title": x["headline"][:120], "why": "none of our sources carried it", "outcome": "Watcher.Guru posted it"} for x in cov.get("unseen_examples", [])[:2]],
+        + [{"title": x["headline"][:120], "why": "none of our sources carried it" if cov.get("reference", "Watcher.Guru") == "Watcher.Guru"
+            else "never became an AI-editor story", "outcome": f"{cov.get('reference', 'Watcher.Guru')} carried it"} for x in cov.get("unseen_examples", [])[:2]],
         "firsts": [{"title": t(d), "lead_min": (d.outcome or {}).get("lead_min"), "original": (d.outcome or {}).get("original")} for d in (firsts + excl)[:3]],
         "wrong": [{"title": t(d), "decision": d.decision, "why": (d.why or "")[:120], "outcome": ((d.outcome or {}).get("summary") or "")[:100]}
                   for d in sorted((d for d in judged if d.correct is False), key=lambda d: -(d.confidence or 0))[:3]],
@@ -216,15 +219,20 @@ def message(r: dict[str, Any], tr: dict[str, Any], prev: dict[str, Any] | None =
     L.append(f"❌ Missed ({r['missed']['held_back']} held back, {r['missed']['never_seen']} never seen)")
     L += [f"• {m['title']} — {m['why'] or 'no reason given'}" for m in missed[:3]] or ["• none"]
     firsts = r.get("firsts") or []
-    L.append(f"⚡ Found before competitors ({r['originals']['first']} first, {r['originals']['exclusive']} no desk had)")
-    L += [f"• {f['title']}" + (f" — {f['lead_min']} min ahead" if f.get("lead_min") else " — no other desk had it") for f in firsts[:3]] or ["• none"]
+    ref = c.get("reference") or "Watcher.Guru"
+    outlets = ref != "Watcher.Guru"  # Telegram reads paused: measured against independent outlets
+    L.append(f"⚡ Found before {'independent outlets' if outlets else 'competitors'} ({r['originals']['first']} first, {r['originals']['exclusive']} "
+             f"{'no outlet' if outlets else 'no desk'} had)")
+    L += [f"• {f['title']}" + (f" — {f['lead_min']} min ahead" if f.get("lead_min") else f" — no other {'outlet' if outlets else 'desk'} had it")
+          for f in firsts[:3]] or ["• none"]
     wrong = r.get("wrong") or []
     L.append(f"⚠️ Wrong calls ({r['false_positives']['n']} published that didn't matter, {r['missed']['held_back']} held back that did)")
     L += [f"• {w['decision']}: {w['title']} — {w['outcome'] or w['why']}" for w in wrong[:3]] or ["• none"]
     L.append(f"📚 Lessons: {len(ls['activated'])} learned, {len(ls['retired'])} retired, {len(ls['helping'])} proven; used in {r.get('applied', 0)} decisions")
     L += [f"• {x}" for x in ls["activated"][:2]]
     L.append("📈 Progress vs the day before")
-    L.append(f"• Coverage {c['editor']}/{c['wg_in_scope']} Watcher.Guru stories = {p(c['editor_pct'])}{_delta(c.get('editor_pct'), pc.get('editor_pct'))} (rules {p(c['rules_pct'])})")
+    L.append(f"• Coverage {c['editor']}/{c['wg_in_scope']} {ref} stories = {p(c['editor_pct'])}"
+             f"{_delta(c.get('editor_pct'), pc.get('editor_pct')) if (pc.get('reference') or 'Watcher.Guru') == ref else ''} (rules {p(c['rules_pct'])})")
     L.append(f"• Right calls {p(q['agreement_pct'])} of {r['judged']}{_delta(q.get('agreement_pct'), pq.get('agreement_pct'))} · precision {p(q['precision_pct'])} · recall {p(q['recall_pct'])}")
     if r.get("speed_median_min") is not None:
         L.append(f"• Speed: confirmation → release {r['speed_median_min']} min{_delta(r.get('speed_median_min'), (prev or {}).get('speed_median_min'), ' min', True)}")

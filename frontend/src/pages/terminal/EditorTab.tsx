@@ -17,7 +17,7 @@ type Lesson2 = { id: number; kind: string; scope: Record<string, string>; text: 
   verdict?: string | null; retire_reason?: string | null };
 type Report = { day: string; final: boolean; stories: number; judged: number; released: number;
   quality: { agreement_pct: number | null; precision_pct: number | null; recall_pct: number | null; f1: number | null };
-  coverage: { wg_in_scope: number; editor: number; editor_pct: number | null; rules_pct: number | null };
+  coverage: { reference?: string; wg_in_scope: number; editor: number; editor_pct: number | null; rules_pct: number | null };
   missed: { held_back: number; never_seen: number; examples: string[] }; false_positives: { n: number; of: number; examples: string[] };
   originals: { first: number; exclusive: number; examples: string[]; median_lead_min: number | null };
   competitors: { shared: number; we_first: number; they_first: number; median_min: number | null };
@@ -40,7 +40,7 @@ type Extra = {
 };
 type Day = { day: string; n?: number; correct?: number; pub?: number; pub_ok?: number; rel?: number; rel_hit?: number };
 export type EditorRecord = { mode: string; days: number; prompt_version: string; last_pass?: { at: string } | null;
-  counts: Record<string, number>; coverage: { wg_in_scope: number; ai: number; rules: number; ai_pct: number | null; rules_pct: number | null };
+  counts: Record<string, number>; coverage: { reference?: string; wg_in_scope: number; ai: number; rules: number; ai_pct: number | null; rules_pct: number | null };
   accuracy: { precision_pct: number | null; recall_pct: number | null; agreement_pct: number | null; owner_overrides: number; floor_held: Record<string, number> };
   speed: { ai_median_min: number | null; ai_p90_min: number | null; actual_median_min: number | null; target_min: number };
   daily: Day[]; lessons: { kind: string; beat: string; n: number; text: string }[]; lesson_history: { day: string; n: number }[];
@@ -48,6 +48,8 @@ export type EditorRecord = { mode: string; days: number; prompt_version: string;
   recent: Decision[]; misses: Decision[]; noise: Decision[] } & Extra;
 
 const t = (iso: string | null | undefined) => (iso ? iso.slice(5, 16).replace("T", " ") : "—");
+/** Whose stories coverage is measured on: Watcher.Guru, or independent outlets while Telegram reads are paused (2026-12-03). */
+const refLabel = (r?: string) => (!r || r === "Watcher.Guru" ? "Watcher.Guru" : "independent-outlet");
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${v}%`);
 const mins = (v: number | null | undefined) => (v == null ? "—" : v >= 120 ? `${(v / 60).toFixed(1)} h` : `${v} min`);
 const DEC: Record<string, string> = { publish: "Publish", watch: "Watch", skip: "Skip" };
@@ -100,7 +102,7 @@ export function EditorTab() {
 
       <section className="t2-section" aria-label="Record">
         <div className="t2-counters bm-counters">
-          <div className="t2-counter"><span className="t2-counter-n">{pct(data.coverage.ai_pct)}</span><span className="t2-counter-l">of Watcher.Guru's {data.coverage.wg_in_scope} stories the editor would publish (rules: {pct(data.coverage.rules_pct)}; target 70%)</span></div>
+          <div className="t2-counter"><span className="t2-counter-n">{pct(data.coverage.ai_pct)}</span><span className="t2-counter-l">of {data.coverage.wg_in_scope} {refLabel(data.coverage.reference)} stories the editor would publish (rules: {pct(data.coverage.rules_pct)}; target 70%)</span></div>
           <div className="t2-counter"><span className="t2-counter-n">{pct(data.accuracy.precision_pct)}</span><span className="t2-counter-l">of its publish calls that mattered</span></div>
           <div className="t2-counter"><span className="t2-counter-n">{mins(data.speed.ai_median_min)}</span><span className="t2-counter-l">median confirmation → release (target {data.speed.target_min} min; actual desk {mins(data.speed.actual_median_min)})</span></div>
           <div className="t2-counter"><span className="t2-counter-n">{data.counts.labelled ?? 0}</span><span className="t2-counter-l">decisions judged by what happened ({data.accuracy.owner_overrides} by you)</span></div>
@@ -120,7 +122,7 @@ export function EditorTab() {
           {data.reports.latest ? (() => { const r = data.reports.latest; return (
             <ul className="t2-plain">
               <li><span className="t2-meta">Decision quality</span> {pct(r.quality.agreement_pct)} right of {r.judged} judged · precision {pct(r.quality.precision_pct)} · recall {pct(r.quality.recall_pct)} · F1 {r.quality.f1 ?? "—"}</li>
-              <li><span className="t2-meta">Coverage</span> {r.coverage.editor}/{r.coverage.wg_in_scope} Watcher.Guru stories ({pct(r.coverage.editor_pct)}; rules {pct(r.coverage.rules_pct)})</li>
+              <li><span className="t2-meta">Coverage</span> {r.coverage.editor}/{r.coverage.wg_in_scope} {refLabel(r.coverage.reference)} stories ({pct(r.coverage.editor_pct)}; rules {pct(r.coverage.rules_pct)})</li>
               <li><span className="t2-meta">Missed</span> {r.missed.held_back} held back, {r.missed.never_seen} never seen{r.missed.examples.length ? ` · ${r.missed.examples.slice(0, 2).join(" · ")}` : ""}</li>
               <li><span className="t2-meta">False positives</span> {r.false_positives.n} of {r.false_positives.of}{r.false_positives.examples.length ? ` · ${r.false_positives.examples.slice(0, 2).join(" · ")}` : ""}</li>
               <li><span className="t2-meta">Original discoveries</span> {r.originals.first} first{r.originals.median_lead_min != null ? ` (median ${r.originals.median_lead_min} min ahead)` : ""}, {r.originals.exclusive} no desk had{r.originals.examples.length ? ` · ${r.originals.examples.slice(0, 2).join(" · ")}` : ""}</li>
@@ -156,7 +158,7 @@ export function EditorTab() {
             <div className="t2-counter"><span className="t2-counter-n">{data.originals.first + data.originals.exclusive}</span><span className="t2-counter-l">original stories: {data.originals.first} before any desk{data.originals.median_lead_min != null ? ` (median ${mins(data.originals.median_lead_min)} ahead)` : ""}, {data.originals.exclusive} no desk had</span></div>
           </div>
           {data.speed_more && <div className="t2-row"><span>First seen → release · against the first desk</span><strong>{mins(data.speed_more.seen_to_release_median_min)} · {data.speed_more.vs_first_desk_median_min == null ? "—" : `${data.speed_more.vs_first_desk_median_min > 0 ? "+" : ""}${data.speed_more.vs_first_desk_median_min} min`}</strong></div>}
-          {data.missed.never_seen_examples.length > 0 && (<><p className="t2-fine">Watcher.Guru stories no source of ours carried (coverage gaps):</p>
+          {data.missed.never_seen_examples.length > 0 && (<><p className="t2-fine">{refLabel(data.coverage.reference)} stories no story of ours matched (coverage gaps):</p>
             <ul className="t2-plain">{data.missed.never_seen_examples.map((x, i) => <li key={i}><span className="t2-meta">{t(x.at)}</span> {x.headline}</li>)}</ul></>)}
           {data.lanes && Object.keys(data.lanes).length > 0 && (
             <div className="t2-scroll"><table className="t2-table">
@@ -198,7 +200,7 @@ export function EditorTab() {
         <ul className="t2-plain">
           <Check ok={a.days_in_shadow >= 7} label={`7 days in shadow (${a.days_in_shadow} so far)`} />
           <Check ok={a.labelled_ok} label="200 decisions judged" />
-          <Check ok={a.coverage_ok} label="70% of Watcher.Guru's in-scope stories" />
+          <Check ok={a.coverage_ok} label={`70% of ${refLabel(data.coverage.reference)} in-scope stories`} />
           <Check ok={a.precision_ok} label="60% of publish calls matter" />
           <Check ok={a.speed_ok} label="median confirmation → release within 5 min" />
         </ul>

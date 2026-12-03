@@ -295,6 +295,8 @@ def leads(db: Session, now: datetime) -> dict[str, int]:
     decides whether to chase it; the floor holds it until our own sources confirm it."""
     from app.terminal import benchmark as bench
 
+    if not bench.reads_on():  # paused (Telegram's terms): no Telegram-derived leads, however recent the stored posts
+        return {}
     posts = list(db.scalars(select(TbPost).where(TbPost.source == "WatcherGuru", TbPost.posted_at >= now - timedelta(hours=2),
                                                  TbPost.outcome.in_(("pending", "not_seen")))))
     if not posts:
@@ -359,10 +361,14 @@ def market_move(db: Session, asset: str | None, since: datetime, until: datetime
 
 
 def benchmark_hits(db: Session, title: str, at: datetime) -> list[dict[str, Any]]:
+    """Who else carried this story, minutes from `at`. Reads on: the benchmark desks' Telegram posts. Paused (TELEGRAM_PREVIEW_READS=off):
+    never Telegram data; the independent-outlet reference instead (app/terminal/reference: two or more owners carried it, from our feeds)."""
     from app.terminal import benchmark as bench
 
-    if not bench.reads_on():  # paused (TELEGRAM_PREVIEW_READS=off): no Telegram-derived data in the model's prompts or lessons
-        return []
+    if not bench.reads_on():  # paused: no Telegram-derived data in the model's prompts or lessons
+        from app.terminal import reference
+
+        return reference.hits(db, title, at)
     rows = list(db.scalars(select(TbPost).where(TbPost.posted_at >= at - timedelta(hours=12), TbPost.posted_at <= at + timedelta(hours=12))))
     idx = bench.Index([{"at": _utc(r.posted_at), "titles": [r.headline], "ref": r} for r in rows])
     out = []
@@ -503,9 +509,16 @@ def prompt(p: dict[str, Any]) -> str:
         lines.append(f"Summary: {s['summary']}")
     lines.append("Sources: " + ("; ".join(f"{x['name']}{' (official)' if x['official'] else ''} +{x['min_after_first']}m" for x in p["sources"]) or "none of ours yet"))
     lines.append(f"Independently confirmed: {'yes, ' + p['confirmed_by'] if p['confirmed'] else 'not yet'}")
-    if p["benchmark"]:
-        lines.append("Benchmark desks: " + "; ".join(f"{b['desk']} posted it {abs(b['min'])} min {'after' if b['min'] >= 0 else 'before'} we first saw it" for b in p["benchmark"]))
-    elif p.get("benchmark_on", True):
+    outlets = [b for b in p["benchmark"] if b.get("source") == "outlets"]
+    desks = [b for b in p["benchmark"] if b.get("source") != "outlets"]
+    if outlets:  # from our own news feeds, not Telegram
+        b = outlets[0]
+        when = datetime.fromisoformat(b["at"])
+        lines.append(f"Independent outlets: carried by {b['outlets']} independent outlets ({', '.join(b['names'][:4])}), first at {when:%H:%M} UTC, "
+                     f"{abs(b['min'])} min {'after' if b['min'] >= 0 else 'before'} we first saw it")
+    if desks:
+        lines.append("Benchmark desks: " + "; ".join(f"{b['desk']} posted it {abs(b['min'])} min {'after' if b['min'] >= 0 else 'before'} we first saw it" for b in desks))
+    elif not outlets and p.get("benchmark_on", True):
         lines.append("Benchmark desks: none has posted it")
     if p.get("primary"):
         lines.append(f"Primary source: {p['primary']}")
@@ -775,6 +788,13 @@ def contradiction(db: Session, d: EdDecision, first: datetime) -> str:
     for m in (d.sources or [])[1:]:
         if DENIAL.search(str(m.get("title") or "")) and not DENIAL.search(d.title):
             return f"later source: {m.get('name')}: {str(m.get('title'))[:100]}"
+    from app.terminal import benchmark as bench
+
+    if not bench.reads_on():  # paused: an outlet's correction on the reference story (our feeds), never a Telegram deletion
+        from app.terminal import reference
+
+        fix = next((h["corrected"] for h in reference.hits(db, d.title, first) if h.get("corrected")), None)
+        return f"{fix['outlet']} ran a correction: {str(fix.get('title'))[:100]}" if fix else ""
     for r in db.scalars(select(TbPost).where(TbPost.removed_at.isnot(None), TbPost.posted_at >= first - timedelta(hours=6),
                                              TbPost.posted_at <= first + timedelta(hours=24))):
         from app.terminal import benchmark as bench
@@ -797,6 +817,7 @@ def label(db: Session, now: datetime) -> int:
         first = _utc(d.first_seen) or now
         hits = benchmark_hits(db, d.title, first)
         wg = [h for h in hits if h["source"] == "WatcherGuru"]
+        ref = [h for h in hits if h["source"] == bench.REFERENCE]  # paused: two or more independent owners carried it (our feeds)
         desks = sorted({h["desk"] for h in hits})
         move = None if d.lane in MARKET_LANES else market_move(db, asset_of(f"{d.title} {d.summary}"), first, first + timedelta(hours=1))
         ours = [o for o in bench.published(db, first - timedelta(hours=2), first + timedelta(hours=24)) if any(bench.same(d.title, t) for t in o["titles"][:2])]
@@ -805,10 +826,12 @@ def label(db: Session, now: datetime) -> int:
         if owner in ("right", "wrong", "inaccurate"):
             relevant = (d.decision == "publish") == (owner == "right")
         else:
-            relevant = bool(wg) or len(desks) >= 2 or bool(move and move["reacted"]) or data_ok or (d.lane in PRIMARY_LANES and len(desks) >= 1)
+            relevant = bool(wg) or bool(ref) or len(desks) >= 2 or bool(move and move["reacted"]) or data_ok or (d.lane in PRIMARY_LANES and len(desks) >= 1)
         bits = []
         if wg:
             bits.append(f"Watcher.Guru posted it ({wg[0]['min']:+d} min)")
+        elif ref:
+            bits.append(f"carried by {ref[0]['outlets']} independent outlets ({ref[0]['min']:+d} min)")
         elif desks:
             bits.append(f"{', '.join(desks)} posted it")
         if move:
@@ -829,13 +852,15 @@ def label(db: Session, now: datetime) -> int:
             elif ours_at < desk_at - timedelta(minutes=1):
                 original, lead_min = "first", round((desk_at - ours_at).total_seconds() / 60)
         seen_first = bool(relevant and desk_at is not None and first < desk_at - timedelta(minutes=1) and ours_at is None)
+        other = "independent outlet" if not bench.reads_on() else "desk"
         if original == "first":
-            bits.append(f"we had it {lead_min} min before any desk")
+            bits.append(f"we had it {lead_min} min before any {other}")
         elif original == "exclusive":
-            bits.append("no other desk had it")
+            bits.append(f"no {other} had it")
         wrong = contradiction(db, d, first)
         acc = "inaccurate (owner)" if owner == "inaccurate" else (f"contradicted: {wrong}" if wrong else "ok")
         d.outcome = {**(d.outcome or {}), "desks": desks, "wg_min": wg[0]["min"] if wg else None, "market": move, "data": data_why or None,
+                     "reference": "outlets" if not bench.reads_on() else "desks", "outlets": ref[0]["outlets"] if ref else None,
                      "ours_at": ours[0]["at"].isoformat() if ours else None, "original": original, "lead_min": lead_min, "seen_first": seen_first,
                      "desk_at": desk_at.isoformat() if desk_at else None, "accuracy": acc,
                      "summary": "; ".join(bits) or "no desk carried it, no market reaction"}
@@ -973,8 +998,16 @@ def coverage(db: Session, since: datetime, now: datetime) -> dict[str, Any]:
     floor released it), against what we actually published (the rules)."""
     from app.terminal import benchmark as bench
 
-    wg = [r for r in db.scalars(select(TbPost).where(TbPost.source == "WatcherGuru", TbPost.posted_at >= since, TbPost.posted_at <= now - timedelta(hours=3)))
-          if r.outcome not in ("pending", "out_of_scope")]
+    if bench.reads_on():
+        name = "Watcher.Guru"
+        wg: list[Any] = [r for r in db.scalars(select(TbPost).where(TbPost.source == "WatcherGuru", TbPost.posted_at >= since,
+                                                                    TbPost.posted_at <= now - timedelta(hours=3)))
+                         if r.outcome not in ("pending", "out_of_scope")]
+    else:  # paused (Telegram's terms): the independent-outlet reference stands in for Watcher.Guru
+        from app.terminal import reference
+
+        name = reference.NAME
+        wg = [r for r in reference.rows(db, since, now - timedelta(hours=3)) if r.outcome not in ("pending", "out_of_scope")]
     pubs = [d for d in db.scalars(select(EdDecision).where(EdDecision.would_publish_at.isnot(None), EdDecision.first_seen >= since - timedelta(hours=12)))]
     idx = bench.Index([{"at": _utc(d.first_seen), "titles": [d.title, *[m.get("title", "") for m in (d.sources or [])[:4]]], "ref": d} for d in pubs])
     ai = rules = 0
@@ -987,7 +1020,7 @@ def coverage(db: Session, since: datetime, now: datetime) -> dict[str, Any]:
     seen_idx = bench.Index([{"at": _utc(d.first_seen), "titles": [d.title, *[m.get("title", "") for m in (d.sources or [])[:4]]], "ref": d}
                             for d in db.scalars(select(EdDecision).where(EdDecision.first_seen >= since - timedelta(hours=12)))])
     unseen = [r for r in wg if not seen_idx.matches(r.headline, _utc(r.posted_at) - timedelta(hours=24), _utc(r.posted_at) + timedelta(hours=24))]  # type: ignore[operator]
-    return {"wg_in_scope": len(wg), "ai": ai, "rules": rules, "ai_pct": _pct(ai, len(wg)), "rules_pct": _pct(rules, len(wg)),
+    return {"reference": name, "wg_in_scope": len(wg), "ai": ai, "rules": rules, "ai_pct": _pct(ai, len(wg)), "rules_pct": _pct(rules, len(wg)),
             "unseen": len(unseen), "unseen_examples": [{"headline": r.headline[:140], "at": _utc(r.posted_at).isoformat()} for r in unseen[:8]]}  # type: ignore[union-attr]
 
 

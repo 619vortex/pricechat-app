@@ -77,6 +77,24 @@ describe("Terminal › Settings › Benchmark", () => {
   });
 });
 
+describe("Terminal › Benchmark while Telegram reads are paused (2026-12-03)", () => {
+  it("names independent outlets as the reference, says the desks are paused and hides the desk style", async () => {
+    serve(bench({ paused: "paused: Telegram terms (TELEGRAM_PREVIEW_READS=off)", paused_desks: ["Watcher.Guru", "Whale Alert"], primary: "outlets", leads: [],
+      desks: [{ channel: "outlets", name: "Independent outlets", primary: true, health: { read_at: "2026-12-03T12:00:00+00:00" }, score, style: {} }],
+      reference: { name: "Independent outlets", rule: "A story counts when outlets of at least 2 different owners carried it.", stories: 40,
+        source_gap: "not measurable against outlets we read ourselves" },
+      accuracy: { outlet_corrections: 1, ours: { edit: 2 }, ours_total: 2 } }));
+    render(<BenchmarkTab />);
+    await settle();
+    expect(screen.getByTestId("benchmark-paused").textContent).toMatch(/Watcher.Guru, Whale Alert\) are paused: Telegram terms.*Measured against Independent outlets instead \(40 stories\)/);
+    expect(screen.getByText("Against Independent outlets")).toBeTruthy();
+    expect(screen.getByText("outlets 1 · ours 2")).toBeTruthy();
+    expect(screen.getByText(/not carried by two independent outlets/)).toBeTruthy();
+    expect(screen.queryByText(/Style: ours vs/)).toBeNull();
+    expect(screen.queryByText(/Reads the public Telegram pages/)).toBeNull();
+  });
+});
+
 describe("Terminal › Benchmark › Head to head", () => {
   it("compares relevance, radar speed and corrections, and splits our exclusives from stories desks ignored", async () => {
     /** TEST FIXTURE: made-up head-to-head numbers. */

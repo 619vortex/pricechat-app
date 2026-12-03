@@ -124,3 +124,166 @@ def test_a_refused_list_shows_in_health() -> None:
 
     h = asyncio.run(run())["health"]["bybit"]
     assert "3 of 3 lists failed: HTTP 403 (blocked here)" == h["error"] and h["fails"] == 1
+
+
+# ------------------------------------------------------------------ the benchmark against independent outlets
+
+from app.models.benchmark import EdDecision, TbPost  # noqa: E402
+from app.models.newsdesk import NdStory, NdTelegramPost  # noqa: E402
+from app.terminal import benchmark as bench  # noqa: E402
+from app.terminal import reference  # noqa: E402
+
+NOW = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+T0 = NOW - timedelta(hours=8)
+A = "SEC sues Coinbase over staking program, shares plunge"
+B = "Michael Saylor's Strategy buys another 457 BTC"
+C = "Nvidia shares jump 6% after record quarterly revenue"
+E = "Japan hosts state banquet for visiting Thai king"
+
+
+def _story(db: Session, title: str, source: str, at: datetime, tier: int = 1) -> None:
+    n = len(db.new) + (db.query(NdStory).count())
+    db.add(NdStory(link=f"https://example.com/{n}-{source.replace(' ', '')}", title=title, source=source, tier=tier,
+                   created_at=at + timedelta(minutes=2), published_at=at))
+
+
+def _ours(db: Session, title: str, at: datetime, mid: int) -> None:
+    db.add(NdTelegramPost(story_link=f"https://example.com/ours/{mid}", title=title, headline=title, text=title, source="Reuters", status="delivered",
+                          chat="@Pricechatupdates", message_id=mid, delivered_at=at))
+
+
+def seed_reference(db: Session) -> None:
+    _story(db, A, "Reuters", T0)  # two owners; we posted 30 min after the first outlet: we_later
+    _story(db, "Coinbase shares plunge as SEC sues exchange over staking", "Bloomberg", T0 + timedelta(minutes=12))
+    _ours(db, "SEC sues Coinbase over staking program", T0 + timedelta(minutes=30), 501)
+    _story(db, B, "The Block", T0 + timedelta(hours=1), tier=2)  # we posted 10 min before any outlet: we_first
+    _story(db, "Strategy buys 457 Bitcoin worth $28 million", "CoinDesk", T0 + timedelta(hours=1, minutes=5), tier=2)
+    _ours(db, "Strategy buys 457 Bitcoin", T0 + timedelta(minutes=50), 502)
+    _story(db, C, "CNBC", T0 + timedelta(hours=2))  # two owners, our subject, nothing of ours: missed
+    _story(db, "Nvidia stock rises 6% on record revenue", "Financial Times", T0 + timedelta(hours=2, minutes=8))
+    _story(db, "Bitcoin falls under $57,000 for the first time in over 2 years", "MarketWatch", T0 + timedelta(hours=3))  # one owner (Dow Jones)
+    _story(db, "Bitcoin Falls Below $57,000 to Two-Year Low", "Wall Street Journal", T0 + timedelta(hours=3, minutes=4))
+    _story(db, E, "The Guardian", T0 + timedelta(hours=4))  # two owners, not our subject: out of scope
+    _story(db, "Japan state banquet welcomes Thai king on visit", "BBC", T0 + timedelta(hours=4, minutes=3))
+    db.commit()
+
+
+def test_reference_needs_two_independent_owners() -> None:
+    def it(i: int, title: str, outlet: str, minutes: int, tier: int = 1) -> dict:
+        return {"id": i, "at": T0 + timedelta(minutes=minutes), "outlet": outlet, "owner": reference.owner_of(outlet), "tier": tier, "title": title,
+                "link": f"https://example.com/{i}"}
+
+    stories = reference.build([
+        it(1, A, "Reuters", 0), it(2, "Coinbase shares plunge as SEC sues exchange over staking", "Bloomberg", 12),
+        it(3, "Bitcoin falls under $57,000 for the first time in over 2 years", "MarketWatch", 60),
+        it(4, "Bitcoin Falls Below $57,000 to Two-Year Low", "Wall Street Journal", 64),  # same owner as MarketWatch
+        it(5, C, "CNBC", 120), it(6, "Nvidia stock rises 6% on record revenue", "NBC News", 125),  # both Comcast
+        it(7, "Fed cuts interest rates by 25 basis points", "Federal Reserve", 200, tier=0),  # an official is noted, never counted
+        it(8, "Fed cuts interest rates by 25 basis points as expected", "Reuters", 203)])
+    got = {s["headline"]: s for s in stories}
+    assert [s["headline"] for s in reference.covered(stories)] == [A]
+    a = got[A]
+    assert a["owners"] == ["reuters", "bloomberg"] and a["at"] == T0.isoformat() and a["key"] == "ref:1"  # the first outlet's own time
+    assert got["Bitcoin falls under $57,000 for the first time in over 2 years"]["owners"] == ["News Corp"]
+    assert got[C]["n_owners"] == 1
+    fed = next(s for s in stories if s["headline"].startswith("Fed cuts"))
+    assert fed["official"] and fed["n_owners"] == 1 and fed["at"] == (T0 + timedelta(minutes=203)).isoformat()
+
+
+def test_missed_we_first_and_we_later_against_outlets(db: Session) -> None:
+    seed_reference(db)
+    out = reference.tick(db, NOW, force=True)
+    db.commit()
+    assert out["rows"] == 4 and reference.tick(db, NOW + timedelta(minutes=1))["skipped"]  # at most every 10 minutes
+    rows = {r.headline: r for r in reference.rows(db, NOW - timedelta(days=1))}
+    assert set(rows) == {A, B, C, E}  # the MarketWatch / WSJ pair is one owner: not a reference story
+    assert rows[A].outcome == "we_later" and rows[A].match["delay_min"] == 30.0
+    assert rows[B].outcome == "we_first" and rows[B].match["lead_min"] == 10.0
+    assert rows[C].outcome == "seen_not_posted" and rows[E].outcome == "out_of_scope"
+
+
+def test_benchmark_dashboard_shows_independent_outlets_while_paused(db: Session) -> None:
+    seed_reference(db)
+    reference.tick(db, NOW, force=True)
+    db.commit()
+    v = bench.dashboard(db, NOW, 7)
+    assert v["primary"] == "outlets" and v["paused"] == bench.PAUSED and [d["name"] for d in v["desks"]] == ["Independent outlets"]
+    assert "Watcher.Guru" in v["paused_desks"] and "2 different owners" in v["reference"]["rule"]
+    s = v["desks"][0]["score"]
+    assert s["in_scope"] == 3 and s["missed"] == 1 and s["first_pct"] == 50.0 and s["delay_median_min"] == 30.0 and s["out_of_scope"] == 1
+    assert [m["headline"] for m in v["missed"]] == [C] and v["missed"][0]["url"].startswith("https://example.com/")
+    assert v["later"][0]["outlets"] == ["Reuters", "Bloomberg"]
+    dump = json.dumps(v, default=str).replace("https://t.me/Pricechatupdates/", "")  # links to our own channel posts are ours
+    assert "t.me" not in dump  # nothing links to or comes from another desk's Telegram
+    assert v["accuracy"]["outlet_corrections"] == 0 and v["accuracy"]["ours_total"] == 0
+
+
+def test_benchmark_job_while_paused_reads_no_telegram_and_builds_the_reference(db: Session) -> None:
+    seed_reference(db)
+    transport = NoTelegram()
+
+    async def run() -> dict:
+        async with httpx.AsyncClient(transport=transport) as c:
+            return await bench.tick(db, NOW, c)
+
+    out = asyncio.run(run())
+    assert set(out["read"]) == set(bench.COMPETITORS) and all(v == bench.PAUSED for v in out["read"].values())
+    assert transport.urls == [] and out["reference"]["rows"] == 4
+
+
+def test_editor_hits_prompt_and_labels_use_outlets_never_telegram(db: Session) -> None:
+    from app.terminal import editor as ed
+
+    seed_reference(db)
+    db.add(TbPost(source="WatcherGuru", message_id=9, text="JUST IN: SEC sues Coinbase over staking program", headline="SEC sues Coinbase over staking program",
+                  posted_at=T0 + timedelta(minutes=5), features={}, outcome="pending", match={}))  # stored before the pause: never used
+    db.commit()
+    reference.tick(db, NOW, force=True)
+    db.commit()
+    hits = ed.benchmark_hits(db, A, T0 + timedelta(minutes=12))
+    assert [h["source"] for h in hits] == ["outlets"] and hits[0]["outlets"] == 2 and hits[0]["min"] == -12
+    assert hits[0]["names"] == ["Reuters", "Bloomberg"]
+    p = {"story": {"title": A, "summary": "", "lane": "news", "age_min": 3}, "sources": [], "confirmed": False, "confirmed_by": "",
+         "benchmark": hits, "benchmark_on": False, "primary": "", "market": None, "related": [], "board": [], "today": {"would_publish": 0},
+         "our_recent": [], "lessons_v2": [], "lessons": [], "examples": []}
+    text = ed.prompt(p)
+    assert "Independent outlets: carried by 2 independent outlets (Reuters, Bloomberg), first at 04:00 UTC, 12 min before we first saw it" in text
+    assert "Benchmark desks" not in text and "Watcher" not in text
+    assert "Independent outlets" not in ed.prompt({**p, "benchmark": []})  # nothing claimed when no outlet pair carried it
+    d = EdDecision(key="story:1", lane="news", title=A, summary="", first_seen=T0, sources=[], status="decided", version=1, facts={}, outcome={},
+                   decision="skip")
+    db.add(d)
+    db.commit()
+    ed.label(db, NOW)
+    db.refresh(d)
+    assert d.label is True and d.correct is False and d.outcome["reference"] == "outlets" and d.outcome["outlets"] == 2
+    assert "carried by 2 independent outlets" in d.outcome["summary"] and "Watcher" not in d.outcome["summary"]
+
+
+def test_editor_coverage_and_daily_report_name_the_reference(db: Session) -> None:
+    from app.terminal import edreport
+    from app.terminal import editor as ed
+
+    seed_reference(db)
+    reference.tick(db, NOW, force=True)
+    db.commit()
+    cov = ed.coverage(db, NOW - timedelta(days=1), NOW)
+    assert cov["reference"] == "Independent outlets" and cov["wg_in_scope"] == 3 and cov["rules"] == 2
+    r = edreport.day_report(db, NOW.date(), NOW + timedelta(days=1))
+    msg = edreport.message(r, edreport.trend([r]))
+    assert "Coverage 0/3 Independent outlets stories" in msg and "Found before independent outlets" in msg and "Watcher.Guru" not in msg
+
+
+def test_competitor_measures_say_paused_instead_of_nobody_posted_it(db: Session) -> None:
+    from app.radar import briefing, compete
+
+    db.add(TbPost(source="WatcherGuru", message_id=1, text="x", headline="Bitcoin falls under $57,000", posted_at=NOW - timedelta(days=3),
+                  features={}, outcome="pending", match={}))
+    db.commit()
+    assert bench.desks_until(db) == NOW - timedelta(days=3)
+    assert bench.desks_unknown(db, NOW) and not bench.desks_unknown(db, NOW - timedelta(days=4))
+    assert briefing.desks_paused(db, NOW) and briefing.competitors_missing(db, NOW) == []
+    assert "Competitor gaps: paused" in briefing.summary({"changed": [], "accelerating": [], "missing": [], "viral": [], "watch": [], "ready": [],
+                                                         "desks_paused": briefing.desks_paused(db, NOW)})[0]
+    h = compete.head_to_head(db, NOW, 7)
+    assert h["desks"] == [] and h["paused"] == bench.PAUSED and "paused" in h["notes"][0]
