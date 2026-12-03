@@ -352,8 +352,11 @@ def originals(db: Session, now: datetime) -> int:
 
 def radar(db: Session, now: datetime) -> int:
     """Community Radar (internal): rising topics and recurring questions in Price Chat's own groups. Never publishable."""
+    from app.community import ai_consent
     from app.models.community import CommunityQuestion, CommunityTopic
 
+    if not ai_consent.reuse_on():  # Telegram topics and members' questions leave Community only with COMMUNITY_AI_REUSE=on
+        return 0
     n = 0
     day = now.strftime("%Y%m%d")
     for t in db.scalars(select(CommunityTopic).where(CommunityTopic.last_seen_at >= now - timedelta(hours=24), CommunityTopic.count_24h >= 5)

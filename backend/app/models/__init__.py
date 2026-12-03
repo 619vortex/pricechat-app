@@ -122,3 +122,4 @@ from app.models.gummy_welcome import GwEvent, GwOptOut, SolWallet, SolWalletChal
 from app.models.gummy_life import BkPlayer, GgLeague, GgPlayer, GgReward, TgAdUser  # noqa: E402,F401  (GUMMY Life Support 0141)
 from app.models.finance import FinCost, FinWallet  # noqa: E402,F401  (Admin › Finance 0140)
 from app.models.pulse import PlCandidate, PlDecision, PlPost, PlState, PlSubscriber  # noqa: E402,F401  (Telegram Pulse 0146)
+from app.models.ai_consent import TgAiConsent, TgAiConsentEvent  # noqa: E402,F401  (Community AI consent 0147)
