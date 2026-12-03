@@ -58,6 +58,9 @@ LIQ_VOLUME_SHARE = 3.0  # liquidations on Binance+Bybit+OKX above this many time
 LIQ_PLAUSIBLE_SHARE = 0.25  # at most this share of one venue's traded value of the same contract that hour: believed without the history rule
 LIQ_SQUEEZE_RANGE = 3.0  # the hour's price range this many times the coin's median hour: a real squeeze
 LIQ_SQUEEZE_VOLUME = 4.0  # or its traded value this many times the median hour
+LIQ_STRESS_SHARE = 1.0  # a stressed hour (below): liquidations up to one venue's traded value of the same contract are believed
+LIQ_STRESS_RANGE = 1.5  # the hour's price range this many times its median hour
+LIQ_STRESS_VOLUME = 1.8  # or its traded value this many times the median hour
 LIQUIDATION_KINDS = {"implausible_liquidations"}
 TRIP_COUNT = 3  # distinct problems in one asset class within TRIP_WINDOW pause that class
 BROAD_TRIP_COUNT = 6  # distinct price problems across classes within TRIP_WINDOW pause every class involved (a broken feed, not a market)
@@ -112,6 +115,11 @@ def liquidation_problem(coin: str, total: float, hourly_history: list[float], ma
             rng, vr = float((market or {}).get("range_ratio") or 0), float((market or {}).get("volume_ratio") or 0)
             if rng >= LIQ_SQUEEZE_RANGE or vr >= LIQ_SQUEEZE_VOLUME:
                 return ""  # far above its usual hour, but so was the market: a real squeeze (production 11-22 PIEVERSE, 11-23 BTC/NVDA)
+            if vol > 0 and total <= LIQ_STRESS_SHARE * vol and (rng >= LIQ_STRESS_RANGE or vr >= LIQ_STRESS_VOLUME):
+                # production 12-03 BTC crash: $213M and $348M hours held as "222/363 times the typical hour" (a quiet week's median of
+                # $0.96M) while the hour traded 2x its usual value. A unit error is many times the hour's trading (204: ~40x); a figure
+                # inside the venue's own trading in a busy hour is a real flush.
+                return ""
             calm = f"; that hour's price range was {rng:.1f}x and its volume {vr:.1f}x the usual" if market else "; the hour's market couldn't be read"
             return f"${total / 1e6:,.1f}M in an hour is {total / typical:,.0f} times {coin}'s typical recorded hour (${typical / 1e6:,.2f}M){calm}"
     return ""
