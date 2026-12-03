@@ -29,6 +29,8 @@ from app.models.telegram import TelegramMessage, TelegramSource
 from tests.conftest import FakeEmbedder, FakeProvider
 from tests.test_community import FUNDING, NOW, TUNING, add, processed, router
 
+pytestmark = pytest.mark.usefixtures("all_consented")  # community AI features: consent + COMMUNITY_AI_REUSE assumed (tests/conftest.py)
+
 
 def _opp(db: Session, title: str, angle: str = "explainer", status: OpportunityStatus = OpportunityStatus.DETECTED, **kw) -> ContentOpportunity:  # type: ignore[no-untyped-def]
     o = ContentOpportunity(title=title, why="why", angle=angle, evidence={"messages": 5, "participants": 3}, platforms=["x"],

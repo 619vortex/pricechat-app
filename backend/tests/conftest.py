@@ -563,3 +563,17 @@ def _no_random_costumes(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.gummy_game import fun
 
     monkeypatch.setattr(fun, "COSTUME_ODDS", 10**9)
+
+
+@pytest.fixture
+def all_consented(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE for the community AI features' own tests (written before the consent gate, 2026-12-03): every member counts as having
+    consented in every chat and COMMUNITY_AI_REUSE is on, so those tests keep checking what the features do. The gate itself is tested
+    without this fixture (tests/test_community_ai_consent_20261203.py)."""
+    from sqlalchemy import true
+
+    from app.community import ai_consent
+
+    monkeypatch.setattr(ai_consent, "clause", lambda M=None: true())
+    monkeypatch.setattr(ai_consent, "allowed", lambda db, messages: [m for m in messages])
+    monkeypatch.setattr(ai_consent, "reuse_on", lambda settings=None: True)

@@ -16,6 +16,8 @@ from tests.conftest import FakeProvider
 from tests.clock import at_clock
 from tests.fakes import FakeTelegram
 
+pytestmark = pytest.mark.usefixtures("all_consented")  # community AI features: consent + COMMUNITY_AI_REUSE assumed (tests/conftest.py)
+
 FUNDING = [
     "funding rates are spiking on bitcoin today",
     "bitcoin funding rates are spiking again",
