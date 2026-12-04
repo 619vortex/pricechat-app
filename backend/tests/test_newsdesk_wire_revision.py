@@ -321,7 +321,7 @@ async def test_an_update_replies_to_the_original_telegram_message(client: Any, d
 async def test_a_story_with_no_real_picture_is_held(client: Any, db: Session, wired: dict[str, Any]) -> None:
     """Owner, 2026-12-04: no image, no publication, and an article's link preview is not a picture: the story is held, nothing is sent."""
     r = cases.CASES[0]["rows"]
-    _released(db, "t1", r[0][2], " ".join(x[3] for x in r), [(x[0], x[1]) for x in r], age=480)
+    _released(db, "t1", r[0][2], " ".join(x[3] for x in r), [(x[0], x[1]) for x in r], age=60)  # fresh: an old one is dropped first (12-04)
     tg = TextTg()
     await lane.tick(db, get_settings(), tg, NOW)
     ev = db.scalars(select(NdEvent)).one()

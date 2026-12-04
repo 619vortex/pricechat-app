@@ -184,7 +184,8 @@ HARM = re.compile(r"\b(?:attacks?|attacked|strikes?|struck|drones?|missiles?|she
 PLACE = re.compile(r"\b(?:in|on|across|off|near|over|into|at|inside)\s+(?:the\s+)?(?:coast\s+of\s+)?$")
 # right after a country's name: it is the one acting ("Russia strikes", "Ukraine's drone attack", "Iranian missiles", "Israel launches")
 ACTOR = re.compile(r"^(?:'s|’s)?\s*(?:[\w-]+\s+){0,2}?(?:attacks?|attacked|strikes?|struck|drones?|missiles?|shell\w*|bomb\w*|launch\w*|fires?|fired|"
-                   r"pounds?|pounded|hits?|targets?|targeted|raids?|airstrikes?|forces|troops|army|military|navy|offensive|invades?|invaded)\b", re.I)
+                   r"pounds?|pounded|hits?|targets?|targeted|raids?|airstrikes?|forces|troops|army|military|navy|offensive|invades?|invaded|"
+                   r"kills?|killed|shoots? down|shot down|downs?|downed)\b", re.I)  # replay 12-04: "Russia kills Ukrainian civilians" showed Russia
 _cache: dict[str, tuple[float, Any]] = {}
 
 
@@ -221,9 +222,12 @@ def choose(headline: str, summary: str = "", *, event_class: str = "", logo_firs
         hit = next((e for e in LOGOS if e.key == logo_first), None)
         if hit is not None:
             return hit
-    for text in (headline or "", summary or ""):
+    for n, text in enumerate((headline or "", summary or "")):
         if not text.strip():
             continue
+        if n == 1 and event_class not in ("conflict", "disaster"):  # replay 12-04: Norse Atlantic got Iran's flag from "the war in Iran"
+            found = [x for x in (_first(text, ORGS), _first(text, LOGOS)) if x]
+            return min(found, key=lambda x: x[1])[0] if found else None
         if sum(c.isupper() for c in text) > 0.6 * sum(c.isalpha() for c in text):  # a shouted headline: names in their usual case
             text = " ".join(w if len(w) <= 4 and w.isalpha() else w.capitalize() for w in text.split())
         if event_class in ("conflict", "disaster") or HARM.search(text):

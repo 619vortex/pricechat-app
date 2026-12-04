@@ -58,6 +58,9 @@ CONTINUATION = re.compile(r"^(?:[\"'‘“]?\w+ing\b|as\b|after\b|while\b|amid\b
                           r"during\b|into\b|off\b|over\b|one\b|both\b|all\b|including\b)", re.I)
 
 
+APPOSITIVE = re.compile(r"^(?:the|a|an|its|his|her|their|who|which|whose|former|longtime|legendary|billionaire)\b", re.I)
+
+
 def is_roundup(title: str) -> bool:
     from app.newsdesk import network
 
@@ -65,6 +68,9 @@ def is_roundup(title: str) -> bool:
     if network.is_roundup(t) or LIVE_PAGE.match(t):
         return True
     parts = [p.strip() for p in re.split(r"[,;]", t) if p.strip()]
+    # replay 2026-12-04: "Warren Buffett, the billionaire sage of investing, dies at 96": an aside after a name is one sentence, not a list
+    if any(APPOSITIVE.match(p) for p in parts[1:-1]):
+        return False
     # a continuation clause ("..., Saying 'It's Life'", "..., as shares fall") makes it one sentence, not a list (production 2026-11-17:
     # "Trump Downplays Microsoft, JPMorgan Outages, Saying 'It's Life'" was refused as a round-up)
     if any(CONTINUATION.match(p) for p in parts[1:]):

@@ -267,6 +267,8 @@ def judge(sig: dict[str, Any], covered: list[Covered], now: datetime, *, is_upda
             # 2026-11-24: one war is many events. "Russia, Ukraine" in common made "Zelensky confirms strike on Russian warship in Libya"
             # (#1136) a repeat of #1053 from 47 h before; the event's identity (newsworthy.same_event) decides, not the countries named
             continue
+        if a == b and not {a, b} <= {"incident", "controversy"} and len(mine & theirs) < 2 and not any(s.isupper() for s in mine & theirs):
+            continue  # replay 2026-12-04: one shared capitalised word merged West Bank raids into an S&P post, Senator Warren into Buffett
         if a == b or {a, b} <= {"incident", "controversy"}:
             if is_update:
                 return Verdict(True, "a development of a story already out")

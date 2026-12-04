@@ -122,7 +122,10 @@ HARD = [
                                  r"\b(?:fdic|regulators?)\b.{0,30}\b(?:seiz\w*|clos\w*)\b.{0,30}\bbanks?\b|"
                                  r"\b(?:stablecoin|usdt|usdc|usd1|dai|usde|tether)\b.{0,40}\b(?:breaks?|lost|loses) (?:its |the )?(?:dollar )?peg\b")),
     (16.0, "a market threshold", _rx(r"\b(?:yields?|10-year|30-year|treasur\w+|bund|gilt|jgb)\b.{0,30}\b(?:tops?|topped|crosses?|crossed|breaks? above|"
-                                     r"above|hits?|highest since|lowest since)\b.{0,20}\d|"
+                                     r"above|past|beyond|hits?|highest since|lowest since)\b.{0,20}\d|"
+                                     # replay 12-04: "Bitcoin hits 34-month low", "Bitcoin at two-year low"
+                                     r"\b(?:bitcoin|btc|ether|ethereum|gold|silver|oil|brent|wti|s&p 500|nasdaq|dow|nikkei|dollar)\b.{0,30}"
+                                     r"\b(?:\d+|two|three|four|five|six|ten)[- ](?:month|year|decade)s?[- ](?:low|high)\b|"
                                      r"\b(?:rials?|lira|pesos?|rubles?|roubles?|rupees?|yen|yuan|won|naira|hryvnia|currency)\b.{0,50}"
                                      r"\b(?:record low|all-time low|new low|milestone|plunges?|plunged|collapses?|collapsed|lowest)\b")),
     # a routine print counts little on its own (owner, 2026-11-18: one outlet's "UK inflation accelerated to 3.6%" is not a post); a
@@ -201,7 +204,7 @@ SPECULATIVE = _rx(r"\b(could|may|might|would)\b")
 FORECAST_MOVE = _rx(r"\b(on track for|set for|heading for|poised for|on course for|headed for)\b")
 # a forecast or plan with nothing done yet ("set to add $2 trillion" DURING a rally is a move under way: a stated move still counts)
 NOT_YET = _rx(r"\b(set to|expected to|poised to|on track to|projected to|forecast to|plans? to|planning to|aims? to|seeks? to|prepares?|preparing|readies|"
-              r"backs?|backed|endorses?|endorsed|"
+              r"backs? (?:a|an|the|plans?|bills?|proposals?|calls?)\b|endorses?|endorsed|"  # replay 12-04: "Trump-backed WLFI ... breaks peg" is done
               r"proposes?|proposal|to vote on|will (?:consider|decide|meet)|ahead of|preview)\b")
 
 
@@ -435,7 +438,8 @@ def structure(head: str) -> Structure:
     if not sp:
         return Structure(main, context)
     who, verb, rest = sp.group("who"), sp.group("verb").lower(), sp.group("rest")
-    if re.search(r"\b(as|while|and|but)$", who, re.I) or len(who) > 70:
+    # replay 12-04: "Bitcoin Plunges 10% as NSA, Big Tech Urge ...": the move is the event, the speech only its cause
+    if re.search(r"\b(as|while|and|but)$", who, re.I) or re.search(r"\b(as|while|after|amid)\b", who, re.I) or len(who) > 70:
         return Structure(main, context)
     if re.fullmatch(CLAIM, verb, re.I):
         return Structure(main, context, claimed=True)

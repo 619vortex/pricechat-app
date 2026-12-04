@@ -257,6 +257,8 @@ def policy(desk_state: dict[str, Any] | None = None) -> Policy:
 FLOW = True
 FLOW_GAP = {"major": timedelta(minutes=20), "significant": timedelta(minutes=45), "notable": timedelta(minutes=100)}
 FLOW_NOTABLE_MAX_AGE = timedelta(hours=3)  # an ordinary story is posted while it is news, or not at all
+# replay 2026-12-04: a story confirmed by a second outlet 7-11 h after the first report was posted at once as fresh (689, 560, 475 min)
+FLOW_MAX_AGE = {"significant": timedelta(hours=4), "major": timedelta(hours=8)}
 FLOW_SAFETY_PER_DAY = 16  # a malfunction guard (a feed or a judgement gone wrong), not a quota
 
 
@@ -1410,6 +1412,10 @@ def _release_flow(db: Session, now: datetime, p: Policy, out: list[NdEvent], ran
         if last is not None and now - last < gap:
             importance.record(ev, d, "pacing", "waiting", now, f"{d.tier}: next post {int((gap - (now - last)).total_seconds() // 60) + 1} min after the spacing ({d.reason})")
             continue
+        limit = FLOW_MAX_AGE.get(d.tier)
+        if limit is not None and ev.kind in ("news", "update") and _age(ev, now) > limit.total_seconds() / 60:
+            importance.record(ev, d, "pacing", "refused", now, f"a {d.tier} story first reported {int(_age(ev, now))} min ago: no longer news")
+            continue
         if d.tier == importance.NOTABLE and ev.kind in ("news", "update"):
             if not d.verified:
                 importance.record(ev, d, "pacing", "waiting", now, f"a notable story from one outlet: it goes only once confirmed ({d.reason})")
@@ -2022,6 +2028,18 @@ def preflight(ev: NdEvent, label: str, now: datetime) -> str:
         ev.label = keep
 
 
+def too_old_to_deliver(ev: NdEvent, now: datetime) -> str:
+    """Why a released news story is too old to go out now, or "" (production 2026-12-04 17:04: #1885 released 701 min after the first report,
+    then held by a Telegram outage; delivery must not post it later still). A short grace covers a delivery delayed by a retry."""
+    if ev.kind not in ("news", "update"):
+        return ""
+    f = ev.facts or {}
+    major = bool(f.get("major")) or urgency_of(ev) == urgency.MAJOR
+    limit = FLOW_MAX_AGE["major" if major else "significant"] + timedelta(minutes=30)
+    age = _age(ev, now)
+    return f"first reported {int(age)} min ago: no longer news" if age > limit.total_seconds() / 60 else ""
+
+
 def _age(ev: NdEvent, now: datetime) -> float:
     """Minutes since the development was first reported (QA 2026-12-04: not since the newest outlet's article, which made 20 of 37
     releases over 6 h old look fresh, and gave 15 of 31 JUST IN / BREAKING labels to stories over an hour old)."""
@@ -2163,7 +2181,7 @@ def pending(db: Session, platform: str, now: datetime) -> list[NdEvent]:
         limit = POLICY.deliver_market if ev.kind == "market" or (ev.facts or {}).get("symbol") else POLICY.deliver_news
         if platform == "x" and X_FOLLOWS_TELEGRAM and ev.tg_status in ("delivered", "uncertain"):
             limit += X_AFTER_TELEGRAM  # Telegram posted it near the end of its window: X still follows
-        problem = editorial.delivery_gate(db, ev, now, platform)  # the story history and the owner's block, on every platform, every time
+        problem = too_old_to_deliver(ev, now) or editorial.delivery_gate(db, ev, now, platform)  # the story history and the owner's block, on every platform, every time
         if problem:
             mark(ev, platform, "skipped", problem)
             logger.info("newsdesk events: %s won't deliver #%s: %s", platform, ev.id, problem)

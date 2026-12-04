@@ -101,7 +101,7 @@ LIBRARY: tuple[Subject, ...] = (
         "File:Oil Tanker in North Sea 3928.jpg",
         "File:Crude Oil Tanker Emerald Shiner at BP Oil Refinery Jetty, Kwinana, September 2021 01.jpg",
     )),
-    Subject("microsoft", "Microsoft", r"\b(microsoft|msft|outlook|azure|xbox)\b", (
+    Subject("microsoft", "Microsoft", r"\b(microsoft|msft|microsoft outlook|azure|xbox)\b", (
         "File:Microsoft Store @ Metropolis (32458694837).jpg",
         "File:Microsoft Taiwan Corporation headquarters plate 20161126.jpg",
         "File:Microsoft sign at night at The Bravern Building 1.jpg",

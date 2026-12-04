@@ -373,7 +373,9 @@ def _title_cased(head: str) -> bool:
 
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-_FUTURE = re.compile(r"\b(?:will|to|set to|due to|starts?|begins?|plans? to|scheduled|expected to|is to|are to)\b[^.;]{0,80}?\b(monday|tuesday|"
+# replay 2026-12-04: a bare "to" ("no threat to the environment ... occurred on Thursday") lost the Russian nuclear-centre deaths
+_FUTURE = re.compile(r"\b(?:will|set to|due to|starts?|begins?|plans? to|scheduled (?:for|to)|expected to|is to|are to|to (?:start|begin|open|launch|list|debut) on)\b"
+                     r"[^.;]{0,80}?\b(monday|tuesday|"
                      r"wednesday|thursday|friday|saturday|sunday|tomorrow|next week|next month)\b", re.I)
 _STILL_TO_COME = re.compile(r"\b(?:will|to|set to|due|plans?|scheduled|expected|ahead of|upcoming|monday|tuesday|wednesday|thursday|friday|"
                             r"saturday|sunday|tomorrow|next)\b", re.I)
