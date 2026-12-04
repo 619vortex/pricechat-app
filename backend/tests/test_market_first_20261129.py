@@ -133,8 +133,8 @@ def test_a_verified_move_goes_to_the_owner_in_preview_and_never_to_x(db: Session
     assert len(out["sent"]) == 1 and bot.sent[0]["chat"] == "6359691272"
     cap = bot.sent[0]["caption"]
     assert cap.startswith("🔎 PREVIEW") and cap.rstrip().endswith("@thepricechat")
-    # owner, 2026-12-03: one wire sentence; "on Hyperliquid" keeps it from being mistaken for the official level
-    assert "S&amp;P 500 falls 2.1% today to 6,850.00 on Hyperliquid.\n\n@thepricechat" in cap
+    # owner, 2026-12-04: no exchange in the words and no perp price; a stock perp is the stock only once the stock is seen moving
+    assert "S&amp;P 500 perpetual falls 2.1% today.\n\n@thepricechat" in cap
     assert "typical day" not in cap and "It tracks" not in cap and "<b>" not in cap
     assert "Source" not in cap and "<a href" not in cap
     ev = db.scalars(select(NdEvent).where(NdEvent.topic == "lane")).one()
@@ -171,9 +171,9 @@ def test_repeats_wait_unless_the_move_grows_and_majors_skip_quotas(db: Session, 
     db.commit()
     t = TUE + timedelta(hours=1)
     _run(db, preview, FakeReader({"xyz:GOLD": 3600.0}, {"xyz:GOLD": 3530.0}, now=t), now=t, bot=bot)  # -1.9% in 24 h: significant
-    assert len(bot.sent) == 2 and "Gold falls 1.9% in 24 hours to $3,530.00 on Hyperliquid." in bot.sent[-1]["caption"]
+    assert len(bot.sent) == 2 and "Gold falls 1.9% in 24 hours.\n" in bot.sent[-1]["caption"]
     _run(db, preview, FakeReader({"xyz:CL": 80.0}, {"xyz:CL": 72.0}, now=t + timedelta(minutes=20)), now=t + timedelta(minutes=20), bot=bot)  # -10%: major
-    assert len(bot.sent) == 3 and "WTI crude plunges 10.0% in 24 hours to $72.00 on Hyperliquid." in bot.sent[-1]["caption"]
+    assert len(bot.sent) == 3 and "WTI crude plunges 10.0% in 24 hours.\n" in bot.sent[-1]["caption"]
     assert "BREAKING" not in bot.sent[-1]["caption"]
 
 
@@ -202,7 +202,7 @@ def test_one_post_per_class_and_direction(db: Session, preview: Any) -> None:
     _run(db, preview, r, bot=bot)
     assert len(bot.sent) == 1
     cap = bot.sent[0]["caption"]
-    assert "S&amp;P 500 falls 2.9% today to 6,800.00 on Hyperliquid." in cap and "Also:" not in cap  # the others are on the card
+    assert "Nvidia, Tesla and S&amp;P 500 perpetuals fall as much as 10.0% today." in cap and "Also:" not in cap  # each has its row
     # crypto keeps its name, but says where the price is from
     bot2 = Bot()
     later = TUE + timedelta(minutes=20)  # past the lane gap after the S&P post
@@ -405,3 +405,46 @@ def _pre_news_first_budget(monkeypatch):
     monkeypatch.setattr(_ml, "REBOUND", _td(0))
     monkeypatch.setattr(_ml, "MAX_PER_ASSET_DAY", 3)
     monkeypatch.setattr(_ml, "REVERSAL_QUIET", _td(0))
+
+
+async def test_a_stock_perp_is_called_the_stock_only_when_the_stock_moved(monkeypatch) -> None:
+    """Owner, 2026-12-04: verify the underlying stock before presenting a perpetual's move as stock performance."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from app.newsdesk import marketlane as ml
+
+    now = datetime(2026, 12, 4, 17, 0, tzinfo=timezone.utc)
+    m = ml.Move(ml.INSTRUMENTS["NVDA"], "day", -8.7, 138.29, 151.52, now - timedelta(hours=20), 5.0, None)
+
+    async def quote(pct):
+        async def fetch(_symbol):
+            return SimpleNamespace(price=100 * (1 + pct / 100), previous_close=100.0, as_of=now - timedelta(minutes=2))
+        return fetch
+
+    monkeypatch.setattr(ml, "fetch_stock_quote", await quote(-8.1))
+    checked = await ml.stock_check([m], now)
+    assert checked == {"NVDA": True}
+    assert ml.caption([m], now, checked)[1].startswith("Nvidia falls 8.7% today.\n")
+    assert "confirmed" in ml.source_line([m], checked)
+    monkeypatch.setattr(ml, "fetch_stock_quote", await quote(-1.0))  # the stock barely moved: the perp's move is not the stock's
+    checked = await ml.stock_check([m], now)
+    assert checked == {"NVDA": False}
+    assert ml.caption([m], now, checked)[1].startswith("Nvidia perpetual falls 8.7% today.\n")
+    assert "not the official stock price" in ml.source_line([m], checked)
+    png = ml.card([m], now, series=[(now.timestamp() - 3600 * (20 - i), 151.52 - i * 0.6) for i in range(21)], checked=checked)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_crypto_keeps_its_price_and_no_caption_names_the_exchange() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from app.newsdesk import marketlane as ml
+
+    now = datetime(2026, 12, 4, 17, 0, tzinfo=timezone.utc)
+    btc = ml.Move(ml.INSTRUMENTS["BTC"], "24h", -5.2, 50418.0, 53165.0, now - timedelta(hours=24), 4.0, None)
+    eth = ml.Move(ml.INSTRUMENTS["ETH"], "24h", -3.4, 1550.4, 1604.9, now - timedelta(hours=24), 4.0, None)
+    assert ml.caption([btc], now)[1].startswith("Bitcoin falls 5.2% in 24 hours to $50,418.\n")
+    assert ml.caption([btc, eth], now)[1].startswith("Bitcoin and Ether fall as much as 5.2% in 24 hours.\n")
+    assert "Hyperliquid" not in ml.caption([btc, eth], now)[1]
+    assert ml.card([btc, eth], now)[:8] == b"\x89PNG\r\n\x1a\n"

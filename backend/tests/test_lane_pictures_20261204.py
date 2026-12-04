@@ -86,7 +86,7 @@ def test_a_move_gets_the_v4_card_from_hyperliquid_candles() -> None:
     got = lp.chart("BTC", False, NOW, reader=r)
     assert got is not None
     png, meta = got
-    assert png[:8] == b"\x89PNG\r\n\x1a\n" and meta["kind"] == "chart" and meta["layout"] == "v4" and meta["pct"] < -12
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and meta["kind"] == "chart" and meta["layout"] == "move" and meta["pct"] < -12
     assert r.asked[0][0] == "BTC" and r.asked[0][1] == "15m" and r.asked[0][3] - r.asked[0][2] == timedelta(hours=24)
 
 

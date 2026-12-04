@@ -665,16 +665,71 @@ def headline(g: list[Move], now: datetime) -> str:
     return f"{label(lead.inst)} {verb} {abs(lead.pct):.1f}% {window_words(lead, now)}"
 
 
-def caption(g: list[Move], now: datetime) -> tuple[str, str]:
-    """(html, plain). Owner, 2026-12-03: one wire-style sentence (asset, rises/falls or surges/plunges, change, timeframe, price), then the
-    signature. Outside crypto the price is a Hyperliquid perpetual's, so the sentence says where it is from ("... to $3,746.70 on
-    Hyperliquid") instead of "Hyperliquid's Gold perp"; the card's footer says it is a perpetual."""
+def caption(g: list[Move], now: datetime, checked: dict[str, bool] | None = None) -> tuple[str, str]:
+    """(html, plain). Owner, 2026-12-04 (new cards): a short, natural sentence with no exchange name; the card's footer names the instrument.
+    Crypto keeps its price ("Bitcoin falls 5.2% in 24 hours to $50,418."). Everything else is a perpetual that tracks another market, so the
+    sentence carries no price (never a derivative's price as the official one), and a stock or index perp is called the stock only when the
+    stock's own move was seen (checked[key], stock_check): otherwise "Nvidia perpetual falls 8.7% today." Several assets: one sentence."""
     from app.newsdesk import moveline
 
+    checked = checked or {}
     lead = g[0]
     when = "today" if lead.window == "day" else window_words(lead, now)
-    venue = "Hyperliquid" if perp(lead.inst) else ""
-    return moveline.telegram(moveline.sentence(lead.inst.name, lead.pct, when, price_text(lead.inst, lead.price), lead.ratio, venue), SIGN)
+
+    def name(m: Move) -> str:
+        return f"{m.inst.name} perpetual" if m.inst.cls == "stocks" and not checked.get(m.inst.key) else m.inst.name
+
+    if len(g) == 1:
+        if perp(lead.inst):
+            line = f"{name(lead)} {moveline.verb(lead.pct, lead.ratio)} {moveline.pct(lead.pct)} {when}."
+        else:
+            line = moveline.sentence(lead.inst.name, lead.pct, when, price_text(lead.inst, lead.price), lead.ratio)
+        return moveline.telegram(line, SIGN)
+    ms = sorted(g, key=lambda m: -abs(m.pct))
+    stocks_unchecked = [m for m in ms if m.inst.cls == "stocks" and not checked.get(m.inst.key)]
+    names = [m.inst.name for m in ms]
+    listed = ", ".join(names[:-1]) + f" and {names[-1]}"
+    if stocks_unchecked:
+        listed += " perpetuals"
+    verb = moveline.verb(ms[0].pct, max(m.ratio for m in ms))[:-1]  # "falls" -> "fall"
+    line = f"{listed} {verb} as much as {moveline.pct(ms[0].pct)} {when}."
+    return moveline.telegram(line, SIGN)
+
+
+# Yahoo symbols for the stock and index perps (verification only: Yahoo's figures are never published, TERMINAL_UNCLEARED_MARKET_DATA)
+STOCK_SYMBOL = {"SPX": "^GSPC"}
+STOCK_AGREE = 0.5  # the stock moved the same way and at least half as much since its official previous close
+STOCK_FRESH = timedelta(minutes=30)
+
+
+async def fetch_stock_quote(symbol: str) -> Any:
+    import httpx
+
+    from app.newsdesk import sources
+
+    async with httpx.AsyncClient() as client:
+        return await sources.fetch_quote(client, symbol)
+
+
+async def stock_check(g: list[Move], now: datetime) -> dict[str, bool]:
+    """Owner, 2026-12-04: "Verify underlying stock movements before presenting perpetual movements as stock performance." For each stock or
+    index perp in the alert: the stock's own price (Yahoo, a quote under 30 minutes old) moved the same way and at least half as much since
+    its official previous close. Anything unreadable, stale or apart is not confirmed; the alert still goes, worded as the perpetual."""
+    out: dict[str, bool] = {}
+    for m in g:
+        if m.inst.cls != "stocks":
+            continue
+        try:
+            q = await fetch_stock_quote(STOCK_SYMBOL.get(m.inst.key, m.inst.key))
+        except Exception:  # noqa: BLE001 - unreadable: not confirmed
+            q = None
+        prev = getattr(q, "previous_close", None) if q is not None else None
+        fresh = q is not None and prev and now - q.as_of.astimezone(timezone.utc) <= STOCK_FRESH
+        theirs = (q.price / prev - 1) * 100 if fresh else 0.0
+        out[m.inst.key] = bool(fresh and theirs * m.pct > 0 and abs(theirs) >= STOCK_AGREE * abs(m.pct))
+        logger.info("market lane: %s stock check %s (perp %+.2f%%, stock %s)", m.inst.key, "confirmed" if out[m.inst.key] else "not confirmed",
+                    m.pct, f"{theirs:+.2f}%" if fresh else "unreadable or stale")
+    return out
 
 
 CHART_BARS = {"1h": ("1m", timedelta(hours=1)), "4h": ("5m", timedelta(hours=4)), "24h": ("15m", timedelta(hours=24))}
@@ -829,19 +884,63 @@ def badge_pct(up: bool, pct: float) -> str:
     return f"{'▲' if up else '▼'} {pct_text(pct).lstrip('+−-')}"
 
 
-def card(g: list[Move], now: datetime, spark: list[float] | None = None, series: list[tuple[float, float]] | None = None) -> bytes:
-    """A move alert on the one template (v4_card): the window's real price path, the start of the window as the reference."""
-    lead = g[0]
+TICKER = {"GOLD": "XAU", "SILVER": "XAG", "COPPER": "Copper", "WTI": "WTI", "BRENT": "Brent", "NATGAS": "Natural gas", "SPX": "S&P 500",
+          "EURUSD": "EUR/USD", "USDJPY": "USD/JPY", "GBPUSD": "GBP/USD"}
+GROUP_TITLE = {"crypto": ("Crypto falls", "Crypto rises"), "stocks": ("US stocks fall", "US stocks rise"), "metals": ("Metals fall", "Metals rise"),
+               "energy": ("Energy falls", "Energy rises"), "fx": ("The dollar moves", "The dollar moves")}
+
+
+def ticker_line(inst: Inst) -> str:
+    t = TICKER.get(inst.key, inst.key)
+    return f"{t} perpetual" if perp(inst) else t
+
+
+def source_line(g: list[Move], checked: dict[str, bool] | None = None) -> str:
+    """The card's footer (owner, 2026-12-04): which instrument the numbers are, where from, and what it is not."""
+    checked = checked or {}
+    inst = g[0].inst
+    if not perp(inst):
+        return f"Hyperliquid {inst.key} perpetual" if len(g) == 1 else "Hyperliquid perpetuals"
+    many = len(g) > 1
+    what = "Hyperliquid perpetuals (trade.xyz)" if many else f"Hyperliquid {TICKER.get(inst.key, inst.key)} perpetual (trade.xyz)"
+    if inst.cls == "stocks":
+        if all(checked.get(m.inst.key) for m in g):
+            return f"{what} · move confirmed against the stock's official previous close" if not many else f"{what} · moves confirmed against the stocks"
+        tail = "the shares, not official stock prices" if many else (
+            f"the {inst.name}, not the official index level" if inst.fmt == "index" else f"{inst.name} shares, not the official stock price")
+        return f"{what} · {'track' if many else 'tracks'} {tail}"
+    tail = {"metals": "spot prices, not official benchmarks" if many else f"spot {inst.name.lower()}, not an official benchmark",
+            "energy": "futures, not official settlements" if many else "the futures market, not the official settlement",
+            "fx": "exchange rates, not official fixings" if many else "the exchange rate, not an official fixing"}.get(inst.cls, "another market")
+    return f"{what} · {'track' if many else 'tracks'} {tail}"
+
+
+def _points(series: list[tuple[float, float]] | None, spark: list[float] | None = None) -> list[tuple[float, float]]:
     pts = list(series or [])
     if len(pts) < 8 and spark and len(spark) >= 8:
         pts = [(float(i), v) for i, v in enumerate(spark)]
-    if len(pts) < 8:
-        pts = []
-    sub = f"{CLASSES[lead.inst.cls]}  ·  {SPAN_WORDS.get(lead.window, window_words(lead, now))}"
-    start = _fmt_t(pts[0][0], pts[-1][0] - pts[0][0]) + " UTC" if series and len(pts) >= 8 else ""
-    others = "    ".join(f"{m.inst.name} {pct_text(m.pct)}" for m in g[1:4])
-    return v4_card(lead.inst, now, up=lead.up, price=lead.price, badge=badge_pct(lead.up, lead.pct), sub=sub, pts=pts, ref=lead.ref,
-                   start_label=start, others=others)
+    return pts if len(pts) >= 8 else []
+
+
+def card(g: list[Move], now: datetime, spark: list[float] | None = None, series: list[tuple[float, float]] | None = None,
+         more: list[list[tuple[float, float]]] | None = None, checked: dict[str, bool] | None = None) -> bytes:
+    """A move alert on the new card (movecard, owner 2026-12-04): one asset large, or several in rows (more: the other assets' series, in
+    g's order). The window's real price path; the move as the largest thing on the card."""
+    from app.newsdesk import movecard
+
+    lead = g[0]
+    window = SPAN_WORDS.get(lead.window, window_words(lead, now))
+
+    def row(m: Move, pts: list[tuple[float, float]]) -> "movecard.Row":
+        return movecard.Row(m.inst.key, m.inst.name, ticker_line(m.inst), m.pct, price_text(m.inst, m.price), price_text(m.inst, m.ref) if m.ref else "", pts)
+
+    src = source_line(g, checked)
+    if len(g) == 1:
+        return movecard.single(row(lead, _points(series, spark)), window, src, now)
+    others = list(more or [])
+    rows = [row(lead, _points(series, spark))] + [row(m, _points(others[i] if i < len(others) else None)) for i, m in enumerate(g[1:4])]
+    rows.sort(key=lambda r: -abs(r.pct))
+    return movecard.combined(rows, GROUP_TITLE.get(lead.inst.cls, ("Markets fall", "Markets rise"))[0 if not lead.up else 1], window, src, now)
 
 
 def spark_of(state: dict[str, Any], key: str, since: datetime) -> list[float]:
@@ -997,11 +1096,15 @@ def _event(db: Session, g: list[Move], now: datetime, htm: str, plain: str) -> N
 
 async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime, reader: Any = None,
                    retry_key: str = "") -> dict[str, Any] | None:
-    htm, plain = caption(g, now)
+    checked = await stock_check(g, now)
+    htm, plain = caption(g, now, checked)
     series = await asyncio.to_thread(chart_series, reader, g[0], now)
-    png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))), series)
+    more = [await asyncio.to_thread(chart_series, reader, m, now) for m in g[1:4]]
+    png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))), series, more, checked)
     try:
         ev = _reuse(db, state, retry_key, _event(db, g, now, htm, plain))
+        if checked:
+            ev.facts = {**(ev.facts or {}), "stock_check": checked}
         db.commit()
     except IntegrityError:
         db.rollback()

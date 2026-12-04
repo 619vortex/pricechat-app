@@ -589,6 +589,18 @@ def _no_second_market_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_stock_quote_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE: the market lane's stock check (marketlane.fetch_stock_quote, Yahoo) is never read over the network in tests: unreadable
+    means not confirmed, so a stock perp is worded as the perpetual. Tests of a confirmed move set their own."""
+    from app.newsdesk import marketlane
+
+    async def unreadable(_symbol: str) -> None:
+        return None
+
+    monkeypatch.setattr(marketlane, "fetch_stock_quote", unreadable)
+
+
+@pytest.fixture(autouse=True)
 def _no_liquidation_market_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     """TEST FIXTURE: a liquidation hour's market context (OKX's same contract, then Hyperliquid) is never read over the network in tests:
     unreadable, so only the ceilings and the history rule apply. Tests of the market rule pass their own fetch or set these."""

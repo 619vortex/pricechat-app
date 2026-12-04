@@ -107,10 +107,14 @@ def chart(key: str, up: bool | None, now: datetime, *, reader: Any = None, end: 
         return None  # the card shows what the data shows: never a chart that contradicts the words
     span = pts[-1][0] - pts[0][0]
     words = sub or f"{ml.CLASSES[inst.cls]}  ·  {'Last 24 hours' if abs(hours - 24) < 0.01 else f'Last {hours:g} hours'}"
-    png = ml.v4_card(inst, end, up=pct > 0, price=last, badge=ml.badge_pct(pct > 0, pct), sub=words, pts=pts, ref=first,
-                     start_label=ml._fmt_t(pts[0][0], span) + " UTC")
+    from app.newsdesk import movecard
+
+    row = movecard.Row(inst.key, inst.name, ml.ticker_line(inst), pct, ml.price_text(inst, last), ml.price_text(inst, first), pts)
+    window = "Last 24 hours" if abs(hours - 24) < 0.01 else f"Last {hours:g} hours"
+    move = ml.Move(inst, "24h", pct, last, first, end, 0.0, None)
+    png = movecard.single(row, sub or window, ml.source_line([move]), end)
     src = "Hyperliquid perpetual" if ml.perp(inst) else "Hyperliquid"
-    return png, {"kind": "chart", "layout": "v4", "instrument": key, "pct": round(pct, 2), "source": src, "points": len(pts)}
+    return png, {"kind": "chart", "layout": "move", "instrument": key, "pct": round(pct, 2), "source": src, "points": len(pts), "span": span}
 
 
 def stand_in(title: str, summary: str, sources: list[dict[str, Any]], category: str, facts: dict[str, Any] | None, now: datetime, key: str) -> Any:
