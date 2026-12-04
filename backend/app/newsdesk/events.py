@@ -1018,6 +1018,13 @@ def release(db: Session, now: datetime, p: Policy = POLICY) -> NdEvent | None:
         importance.record(e, importance.judge_event(e, _age(e, now)), "safety", "held", now, why)
     if held:
         waiting = [e for e in waiting if e not in held]
+    over = []
+    for e in waiting:  # owner, 2026-12-04: one market budget for every route (app/newsdesk/marketlane.desk_budget)
+        if market_post(e) and (why := _market_budget(db, e, now)):
+            importance.record(e, importance.judge_event(e, _age(e, now)), "safety", "held", now, f"market budget: {why}")
+            over.append(e)
+    if over:
+        waiting = [e for e in waiting if e not in over]
     if not waiting:
         return None
     if sched(p) in ("slots", "flow"):
@@ -1258,6 +1265,10 @@ def _release(db: Session, ev: NdEvent, d: "importance.Decision", now: datetime, 
         return None
     ev.status, ev.slot, ev.released_at, ev.label = RELEASED, slot_kind, now, label
     ev.facts = {**(ev.facts or {}), "latency": latency(ev, now), **(extra or {})}
+    if market_post(ev):
+        from app.newsdesk import marketlane
+
+        marketlane.count_desk(db, now, _market_major(ev))
     if d.tier == importance.MAJOR:
         ev.facts = {**ev.facts, "major": d.reason}
     editorial.stamp(ev, now)
@@ -2020,13 +2031,25 @@ def _age(ev: NdEvent, now: datetime) -> float:
     return max(0.0, (now - at).total_seconds() / 60) if at else 0.0
 
 
+FIGURE = re.compile(r"\d[\d,]*(?:\.\d+)?")
+YEAR = re.compile(r"(?:19|20)\d\d")
+
+
 def _first_report(story: Any, others: list[Any], now: datetime) -> str | None:
     """The earliest publication among the outlets telling this event (an outlet more than 48 h before the lead is another story)."""
     lead = _utc(story.published_at, now)
     if lead is None:
         return None
-    times = [lead] + [t for o in others if (t := _utc(getattr(o, "published_at", None), now)) is not None and timedelta(0) <= lead - t <= timedelta(hours=48)]
+    figures = _figures(getattr(story, "title", "") or "")
+    times = [lead] + [t for o in others if (t := _utc(getattr(o, "published_at", None), now)) is not None and timedelta(0) <= lead - t <= timedelta(hours=48)
+                      and (not figures or figures & _figures(getattr(o, "title", "") or ""))]
     return min(times).isoformat()
+
+
+def _figures(title: str) -> set[str]:
+    """The figures a headline states (years left out). An earlier article counts as the same first report only if it states one of the lead's
+    figures: Telegram 282 (12-04), "U.S. unexpectedly lost 6,000 jobs", was dated from a preview published before the 13:30 UTC release."""
+    return {x.replace(",", "") for x in FIGURE.findall(title) if not YEAR.fullmatch(x)}
 
 
 # --- what each platform delivers -----------------------------------------------------------------------------------
@@ -2034,6 +2057,20 @@ def _first_report(story: Any, others: list[Any], now: datetime) -> str | None:
 
 def liquidation_post(ev: NdEvent) -> bool:
     return (ev.topic or "") == "liquidations" or any(str(a).startswith("LIQ:") for a in ((ev.facts or {}).get("assets") or []))
+
+
+def _market_major(ev: NdEvent) -> bool:
+    return bool((ev.facts or {}).get("market_major")) or urgency_of(ev) == urgency.MAJOR
+
+
+def _market_budget(db: Session, ev: NdEvent, now: datetime) -> str:
+    from app.newsdesk import marketlane
+
+    try:
+        return marketlane.desk_budget(db, now, _market_major(ev))
+    except Exception:  # noqa: BLE001 - a budget read that fails holds the market post, never news
+        logger.exception("market budget check failed")
+        return "the budget could not be read"
 
 
 def held_market(db: Session, ev: NdEvent) -> str:

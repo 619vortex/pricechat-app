@@ -342,3 +342,18 @@ def test_the_channel_caption_is_one_headline_and_just_in_only_from_the_first_rep
     fresh = NdEvent(key="k", kind="news", title=head, headline=head, first_seen=now - timedelta(minutes=5),
                     facts={"first_reported_at": (now - timedelta(minutes=12)).isoformat()})
     assert tgformat.compose(msg, fresh, now)[1].startswith("JUST IN")
+
+
+def test_a_preview_before_a_data_release_is_not_its_first_report() -> None:
+    """Telegram 282 (12-04): the jobs report, out at 13:30 UTC and posted at 13:56, was dated 115 minutes old from an earlier preview."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.newsdesk import events
+
+    now = datetime(2026, 12, 4, 13, 50, tzinfo=timezone.utc)
+    lead = SimpleNamespace(title="U.S. unexpectedly lost 6,000 jobs in November even as unemployment rate dropped to 4%",
+                           published_at=datetime(2026, 12, 4, 13, 38, tzinfo=timezone.utc))
+    preview = SimpleNamespace(title="November jobs report: economists expect 50,000 new jobs", published_at=datetime(2026, 12, 4, 11, 55, tzinfo=timezone.utc))
+    same = SimpleNamespace(title="US economy sheds 6,000 jobs in November", published_at=datetime(2026, 12, 4, 13, 33, tzinfo=timezone.utc))
+    assert events._first_report(lead, [preview, same], now) == same.published_at.isoformat()

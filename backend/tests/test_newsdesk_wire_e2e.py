@@ -140,6 +140,10 @@ def test_a_major_move_has_no_daily_or_rolling_cap(db: Session) -> None:
     rel = events.release(db, BETWEEN, events.policy({}))
     assert rel is not None and rel.id == got.id and rel.slot == "breaking", got.why
     db.query(NdEvent).delete()
+    from app.newsdesk import marketlane
+
+    marketlane.state_row(db).state = {}  # owner, 2026-12-04: the one market budget (tests/test_one_market_budget_20261204.py) is tested there
+    db.commit()
     _earlier_breaking(db, [7, 12, 15])  # three today
     m4 = _move(db, "m4")
     rel = events.release(db, BETWEEN, events.policy({}))

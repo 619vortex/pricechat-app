@@ -568,6 +568,21 @@ def _budget(state: dict[str, Any], now: datetime, major: bool, share: tuple[int,
     return _share(share, len(day))
 
 
+def desk_budget(db: Session, now: datetime, major: bool) -> str:
+    """The News Desk's own market posts (measured moves, levels, liquidation flushes) share this lane's one budget (owner, 2026-12-04: "All
+    market publishing routes respect the same budget"). Why one may not go now, "" when it may."""
+    return _budget(dict(state_row(db).state or {}), now, major, channel_counts(db, now))
+
+
+def count_desk(db: Session, now: datetime, major: bool) -> None:
+    """A News Desk market post was released: it uses the lane's budget like the lane's own alerts."""
+    row = state_row(db)
+    state = dict(row.state or {})
+    _budget(state, now, major)  # seeds lane_posts on first use
+    _count_post(state, now, major, {})
+    row.state = state
+
+
 def _share(share: tuple[int, int] | None, lane_day: int) -> str:
     if share is None:
         return ""
