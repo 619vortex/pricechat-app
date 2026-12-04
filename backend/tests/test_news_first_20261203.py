@@ -87,7 +87,7 @@ def test_correlated_moves_wait_ten_minutes_and_go_out_as_one_post(db: Session, l
     assert bot.sent == []  # gathering
     t2 = TUE + timedelta(minutes=11)
     _run(db, live, FakeReader(r, later, now=t2), now=t2, bot=bot)  # Ether has followed
-    assert len(bot.sent) == 1 and "Ether plunges" in bot.sent[0]["caption"]  # the bigger move leads; Bitcoin is on the same card
+    assert len(bot.sent) == 1 and "Ether and Bitcoin plunge" in bot.sent[0]["caption"]  # the bigger move leads; Bitcoin is on the same card
     row = ml.state_row(db)
     assert {"BTC", "ETH"} <= set((row.state or {}).get("last", {}))  # both told in the one post
 
