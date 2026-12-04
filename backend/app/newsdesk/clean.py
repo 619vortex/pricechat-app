@@ -1055,7 +1055,7 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
        licensed photo whose record shows the subject (app/newsdesk/editor).
     5. A live outage with no photograph: the outage card. Otherwise text only.
     `exclude`: the photos the owner turned down for this story (Terminal Regenerate): never chosen, from the library or a search."""
-    from app.newsdesk import editor, photography, visual
+    from app.newsdesk import editor, emblems, photography, visual
 
     now = now or datetime.now(timezone.utc)
     fmt = "x" if platform == "x" else "tg"
@@ -1128,6 +1128,18 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
         got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)  # the person first in its plans
         if got is not None:
             return await _person_out(got, ev, text, used, transport, records, base, platform)
+    # owner, 2026-12-04: "Use a relevant company logo when a person's photo is unavailable." The story leads with a person the library knows
+    # but no photograph of them can be used (none in the library, every file failing the live licence or pixel checks, or a death or
+    # violence story, where a face is never shown): their company or institution (emblems.PERSON_ORG) instead of a hold: its photograph from
+    # the library (a company's own sign, a central bank's building; never another portrait), else its logo, seal or flag
+    if who is not None and who[1] <= lib_pos and (org := emblems.PERSON_ORG.get(who[0].key)):
+        org_lib = photography.BY_KEY.get(org)
+        if org_lib is not None and org_lib.key not in photography.PORTRAITS:
+            got = await photography.library_photo(org_lib, transport=transport, records=records, exclude=exclude)
+            if got is not None:
+                return _photo_out(got, base, platform)
+        if (pic := await _emblem(ev, text, b.cls, platform, transport, base, logo_first=org)) is not None:
+            return pic
     if lib is not None and lib.key in photography.PORTRAITS and (pic := await _emblem(ev, text, b.cls, platform, transport, base, logo_first=lib.key)) is not None:
         return pic  # owner, 2026-12-04: a company's own logo rather than its chief's portrait (12-02: Binance's hacking story showed CZ)
     if lib is not None and lib.key in photography.PORTRAITS and (ACT_OF_VIOLENCE.search(text) or ACCUSATION.search(text)):

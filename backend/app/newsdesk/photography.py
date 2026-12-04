@@ -172,6 +172,11 @@ LIBRARY: tuple[Subject, ...] = (
     Subject("jpmorgan", "JPMorgan Chase", r"\b(jpmorgan|jp morgan|chase bank)\b", (
         "File:JPMorgan Chase - 270 Park Avenue (55283843744).jpg",
     )),
+    # owner, 2026-12-04 ("use a relevant company logo when a person's photo is unavailable"): Berkshire Hathaway's logo is {{trademarked}}
+    # on Commons (refused by photos.verify_licence) and its offices carry no name, so its own annual meeting (CC0), looked at 2026-12-04
+    Subject("berkshire", "Berkshire Hathaway", r"\bberkshire hathaway(?:'s|’s)?\b", (
+        "File:Berkshire Hathaway Annual Meeting 2025.jpg",
+    )),
     Subject("nasdaq", "Nasdaq", r"\bnasdaq\b", (
         "File:Nasdaq MarketSite (51494550508).jpg",
         "File:NASDAQ Times Square - panoramio.jpg",
@@ -323,6 +328,18 @@ CREDITS: dict[str, str] = {
     "File:Strait of Hormuz (MODIS 2020-12-04).jpg": "NASA GSFC (MODIS)",  # "MODIS Land Rapid Response Team, NASA GSFC"
     "File:Strait of Hormuz and Musandam Peninsula (MODIS 2018-12-10).jpg": "NASA GSFC (MODIS)",
     "File:Checking stock market prices (Unsplash).jpg": "William Iven",  # "William Iven firmbee" (name and Unsplash handle)
+    # owner, 2026-12-04 (financial personalities): the photographer or the publishing body, where Artist is an account name or too long
+    "File:Jerome H. Powell.jpg": "Federal Reserve",
+    "File:Governor Powell 150209 (cropped).jpg": "Federal Reserve",
+    "File:Visit of Tim Cook to the European Commission - P061904-946789.jpg": "European Commission",
+    "File:Satya Nadella.jpg": "LeWeb",  # Flickr account "OFFICIAL LEWEB PHOTOS"
+    "File:Mark Zuckerberg (2025) (cropped).jpg": "Jeff Sainlar / Meta",
+    "File:Mark Zuckerberg 2019 (cropped).jpg": "Anthony Quintano",
+    "File:Mark Zuckerberg F8 2018 Keynote (cropped).jpg": "Anthony Quintano",
+    "File:Sundar Pichai (2023) cropped 2.jpg": "Lukasz Kobus / EC",
+    "File:Sundar Pichai (2023) cropped.jpg": "Lukasz Kobus / EC",
+    "File:Janet Yellen official portrait.jpg": "Federal Reserve",
+    "File:Secretary Janet Yellen portrait.jpg": "US Department of the Treasury",
 }
 
 CAPTIONS: dict[str, str] = {
@@ -380,6 +397,37 @@ CAPTIONS: dict[str, str] = {
     "File:ISS-46 Gulf of Oman with Strait of Hormuz at night.jpg": "The Gulf of Oman and Strait of Hormuz from the ISS, January 2016",
     "File:Strait of Hormuz and Musandam Peninsula (MODIS 2018-12-10).jpg": "The Strait of Hormuz from orbit, December 2018",
     "File:Checking stock market prices (Unsplash).jpg": "Stock prices on a phone, 2015",
+    # owner, 2026-12-04 (financial personalities): dates and places from each file's own Commons record
+    "File:Berkshire Hathaway Annual Meeting 2025.jpg": "Berkshire Hathaway's annual meeting in Omaha, May 2025",
+    "File:Warren Buffett KU Visit.jpg": "Warren Buffett, May 2005",
+    "File:Jerome H. Powell.jpg": "Jerome Powell, official Federal Reserve portrait, 2012",
+    "File:Governor Powell 150209 (cropped).jpg": "Jerome Powell in Washington, February 2015",
+    "File:The Global Financial Context James Dimon (cropped).jpg": "Jamie Dimon at Davos, January 2013",
+    "File:Jamie Dimon, CEO of JPMorgan Chase.jpg": "Jamie Dimon, January 2013",
+    "File:Becky Quick and Jamie Dimon (24493759992) (cropped).jpg": "Jamie Dimon at Davos, January 2016",
+    "File:Larry Fink with Valdis Dombrovskis (cropped).jpg": "Larry Fink in New York, April 2025",
+    "File:Tim Cook in New York City - 2026 (cropped).jpg": "Tim Cook in New York, September 2026",
+    "File:Visit of Tim Cook to the European Commission - P061904-946789.jpg": "Tim Cook in Brussels, September 2023",
+    "File:Tim Cook (2017, cropped).jpg": "Tim Cook in Austin, August 2017",
+    "File:MS-Exec-Nadella-Satya-2017-08-31-22 (cropped).jpg": "Satya Nadella, August 2017",
+    "File:Satya smiling-print (cropped).jpg": "Satya Nadella, March 2017",
+    "File:Satya Nadella.jpg": "Satya Nadella in Paris, December 2013",
+    "File:Mark Zuckerberg (2025) (cropped).jpg": "Mark Zuckerberg, September 2025",
+    "File:Mark Zuckerberg 2019 (cropped).jpg": "Mark Zuckerberg, April 2019",
+    "File:Mark Zuckerberg F8 2018 Keynote (cropped).jpg": "Mark Zuckerberg, April 2018",
+    "File:Sundar Pichai (2023) cropped 2.jpg": "Sundar Pichai in Brussels, May 2023",
+    "File:Sundar Pichai (2023) cropped.jpg": "Sundar Pichai in Brussels, May 2023",
+    "File:Brian Armstrong - TechCrunch Disrupt 2018 01.jpg": "Brian Armstrong at TechCrunch Disrupt, September 2018",
+    "File:Brian Armstrong - TechCrunch Disrupt 2018 03.jpg": "Brian Armstrong at TechCrunch Disrupt, September 2018",
+    "File:Vitalik Buterin TechCrunch London 2015 (cropped).jpg": "Vitalik Buterin in London, December 2015",
+    "File:VitalikButerinProfile.jpg": "Vitalik Buterin, June 2016",
+    "File:Secretary Janet Yellen portrait.jpg": "Janet Yellen, official Treasury portrait, 2021",
+    "File:Janet Yellen official portrait.jpg": "Janet Yellen, official Federal Reserve portrait, 2010",
+    "File:Kenneth C. Griffin photo.jpg": "Ken Griffin, September 2017",
+    "File:Web Summit 2018 - Forum - Day 2, November 7 HM1 7481 (44858045925).jpg": "Ray Dalio at Web Summit, November 2018",
+    "File:Cathie Wood ARK Invest Photo.jpg": "Cathie Wood, February 2020",
+    "File:Howard Lutnick 2025.jpg": "Howard Lutnick, official portrait, 2025",
+    "File:Howard Lutnick 2025 (cropped) 2.jpg": "Howard Lutnick, official portrait, 2025",
 }
 
 # 2026-11-24 audit: "Circle and Trump-linked crypto firm hit with court freeze order" showed Donald Trump; "Earnings trump forecasts" is a verb
@@ -479,6 +527,74 @@ PEOPLE: tuple[Subject, ...] = (
         "File:2022 - Q&A PO1 4700 (52471974491).jpg",
         "File:2022 - Press Conferences BE6 1583 (52472585725).jpg",
     )),
+    # owner, 2026-12-04: "Expand the permitted image library for major financial personalities". Each file read live on Commons (licence,
+    # author, date, description) and looked at (2026-12-04 review sheet): the person alone in the frame, face clearly visible, no watermark,
+    # at least MIN_SOURCE on the long side; licences re-verified at every use. A surname alone counts only as SURNAME_ONLY allows. A person
+    # with no file here (no usable free photograph on Commons) still names the story's subject: their company's logo or institution's seal
+    # stands in (emblems.PERSON_ORG).
+    Subject("buffett", "Warren Buffett", r"\bwarren buffett(?:'s|’s)?\b|(?-i:\bBuffett(?:'s|’s)?\b)", (
+        "File:Warren Buffett KU Visit.jpg",
+    )),
+    Subject("powell", "Jerome Powell", r"\b(?:jerome|jay) powell(?:'s|’s)?\b|(?-i:\bPowell(?:'s|’s)?\b)", (
+        "File:Jerome H. Powell.jpg",
+        "File:Governor Powell 150209 (cropped).jpg",
+    )),
+    Subject("dimon", "Jamie Dimon", r"\b(?:jamie |james )?dimon(?:'s|’s)?\b", (
+        "File:The Global Financial Context James Dimon (cropped).jpg",
+        "File:Jamie Dimon, CEO of JPMorgan Chase.jpg",
+        "File:Becky Quick and Jamie Dimon (24493759992) (cropped).jpg",  # the crop shows Dimon alone
+    )),
+    Subject("fink", "Larry Fink", r"\blarry fink(?:'s|’s)?\b|(?-i:\bFink(?:'s|’s)?\b)", (
+        "File:Larry Fink with Valdis Dombrovskis (cropped).jpg",  # the crop shows Fink alone
+    )),
+    Subject("cook", "Tim Cook", r"\btim cook(?:'s|’s)?\b|(?-i:\bCook(?:'s|’s)?\b)(?! (?:Islands?|County|Strait|Inlet))", (
+        "File:Tim Cook in New York City - 2026 (cropped).jpg",
+        "File:Visit of Tim Cook to the European Commission - P061904-946789.jpg",
+        "File:Tim Cook (2017, cropped).jpg",
+    )),
+    Subject("nadella", "Satya Nadella", r"\b(?:satya )?nadella(?:'s|’s)?\b", (
+        "File:MS-Exec-Nadella-Satya-2017-08-31-22 (cropped).jpg",
+        "File:Satya smiling-print (cropped).jpg",
+        "File:Satya Nadella.jpg",
+    )),
+    Subject("zuckerberg", "Mark Zuckerberg", r"\bmark zuckerberg(?:'s|’s)?\b|(?-i:\bZuckerberg(?:'s|’s)?\b)", (
+        "File:Mark Zuckerberg (2025) (cropped).jpg",
+        "File:Mark Zuckerberg 2019 (cropped).jpg",
+        "File:Mark Zuckerberg F8 2018 Keynote (cropped).jpg",
+    )),
+    Subject("pichai", "Sundar Pichai", r"\b(?:sundar )?pichai(?:'s|’s)?\b", (
+        "File:Sundar Pichai (2023) cropped 2.jpg",
+        "File:Sundar Pichai (2023) cropped.jpg",
+    )),
+    Subject("armstrong", "Brian Armstrong", r"\bbrian armstrong(?:'s|’s)?\b|(?-i:\bArmstrong(?:'s|’s)?\b)", (
+        "File:Brian Armstrong - TechCrunch Disrupt 2018 01.jpg",
+        "File:Brian Armstrong - TechCrunch Disrupt 2018 03.jpg",
+    )),
+    Subject("buterin", "Vitalik Buterin", r"\b(?:vitalik )?buterin(?:'s|’s)?\b|\bvitalik\b", (
+        "File:Vitalik Buterin TechCrunch London 2015 (cropped).jpg",
+        "File:VitalikButerinProfile.jpg",
+    )),
+    Subject("yellen", "Janet Yellen", r"\b(?:janet )?yellen(?:'s|’s)?\b", (
+        "File:Secretary Janet Yellen portrait.jpg",
+        "File:Janet Yellen official portrait.jpg",
+    )),
+    # no free photograph of Kazuo Ueda or the Bank of England's Andrew Bailey alone on Commons that is large enough (2026-12-04): their
+    # bank's emblem instead (emblems.PERSON_ORG)
+    Subject("ueda", "Kazuo Ueda", r"\bkazuo ueda(?:'s|’s)?\b|(?-i:\bUeda(?:'s|’s)?\b)", ()),
+    Subject("bailey", "Andrew Bailey", r"\bandrew bailey(?:'s|’s)?\b|(?-i:\bBailey(?:'s|’s)?\b)", ()),
+    Subject("griffin", "Ken Griffin", r"\bken(?:neth)?(?: c\.)? griffin(?:'s|’s)?\b|(?-i:\bGriffin(?:'s|’s)?\b)", (
+        "File:Kenneth C. Griffin photo.jpg",  # Citadel's portrait, released under VRT permission
+    )),
+    Subject("dalio", "Ray Dalio", r"\b(?:ray )?dalio(?:'s|’s)?\b", (
+        "File:Web Summit 2018 - Forum - Day 2, November 7 HM1 7481 (44858045925).jpg",
+    )),
+    Subject("wood", "Cathie Wood", r"\bcathie wood(?:'s|’s)?\b|\bcathie\b", (
+        "File:Cathie Wood ARK Invest Photo.jpg",
+    )),
+    Subject("lutnick", "Howard Lutnick", r"\b(?:howard )?lutnick(?:'s|’s)?\b", (
+        "File:Howard Lutnick 2025.jpg",
+        "File:Howard Lutnick 2025 (cropped) 2.jpg",
+    )),
 )
 
 
@@ -496,10 +612,54 @@ def story_text(headline: str, title: str = "") -> str:
     return f"{t} {h}" if shouted else f"{h} {t}"
 
 
-def _given_name_before(t: str, at: int) -> bool:
-    """A different first name right before a surname ("Alice Huang", "Colin Huang"): another person of that name."""
+_NOT_A_GIVEN_NAME = ("ceo", "boss", "chief", "founder", "mr", "says", "as", "and", "by", "chair", "chairman", "chairwoman", "governor",
+                     "secretary", "president", "billionaire", "investor", "fed", "boj", "boe", "with", "to", "from", "after", "but", "when")
+
+
+# people of the same surname the desk has met (2026-12-04): the first names that make "Powell", "Cook", "Buffett" someone else
+NAMESAKES = frozenset({"colin", "lisa", "jimmy", "randi", "priscilla", "lance", "neil", "gail", "harry", "alan", "james", "tom", "sean",
+                       "kevin", "richard", "michael", "john", "paul", "mary", "emma", "sarah", "david", "robert", "nancy", "jim"})
+
+
+def _given_name_before(t: str, at: int, own: tuple[str, ...] = ("jensen", "nvidia"), strict: bool = True) -> bool:
+    """A different first name right before a surname ("Alice Huang", "Colin Huang", "Colin Powell", "Lisa Cook"): another person of that name.
+    strict: any other capitalised word counts (Huang, a common surname); else only a known first name, so a title-case headline ("Markets
+    Cheer Powell") still names the person."""
     m = re.search(r"([A-Z][a-z]+|[A-Z]{2,})\s+$", t[:at])
-    return bool(m) and m.group(1).lower() not in ("jensen", "ceo", "nvidia", "boss", "chief", "founder", "mr", "says", "as", "and", "by")
+    if not m or m.group(1).lower() in (*own, *_NOT_A_GIVEN_NAME):
+        return False
+    if strict:
+        return True
+    from app.newsdesk import photos
+
+    return m.group(1).lower() in NAMESAKES or m.group(1).lower() in photos.GIVEN
+
+
+# owner, 2026-12-04 (library expansion): a surname alone is the person only beside their own world, and never after another first name
+# ("Huang" alone is Jensen Huang only beside Jensen or Nvidia, PDD's Colin Huang is not; "Powell" is the Fed's Jerome Powell, never Colin
+# Powell; "Cook" is Apple's Tim Cook, never the Fed's Lisa Cook). key -> (the story must name one of these, first names and words that
+# may stand right before the surname)
+SURNAME_ONLY: dict[str, tuple[str, tuple[str, ...]]] = {
+    "jensen_huang": (r"jensen|nvidia", ("jensen", "nvidia")),
+    "powell": (r"\bfed\b|federal reserve|fomc|interest rates?|rate cuts?|rate hikes?|jerome|\bjay\b", ("jerome", "jay")),
+    "cook": (r"\bapple\b|iphone|\btim cook\b", ("tim", "apple")),
+    "fink": (r"blackrock|larry fink", ("larry", "blackrock")),
+    "armstrong": (r"coinbase|brian armstrong", ("brian", "coinbase")),
+    "griffin": (r"citadel|ken(?:neth)? griffin", ("ken", "kenneth", "citadel")),
+    "bailey": (r"bank of england|\bboe\b|andrew bailey", ("andrew",)),
+    "ueda": (r"bank of japan|\bboj\b|\byen\b|kazuo|japan", ("kazuo",)),
+    "buffett": (r".", ("warren", "berkshire")),  # anyone but Jimmy Buffett
+    "zuckerberg": (r".", ("mark", "meta", "facebook")),  # not Randi or Priscilla Zuckerberg
+}
+
+
+def _is_them(s: Subject, t: str, m: re.Match[str]) -> bool:
+    if s.key not in SURNAME_ONLY:
+        return True
+    context, own = SURNAME_ONLY[s.key]
+    if not re.search(context, t, re.I):
+        return False
+    return m.group(0).split()[0].lower() in own or not _given_name_before(t, m.start(), own, strict=s.key == "jensen_huang")
 
 
 def people_of(text: str) -> tuple[Subject, int] | None:
@@ -526,9 +686,8 @@ def people_of(text: str) -> tuple[Subject, int] | None:
     if pairs:
         _, first, s = min(pairs, key=lambda p: p[0])
         return s, first
-    # "Huang" alone is Jensen Huang only beside Jensen or Nvidia (PDD's Colin Huang is not)
-    solo = [(m.start(), s) for s in PEOPLE if (m := s.rx().search(t)) and (s.key != "jensen_huang" or (re.search(r"jensen|nvidia", t, re.I)
-                                                                         and (m.group(0).lower().startswith("jensen") or not _given_name_before(t, m.start()))))]
+    # "Huang" alone is Jensen Huang only beside Jensen or Nvidia (PDD's Colin Huang is not); the same for every SURNAME_ONLY person
+    solo = [(m.start(), s) for s in PEOPLE if (m := s.rx().search(t)) and _is_them(s, t, m)]
     if solo:
         at, s = min(solo, key=lambda h: h[0])
         return s, at
@@ -615,6 +774,8 @@ async def _records(client: Any, subject: Subject) -> list[Any]:
     hit = _cache.get(subject.key)
     if hit and time.time() - hit[0] < LIBRARY_TTL:
         return hit[1]
+    if not subject.files:  # a person the library names but has no usable photograph of (their emblem stands in: emblems.PERSON_ORG)
+        return []
     params = {"action": "query", "format": "json", "titles": "|".join(subject.files), "prop": "imageinfo",
               "iiprop": "url|size|extmetadata|mime", "iiurlwidth": "2560"}
     r = await client.get(photos.COMMONS, params=params, headers=photos.UA, timeout=photos.TIMEOUT)

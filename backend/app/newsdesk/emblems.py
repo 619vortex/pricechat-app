@@ -132,6 +132,32 @@ COUNTRIES: tuple[tuple[str, str, str, str], ...] = (
     ("Bangladesh", r"\b(?:Bangladesh|Bangladeshi|Dhaka)\b", "File:Flag of Bangladesh.svg", "File:Bangladesh in its region.svg"),
     ("Myanmar", r"\b(?:Myanmar|Burmese|Yangon)\b", "File:Flag of Myanmar.svg", "File:Myanmar (orthographic projection).svg"),
     ("Malaysia", r"\b(?:Malaysia|Malaysian|Kuala Lumpur)\b", "File:Flag of Malaysia.svg", "File:Malaysia (orthographic projection).svg"),
+    # owner, 2026-12-04 (library expansion): more of the countries the news names. Each file read live and looked at (review sheet); flags
+    # public domain, maps CC BY / BY-SA. No map where Commons' only one is GFDL (Nepal) or missing (Moldova): the flag only. The US still
+    # has no map ("US" names the actor in most strike stories).
+    ("Belgium", r"\b(?:Belgium|Belgian|Belgians|Antwerp)\b", "File:Flag of Belgium.svg", "File:EU-Belgium.svg"),
+    ("Czech Republic", r"\b(?:Czech Republic|Czechia|Czech|Prague)\b", "File:Flag of the Czech Republic.svg", "File:EU-Czech Republic.svg"),
+    ("Lithuania", r"\b(?:Lithuania|Lithuanian|Vilnius)\b", "File:Flag of Lithuania.svg", "File:EU-Lithuania.svg"),
+    ("Latvia", r"\b(?:Latvia|Latvian|Riga)\b", "File:Flag of Latvia.svg", "File:EU-Latvia.svg"),
+    ("Estonia", r"\b(?:Estonia|Estonian|Tallinn)\b", "File:Flag of Estonia.svg", "File:EU-Estonia.svg"),
+    ("Moldova", r"\b(?:Moldova|Moldovan|Chisinau|Transnistria)\b", "File:Flag of Moldova.svg", ""),
+    ("Serbia", r"\b(?:Serbia|Serbian|Belgrade)\b", "File:Flag of Serbia.svg", "File:Serbia (orthographic projection).svg"),
+    ("Croatia", r"\b(?:Croatia|Croatian|Zagreb)\b", "File:Flag of Croatia.svg", "File:EU-Croatia.svg"),
+    ("Bulgaria", r"\b(?:Bulgaria|Bulgarian)\b", "File:Flag of Bulgaria.svg", "File:EU-Bulgaria.svg"),
+    ("Slovakia", r"\b(?:Slovakia|Slovak|Bratislava)\b", "File:Flag of Slovakia.svg", "File:EU-Slovakia.svg"),
+    ("Iceland", r"\b(?:Iceland|Icelandic|Reykjavik)\b", "File:Flag of Iceland.svg", "File:Iceland (orthographic projection).svg"),
+    ("Somalia", r"\b(?:Somalia|Somali|Mogadishu|al-Shabaab)\b", "File:Flag of Somalia.svg", "File:Somalia (orthographic projection).svg"),
+    ("DR Congo", r"\b(?:Democratic Republic of (?:the )?Congo|DR Congo|DRC|Kinshasa|Goma)\b", "File:Flag of the Democratic Republic of the Congo.svg",
+     "File:Democratic Republic of the Congo (orthographic projection).svg"),
+    ("Tunisia", r"\b(?:Tunisia|Tunisian|Tunis)\b", "File:Flag of Tunisia.svg", "File:Tunisia (orthographic projection).svg"),
+    ("Sri Lanka", r"\b(?:Sri Lanka|Sri Lankan|Colombo)\b", "File:Flag of Sri Lanka.svg", "File:Sri Lanka (orthographic projection).svg"),
+    ("Nepal", r"\b(?:Nepal|Nepalese|Nepali|Kathmandu)\b", "File:Flag of Nepal.svg", ""),
+    ("Uzbekistan", r"\b(?:Uzbekistan|Uzbek|Tashkent)\b", "File:Flag of Uzbekistan.svg", "File:Uzbekistan (orthographic projection).svg"),
+    ("Cambodia", r"\b(?:Cambodia|Cambodian|Phnom Penh)\b", "File:Flag of Cambodia.svg", "File:Cambodia (orthographic projection).svg"),
+    ("Ecuador", r"\b(?:Ecuador|Ecuadorian|Quito)\b", "File:Flag of Ecuador.svg", "File:Ecuador (orthographic projection).svg"),
+    ("Bolivia", r"\b(?:Bolivia|Bolivian|La Paz)\b", "File:Flag of Bolivia.svg", "File:Bolivia (orthographic projection).svg"),
+    ("Uruguay", r"\b(?:Uruguay|Uruguayan|Montevideo)\b", "File:Flag of Uruguay.svg", "File:Uruguay (orthographic projection).svg"),
+    ("Haiti", r"\b(?:Haiti|Haitian|Port-au-Prince)\b", "File:Flag of Haiti.svg", "File:Haiti (orthographic projection).svg"),
 )
 
 ORGS: tuple[Emblem, ...] = (
@@ -158,6 +184,25 @@ ORGS: tuple[Emblem, ...] = (
     Emblem("nato", "NATO", "flag", r"\bNATO\b", "File:Flag of NATO.svg"),
     Emblem("opec", "OPEC", "flag", r"\bOPEC\+?", "File:Flag of OPEC.svg"),
     Emblem("eu", "the European Union", "flag", r"\b(?:European Union|EU|European Commission|Brussels)\b", "File:Flag of Europe.svg"),
+    # owner, 2026-12-04 (library expansion): each file read live and looked at. Not here, because Commons marks every candidate file
+    # {{trademarked}} and photos.verify_licence refuses that: the Department of Commerce's seal, FINRA, the World Bank, the BIS, the Swiss
+    # National Bank, the Bank of Japan; none on Commons at all for the People's Bank of China
+    Emblem("fdic", "the FDIC", "seal", r"\b(?:FDIC|Federal Deposit Insurance Corporation)\b",
+           "File:Seal of the United States Federal Deposit Insurance Corporation.svg"),
+    Emblem("scotus", "the US Supreme Court", "seal", r"\b(?:U\.?S\.? Supreme Court|SCOTUS|Supreme Court of the United States)\b|"
+           r"(?<!['’]s )(?<!Indian )(?<!Brazilian )(?<!Israeli )(?<!Pakistani )(?<!UK )(?<!British )(?<!Korean )(?<!Mexican )(?<!Canadian )"
+           r"(?<!German )(?<!Spanish )(?<!Philippine )(?<!Kenyan )(?<!Venezuelan )(?<!state )(?<!State )\bSupreme Court\b(?! of (?!the United States))",
+           "File:Seal of the United States Supreme Court.svg"),
+    Emblem("ftc", "the FTC", "seal", r"\b(?:FTC|Federal Trade Commission)\b", "File:Seal of the United States Federal Trade Commission.svg"),
+    Emblem("cfpb", "the CFPB", "seal", r"\b(?:CFPB|Consumer Financial Protection Bureau)\b", "File:Seal of the Consumer Financial Protection Bureau.svg"),
+    Emblem("state_dept", "the State Department", "seal", r"\b(?:State Department|Department of State)\b", "File:Seal of the United States Department of State.svg"),
+    Emblem("doe", "the Energy Department", "seal", r"\b(?:Energy Department|Department of Energy|Energy Secretary)\b",
+           "File:Seal of the United States Department of Energy.svg"),
+    Emblem("imf", "the IMF", "seal", r"\b(?:IMF|International Monetary Fund)\b", "File:IMF-Seal ENG RGB.svg"),
+    Emblem("boe", "the Bank of England", "logo", r"\b(?:Bank of England|BoE|BOE)\b", "File:Bank of England letters.svg"),
+    Emblem("rbi", "the Reserve Bank of India", "seal", r"\b(?:RBI|Reserve Bank of India)\b", "File:Seal of the Reserve Bank of India.svg"),
+    Emblem("sama", "the Saudi Central Bank", "logo", r"\b(?:Saudi Central Bank|SAMA|Saudi Arabian Monetary Authority)\b",
+           "File:Logo Saudi Arabian Monetary Authority.svg"),
 )
 
 LOGOS: tuple[Emblem, ...] = (
@@ -174,11 +219,34 @@ LOGOS: tuple[Emblem, ...] = (
     Emblem("hyperliquid", "Hyperliquid", "logo", r"\bHyperliquid\b", "File:Hyperliquid Logo.png"),
     Emblem("chainlink", "Chainlink", "logo", r"\bChainlink\b", "File:Chainlink logo - Black.svg"),
     Emblem("tether", "Tether", "logo", r"\b(?:Tether|USDT)\b", "File:USDT Logo.png"),
+    # owner, 2026-12-04 (library expansion): only these passed. Almost every company logo on Commons (Berkshire Hathaway, BlackRock,
+    # Goldman Sachs, Morgan Stanley, Citi, Bank of America, Microsoft, Apple, Nvidia, Tesla, Meta, Google, Citadel, Bridgewater, Vanguard,
+    # Visa, Mastercard, PayPal, Deutsche Bank, HSBC, UBS, Toyota, TSMC, Samsung, Intel, AMD, Ethereum...) is marked {{trademarked}},
+    # which photos.verify_licence refuses; files that only escaped that mark by being re-uploaded under someone's "own work" licence are
+    # not taken either. A company the photo library has (Apple, Microsoft, Nvidia, Tesla, Meta, Google, JPMorgan...) shows its own sign.
+    Emblem("openai", "OpenAI", "logo", r"\b(?:OpenAI|ChatGPT)\b", "File:OpenAI.png"),
+    Emblem("jpmorgan", "JPMorgan Chase", "logo", r"\b(?:JPMorgan(?:Chase)?|JP ?Morgan|J\.P\. Morgan)\b", "File:Jp morgan logo.jpg"),
+    Emblem("bybit", "Bybit", "logo", r"\bBybit\b", "File:Bybit-logo (cropped).png"),
+    Emblem("aramco", "Saudi Aramco", "logo", r"\b(?:Saudi Aramco|Aramco)\b", "File:Saudi aramco logo.svg"),
 )
+
+# owner, 2026-12-04: "Use a relevant company logo when a person's photo is unavailable." The person (a photography.PEOPLE key) -> the
+# company or institution they lead: its photograph from the photo library when it has one (a company's own sign, a central bank's
+# building), else its logo, seal or flag here (clean.picture). A person missing here has no picture that honestly stands for them (Ken
+# Griffin's Citadel, Ray Dalio's Bridgewater, Cathie Wood's ARK, Larry Fink's BlackRock: no logo passes the licence check). Heads of
+# state are not here: a story about a leader without their photo is a story about their country's politics, which the search and the
+# flag after it already serve.
+PERSON_ORG: dict[str, str] = {
+    "buffett": "berkshire", "powell": "fed", "warsh": "fed", "yellen": "treasury", "bessent": "treasury", "lagarde": "ecb", "ueda": "boj",
+    "bailey": "boe", "dimon": "jpmorgan", "cook": "apple", "nadella": "microsoft", "zuckerberg": "meta", "pichai": "google",
+    "armstrong": "coinbase", "buterin": "ether", "musk": "tesla", "jensen_huang": "nvidia", "altman": "openai", "amodei": "anthropic",
+    "cz": "binance",
+}
 
 FLAGS = tuple(Emblem(f"flag:{n}", n, "flag", p, f) for n, p, f, _ in COUNTRIES if f)
 MAPS = tuple(Emblem(f"map:{n}", n, "map", p, m) for n, p, _, m in COUNTRIES if m)
-HARM = re.compile(r"\b(?:attacks?|attacked|strikes?|struck|drones?|missiles?|shelling|bomb\w*|kill\w*|dead|deaths?|died|wounded|"
+# "strikes down" is a court ruling, not an attack (2026-12-04: "Supreme Court strikes down Trump tariffs" found no map and no seal)
+HARM = re.compile(r"\b(?:attacks?|attacked|strikes?(?! down)|struck(?! down)|drones?|missiles?|shelling|bomb\w*|kill\w*|dead|deaths?|died|wounded|"
                   r"capsiz\w*|sinks?|sank|shipwreck|earthquake|quake|flood\w*|wildfire|landslide|explosion|blast|crash(?:es|ed)?\s+(?:in|near|off)|"
                   r"invasion|invade\w*|offensive|airstrikes?|raids?|targets?|targeted|pounds?|pounded|shelled)\b", re.I)
 PLACE = re.compile(r"\b(?:in|on|across|off|near|over|into|at|inside)\s+(?:the\s+)?(?:coast\s+of\s+)?$")
@@ -217,9 +285,10 @@ def _where(text: str) -> Emblem | None:
 def choose(headline: str, summary: str = "", *, event_class: str = "", logo_first: str = "") -> Emblem | None:
     """The emblem for a story, or None. A war, strike or disaster: the map of where it happened. Otherwise whatever the headline names
     first: an agency's seal, a company's logo, or a country's flag (the summary is read only when the headline names none).
-    logo_first: a library subject the story is about (a company shown elsewhere by its chief's portrait): its logo, if we have one."""
+    logo_first: a library subject the story is about (a company shown elsewhere by its chief's portrait): its logo, if we have one; or a
+    PERSON_ORG key (a logo, a seal or a flag)."""
     if logo_first:
-        hit = next((e for e in LOGOS if e.key == logo_first), None)
+        hit = next((e for e in (*LOGOS, *ORGS, *FLAGS) if e.key == logo_first), None)
         if hit is not None:
             return hit
     for n, text in enumerate((headline or "", summary or "")):

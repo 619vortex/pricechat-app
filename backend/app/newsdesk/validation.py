@@ -163,6 +163,10 @@ def audit_image(headline: str, image: bytes | None, meta: dict[str, Any], platfo
         named = photography.people_of(headline)
         subject = photography.subject_of(headline)
         expected = {k for k in ((named[0].key if named else ""), (subject.key if subject else "")) if k}
+        if named:  # owner, 2026-12-04: a person with no usable photo is shown by their company or institution (emblems.PERSON_ORG)
+            from app.newsdesk import emblems
+
+            expected |= {emblems.PERSON_ORG.get(named[0].key, "")} - {""}
         if expected and lib not in expected and not meta.get("symbol_subject"):
             problems.append(f"off-subject: the {lib} photo for a story about {', '.join(sorted(expected))}")
         if lib in people or lib in photography.PORTRAITS:
