@@ -182,8 +182,10 @@ COMPLIANT_FEEDS: list[dict[str, Any]] = [
     {"name": "US Defense News", "url": "https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=1&Site=945&max=10", "tier": 0,
      "category": "politics"},
     {"name": "US Justice Dept", "url": "https://www.justice.gov/news/rss?type=press_release&m=1", "tier": 0, "category": "politics"},
+    # 2026-12-04: GOV.UK renamed the organisation slug (prime-ministers-office-10-downing-street -> prime-ministers-office-no-10); the old
+    # filter answers 200 with an empty feed
     {"name": "UK Prime Minister", "url": "https://www.gov.uk/search/news-and-communications.atom?content_purpose_supergroup%5B%5D=news_and_communications"
-                                         "&organisations%5B%5D=prime-ministers-office-10-downing-street", "tier": 0, "category": "politics"},
+                                         "&organisations%5B%5D=prime-ministers-office-no-10", "tier": 0, "category": "politics"},
     {"name": "UK Ministry of Defence", "url": "https://www.gov.uk/government/organisations/ministry-of-defence.atom", "tier": 0, "category": "politics"},
     {"name": "UK FCDO", "url": "https://www.gov.uk/government/organisations/foreign-commonwealth-development-office.atom", "tier": 0, "category": "politics"},
     {"name": "HM Treasury", "url": "https://www.gov.uk/government/organisations/hm-treasury.atom", "tier": 0, "category": "economics"},

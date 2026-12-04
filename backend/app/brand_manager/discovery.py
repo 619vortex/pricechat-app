@@ -71,7 +71,61 @@ def _clean(text: str, n: int = 400) -> str:
 # --- crypto news (RSS) -------------------------------------------------------------------------------------------------
 
 
+def _local(tag: Any) -> str:
+    """An element's name without its namespace: RSS 1.0 (RDF) and Atom put every element in one."""
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _child_text(el: ET.Element, *names: str) -> str:
+    """The text of the first child with one of these names (in the order given), namespace ignored, markup inside kept as text."""
+    for name in names:
+        for c in el:
+            if _local(c.tag) == name:
+                text = "".join(c.itertext()).strip()
+                if text:
+                    return text
+    return ""
+
+
+def _item_link(el: ET.Element) -> str:
+    """RSS: <link>url</link>. Atom: <link rel="alternate" href="url"/> (no rel means alternate). RSS 1.0: rdf:about as a last resort."""
+    for c in el:
+        if _local(c.tag) != "link":
+            continue
+        text = (c.text or "").strip()
+        if text.startswith("http"):
+            return text
+        href = (c.get("href") or "").strip()
+        if href.startswith("http") and c.get("rel", "alternate") == "alternate":
+            return href
+    about = next((v for k, v in el.attrib.items() if _local(k) == "about"), "")
+    return about.strip() if about.strip().startswith("http") else ""
+
+
+def _item_date(el: ET.Element) -> datetime | None:
+    """RSS 2.0 pubDate (RFC 822), Atom published/updated and RSS 1.0 dc:date (ISO 8601). Always timezone-aware (UTC if none given)."""
+    for name in ("pubDate", "published", "date", "issued", "updated", "modified"):
+        raw = _child_text(el, name)
+        if not raw:
+            continue
+        when = None
+        try:
+            when = parsedate_to_datetime(raw)
+        except (TypeError, ValueError, IndexError):
+            pass
+        if when is None:
+            try:
+                when = datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw)
+            except ValueError:
+                pass
+        if when is not None:
+            return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    return None
+
+
 def parse_feed(xml_text: str, source: str) -> list[dict[str, Any]]:
+    """Items from an RSS 2.0, RSS 1.0 (RDF) or Atom feed, namespaced or not. 2026-12-04: this read only RSS 2.0 <item>, so every Atom feed
+    (GOV.UK, USGS, Bitcoin Optech) and RSS 1.0 feed (Bank of Canada, RBA) came back empty from 29 Nov."""
     if len(xml_text) > 2_000_000 or "<!ENTITY" in xml_text or "<!DOCTYPE" in xml_text[:2000]:
         return []  # no entity tricks
     try:
@@ -79,17 +133,14 @@ def parse_feed(xml_text: str, source: str) -> list[dict[str, Any]]:
     except ET.ParseError:
         return []
     out = []
-    for item in root.iter("item"):
-        title = _clean(item.findtext("title") or "", 300)
-        link = (item.findtext("link") or "").strip()
-        when = None
-        try:
-            when = parsedate_to_datetime(item.findtext("pubDate") or "")
-            when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
-        except (TypeError, ValueError):
-            pass
+    for item in root.iter():
+        if _local(item.tag) not in ("item", "entry"):
+            continue
+        title = _clean(_child_text(item, "title"), 300)
+        link = _item_link(item)
+        summary = _child_text(item, "description", "summary", "content")
         if title and link.startswith("http"):
-            out.append({"title": title, "link": link[:500], "summary": _clean(item.findtext("description") or "", 500), "at": when, "source": source})
+            out.append({"title": title, "link": link[:500], "summary": _clean(summary, 500), "at": _item_date(item), "source": source})
     return out
 
 

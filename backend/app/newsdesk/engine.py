@@ -97,6 +97,14 @@ def classify(title: str, summary: str, default: str | None) -> tuple[str | None,
     return best or None, min(strength, 4.0) if best else 0.0
 
 
+def official_source(feed: dict[str, Any]) -> bool:
+    """A primary source's own feed (tier 0: central banks, regulators, governments, official bodies), whose items skip the keyword filter."""
+    try:
+        return int(feed.get("tier", 2)) == 0
+    except (TypeError, ValueError):
+        return False
+
+
 def score_story(tier: int, strength: float, others: int, age_hours: float) -> float:
     return round({0: 3.0, 1: 2.0}.get(tier, 1.0) + strength + min(others, 2) - min(age_hours / 12, 2.0), 2)
 
@@ -212,6 +220,11 @@ async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: da
                 kind, _ = intel.impact_class(title, it.get("summary", ""), [], {})
                 if kind is not None:
                     category, strength = ("stocks" if kind in ("markets", "corporate") else "crypto" if kind == "hack" else "politics"), 2.5
+            if category is None and official_source(feed):
+                # owner, 2026-12-04: a primary source's own announcement (a central bank, regulator, government) is stored even without a market
+                # keyword (7 days had stored no Fed, SEC, CFTC or White House Actions item while those feeds were live). Every later editorial
+                # gate still applies; only this topical filter is skipped.
+                category, strength = feed.get("category") or "economics", 0.0
             if category is None:
                 continue
             if inc is not None:
