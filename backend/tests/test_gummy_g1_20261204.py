@@ -127,7 +127,7 @@ def test_feeding_a_full_bear_changes_nothing_and_says_so(db: Session, clock: lis
     with characters.use("gummy"):
         stats(db, food=95, happy=40, health=60)
         text = press(db, bot, "gummy", "feed")
-        assert text.startswith("🙅 Ann offered GUMMY more food. He's full.") and len(text) <= 200
+        assert text.startswith("🙅 Ann offered GUMMY more food.") and len(text) <= 200  # the full line itself is picked at random
         g = svc.load(db)[1]["game"]
         assert g["stats"]["happy"] == 40 and g["stats"]["health"] == 60 and g["stats"]["food"] == 95  # no mood, nothing
         p = svc.players(db)[0]["5"]
