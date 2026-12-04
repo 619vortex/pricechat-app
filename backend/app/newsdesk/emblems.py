@@ -182,6 +182,9 @@ HARM = re.compile(r"\b(?:attacks?|attacked|strikes?|struck|drones?|missiles?|she
                   r"capsiz\w*|sinks?|sank|shipwreck|earthquake|quake|flood\w*|wildfire|landslide|explosion|blast|crash(?:es|ed)?\s+(?:in|near|off)|"
                   r"invasion|invade\w*|offensive|airstrikes?|raids?|targets?|targeted|pounds?|pounded|shelled)\b", re.I)
 PLACE = re.compile(r"\b(?:in|on|across|off|near|over|into|at|inside)\s+(?:the\s+)?(?:coast\s+of\s+)?$")
+# right after a country's name: it is the one acting ("Russia strikes", "Ukraine's drone attack", "Iranian missiles", "Israel launches")
+ACTOR = re.compile(r"^(?:'s|’s)?\s*(?:[\w-]+\s+){0,2}?(?:attacks?|attacked|strikes?|struck|drones?|missiles?|shell\w*|bomb\w*|launch\w*|fires?|fired|"
+                   r"pounds?|pounded|hits?|targets?|targeted|raids?|airstrikes?|forces|troops|army|military|navy|offensive|invades?|invaded)\b", re.I)
 _cache: dict[str, tuple[float, Any]] = {}
 
 
@@ -196,17 +199,18 @@ def _first(text: str, emblems: tuple[Emblem, ...]) -> tuple[Emblem, int] | None:
 
 def _where(text: str) -> Emblem | None:
     """The country where a war, strike or disaster happened: the one named after "in", "off", "near"... else the first named."""
+    # owner QA 2026-12-04: "pilots killed in Ukraine's drone attack on the port of Ust-Luga" got a map of Ukraine. A country named right
+    # before the harm ("Ukraine's drone attack", "Russian strikes", "Iran launches drones") is the one acting, never where it happened.
+    # Where only the attacker is named, there is no map (better none than the wrong country).
     places = []
     for e in MAPS:
         for m in e.rx().finditer(text or ""):
-            places.append((0 if PLACE.search(text[:m.start()][-30:]) else 1, m.start(), e))
-    if not places:
+            acting = bool(ACTOR.match(text[m.end():m.end() + 40]))
+            places.append((2 if acting else 0 if PLACE.search(text[:m.start()][-30:]) else 1, m.start(), e))
+    targets = [p for p in places if p[0] < 2]
+    if not targets:
         return None
-    named = [e for _, _, e in sorted(places, key=lambda x: x[1])]
-    distinct = list(dict.fromkeys(named))
-    if all(p[0] for p in places) and len(distinct) >= 2:
-        return distinct[1]  # "Russia strikes key Ukrainian bridge": the first named is the attacker, the second where it happened
-    return min(places, key=lambda x: (x[0], x[1]))[2]
+    return min(targets, key=lambda x: (x[0], x[1]))[2]
 
 
 def choose(headline: str, summary: str = "", *, event_class: str = "", logo_first: str = "") -> Emblem | None:

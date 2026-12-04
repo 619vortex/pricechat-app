@@ -367,8 +367,7 @@ def window_start(now: datetime, hours: int) -> datetime:
 def brief_of(ev: NdEvent, now: datetime) -> brief.Brief:
     """The shared format's view of an event, for either platform's text and the card."""
     f = ev.facts or {}
-    first = _utc(datetime.fromisoformat(f["published_at"]), now) if f.get("published_at") else _utc(ev.first_seen, now)
-    age = max(0, int((now - first).total_seconds() // 60)) if first else 0
+    age = int(_age(ev, now))  # from the first report (QA 2026-12-04)
     return brief.Brief(int(ev.virality), float(ev.virality), ev.label, ev.topic, list(f.get("tickers") or []), str(f.get("flag") or ""), True, bool(f.get("alleged")), age,
                        [virality.describe(ev.parts or {})], bool(f.get("falling")))
 
@@ -440,7 +439,8 @@ def score_story(v: chaos.Verdict, quotes: dict[str, sources.Quote], now: datetim
     assets = [claim.asset] if claim is not None and claim.at < lead else []  # the asset the headline leads with: "Bitcoin ... as Wall Street sells off" is Bitcoin's
     facts = {"tickers": b.tickers, "flag": b.flag, "alleged": b.alleged, "falling": b.falling, "risk": b.topic in ("hack", "scam", "failure"), "price_check": v.price_check,
              "price_tag": tag, "told": told[:4000], "assets": assets, "stat": _stat(story.title or "", tag, measured), "spark": spark,
-             "published_at": published.isoformat() if published else None, "story_ids": [story.id, *[o.id for o in v.others]], "outlets": sorted({story.source, *outlets})}
+             "published_at": published.isoformat() if published else None, "story_ids": [story.id, *[o.id for o in v.others]], "outlets": sorted({story.source, *outlets}),
+             "first_reported_at": _first_report(story, v.others, now)}
     if v.importance is not None:
         facts["importance"] = {"kind": v.importance.kind, "why": v.importance.why}
     if measured and claim is not None and measured[2] >= 1 and published is not None:
@@ -728,7 +728,9 @@ def _offer_story(db: Session, v: chaos.Verdict, recent: list[NdEvent], quotes: d
         _inherit_magnitude(ev, match)
         return 1 if _insert(db, recent, ev) else 0
     published = _utc(story.published_at, now) or now
-    ev = NdEvent(key=f"story:{story.link}"[:200], kind="news", first_seen=now, expires_at=published + p.news_ttl, status="candidate")
+    first = datetime.fromisoformat(facts["first_reported_at"]) if facts.get("first_reported_at") else published
+    ev = NdEvent(key=f"story:{story.link}"[:200], kind="news", first_seen=now, expires_at=min(published, _utc(first, now) or published) + p.news_ttl,
+                 status="candidate")
     _fill(ev, v, score, facts, head, now, quotes, adj, p.experiments)
     if not _insert(db, recent, ev):
         return 0
@@ -812,6 +814,9 @@ def _fill(ev: NdEvent, v: chaos.Verdict, score: virality.Score, facts: dict[str,
     fresh = float((score.parts or {}).get("freshness") or 1.0)
     peak = max(float((ev.facts or {}).get("peak") or 0), round(float(score.total) / max(fresh, 0.55)))
     kept = {k: (ev.facts or {})[k] for k in ("blocked",) if k in (ev.facts or {})}  # the owner's block survives a re-scoring
+    old_first = (ev.facts or {}).get("first_reported_at")
+    if old_first and (not facts.get("first_reported_at") or str(old_first) < str(facts["first_reported_at"])):
+        facts = {**facts, "first_reported_at": old_first}  # the first report never moves later as newer outlets join (QA 2026-12-04)
     ev.virality, ev.parts, ev.facts, ev.sources = float(score.total), score.parts, {**facts, "peak": peak, **kept}, _sources(v)
     if quotes is not None:
         _angle(ev, v, quotes, now, adj, experiments)
@@ -1939,9 +1944,21 @@ def preflight(ev: NdEvent, label: str, now: datetime) -> str:
 
 
 def _age(ev: NdEvent, now: datetime) -> float:
+    """Minutes since the development was first reported (QA 2026-12-04: not since the newest outlet's article, which made 20 of 37
+    releases over 6 h old look fresh, and gave 15 of 31 JUST IN / BREAKING labels to stories over an hour old)."""
     f = ev.facts or {}
-    at = _utc(datetime.fromisoformat(f["published_at"]), now) if f.get("published_at") else _utc(ev.first_seen, now)
+    key = "first_reported_at" if f.get("first_reported_at") else "published_at"
+    at = _utc(datetime.fromisoformat(f[key]), now) if f.get(key) else _utc(ev.first_seen, now)
     return max(0.0, (now - at).total_seconds() / 60) if at else 0.0
+
+
+def _first_report(story: Any, others: list[Any], now: datetime) -> str | None:
+    """The earliest publication among the outlets telling this event (an outlet more than 48 h before the lead is another story)."""
+    lead = _utc(story.published_at, now)
+    if lead is None:
+        return None
+    times = [lead] + [t for o in others if (t := _utc(getattr(o, "published_at", None), now)) is not None and timedelta(0) <= lead - t <= timedelta(hours=48)]
+    return min(times).isoformat()
 
 
 # --- what each platform delivers -----------------------------------------------------------------------------------

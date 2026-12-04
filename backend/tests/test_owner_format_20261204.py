@@ -220,3 +220,33 @@ def test_one_deadly_incident_told_in_other_words_is_one_story(a: str, b: str, sa
 
     assert quality.same_toll(a, b) is same and quality.same_incident(a, b, 0.5) is same
     assert quality.same_incident(a, b, 72) is False or not same  # two days later it may be a new development
+
+
+@pytest.mark.parametrize(("headline", "where"), [
+    ("Journalists identify one of the pilots killed in Ukraine's drone attack on the port of Ust-Luga", None),  # QA 12-04: was Ukraine
+    ("Russia's gasoline output fell by a quarter in November as Ukrainian drone attacks bring back shortages", "Russia"),  # QA 12-04
+    ("Russia strikes key Ukrainian bridge", "Ukraine"),
+    ("Ukraine's drone attack on Russia's Ryazan refinery sparks fire", "Russia"),
+    ("Iran launches drone attacks against US military base in Bahrain", "Bahrain"),
+    ("Israel strikes Lebanon", "Lebanon"),
+    ("Boat capsizes off Mauritania, killing 40 migrants from Senegal", "Mauritania"),
+])
+def test_the_map_shows_where_it_happened_never_the_country_acting(headline: str, where: str | None) -> None:
+    e = emblems.choose(headline, "", event_class="conflict")
+    assert (e.name if e is not None else None) == where
+
+
+def test_freshness_counts_from_the_first_report_not_the_newest_article() -> None:
+    """QA 2026-12-04: post 281 (Sarov) was JUST IN at 09:28 from NBC's 09:18 article, but The Moscow Times had it at 07:42."""
+    from types import SimpleNamespace
+
+    from app.newsdesk import events, wire
+
+    now = datetime(2026, 12, 4, 9, 28, tzinfo=timezone.utc)
+    nbc = SimpleNamespace(published_at=datetime(2026, 12, 4, 9, 18, tzinfo=timezone.utc))
+    mt = SimpleNamespace(published_at=datetime(2026, 12, 4, 7, 42, tzinfo=timezone.utc))
+    old = SimpleNamespace(published_at=datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc))  # 3 days earlier: another story
+    first = events._first_report(nbc, [mt, old], now)
+    assert first == "2026-12-04T07:42:00+00:00"
+    ev = SimpleNamespace(facts={"published_at": "2026-12-04T09:18:00+00:00", "first_reported_at": first}, first_seen=now, released_at=now)
+    assert round(events._age(ev, now)) == 106 and round(wire.age_at_release(ev)) == 106
