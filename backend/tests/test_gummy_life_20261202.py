@@ -286,6 +286,26 @@ def test_one_game_message_and_gummy_points_to_it(db: Session, community: None) -
     assert sum(1 for c in bot.calls if c[0] == "send_animation") == 1
 
 
+def test_a_deleted_game_message_is_replaced_by_a_new_one(db: Session, community: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    bot = Bot()
+    asyncio.run(svc.post(db, bot, CHAT))
+    first = svc.load(db)[1]["msg"]["id"]
+
+    async def gone(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("Telegram rejected editMessageMedia: Bad Request: message to edit not found")
+
+    monkeypatch.setattr(bot, "edit_animation", gone)
+    monkeypatch.setattr(bot, "edit_caption", gone)
+    clock = [NOON + 700]
+    monkeypatch.setattr(svc.time, "time", lambda: clock[0])
+    assert asyncio.run(svc.flush(db, bot, force=True)) is True
+    assert svc.load(db)[1]["msg"]["id"] != first
+    assert sum(1 for c in bot.calls if c[0] == "send_animation") == 2
+    clock[0] += 60  # gone again a minute later: no second repost inside 10 minutes
+    asyncio.run(svc.flush(db, bot, force=True))
+    assert sum(1 for c in bot.calls if c[0] == "send_animation") == 2
+
+
 def test_presses_answer_instantly_and_edits_are_throttled(db: Session, community: None, monkeypatch: pytest.MonkeyPatch) -> None:
     bot = Bot()
     asyncio.run(svc.post(db, bot, CHAT))

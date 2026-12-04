@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 KEY = "gummy_life"
 PREFIX = "gg:"
 COMMANDS = {"/gummy"}  # GUMMY's (KEY, PREFIX, COMMANDS are his; any other character's are in characters.py)
+LOST_REPOST_GAP = 600  # a deleted game message is replaced at most once every 10 minutes
 EDIT_GAP = 4.0  # seconds between edits of the game message (Telegram allows ~20 a minute in a group)
 REFRESH = 600  # the job re-edits at least every 10 minutes while something on it changes by time alone (boss timer, decay)
 
@@ -220,6 +221,11 @@ async def _market_mood() -> str | None:
 # --- the message ----------------------------------------------------------------------------------------------------------------
 
 
+def _gone(exc: Exception) -> bool:
+    s = str(exc).lower()
+    return "message to edit not found" in s or "message_id_invalid" in s
+
+
 async def post(db: Session, client: Any, chat_id: int) -> int | None:
     """Post the game message in this chat (the previous one, if any, loses its buttons)."""
     row, v, rnd = load(db)
@@ -310,8 +316,15 @@ async def flush(db: Session, client: Any, force: bool = False) -> bool:
         else:
             await client.edit_caption(msg["chat"], msg["id"], cap, btns, html=True)
     except Exception as exc:  # noqa: BLE001 - "message is not modified", rate limits: try again next time
+        if _gone(exc) and now - float(v.get("lost_repost") or 0) >= LOST_REPOST_GAP:
+            # the game message was deleted in the chat (2026-12-04: every edit failed "message to edit not found"): post a new one
+            log.warning("%s Life message %s is gone from the chat: posting a new game message", characters.current().name, msg["id"])
+            v["lost_repost"] = now
+            save(db, row, v, rnd)
+            db.commit()
+            return bool(await post(db, client, msg["chat"]))
         if "not modified" not in str(exc):
-            log.info("GUMMY Life message not edited (%s: %s)", type(exc).__name__, str(exc)[:300])
+            log.info("%s Life message not edited (%s: %s)", characters.current().name, type(exc).__name__, str(exc)[:300])
             msg["dirty"] = True
             save(db, row, v, rnd)
             db.commit()
