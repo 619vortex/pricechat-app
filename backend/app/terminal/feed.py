@@ -666,10 +666,10 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
     if image and pmeta.get("style") == "clean":
         message["html"], message["plain"] = clean.with_credit(message["html"], message["plain"], pmeta)
     preview_url = str(pmeta.get("preview_url") or "") if pmeta.get("kind") == "link_preview" else ""
-    if not image and not preview_url and not text_ok:
-        raise ValueError("Not sent: no licensed picture passed the Visual Editor and no source article shows a preview picture. "
-                         "Check the picture panel, or choose Send without picture to post the words alone.")
-    message.update({"card": image or None, "preview": preview_url, "text_ok": bool(text_ok and not image and not preview_url)})
+    if not image and not preview_url:  # owner, 2026-12-04 (mandatory): no image, no publication; the Terminal's button included
+        raise ValueError("Not sent: no licensed picture passed the Visual Editor and no source article shows a large preview picture. "
+                         "Every post needs a picture (owner, 2026-12-04): try Regenerate in the picture panel, or choose another story.")
+    message.update({"card": image or None, "preview": preview_url})
     own = client is None
     if own:
         from app.telegram.service import make_client
@@ -713,10 +713,8 @@ def release_held(db: Session, event_id: int, action: str, now: datetime) -> dict
     held = [p for p in ("telegram", "x") if (ev.tg_status if p == "telegram" else ev.x_status) == "held"]
     if not held:
         raise ValueError("This post is not held.")
-    if action not in ("retry", "text", "skip"):
-        raise ValueError("Choose retry, text or skip.")
-    if action == "text":
-        ev.facts = {**(ev.facts or {}), "text_ok": True, "text_ok_at": now.isoformat()}
+    if action not in ("retry", "skip"):  # owner, 2026-12-04: no image, no publication: "text" (words alone) is gone
+        raise ValueError("Choose retry or skip: every post needs a picture.")
     if action == "retry":
         ev.facts = {k: v for k, v in (ev.facts or {}).items() if k != "visual"}
     for platform in held:
@@ -725,12 +723,11 @@ def release_held(db: Session, event_id: int, action: str, now: datetime) -> dict
         else:
             # "queued", not "pending": the owner's release is not missed for being past the 2-hour delivery window (pending() still only
             # looks 12 hours back, and a market figure is still re-read live before it goes)
-            nd_events.mark(ev, platform, "queued", "released by the owner" + (" as words alone" if action == "text" else ": looking for a picture again"))
+            nd_events.mark(ev, platform, "queued", "released by the owner: looking for a picture again")
         if platform == "x" and ev.x_post_id:
             post = db.get(NdPost, ev.x_post_id)
             if post is not None and post.status == "held":
                 post.status = "skipped" if action == "skip" else "queued"
-                post.facts = {**(post.facts or {}), **({"text_ok": True} if action == "text" else {})}
     db.commit()
     logger.info("terminal: held event %s -> %s (%s, owner)", ev.id, action, ", ".join(held))
     return {"ok": True, "event": ev.id, "action": action, "platforms": held}

@@ -64,11 +64,15 @@ def test_only_exceptional_events_are_major() -> None:
     assert imp.judge("US jets strike IRGC missile launch site on Iran's Qeshm Island", outlets=2).tier == imp.MAJOR
 
 
-def test_one_war_is_not_one_event() -> None:
+def test_one_war_is_one_wave_for_half_a_day() -> None:
+    """Owner, 2026-12-04: Telegram 276 and 277 were two Ukraine strike stories four hours apart. Within 12 hours a war's stories are one
+    event: only a real development (deaths, a new country, a hard outcome) goes again. After the wave, the war can be told afresh."""
     told = [nw.Told("telegram", "post 1", "Zelenskyy says Ukraine behind attacks on Russian ships near Libya", NOW - timedelta(hours=10),
                     nw.event_of("Zelenskyy says Ukraine behind attacks on Russian ships near Libya"))]
-    assert nw.repeat_of("11 killed in Russian strike on Ukraine’s Dymer in Kyiv region", "", told, NOW) == ""
-    assert nw.repeat_of("France confirms its troops are in Ukraine. Russia says they are legitimate targets.", "", told, NOW) == ""
+    assert nw.repeat_of("11 killed in Russian strike on Ukraine’s Dymer in Kyiv region", "", told, NOW) == ""  # deaths: a development
+    assert nw.repeat_of("France confirms its troops are in Ukraine. Russia says they are legitimate targets.", "", told, NOW)  # same wave
+    later = [nw.Told(t.lane, t.ref, t.title, NOW - timedelta(hours=13), t.event) for t in told]
+    assert nw.repeat_of("France confirms its troops are in Ukraine. Russia says they are legitimate targets.", "", later, NOW) == ""
     # the same attack told again is still a repeat
     assert nw.repeat_of("Ukraine sinks Russian warship off Libya in latest expansion of the war", "", told, NOW)
 

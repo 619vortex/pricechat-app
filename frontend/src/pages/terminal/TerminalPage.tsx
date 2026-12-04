@@ -508,10 +508,6 @@ function StoryBody({ id, onChanged, onClose }: { id: number; onChanged: () => vo
           {!xSent && data.lane !== "rejected" && <button className="t2-btn ghost" disabled={busy} onClick={() => void act("reject", { reason: "Skipped from the Terminal" }, "Skipped.", onClose)}>Skip</button>}
         </div>
         {note && <p className={note.ok ? "t2-okline" : "t2-problem"}>{note.text}</p>}
-        {note && !note.ok && /Send without picture/.test(note.text) && !data.telegram && (
-          <button className="t2-btn ghost" disabled={busy}
-            onClick={() => window.confirm("Send this to Telegram WITHOUT a picture?") && void act("telegram", { text: draft, text_ok: true }, "Sent to Telegram without a picture.")}>Send without picture</button>
-        )}
       </Section>
 
       <StoryInsight target={`topic:${id}`} />

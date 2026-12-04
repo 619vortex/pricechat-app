@@ -84,7 +84,8 @@ async def test_a_city_stand_in_is_never_its_photo_and_it_gets_no_chart_it_didnt_
     monkeypatch.setattr(clean, "download", download)
     ev, at = await _release_and_render(client, db, live)
     # 2026-11-16: this used to post Riyadh's skyline for a strike on Ras Tanura (a city stand-in). The named site's photo needs a place the
-    # story names to check it against (wire.site_photo_fits) and "Saudi" is a nationality: nothing real fits, so a text post on both
+    # story names to check it against (wire.site_photo_fits) and "Saudi" is a nationality: nothing real fits. Telegram carries the article's
+    # own preview; X has no picture for it and holds it (owner, 2026-12-04: no image, no publication)
     tg = live["tg"]
     texts: list[str] = []
 
@@ -101,17 +102,18 @@ async def test_a_city_stand_in_is_never_its_photo_and_it_gets_no_chart_it_didnt_
     assert {k: ev.facts["visual"][k] for k in ("style", "kind", "layout")} == {"style": "clean", "kind": "link_preview", "layout": "link_preview"}  # owner, 2026-11-23: the article's preview
     assert not any("riyadh" in " ".join(t).lower() for t in seen)  # the stand-in is never even searched for
     x = live["x"]
-    assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=2)) == "published"
-    text = x.posts[0]["text"]
+    assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=2)) == "rejected"
+    post = db.get(NdPost, db.get(NdEvent, ev.id).x_post_id)
+    text = post.text
     assert "Missile hits Aramco's Ras Tanura" in text and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in text
     assert network.x_length(text) <= 280 and "@" not in text
-    assert x.uploads == [] and x.posts[0]["media"] is None  # text on X too
-    post = db.get(NdPost, db.get(NdEvent, ev.id).x_post_id)
-    assert post.status == "published"
+    assert x.uploads == [] and x.posts == []  # never words alone on X
+    assert post.status == "rejected" and "No picture" in (post.error or "")
 
 
-async def test_nothing_real_fits_a_text_post_goes_out(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
-    # owner, 2026-11-16: no illustration standing in for a photo, no headline-only card: text only, on both platforms
+async def test_nothing_real_fits_telegram_uses_the_article_preview_and_x_holds_it(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+    # owner, 2026-11-16: no illustration standing in for a photo, no headline-only card. Owner, 2026-12-04: no image, no publication:
+    # Telegram carries the article's own preview, X (no photo, no chart) holds the story
     ev, at = await _release_and_render(client, db, live)  # no licensed photo found, no prices
     tg = live["tg"]
     texts: list[str] = []
@@ -126,8 +128,8 @@ async def test_nothing_real_fits_a_text_post_goes_out(client: Any, db: Session, 
     _telegram_words(texts[0])
     db.expire_all()
     assert {k: db.get(NdEvent, ev.id).facts["visual"][k] for k in ("style", "kind", "layout")} == {"style": "clean", "kind": "link_preview", "layout": "link_preview"}  # owner, 2026-11-23
-    assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=2)) == "published"
-    assert live["x"].uploads == [] and live["x"].posts[0]["media"] is None
+    assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=2)) == "rejected"
+    assert live["x"].uploads == [] and live["x"].posts == []
 
 
 async def test_admin_can_go_back_to_the_classic_layout(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811

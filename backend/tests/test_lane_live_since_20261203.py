@@ -23,7 +23,7 @@ def test_a_channel_post_still_blocks_a_repeat() -> None:
     state = {"last": {"BTC": {"at": posted_at, "pct": -11.0, "window": "24h"}}, "posted": {"BTC": [posted_at]},
              "live_since": (NOW - timedelta(hours=1)).timestamp()}
     keep, drop = ml.screen(state, [_move(-13.0)], NOW)
-    assert not keep and "already posted" in drop[0][1]
+    assert not keep and "the same move" in drop[0][1]  # owner, 2026-12-04: one move is told once a day unless it goes a fresh leg
 
 
 

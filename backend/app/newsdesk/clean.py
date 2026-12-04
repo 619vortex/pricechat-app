@@ -571,7 +571,12 @@ def line_bars(points: list[tuple[int, float]]) -> list[list[float]]:
 
 # --------------------------------------------------------------------------------------------------------------- data
 async def fetch_bars(client: httpx.AsyncClient, symbol: str, end: datetime | None = None) -> list[list[float]]:
-    """The last CHART_BARS 15-minute candles [t, open, high, low, close] up to `end` from Yahoo Finance (incomplete bars dropped)."""
+    """The last CHART_BARS 15-minute candles [t, open, high, low, close] up to `end` from Yahoo Finance (incomplete bars dropped).
+    Nothing ([]) while Yahoo data is under the owner's licence pause (TERMINAL_UNCLEARED_MARKET_DATA=paused): no Yahoo chart in any picture."""
+    from app.config.settings import get_settings
+
+    if str(getattr(get_settings(), "terminal_uncleared_market_data", "live")) == "paused":
+        return []
     cut = end or datetime.now(timezone.utc)
     window = {"period1": int((cut - timedelta(days=3)).timestamp()), "period2": int(cut.timestamp()), "interval": "15m", "includePrePost": "true"}
     r = await client.get(YAHOO.format(symbol=symbol), params=window, headers=UA, timeout=15)

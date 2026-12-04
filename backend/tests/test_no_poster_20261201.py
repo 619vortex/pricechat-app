@@ -64,10 +64,10 @@ def test_real_market_links_still_count(headline: str) -> None:
     assert tgformat.market_link(_ev(headline, "")) != ""
 
 
-async def test_no_photo_and_no_article_preview_goes_out_as_text_only_never_held(client: Any, db: Any, live: dict[str, Any],  # noqa: F811
+async def test_no_photo_and_no_article_preview_is_held_never_text_only(client: Any, db: Any, live: dict[str, Any],  # noqa: F811
                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     """The visual format with market-first not live (production today): no licensed photo and no working article preview used to hold
-    the post for the owner (2026-11-23). Owner, 2026-12-01: text only."""
+    the post for the owner (2026-11-23); 2026-12-01 it went as text only. Owner, 2026-12-04 (mandatory): no image, no publication: held."""
     from datetime import timedelta
 
     from sqlalchemy import select
@@ -96,8 +96,7 @@ async def test_no_photo_and_no_article_preview_goes_out_as_text_only_never_held(
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     tg = TextTg()
     out = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
-    assert out.get("sent"), out
-    assert tg.sent[0]["image"] is None and not tg.sent[0].get("preview_url")
+    assert not out.get("sent") and tg.sent == [], out
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert ev.tg_status == "delivered" and ev.facts["visual"]["kind"] == "text"
+    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held" and "no picture" in (ev.tg_note or "")

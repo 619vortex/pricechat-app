@@ -67,7 +67,16 @@ async def approve(db: Session, cid: int, now: datetime, settings: Any, client: A
     message = {"link": f"pulse:{c.id}", "title": c.title, "headline": plain.split("\n")[0][:200], "plain": plain, "html": htm,
                "source": str(lead.get("name") or "Price Chat")[:60], "sources": [{"name": x.get("name"), "url": x.get("url")} for x in (c.sources or [])
                                                                                 if engine.pv.kind_of(x) in ("outlet", "primary")][:6],
-               "fingerprint": f"pulse:{c.key}"[:64], "writer": "pulse", "card": card, "text_ok": True}
+               "fingerprint": f"pulse:{c.key}"[:64], "writer": "pulse", "card": card}
+    if card is None:  # owner, 2026-12-04 (mandatory): no image, no publication. The source article's own preview, else nothing is sent
+        from app.newsdesk import preview
+
+        got, _ = await preview.first_working([str(x.get("url") or "") for x in message["sources"]], story=c.title or "")
+        if got is None:
+            engine.log(db, c, "send", False, "no picture: no licensed photo and no article preview (no image, no publication)", now)
+            db.commit()
+            return {"ok": False, "why": "no picture: no licensed photo and no article with a large preview picture (owner, 2026-12-04: no image, no publication)"}
+        message["preview"] = got.url
     c.approved_at = now
     post = await tgl.send(db, s, client, message, handle, rights, now)
     if post is None:

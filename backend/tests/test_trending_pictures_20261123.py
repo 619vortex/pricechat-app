@@ -66,15 +66,45 @@ async def test_with_a_licensed_picture_it_goes_with_the_picture_attached(db: Ses
     assert len(web.posted) == 1 and b"1880000000000000001" in web.posted[0]  # the tweet carries the uploaded media id
 
 
-async def test_a_tweet_with_a_link_goes_without_looking_for_a_picture(db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:
+async def _link_card(monkeypatch: pytest.MonkeyPatch, works: bool) -> list[Any]:
+    from app.newsdesk import preview
+
+    looked: list[Any] = []
+
+    async def first_working(urls: Any, **k: Any) -> Any:
+        looked.append(list(urls))
+        if works:
+            return preview.Preview(urls[0], True, "", "https://coindesk.test/photo.jpg", 1200, 675, "CoinDesk", "Exchange hacked"), []
+        return None, [preview.Preview(urls[0], False, "the article offers no preview picture", "", 0, 0, "", "")]
+
+    monkeypatch.setattr(preview, "first_working", first_working)
+    return looked
+
+
+async def test_a_tweet_with_a_link_goes_with_the_articles_card_when_no_licensed_photo_exists(db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-04: no image, no publication. A link counts only when its article shows a large real photo (the same check as
+    Telegram's article preview); the licensed photo is looked for first."""
     asked = found(monkeypatch, b"")
+    looked = await _link_card(monkeypatch, True)
     post = await pending(db, web)
     post.text = post.text + "\n\nhttps://coindesk.test/1"  # X shows the linked article's own card
     db.commit()
     monkeypatch.setattr(engine.gates, "gate", lambda *a, **k: {"ok": True, "reason": "", "checks": []})
     monkeypatch.setattr(engine, "final_problems", lambda p: [])
     assert await approve(db, web, post) == "published"
-    assert asked == [] and web.uploaded == [] and len(web.posted) == 1
+    assert len(asked) == 1 and looked == [["https://coindesk.test/1"]] and web.uploaded == [] and len(web.posted) == 1
+
+
+async def test_a_link_whose_article_shows_no_photo_is_held(db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:
+    found(monkeypatch, b"")
+    await _link_card(monkeypatch, False)
+    post = await pending(db, web)
+    post.text = post.text + "\n\nhttps://coindesk.test/1"
+    db.commit()
+    monkeypatch.setattr(engine.gates, "gate", lambda *a, **k: {"ok": True, "reason": "", "checks": []})
+    monkeypatch.setattr(engine, "final_problems", lambda p: [])
+    assert await approve(db, web, post) == "held"
+    assert web.posted == [] and web.uploaded == []
 
 
 @pytest.mark.parametrize("text,link", [("See https://www.reuters.com/markets/x", True), ("no link here", False), ("http://insecure.test/x", False),
@@ -83,16 +113,15 @@ def test_what_counts_as_a_link(text: str, link: bool) -> None:
     assert engine.has_link(text) is link
 
 
-async def test_only_the_owner_sends_it_as_words_alone_and_it_still_needs_approve(client: TestClient, db: Session, web: Web,
-                                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    asked = found(monkeypatch, b"", "nothing licensed")
+async def test_not_even_the_owner_can_send_it_as_words_alone(client: TestClient, db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-04 (mandatory): no image, no publication, no exceptions. The old words-alone release is refused."""
+    found(monkeypatch, b"", "nothing licensed")
     post = await pending(db, web)
     assert await approve(db, web, post) == "held"
-    out = client.post(f"/api/x/trending/posts/{post.id}/release", json={"action": "text"}).json()
-    assert out["status"] == "pending" and out["text_ok"] is True and web.posted == []  # released, not sent
+    r = client.post(f"/api/x/trending/posts/{post.id}/release", json={"action": "text"})
+    assert r.status_code == 409 and web.posted == []
     db.refresh(post)
-    assert await approve(db, web, post) == "published"
-    assert len(web.posted) == 1 and web.uploaded == [] and len(asked) == 1  # words alone, by the owner's choice; no second picture search
+    assert post.status == "held" and not post.text_ok
 
 
 async def test_try_again_looks_for_a_picture_again(client: TestClient, db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:

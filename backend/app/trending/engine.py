@@ -714,14 +714,14 @@ async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, 
         post.status, post.note = "queued", f"X guard: {problem}"
         db.commit()
         return "blocked"
-    image = b""
-    if not post.text_ok and not has_link(post.text):
-        # owner, 2026-11-23: the News Desk's rule on this lane too. A tweet goes with a licensed picture (the Visual Editor's, as the
-        # News Desk's X posts) or a link (X shows the linked page's own card); with neither it is held for the owner, never sent as words alone
-        image, meta = await picture_for(db, post, topic, now)
-        if not image:
-            post.status, post.hold_reason = "held", f"{NO_PICTURE}: {meta.get('why') or 'no licensed picture passed the Visual Editor'}"[:500]
-            post.note = "Add a link (Edit), try the picture again, or choose Post without picture"
+    # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. A tweet carries a licensed picture (the Visual Editor's), or a link whose
+    # article passes the preview check (a large real photo X shows as the publisher's own card). Never the words alone, the owner's choice included
+    image, meta = await picture_for(db, post, topic, now)
+    if not image:
+        card_ok, card_why = await link_card_ok(post.text)
+        if not card_ok:
+            post.status, post.hold_reason = "held", f"{NO_PICTURE}: {meta.get('why') or 'no licensed picture passed the Visual Editor'}; {card_why}"[:500]
+            post.note = "No picture: try the picture again, or add the article's link (Edit) if its page has a large photo"
             db.commit()
             logger.info("trending: post %s held: %s", post.id, post.hold_reason)
             return "held"
@@ -812,14 +812,28 @@ async def picture_for(db: Session, post: TtPost, topic: TtTopic | None, now: dat
     return (image or b""), meta or {}
 
 
+async def link_card_ok(text: str) -> tuple[bool, str]:
+    """Whether the tweet's link shows a real picture on X: its article must pass the same check as Telegram's article preview (a large
+    photo of this story, not a logo or a paywall page). (ok, why not)."""
+    from app.newsdesk import preview
+
+    urls = re.findall(r"https://\S+", text or "")
+    if not urls:
+        return False, "no link"
+    got, looks = await preview.first_working(urls[:2])
+    if got is None:
+        return False, "the link shows no large photo: " + "; ".join(p.why for p in looks)[:200]
+    return True, ""
+
+
 def release_held(db: Session, post: TtPost, action: str) -> TtPost:
-    """The owner's decision on a tweet held for having no picture and no link: "retry" looks for a picture again, "text" lets it go as
-    words alone. Either way it goes back to pending: it still needs the owner's Approve."""
+    """The owner's decision on a tweet held for having no picture: "retry" looks for a picture again. It goes back to pending: it still
+    needs the owner's Approve. (Owner, 2026-12-04: no image, no publication: "text", words alone, is gone.)"""
     if post.status != "held" or not (post.hold_reason or "").startswith(NO_PICTURE):
-        raise ValueError("Only a tweet held for having no picture and no link can be released here.")
-    if action not in ("retry", "text"):
-        raise ValueError("Unknown action.")
-    post.text_ok = action == "text"
+        raise ValueError("Only a tweet held for having no picture can be released here.")
+    if action != "retry":
+        raise ValueError("A tweet needs a picture: only 'retry' is possible (owner, 2026-12-04: no image, no publication).")
+    post.text_ok = False
     post.status, post.hold_reason = "pending", None
     post.note = "You chose to post it without a picture: approve it to send" if post.text_ok else "It will look for a picture again when approved"
     db.commit()

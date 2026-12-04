@@ -139,7 +139,8 @@ def test_the_panel_shows_an_article_preview_as_the_publishers_own_and_a_held_pos
     assert out["source"].startswith("Article preview from The Guardian") and "re-uploaded" in out["source"]
     held = pictures.out(b"", {"kind": "held", "why": "no dated photograph of this conflict",
                               "previews": [{"url": "https://www.ft.com/x", "site": "ft.com", "ok": False, "why": "the article offers no preview picture"}]})
-    assert held["held"] and held["source"] == "No picture passed the checks: the post goes as text only" and held["previews"][0]["why"].startswith("the article offers")
+    assert held["held"] and held["source"].startswith("No picture passed the checks: the post is held, not published")  # owner, 2026-12-04
+    assert held["previews"][0]["why"].startswith("the article offers")
 
 
 # --- 4. Telegram never gets a text-only post on its own -------------------------------------------------------------------------------------
@@ -187,12 +188,13 @@ async def test_the_article_preview_goes_as_telegrams_own_preview_above_the_words
     assert tg.sent == [{"photo": False, "caption": "words", "html": True, "silent": True, "preview_url": ART}]
 
 
-async def test_the_owners_choice_sends_the_words_alone(db: Any) -> None:
+async def test_not_even_an_owners_text_only_flag_sends_the_words_alone(db: Any) -> None:
+    """Owner, 2026-12-04 (mandatory): no image, no publication, no exceptions. The old "words alone" choice is gone."""
     from app.newsdesk import telegram as lane
 
     tg = _Tg()
     post = await lane.send(db, lane.settings_row(db), tg, _message(text_ok=True), "@Pricechatupdates", RIGHTS, NOW)
-    assert post is not None and tg.sent and "preview_url" not in tg.sent[0] and not tg.sent[0]["photo"]
+    assert post is None and tg.sent == []
 
 
 def test_the_client_asks_telegram_for_a_large_preview_above_the_text() -> None:
@@ -231,7 +233,7 @@ def _held(db: Any) -> Any:
     return ev
 
 
-@pytest.mark.parametrize("action,status,text_ok", [("retry", "queued", False), ("text", "queued", True), ("skip", "skipped", False)])
+@pytest.mark.parametrize("action,status,text_ok", [("retry", "queued", False), ("skip", "skipped", False)])
 def test_a_held_post_is_released_only_by_the_owners_decision(db: Any, action: str, status: str, text_ok: bool) -> None:
     from app.terminal import feed
 
@@ -246,6 +248,16 @@ def test_a_held_post_is_released_only_by_the_owners_decision(db: Any, action: st
         feed.release_held(db, ev.id, action, NOW)
 
 
+def test_a_held_post_can_never_be_released_as_words_alone(db: Any) -> None:
+    from app.terminal import feed
+
+    ev = _held(db)
+    with pytest.raises(ValueError, match="every post needs a picture"):  # owner, 2026-12-04: no image, no publication
+        feed.release_held(db, ev.id, "text", NOW)
+    db.refresh(ev)
+    assert ev.tg_status == "held" and ev.x_status == "held"
+
+
 # --- 6. the Terminal's Publish to Telegram button carries a picture ----------------------------------------------------------------------------
 
 def _no_picture(monkeypatch: pytest.MonkeyPatch, image: bytes = b"", meta: dict[str, Any] | None = None) -> None:
@@ -255,7 +267,7 @@ def _no_picture(monkeypatch: pytest.MonkeyPatch, image: bytes = b"", meta: dict[
     monkeypatch.setattr(pictures, "for_topic", for_topic)
 
 
-async def test_the_terminal_button_refuses_a_text_only_send_unless_the_owner_chooses_it(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_terminal_button_refuses_a_text_only_send_even_when_asked(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.config.settings import get_settings
     from app.terminal import feed
     from tests.test_newsdesk_telegram import Tg
@@ -264,12 +276,11 @@ async def test_the_terminal_button_refuses_a_text_only_send_unless_the_owner_cho
     t = await verified_topic(db)
     _no_picture(monkeypatch)
     tg = Tg()
-    with pytest.raises(ValueError, match="Send without picture"):
+    with pytest.raises(ValueError, match="Every post needs a picture"):
         await feed.publish_telegram(db, get_settings(), t, None, client=tg)
+    with pytest.raises(ValueError, match="Every post needs a picture"):  # owner, 2026-12-04: the old "Send without picture" choice is gone
+        await feed.publish_telegram(db, get_settings(), t, None, client=tg, text_ok=True)
     assert tg.sent == []
-    out = await feed.publish_telegram(db, get_settings(), t, None, client=tg, text_ok=True)
-    assert out["ok"] and len(tg.sent) == 1 and tg.sent[0]["card"] is False and "preview_url" not in tg.sent[0]
-    assert t.parts["telegram"]["picture"]["kind"] == "text"
 
 
 async def test_the_terminal_button_sends_the_licensed_photo_with_its_credit(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:

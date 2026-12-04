@@ -75,6 +75,12 @@ MAJOR_EXTRA_PER_DAY = 2  # major moves on top of those (a crash day still gets t
 ROUTINE_GAP = timedelta(hours=2)  # between two routine alerts
 MAJOR_GAP = timedelta(minutes=45)  # before a major alert after any alert
 REVERSAL_QUIET = timedelta(hours=12)  # a move back the other way within this is not posted unless major and at least as big
+# owner, 2026-12-04 ("reporting yesterday's Bitcoin crash again"): a 24-hour window keeps a crash inside it for a day, so after the 6-hour
+# cooldown the same fall was posted again (Telegram 265 at 12:31, 275 at 20:22, 278 at 02:34: -13.3%, -12.5%, -12.1%). Within SAME_MOVE of
+# a post on the asset, a move the same way is the same move, major or not, unless the price has gone a fresh leg further: past the posted
+# price by at least FRESH_LEG of the move already told (BTC posted at -13% needs a further ~6.5% fall)
+SAME_MOVE = timedelta(hours=24)
+FRESH_LEG = 0.5
 GATHER = timedelta(minutes=10)  # a first move waits this long so moves of the same market class and direction go out as one post
 MAJOR_MULTIPLE = 2.0
 LANE_GAP = timedelta(minutes=15)  # between two non-major lane posts
@@ -449,6 +455,16 @@ def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[lis
         if prev and (prev["pct"] > 0) != m.up and _ts(now) - prev["at"] < REVERSAL_QUIET.total_seconds()                 and not (m.major and abs(m.pct) >= abs(prev["pct"])):
             drop.append((m, f"a move back within {int(REVERSAL_QUIET.total_seconds() // 3600)} h of the {prev['pct']:+.1f}% post on {m.inst.name}"))
             continue
+        if prev and (prev["pct"] > 0) == m.up and _ts(now) - prev["at"] < SAME_MOVE.total_seconds():
+            if prev.get("price"):  # the price posted then: a new post only past it by a fresh leg
+                leg = (m.price / float(prev["price"]) - 1) * 100
+                fresh = (leg > 0) == m.up and abs(leg) >= FRESH_LEG * abs(prev["pct"])
+            else:  # older records without the price: the move must have grown by half
+                fresh = abs(m.pct) >= GROWTH * abs(prev["pct"])
+            if not fresh:
+                drop.append((m, f"the same move as the {prev['pct']:+.1f}% post on {m.inst.name} {int((_ts(now) - prev['at']) // 3600)} h ago, no fresh leg"))
+                continue
+            m.extension = True
         if prev and _ts(now) - prev["at"] < COOLDOWN.total_seconds():
             same_way = (prev["pct"] > 0) == m.up
             if same_way and abs(m.pct) < GROWTH * abs(prev["pct"]):
@@ -835,7 +851,7 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
             state["last_post_at"] = _ts(now)
             state["lane_posts"] = [p for p in state.get("lane_posts") or [] if p[0] >= _ts(now - timedelta(days=1))] + [[_ts(now), bool(major)]]
             for x in g:
-                state.setdefault("last", {})[x.inst.key] = {"at": _ts(now), "pct": x.pct, "window": x.window}
+                state.setdefault("last", {})[x.inst.key] = {"at": _ts(now), "pct": x.pct, "window": x.window, "price": x.price}
                 state.setdefault("posted", {})[x.inst.key] = [t for t in state.get("posted", {}).get(x.inst.key, []) if t >= _ts(now - timedelta(days=1))] + [_ts(now)]
     state["gather"] = {k: v for k, v in gather.items() if k in seen_groups}
     if lvm != "off":

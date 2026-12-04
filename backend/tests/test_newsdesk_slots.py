@@ -172,19 +172,17 @@ async def test_priority_subjects_rank_first_but_never_lower_the_bar(db: Session)
 # --- delivery --------------------------------------------------------------------------------------------------------
 
 
-async def test_telegram_and_x_each_deliver_the_market_check_in_their_own_format(db: Session) -> None:
+async def test_a_market_check_without_its_chart_is_held_on_telegram_never_sent_as_words(db: Session) -> None:
+    """Owner, 2026-12-04 (mandatory): no image, no publication. With no prices there is no chart: the market check is held, not sent as text."""
     now = SLOT + timedelta(minutes=1)
     await decide(db, now)
     tg = Tg()
-    # owner, 2026-12-01: no verified chart or photo -> the words alone, in its own format (no branded card, no waiting)
     out = await lane.tick(db, get_settings(), tg, now, quotes={})
-    assert out["sent"] == 144 and tg.sent[0]["card"] is False and tg.sent[0]["text"].startswith("<b>Crypto holds steady")
-    desk = engine.settings_row(db)
-    await engine.deliver_x(db, desk, get_settings(), None, 0, now)
     ev = released(db)[0]
-    assert ev.tg_status == "delivered" and ev.tg_message_id == 144 and ev.x_status == "dry_run"
+    assert not out["sent"] and tg.sent == [], (out, tg.sent)
+    assert ev.tg_status == "held" and "no picture" in (ev.tg_note or ""), (ev.tg_status, ev.tg_note)
     sch = events.schedule(db, now, events.policy({}))
-    assert sch["last_telegram"]["message_id"] == 144 and sch["next_slot_dubai"] == "12:00" and sch["slots"][-1]["state"] == "filled"
+    assert sch["last_telegram"] is None  # nothing reached the channel
 
 
 async def test_the_old_four_a_day_telegram_limit_doesnt_drop_scheduled_slots(db: Session) -> None:

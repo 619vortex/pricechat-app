@@ -4,8 +4,8 @@ import { pictureChanged } from "./PostThumb";
 
 /** The picture behind a story (owner, 2026-11-23): the image a post carries or would carry, where it came from (the editor's library, a
  *  Commons search, Price Chat's own chart, the source article's preview), its page, author, licence and credit, and why it was chosen.
- *  A story with no usable picture goes as text only (owner, 2026-12-01: never a drawn card in its place), with every reason; a held News
- *  Desk post can be looked at again, sent as words alone on the owner's say, or skipped. Regenerate (owner, 2026-12-01) picks a different
+ *  A story with no usable picture is held, never published (owner, 2026-12-04: no image, no publication; never a drawn card either), with
+ *  every reason; a held News Desk post can be looked at again or skipped. Regenerate (owner, 2026-12-01) picks a different
  *  eligible picture for a post not yet sent, under the same licence, relevance and vision checks; the server pins it, so it is the one
  *  that publishes. Reading a picture sends nothing and costs nothing (no paid AI). */
 
@@ -55,7 +55,7 @@ export function PicturePanel({ target, onChanged }: { target: Target; onChanged?
     setBusy(true); setNote(null);
     try {
       await request(`/terminal/events/${target.id}/held`, { method: "POST", body: JSON.stringify({ action }) });
-      setNote(action === "skip" ? "Skipped." : action === "text" ? "Released: it goes out as words alone at the next run." : "Released: the desk looks for a picture again at the next run.");
+      setNote(action === "skip" ? "Skipped." : "Released: the desk looks for a picture again at the next run.");
       onChanged?.();
     } catch (e) {
       setNote(errText(e));
@@ -70,7 +70,7 @@ export function PicturePanel({ target, onChanged }: { target: Target; onChanged?
       pictureChanged(path);
       setNote(reset ? "Your earlier choices are forgotten: the Visual Editor chooses as before."
         : got?.image || got?.preview_image ? "New picture chosen. This is the one that will publish."
-        : "No other eligible picture passed the checks: this post goes as text only.");
+        : "No other eligible picture passed the checks: the article's own preview is the picture, else this post is held.");
       onChanged?.();
     } catch (e) {
       setNote(errText(e));
@@ -95,7 +95,7 @@ export function PicturePanel({ target, onChanged }: { target: Target; onChanged?
           ) : (
             <div className="t2-pic-frame held" role="note">
               <strong>No picture passed the checks</strong>
-              <span>This post goes as text only. A drawn card never stands in for a photograph.</span>
+              <span>This post is held: no image, no publication. A drawn card never stands in for a photograph.</span>
             </div>
           )}
           <dl className="t2-pic-facts">
@@ -121,7 +121,7 @@ export function PicturePanel({ target, onChanged }: { target: Target; onChanged?
             ) : (
               <>
                 <button className="t2-btn" disabled={busy} onClick={() => void regenerate()}
-                  title="A different licensed, verified picture for this post, or text only if none passes">Regenerate</button>
+                  title="A different licensed, verified picture for this post (held if none passes)">Regenerate</button>
                 {!!(pic.rejected || pic.regenerated) && <button className="t2-link" disabled={busy} onClick={() => void regenerate(true)}>Undo my choices</button>}
               </>
             )}
@@ -129,7 +129,6 @@ export function PicturePanel({ target, onChanged }: { target: Target; onChanged?
             {target.kind === "event" && target.held && (
               <>
                 <button className="t2-btn" disabled={busy} onClick={() => void release("retry")}>Look again and post</button>
-                <button className="t2-btn ghost" disabled={busy} onClick={() => void release("text")}>Send without picture</button>
                 <button className="t2-btn ghost" disabled={busy} onClick={() => void release("skip")}>Skip</button>
               </>
             )}

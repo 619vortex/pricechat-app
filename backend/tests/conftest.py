@@ -382,6 +382,28 @@ def connect_x_user(db: Session) -> None:
     db.commit()
 
 
+def stub_x_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST HELPER: every X post of the News Desk gets a stand-in picture, for tests about words, timing or gates rather than pictures
+    (owner, 2026-12-04: no image, no publication; tests/test_editorial_restore_20261204.py covers the rule itself)."""
+    from app.connectors.x.client import XClient
+    from app.newsdesk import engine as nd_engine
+
+    async def stand_in(db: object, post: object) -> bytes:
+        return b"\x89PNG\r\n\x1a\n stand-in"
+
+    async def stand_in_upload(self: object, data: bytes, *, permit: object) -> str:  # tests/fakes.FakeX has no media endpoint
+        return "stand-in-media"
+
+    monkeypatch.setattr(nd_engine, "_x_picture", stand_in)
+    monkeypatch.setattr(XClient, "upload_image", stand_in_upload)
+
+
+@pytest.fixture
+def x_stand_in_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt-in: X posts carry a stand-in picture (see stub_x_picture)."""
+    stub_x_picture(monkeypatch)
+
+
 @pytest.fixture(autouse=True)
 def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The News Desk's older tests were written for the 3-4 a day windows plan; production runs the six Dubai slots (2026-11-09), which
@@ -409,6 +431,10 @@ def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
         monkeypatch.setattr(nd_telegram, "FORMAT", "classic")
         monkeypatch.setattr(nd_engine, "X_FORMAT", "classic")
         monkeypatch.setattr(nd_recap, "VISUAL", False)
+        if not request.node.get_closest_marker("x_no_picture"):
+            # owner, 2026-12-04: no image, no publication on X. These tests check the desk's gates and delivery, not pictures: each X post
+            # carries a stand-in picture (tests/test_editorial_restore_20261204.py and the visual tests cover the picture rule itself)
+            stub_x_picture(monkeypatch)
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_slots", "test_newsdesk_visual",
                                                   "test_newsdesk_editorial", "test_x_follows_telegram", "test_newsdesk_x_live"):
         from app.newsdesk import events as nd_events

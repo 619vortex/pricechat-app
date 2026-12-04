@@ -62,7 +62,7 @@ async def test_an_irrelevant_released_story_is_skipped_on_telegram_only(client: 
     assert ev.x_status == "pending"  # X isn't touched by the Telegram rules
 
 
-async def test_a_financial_story_goes_out_in_the_branded_format(client: Any, db: Session, live: dict[str, Any], rules_only: None) -> None:  # noqa: F811
+async def test_a_financial_story_goes_out_in_the_branded_format_with_its_article_preview(client: Any, db: Session, live: dict[str, Any], rules_only: None) -> None:  # noqa: F811
     _both_report(live)
     await _desk_tick(db)
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
@@ -70,8 +70,9 @@ async def test_a_financial_story_goes_out_in_the_branded_format(client: Any, db:
     out = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
     assert out.get("sent"), out
     cap = tg.sent[0]["caption"]
-    assert not tg.sent[0].get("preview_url")  # no other site's link preview
-    assert tg.sent[0]["image"] is None  # owner, 2026-12-01: no verified photo -> text only (the branded card is gone)
+    # owner, 2026-12-04: the branded words keep the article's own large preview (11-30 this line blanked it and 253, 258, 259, 276, 277
+    # went out as text); no photo and no preview would mean held, never words alone
+    assert tg.sent[0].get("preview_url") and tg.sent[0]["image"] is None
     assert cap.rstrip().endswith("@thepricechat") and "<a href" not in cap and "Source" not in cap and "🔗" not in cap
     assert len(tg.sent) == 1  # no owner preview copy: the rules are live, not previewed
 

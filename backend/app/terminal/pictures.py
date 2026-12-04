@@ -2,13 +2,15 @@
 
 For a Terminal story (a trending topic) the picture is worked out by the same Visual Editor the News Desk posts with (app/newsdesk/visual,
 clean, editor); for a News Desk event it is the picture the post used or will use. When no licensed picture passes, the source article's
-own preview is looked up (app/newsdesk/preview); when that fails too, the post goes as text only, with every reason.
+own preview is looked up (app/newsdesk/preview); when that fails too, the post is held with every reason (owner, 2026-12-04: no image,
+no publication).
 
 Regenerate (owner, 2026-12-01: "in the Terminal itself already add photos to the posts with option to regenerate"): `regenerate` turns
 down the picture shown now and asks the same Visual Editor again with every turned-down picture excluded, under exactly the same
 licence, relevance and vision gates. The answer is pinned on the event (ev.facts["picture_choice"]) or the story (t.parts), and
 app/newsdesk/visual.for_event honours the pin in every lane (Telegram, X, Trending's X post), so the regenerated picture is the one that
-publishes. With no other eligible picture the pin says text only, and the post goes as words alone; a drawn card never stands in.
+publishes. With no other eligible picture the pin says so: the article's own preview is the picture, else the post is held; a drawn
+card never stands in.
 Only posts not yet sent can be regenerated: a sent message is never edited.
 
 `out` turns a picture into what the Terminal's image panel shows: the image itself, where it came from (the editor's library, a Commons
@@ -66,8 +68,6 @@ async def picture_of(db: Session, ev: NdEvent, now: datetime, *, transport: Any 
         return b"", {"kind": "held", "layout": "held", "why": f"the story's figures did not check out: {e}"}
     if image:
         return image, meta
-    if meta.get("pinned") and meta.get("kind") == "text":  # the owner's Regenerate found nothing else: words alone, no preview either
-        return b"", meta
     links = [str(x.get("url") or "") for x in ev.sources or []]
     got, looks = await preview.first_working(links, transport)
     if got is not None:
@@ -127,7 +127,7 @@ def source_label(meta: dict[str, Any]) -> str:
     if kind == "link_preview":
         return f"Article preview from {meta.get('site') or 'the source'} (shown by Telegram, not re-uploaded)"
     if kind in ("held", "text"):
-        return "No picture passed the checks: the post goes as text only"
+        return "No picture passed the checks: the post is held, not published (owner, 2026-12-04: no image, no publication)"
     if kind == "template":
         return f"Price Chat graphic ({meta.get('layout') or 'chart'}) from verified market data"
     if kind in ("chart", "data"):
@@ -173,7 +173,7 @@ def out(image: bytes, meta: dict[str, Any], *, thumb: bool = False) -> dict[str,
     kind = str(meta.get("kind") or ("photo" if meta.get("url") else "text"))
     return {
         "kind": kind,
-        "held": not image and kind != "link_preview",  # no picture: the post goes as text only (owner, 2026-12-01)
+        "held": not image and kind != "link_preview",  # no picture: the post is held, never sent as words alone (owner, 2026-12-04)
         "pinned": bool(meta.get("pinned")),
         "image": f"data:{mime};base64,{base64.b64encode(image).decode()}" if image else "",
         "preview_image": str(meta.get("image_url") or "") if kind == "link_preview" else "",
@@ -226,7 +226,7 @@ class AlreadySent(ValueError):
 
 async def regenerate(db: Session, kind: str, item_id: int, now: datetime, *, transport: Any = None,
                      reset: bool = False) -> tuple[bytes, dict[str, Any]] | None:
-    """Turn down the picture shown now and pin a different eligible one (or text only when none passes). None: no such post.
+    """Turn down the picture shown now and pin a different eligible one (none passes: the preview, else held). None: no such post.
     `reset` forgets the owner's choices for the post (the Visual Editor chooses as before). Raises AlreadySent for a sent post."""
     from app.newsdesk import visual
 
@@ -267,7 +267,7 @@ async def regenerate(db: Session, kind: str, item_id: int, now: datetime, *, tra
         pin = {k: v for k, v in meta.items() if k != "pinned"}
         why = str((meta.get("editor") or {}).get("why") or meta.get("why") or "")
     else:
-        why = "no other relevant, licensed, verified photograph passed the checks: the post goes as text only"
+        why = "no other relevant, licensed, verified photograph passed the checks: the article's own preview is the picture, else the post is held (no image, no publication)"
         pin = {"style": str(meta.get("style") or ""), "kind": "text", "layout": "text", "why": why}
         image = b""
     choice["pinned"] = pin

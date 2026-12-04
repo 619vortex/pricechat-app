@@ -195,9 +195,6 @@ function PostCard({ p, busy, act, s }: { p: TrendPost; busy: boolean; act: (fn: 
         {editing ? <button className="btn btn-sm" disabled={busy} onClick={() => void act(async () => { await request(`/x/trending/posts/${p.id}`, body("PUT", { text })); setEditing(false); })}>Save</button>
           : p.sources.length > 0 && <button className="btn btn-sm" disabled={busy} onClick={() => setEditing(true)}>Edit</button>}
         {p.no_picture && <button className="btn btn-sm" disabled={busy} onClick={() => void act(() => request(`/x/trending/posts/${p.id}/release`, body("POST", { action: "retry" })))}>Try the picture again</button>}
-        {p.no_picture && <button className="btn btn-sm" disabled={busy} onClick={() => {
-          if (window.confirm("Post this tweet without a picture or link? It goes back to pending and still needs your Approve.")) void act(() => request(`/x/trending/posts/${p.id}/release`, body("POST", { action: "text" })));
-        }}>Post without picture</button>}
         <button className="btn btn-sm" disabled={busy} onClick={() => void act(() => request(`/x/trending/posts/${p.id}/reject`, { method: "POST" }))}>Reject</button>
       </div>}
     </div>

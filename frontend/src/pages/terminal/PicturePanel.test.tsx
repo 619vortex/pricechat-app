@@ -44,19 +44,20 @@ describe("story panel › picture", () => {
 
   it("shows a held post with its reasons and sends the owner's decision", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const fetch = stub({ ...BASE, kind: "held", held: true, image: "", source: "No picture passed the checks: the post goes as text only", page: "", title: "", author: "", licence: "", credit: "",
+    const fetch = stub({ ...BASE, kind: "held", held: true, image: "", source: "No picture passed the checks: the post is held, not published (owner, 2026-12-04: no image, no publication)", page: "", title: "", author: "", licence: "", credit: "",
       size: [0, 0], why: "no photograph shows this news story's subject", previews: [{ site: "Financial Times", ok: false, why: "the article offers no preview picture" }] },
       (url, body) => ({ ok: true, url, body }));
     render(<PicturePanel target={{ kind: "event", id: 9, held: true }} />);
     expect(await screen.findByText("No picture passed the checks", { selector: "strong" })).toBeTruthy();
-    expect(screen.getByText(/This post goes as text only/)).toBeTruthy();
+    expect(screen.getByText(/This post is held: no image, no publication/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send without picture" })).toBeNull();  // owner, 2026-12-04: no words-alone release
     expect(screen.queryByText(/never posts text-only/)).toBeNull();
     expect(screen.getByText(/Financial Times: the article offers no preview picture/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Send without picture" }));
-    await waitFor(() => expect(screen.getByText(/goes out as words alone/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Look again and post" }));
+    await waitFor(() => expect(screen.getByText(/looks for a picture again/)).toBeTruthy());
     const call = fetch.mock.calls.find(([, init]) => init?.method === "POST");
     expect(String(call?.[0])).toContain("/terminal/events/9/held");
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ action: "text" });
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ action: "retry" });
   });
 
   it("asks before releasing and does nothing when the owner cancels", async () => {
@@ -80,12 +81,12 @@ describe("story panel › picture", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({});
   });
 
-  it("says text only when no other picture passes, and can undo the owner's choices", async () => {
-    const none = { ...BASE, kind: "text", held: true, image: "", title: "", source: "No picture passed the checks: the post goes as text only", pinned: true, rejected: 2 };
+  it("says the post is held when no other picture passes, and can undo the owner's choices", async () => {
+    const none = { ...BASE, kind: "text", held: true, image: "", title: "", source: "No picture passed the checks: the post is held, not published (owner, 2026-12-04: no image, no publication)", pinned: true, rejected: 2 };
     const fetch = stub(BASE, (_url, body) => ((body as { reset?: boolean }).reset ? { ...BASE, rejected: 0 } : none));
     render(<PicturePanel target={{ kind: "topic", id: 3 }} />);
     fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
-    expect(await screen.findByText(/No other eligible picture passed the checks: this post goes as text only/)).toBeTruthy();
+    expect(await screen.findByText(/No other eligible picture passed the checks: the article's own preview is the picture, else this post is held/)).toBeTruthy();
     expect(screen.getByText("No picture passed the checks", { selector: "strong" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo my choices" }));
     await waitFor(() => expect(screen.getByText(/Your earlier choices are forgotten/)).toBeTruthy());

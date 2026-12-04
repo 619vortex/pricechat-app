@@ -78,15 +78,15 @@ async def test_regenerate_returns_a_different_library_photo_when_two_qualify(db:
     assert again is not None and again[1]["url"] == _rec(1).url
 
 
-async def test_turned_down_photos_are_never_offered_again_and_then_the_post_is_text_only(db: Any, library: dict[str, Any]) -> None:
+async def test_turned_down_photos_are_never_offered_again_and_then_the_post_is_held(db: Any, library: dict[str, Any]) -> None:
     ev = _event(db)
     await pictures.regenerate(db, "event", ev.id, NOW)
     image, meta = await pictures.regenerate(db, "event", ev.id, NOW)  # type: ignore[misc]
-    assert image == b"" and meta["kind"] == "text" and "text only" in meta["why"]
+    assert image == b"" and meta["kind"] == "text" and "no image, no publication" in meta["why"]  # owner, 2026-12-04
     db.refresh(ev)
     assert set(ev.facts[visual.PIN_KEY]["rejected"]) >= {_rec(0).url, _rec(1).url}
     out = pictures.out(image, meta)
-    assert out["held"] and out["image"] == "" and out["source"] == "No picture passed the checks: the post goes as text only"
+    assert out["held"] and out["image"] == "" and out["source"].startswith("No picture passed the checks: the post is held, not published")  # 2026-12-04
     # a third photo added to the library later is offered; the two turned down still are not
     library["records"].append(_rec(2))
     image, meta = await pictures.regenerate(db, "event", ev.id, NOW)  # type: ignore[misc]
@@ -127,7 +127,9 @@ async def test_a_pin_that_no_longer_passes_the_licence_check_is_not_published(db
     assert meta.get("url") != _rec(1).url and image == b"" and meta["kind"] == "text"  # gold 0 was turned down: text only
 
 
-async def test_a_text_only_pin_goes_as_words_alone_on_telegram(db: Any, library: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_no_photo_pin_still_looks_for_the_article_preview_and_else_is_held(db: Any, library: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-04 (mandatory): no image, no publication. "No photo" no longer means words alone: the article's own preview is
+    looked up, and with none the post is held."""
     from app.newsdesk import preview
 
     library["records"] = []
@@ -137,12 +139,18 @@ async def test_a_text_only_pin_goes_as_words_alone_on_telegram(db: Any, library:
     image, meta = await visual.for_event(ev, now=NOW, db=db)
     assert image == b"" and meta["kind"] == "text" and meta.get("pinned")
 
+    looked: list[Any] = []
+
     async def no_preview(*a: Any, **k: Any) -> Any:
-        raise AssertionError("the owner was told text only: no article preview is looked up")
+        looked.append(a)
+        return None, []
 
     monkeypatch.setattr(preview, "first_working", no_preview)
+    ev.sources = [{"name": "Reuters", "url": "https://www.reuters.com/markets/gold-x"}]
+    db.commit()
     got = await pictures.for_event(db, ev.id, NOW)
-    assert got is not None and got[0] == b"" and got[1]["kind"] == "text"
+    assert got is not None and got[0] == b"" and pictures.out(got[0], got[1])["held"], got
+    assert looked  # the article's preview was looked for
 
 
 async def test_a_sent_post_is_never_regenerated(db: Any, library: dict[str, Any]) -> None:

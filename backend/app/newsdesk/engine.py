@@ -730,6 +730,26 @@ def _note_x(s: NdSettings, post: NdPost, now: datetime, *, ok: bool, outcome: st
     s.state = state
 
 
+async def _x_picture(db: Session, post: NdPost) -> bytes:
+    """The post's picture on X: the event's licensed photo or chart from the Visual Editor (the same picture rules as Telegram). b"" = none:
+    owner, 2026-12-04 (mandatory), no image, no publication, so publish() sends nothing."""
+    event_id = (post.facts or {}).get("event_id")
+    ev = db.get(NdEvent, event_id) if event_id else None
+    if X_FORMAT != "visual" or ev is None:
+        return b""
+    from app.newsdesk import visual
+
+    image, meta = await visual.for_event(ev, db=db, platform="x")
+    if isinstance((post.facts or {}).get("viral"), dict):  # what the post actually carried, for what engagement learns
+        post.facts = {**post.facts, "viral": {**post.facts["viral"], "format": str(meta.get("kind") or "")}}
+    ev.facts = {**(ev.facts or {}), "visual": meta if image else {**(meta or {}), "kind": "held"}}
+    return image or b""
+
+
+class NoXPicture(Exception):
+    """An X post with no picture (owner, 2026-12-04: no image, no publication). Raised before any request to X is made."""
+
+
 def _editorial_hold(db: Session, post: NdPost, now: datetime | None = None) -> str:
     """Why an event's post must not go out after all, or "": the story still clears the editorial bar and every outlet behind it reports this
     same event (app/newsdesk/quality). Posts that aren't an event's (manual, test) are the owner's own."""
@@ -806,32 +826,28 @@ async def publish(db: Session, s: NdSettings, post: NdPost, settings: Settings, 
     media = None
     picture: bytes | None = None
     try:
-        event_id = (post.facts or {}).get("event_id")
-        if X_FORMAT == "visual" and event_id:
-            from app.newsdesk import visual
-
-            ev = db.get(NdEvent, event_id)
-            if ev is not None:
-                stage = "image"
-                image, meta = await visual.for_event(ev, db=db, platform="x")
-                ev.facts = {**(ev.facts or {}), "visual": meta}
-                if isinstance((post.facts or {}).get("viral"), dict):  # what the post actually carried, for what engagement learns
-                    post.facts = {**post.facts, "viral": {**post.facts["viral"], "format": str(meta.get("kind") or "")}}
-                if not image:
-                    # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph -> text only. The branded headline card
-                    # (2026-11-24) is removed from every path, and the post no longer waits for one
-                    meta = {**(meta or {}), "kind": (meta or {}).get("kind") or "text"}
-                    ev.facts = {**(ev.facts or {}), "visual": meta}
-                if image:  # the wire style's text-only post (b"") goes without a picture, as on Telegram
-                    stage = "permit"
-                    upload_permit = guard.issue_news_permit(req)  # permits are single use (guard.require_permit): the upload and the post each need one
-                    stage = "upload"
-                    media = [await client.upload_image(image, permit=upload_permit)]
-                    picture = image
+        stage = "image"
+        image = await _x_picture(db, post)
+        if image:
+            stage = "permit"
+            upload_permit = guard.issue_news_permit(req)  # permits are single use (guard.require_permit): the upload and the post each need one
+            stage = "upload"
+            media = [await client.upload_image(image, permit=upload_permit)]
+            picture = image
+        if not media:  # owner, 2026-12-04 (mandatory): every news post on X carries its picture; none, nothing is sent
+            raise NoXPicture(str(((post.facts or {}).get("event_id") and "no licensed photo or chart for this story") or "a desk post with no picture"))
         stage = "permit"
         permit = guard.issue_news_permit(req)
         stage = "post"
         data = await client.create_post(post.text, permit=permit, media_ids=media)
+    except NoXPicture as e:
+        post.status, post.error = "rejected", f"No picture: {e} (owner, 2026-12-04: no image, no publication)"[:300]
+        ev = db.get(NdEvent, (post.facts or {}).get("event_id")) if (post.facts or {}).get("event_id") else None
+        if ev is not None:
+            ev.x_status, ev.x_note = "held", "no picture: no licensed photo or chart"
+        db.commit()
+        logger.info("newsdesk: X post %s not sent: no picture (%s)", post.id, e)
+        return "rejected"
     except XUnavailableError as e:
         if "in time" in str(e) and stage == "post":
             post.status, post.error = "uncertain", "X didn't answer in time: it may have posted. Check X before resending."

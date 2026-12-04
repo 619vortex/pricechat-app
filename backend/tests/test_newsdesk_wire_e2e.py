@@ -36,14 +36,14 @@ class TextTg(Tg):
         return {"message_id": 500 + len(self.sent), "chat": {"id": -100123, "type": "channel"}}
 
 
-async def test_breaking_news_goes_out_text_only_on_telegram_and_x(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+async def test_breaking_news_goes_out_with_the_article_preview_on_telegram_and_is_held_on_x_without_a_picture(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     _both_report(live)
     await _desk_tick(db)
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     assert ev.slot == "breaking"
     tg = TextTg()
     sent = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
-    assert sent["sent"] == 501 and tg.sent[0]["image"] is None  # a text message, no picture forced
+    assert sent["sent"] == 501 and tg.sent[0]["image"] is None  # no photo of ours: the message carries the article's large preview
     cap = tg.sent[0]["caption"]
     assert cap.startswith("<b>BREAKING:</b> ") and "Ras Tanura" in cap
     assert cap.endswith('· <a href="https://t.me/thepricechat">@thepricechat</a>') and cap.count("\n\n") == 1  # story, then one footer line
@@ -53,11 +53,12 @@ async def test_breaking_news_goes_out_text_only_on_telegram_and_x(client: Any, d
     ev = db.get(NdEvent, ev.id)
     assert {k: ev.facts["visual"][k] for k in ("style", "kind", "layout")} == {"style": "wire", "kind": "link_preview", "layout": "link_preview"}  # owner, 2026-11-23: the article's preview
     x = live["x"]
-    # owner, 2026-12-01: no verified photo and no article link on X -> text only at once (no branded card, no waiting)
-    assert await engine.follow_telegram(db, get_settings(), None, 0, BETWEEN + timedelta(minutes=1)) == "published"
-    assert x.posts[0]["media"] is None and x.uploads == [] and x.posts[0]["text"].startswith("BREAKING: ")
-    assert "@" not in x.posts[0]["text"] and network.x_length(x.posts[0]["text"]) <= 280
-    assert db.get(NdPost, db.get(NdEvent, ev.id).x_post_id).status == "published"
+    # owner, 2026-12-04 (mandatory): no image, no publication, breaking news included. No verified photo or chart for X -> held, never words alone
+    assert await engine.follow_telegram(db, get_settings(), None, 0, BETWEEN + timedelta(minutes=1)) == "rejected"
+    assert x.posts == [] and x.uploads == []
+    post = db.get(NdPost, db.get(NdEvent, ev.id).x_post_id)
+    assert post.status == "rejected" and "No picture" in (post.error or "")
+    assert post.text.startswith("BREAKING: ") and "@" not in post.text and network.x_length(post.text) <= 280  # the wire wording is still written
 
 
 async def test_admin_can_switch_back_to_clean(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811

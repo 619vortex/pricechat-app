@@ -200,11 +200,14 @@ async def compose(settings: Settings, ev: NdEvent, transport: Any = None, *, db:
         h, plain, choice = brief.telegram_html(ev.headline, summary, srcs, b, ev.key, recent)
         result = brief.check(plain, source_text=told, names=names, brief=b, max_len=MAX_LEN)
         if result.ok:
-            # owner, 2026-12-01: the branded headline card is gone from every path; without a verified photo the post is text only
-            png = None
-            return {"headline": ev.headline, "summary": summary, "html": h, "plain": plain, "sources": srcs, "writer": origin, "card": png, "choice": choice,
+            # owner, 2026-12-01: the branded headline card is gone from every path. Owner, 2026-12-04: no image, no publication: the
+            # source article's own preview is this format's picture; with none, has_picture holds the post
+            from app.newsdesk import preview
+
+            got, _ = await preview.first_working([x["url"] for x in srcs], transport, story=ev.title or ev.headline or "")
+            return {"headline": ev.headline, "summary": summary, "html": h, "plain": plain, "sources": srcs, "writer": origin, "card": None, "choice": choice,
                     "link": f"event:{ev.id}", "title": ev.title, "source": (srcs[0]["name"] if srcs else "Price Chat")[:60], "fingerprint": checks.fingerprint(ev.headline),
-                    "label": b.label, "evidence": ev.evidence}, ""
+                    "label": b.label, "evidence": ev.evidence, "preview": got.url if got is not None else ""}, ""
         logger.info("tgnews: %s text refused: %s", origin, result.reason)
     return None, result.reason if result else "nothing to say"
 
@@ -279,26 +282,20 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
         logger.warning("tgnews: no picture for event %s (%s)", ev.id, type(e).__name__)
         return None, f"no picture could be made ({type(e).__name__})"
     preview_url = ""
-    text_ok = bool((ev.facts or {}).get("text_ok"))  # the owner released a held post as words alone, in the Terminal
-    # the owner's Regenerate found no other eligible picture and told them the post stays text only (app/terminal/pictures.regenerate)
-    text_ok = text_ok or bool(meta.get("pinned") and meta.get("kind") == "text")
-    from app.config.settings import get_settings
-    from app.newsdesk import tgformat
-
-    market_first = tgformat.mode(settings or get_settings()) == "live"  # no link previews: the lane draws the Price Chat card instead
-    if not image and not text_ok and not market_first:  # owner, 2026-11-23: never a text-only post on its own. The source article's own preview, else held for review
+    text_ok = False  # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. No text-only post on any path, the owner's included
+    if not image:  # no licensed photo or chart: the source article's own large preview (what the channel carried 11-23..11-30), else held
         from app.newsdesk import preview
 
         links = [x.url for x in pkg.links if x.kind != "pricechat"] if pkg is not None else []
         links += [str(x.get("url") or "") for x in ev.sources or []]
         got, looks = await preview.first_working(links, transport, story=str(getattr(ev, "title", "") or getattr(ev, "headline", "") or ""))
         if got is None:
-            # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph and no article preview -> TEXT ONLY, never held, never
-            # a drawn card (replaces 2026-11-23 "never a text-only post on its own")
+            # owner, 2026-12-04 (mandatory): no relevant licensed photo, no chart and no working article preview -> NOT PUBLISHED. The story
+            # is held (the Terminal can find it a picture) and the slot takes another one. Never text only, never a drawn card (2026-12-01)
             why = "; ".join(f"{p.url and preview.site_of(p.url)}: {p.why}" for p in looks) or "the story has no source article link"
-            meta = {**meta, "kind": "text", "layout": "text", "previews": [p.out() for p in looks]}
-            text_ok = True
-            logger.info("tgnews: event %s goes as text only: no licensed picture and no working article preview (%s)", ev.id, why[:300])
+            ev.facts = {**(ev.facts or {}), "visual": {**meta, "kind": "held", "layout": "held", "previews": [p.out() for p in looks]}}
+            logger.info("tgnews: event %s held, no picture: no licensed photo or chart and no working article preview (%s)", ev.id, why[:300])
+            return None, f"{HOLD} no picture: no licensed photo or chart and no working article preview ({why[:200]})"
         else:
             meta = preview.meta_for(got, meta)
             preview_url = got.url
@@ -389,10 +386,12 @@ async def _deliver(client: Any, chat_id: int, message: dict[str, Any]) -> dict[s
         try:
             return await client.send_photo(chat_id, message["card"], caption=message["html"], html=True, silent=True, **extra)
         except TelegramRequestError as e:
-            logger.info("tgnews: the picture was refused (%s): the words go alone", e)
-    if message.get("preview"):  # the source article's own preview, shown by Telegram above the words (app/newsdesk/preview)
+            if not message.get("preview"):  # owner, 2026-12-04: never the words alone
+                raise NoPicture(f"Telegram refused the picture ({e}): nothing was sent") from e
+            logger.info("tgnews: the picture was refused (%s): the article's preview goes instead", e)
+    if message.get("preview"):  # the source article's own preview, shown by Telegram large and above the words (app/newsdesk/preview)
         return await client.send_message(chat_id, message["html"], html=True, silent=True, preview_url=message["preview"], **extra)
-    return await client.send_message(chat_id, message["html"], html=True, silent=True, **extra)
+    raise NoPicture("no picture and no article preview: nothing was sent (owner, 2026-12-04: no image, no publication)")
 
 
 class NoPicture(Exception):
@@ -400,8 +399,9 @@ class NoPicture(Exception):
 
 
 def has_picture(message: dict[str, Any]) -> bool:
-    """A picture, the source article's preview, or the owner's own choice to send the words alone."""
-    return bool(message.get("card") or message.get("preview") or message.get("text_ok"))
+    """A picture (licensed photo, V4 chart, card) or the source article's own preview. Owner, 2026-12-04 (mandatory): NO IMAGE = NO
+    PUBLICATION on every path to the channel (news, breaking, Pulse, AI editor, findings, the Terminal's own send): "text_ok" no longer counts."""
+    return bool(message.get("card") or message.get("preview"))
 
 
 async def send(db: Session, s: NdTelegramSettings, client: Any, message: dict[str, Any], handle: str, rights: dict[str, Any], now: datetime) -> NdTelegramPost | None:
@@ -601,20 +601,14 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
             events.mark(ev, "telegram", "skipped", f"failed the checks: {reason}")
             db.commit()
             continue
-        if (ev.facts or {}).get("text_ok"):  # the owner released it as words alone (Terminal), in whichever format composed it
-            message["text_ok"] = True
         v2 = tgformat.compose(message, ev, now)  # the market-first caption (sent live; shown to the owner in preview)
-        if news_rules:  # no link preview, no source list, one headline (owner-approved format, 2026-11-29)
-            message["html"], message["plain"], message["preview"] = v2[0], v2[1], ""
-        if not has_picture(message):
-            # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph -> text only. The branded headline card that used to
-            # fill this gap (2026-11-24) is removed from every path: it went out on message 252 after the visual editor chose text only
-            message["text_ok"] = True
-            message["choice"] = {**(message.get("choice") or {}), "picture": "text only"}
-            ev.facts = {**(ev.facts or {}), "visual": {**((ev.facts or {}).get("visual") or {}), "telegram": "text only"}}
-        if not has_picture(message):  # any format: no picture, no article preview, no card, no owner's choice -> waiting in the Terminal
-            events.mark(ev, "telegram", "held", "no picture and no article preview")
-            logger.info("tgnews: event %s held for review: no picture and no article preview", ev.id)
+        if news_rules:  # the branded caption: one headline, no source list (owner-approved format, 2026-11-29)
+            # owner, 2026-12-04: the article's own preview stays when it is the picture. Blanking it here (11-30) is what turned every story
+            # without a library photo into a text-only post (Telegram 253, 258, 259, 276, 277)
+            message["html"], message["plain"] = v2[0], v2[1]
+        if not has_picture(message):  # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION, in every format; the slot takes another story
+            events.mark(ev, "telegram", "held", "no picture: no licensed photo, chart or article preview")
+            logger.info("tgnews: event %s held: no picture (no licensed photo, chart or article preview)", ev.id)
             db.commit()
             continue
         if ev.parent_id:

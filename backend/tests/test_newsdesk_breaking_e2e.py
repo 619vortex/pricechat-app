@@ -116,7 +116,7 @@ async def _desk_tick(db: Session) -> None:
     await events.decide(db, BETWEEN, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
 
 
-async def test_a_world_monitor_event_breaks_on_telegram_and_x_at_once_as_text(client: Any, db: Session, live: dict[str, Any]) -> None:
+async def test_a_world_monitor_event_breaks_on_telegram_with_its_preview_and_is_held_on_x_without_a_picture(client: Any, db: Session, live: dict[str, Any]) -> None:
     w = _gpu_online(client, db)
     # 1. detection: two World Monitor-catalog publishers report the same major event, 20 and 12 minutes ago
     _both_report(live)
@@ -137,19 +137,19 @@ async def test_a_world_monitor_event_breaks_on_telegram_and_x_at_once_as_text(cl
     ev = db.get(NdEvent, ev.id)
     assert ev.tg_status == "delivered" and ev.facts["visual"]["kind"] == "link_preview"  # owner, 2026-11-23: the article's own preview, never bare text
     x = live["x"]
-    # owner, 2026-12-01: no verified photo and no article link on X -> text only at once (no branded card, no waiting)
+    # owner, 2026-12-04 (mandatory): no image, no publication, breaking news included. No verified photo and no chart for X -> held, never words alone
     result = await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(minutes=1))
-    assert result == "published" and len(x.posts) == 1 and not x.posts[0]["media"] and x.uploads == []
+    assert result == "rejected" and x.posts == [] and x.uploads == []
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     post = db.get(NdPost, ev.x_post_id)
-    assert ev.x_status == "published" and post.priority == "breaking" and post.x_id
+    assert ev.x_status == "skipped" and post.status == "rejected" and "No picture" in (post.error or "") and not post.x_id
     # strict dedup: the same event again (reworded, a later report) never posts again on either platform
     live["feeds"]["items"][DW["url"]].append(_report(DW, "Saudi Ras Tanura oil terminal hit by missile strike", 5, "Aramco's Ras Tanura terminal was hit, officials said."))
     await _desk_tick(db)
     await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(minutes=3))
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(minutes=3))
-    assert len(tg.sent) == 1 and len(x.posts) == 1
+    assert len(tg.sent) == 1 and x.posts == []
     assert len(list(db.scalars(select(NdTelegramPost.id).where(NdTelegramPost.status == "sent")))) <= 1
 
 

@@ -1959,7 +1959,10 @@ def held_market(db: Session, ev: NdEvent) -> str:
         return ""
     if market_paused(db):
         return "market-data posts are paused"
-    if not (ev.facts or {}).get("lane"):  # owner, 2026-11-30: no post built on data that isn't cleared for publication (Yahoo, exchange feeds)
+    # owner, 2026-11-30: no post built on data that isn't cleared for publication (Yahoo, exchange feeds). An outlet's reported story is not
+    # built on our data even when we checked its figure against prices (2026-12-04: the NYT's "Bitcoin plunges on encryption warnings",
+    # PUBLISH/major, was held as a Yahoo post); its picture can't be a Yahoo chart while the pause is on (clean.fetch_bars)
+    if not (ev.facts or {}).get("lane") and ev.kind != "news":
         from app.config.settings import get_settings
 
         if str(getattr(get_settings(), "terminal_uncleared_market_data", "live")) == "paused":

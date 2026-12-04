@@ -544,9 +544,11 @@ async def approve(db: Session, settings: Any, client: Any, finding_id: int, who:
     if rights is None:
         return {"ok": False, "why": problem}
     s = tgl.settings_row(db)
-    post = await tgl.send(db, s, client, {"link": f"finding:{r.id}", "title": r.headline, "headline": r.headline, "plain": plain, "html": htm,
-                                          "source": "Price Chat", "sources": [], "fingerprint": f"finding:{r.key}"[:64], "writer": f"finding-{r.kind}",
-                                          "card": None, "text_ok": True}, handle, rights, now)  # owner, 2026-12-01: no headline card
+    message = {"link": f"finding:{r.id}", "title": r.headline, "headline": r.headline, "plain": plain, "html": htm, "source": "Price Chat", "sources": [],
+               "fingerprint": f"finding:{r.key}"[:64], "writer": f"finding-{r.kind}", "card": None}  # owner, 2026-12-01: no headline card
+    if not tgl.has_picture(message):  # owner, 2026-12-04 (mandatory): no image, no publication; a finding has no picture of its own yet
+        return {"ok": False, "why": "no picture: a finding needs its chart or photo before it can go out (owner, 2026-12-04: no image, no publication)"}
+    post = await tgl.send(db, s, client, message, handle, rights, now)
     if post is None:
         return {"ok": False, "why": (s.state or {}).get("problem") or "not delivered"}
     r.status, r.message_id, r.decided_at, r.decided_by, r.note = "published", post.message_id, now, _owner_who(who), "approved by the owner"

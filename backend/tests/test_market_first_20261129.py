@@ -163,7 +163,7 @@ def test_repeats_wait_unless_the_move_grows_and_majors_skip_quotas(db: Session, 
     _run(db, preview, FakeReader({"BTC": 60000.0}, {"BTC": 56300.0}, now=TUE + timedelta(minutes=30)), now=TUE + timedelta(minutes=30), bot=bot)  # a repeat
     assert len(bot.sent) == 1
     log = ml.state_row(db).state["log"]
-    assert any(x["what"] == "repeat" and "already posted" in x["why"] for x in log)
+    assert any(x["what"] == "repeat" and "the same move" in x["why"] for x in log)  # owner, 2026-12-04: no fresh leg, no second post
     # fill the channel's day: moves come before quotas (owner, 2026-11-29), significant or major
     for i in range(ml.DAILY_TARGET):
         db.add(NdTelegramPost(story_link=f"x:{i}", title="t", headline="h", text="", source="s", sources=[], fingerprint=f"f{i}", status="delivered",
@@ -320,7 +320,7 @@ from tests.test_newsdesk_breaking_e2e import BETWEEN, _both_report, _desk_tick, 
 from tests.test_newsdesk_wire_e2e import TextTg  # noqa: E402
 
 
-async def test_live_channel_gets_the_branded_format_without_a_preview_and_x_is_unchanged(client: Any, db: Session, live: dict[str, Any],  # noqa: F811
+async def test_live_channel_gets_the_branded_format_with_the_article_preview_and_x_is_unchanged(client: Any, db: Session, live: dict[str, Any],  # noqa: F811
                                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "terminal_market_first", "live")
     _both_report(live)
@@ -332,8 +332,9 @@ async def test_live_channel_gets_the_branded_format_without_a_preview_and_x_is_u
     assert out.get("sent"), out
     sent = tg.sent[0]
     cap = sent["caption"]
-    assert "preview_url" not in sent or not sent.get("preview_url")  # never another site's link preview
-    assert sent["image"] is None  # owner, 2026-12-01: no verified photo -> text only (the branded card is gone)
+    # owner, 2026-12-04: the branded words keep the article's own large preview (11-30 this line blanked it and 253, 258, 259, 276, 277
+    # went out as text); no photo and no preview would mean held, never words alone
+    assert sent.get("preview_url") and sent["image"] is None
     assert "Ras Tanura" in cap and cap.rstrip().endswith("@thepricechat") and "<a href" not in cap and "Source" not in cap
     db.expire_all()
     ev = db.get(NdEvent, ev.id)

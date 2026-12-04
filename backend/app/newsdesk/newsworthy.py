@@ -111,11 +111,21 @@ class Event:
         return KIN.get(self.family, self.family)
 
 
+WAR_VIOLENCE = _rx(r"\b(kills?|killed|killing|attacks?|attacked|strikes?|shelling|bombard\w*|casualties)\b")
+
+
 def family_of(text: str) -> str:
     for name, rx in FAMILIES:
         if rx.search(text or ""):
             return name
     return "news"
+
+
+def _war(e: "Event") -> bool:
+    """For the repeat check only (never for whether a story is worth posting): a conflict story, or killing or attacks named in a war's
+    region however it is phrased. Owner, 2026-12-04 (one event, not one headline): "Russia kills Ukrainian civilians in shopping mall and
+    opera attacks" read as plain news and escaped the conflict repeat check (Telegram 277, four hours after 276)."""
+    return e.kin() == "conflict" or (e.family == "news" and bool(e.regions) and bool(WAR_VIOLENCE.search(e.title or "")))
 
 
 def _shouting(text: str) -> bool:
@@ -262,7 +272,7 @@ def same_event(a: Event, b: Event, hours_apart: float | None = None) -> bool:
     """One real-world event, told twice: the same kind of event (a tanker attack and a missile strike are both the war) with the same
     specific actor or place, or the same conflict in the same region. Never just a shared keyword: two Nvidia stories (its CEO's scandal,
     its earnings) are two events; two FAA stories about one ground stop are one."""
-    if a.kin() == b.kin() == "conflict":
+    if _war(a) and _war(b):
         # one war is not one event: the same specific target/actor named, or the SAME belligerents exchanging fire within the window. Replay
         # 2026-11-15..18: "Ukraine, Russia race to build military satellite networks" must not block a drone strike on Russia's petrochemical
         # capital; "US strikes Iranian missile site" then "ADNOC ship attacked in Hormuz" (same Gulf exchange) stays one event
@@ -279,22 +289,13 @@ def same_event(a: Event, b: Event, hours_apart: float | None = None) -> bool:
         third = (a.states & b.states) - set().union(*(BELLIGERENTS.get(r, set()) for r in a.regions & b.regions)) - {"US"}
         if third and HARD_CONFLICT.search(a.title or "") and HARD_CONFLICT.search(b.title or "") and (hours_apart is None or hours_apart <= WAVE_HOURS):
             return True
-        own_a = {x[:3] for x in a.anchors if not x.startswith(("$", "~")) and not NATIONAL.match(_plain(x))}
-        own_b = {x[:3] for x in b.anchors if not x.startswith(("$", "~")) and not NATIONAL.match(_plain(x))}
-        if own_a and own_b and not (own_a & own_b):
-            return False  # both name a specific place or thing, and none in common ("FINLAND" and "FINNISH" are one: first letters)
-        if bool(own_a) != bool(own_b) and a.states and b.states:
-            # (a story naming a place and no state, like "ADNOC ship attacked in Hormuz", is still the region's exchange: owner 11-18)
-            # 2026-11-24: only one names a place or target ("drone attack hits Russian ship in Benghazi" vs "At least 4 killed in Russian
-            # drone attacks on Kyiv region"): one shared belligerent is not one event; most of the words must be shared too
-            if not (a.title_stems and b.title_stems and len(a.title_stems & b.title_stems) / len(a.title_stems | b.title_stems) >= 0.3):
-                return False
         fire_a, fire_b = bool(HARD_CONFLICT.search(a.title or "")), bool(HARD_CONFLICT.search(b.title or ""))
-        if not (fire_a and fire_b):
-            return False
-        # one wave of strikes: a belligerent in common ("Iran targets US military site in Gulf", then "Iran targets Bahrain airbase as strikes
-        # resume"); only a substantial development (more deaths, a new country hit) makes a second post within the window
-        return not a.states or not b.states or bool(a.states & b.states)
+        # owner, 2026-12-04 ("deduplicate by actual event, not headline"; "repetitive Ukraine stories"): within the wave, the strikes of one
+        # war's region are ONE event for this channel, whichever target, city or side a headline names ("Russian drone attacks across Ukraine
+        # kill dozens" and "Russia kills Ukrainian civilians in shopping mall and opera attacks", Telegram 276 and 277, four hours apart).
+        # The headline-word exceptions (named targets, shared words; 2026-11-24) are gone; only a substantial development (newsworthy.
+        # development: deaths at least doubled, a new country struck, a hard outcome) makes a second post within the window
+        return fire_a and fire_b
     if a.kin() == b.kin() == "macro":
         return bool(a.places & b.places) and a.indicator == b.indicator  # one country's release of one indicator (UK jobs != UK inflation)
     shared = a.anchors & b.anchors
