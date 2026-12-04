@@ -91,6 +91,16 @@ def market_link(ev: NdEvent) -> str:
 MAJOR_SCORE = 80
 
 
+LIVE_LABEL = re.compile(r"^\s*[\w .'’-]{2,40}?\b(?:latest|live|live updates)\s*[:|\-–—]\s*", re.I)
+
+
+def live_event(title: str) -> str:
+    """The event after a live blog's label ("Middle East latest: Bahrain says ..." -> "Bahrain says ..."); the title itself otherwise."""
+    t = (title or "").strip()
+    rest = LIVE_LABEL.sub("", t, count=1)
+    return rest if len(rest.split()) >= 4 else ("" if rest != t else t)
+
+
 def is_major(ev: NdEvent, major: str = "") -> bool:
     """A verified major global event: the desk's own major judgement with a score of at least MAJOR_SCORE ("major: people killed, an attack on
     energy or shipping (score 84; ...)"), from two outlets or an official source. The desk's wider "hard geopolitical event" isn't enough."""
@@ -102,7 +112,10 @@ def is_major(ev: NdEvent, major: str = "") -> bool:
 def news_problem(db: Session | None, ev: NdEvent, now: datetime, major: str = "") -> str:
     """Why a desk news event doesn't belong on the market-first channel ("" = it does)."""
     links = [str(x.get("url") or "") for x in ev.sources or []]
-    if ROUNDUP.search(ev.title or "") or ROUNDUP.search(ev.headline or "") or any(ROUNDUP_URL.search(u) for u in links[:1]):
+    # owner QA 2026-12-04: #1850 "MIDDLE EAST LATEST: IRGC SAYS THREE OIL TANKERS HIT NAVAL MINES ..." emptied the 12:00 UTC slot. A live
+    # blog's label in front of one event is that event; only a round-up with no single event, or a story told ONLY by live blogs, is refused
+    heads = [live_event(ev.title or ""), live_event(ev.headline or "")]
+    if any(h and ROUNDUP.search(h) for h in heads) or not any(heads) or (links and all(ROUNDUP_URL.search(u) for u in links)):
         return "a podcast, live blog or round-up, not one story"
     if (ev.category or "") not in FINANCIAL and not market_link(ev) and not is_major(ev, major):
         # owner, 2026-12-03 URGENT ("restore broad, interesting news coverage... don't introduce more rigid filters"): a story no longer needs a

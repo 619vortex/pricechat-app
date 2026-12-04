@@ -250,3 +250,47 @@ def test_freshness_counts_from_the_first_report_not_the_newest_article() -> None
     assert first == "2026-12-04T07:42:00+00:00"
     ev = SimpleNamespace(facts={"published_at": "2026-12-04T09:18:00+00:00", "first_reported_at": first}, first_seen=now, released_at=now)
     assert round(events._age(ev, now)) == 106 and round(wire.age_at_release(ev)) == 106
+
+
+@pytest.mark.parametrize(("headline", "worth"), [
+    ("Billionaire investor Warren Buffett dies at 96", True),  # QA 12-04: 16 outlets, never posted ("not market chaos")
+    ("United Fidelity Bank fails in biggest US bank collapse since 2024", True),
+    ("Regulators seize United Fidelity Bank", True),
+    ("10-year crosses the 5% line on a busy day for data and crude", True),
+    ("Iran's currency hits grim new milestone of 3 million rials to the dollar", True),
+    ("A look at Warren Buffett's legacy as he dies at age 96", False),  # a feature
+    ("Five lessons for investors from Buffett", False),
+    ("Taylor Swift's cat dies", False),
+    ("Hippo escapes zoo in Kenya", False),
+])
+def test_broad_significance_replaces_the_market_chaos_filter(headline: str, worth: bool) -> None:
+    from types import SimpleNamespace
+
+    from app.newsdesk import events
+
+    story = SimpleNamespace(title=headline, summary="", tier=1)
+    assert (events._broad_significance(story, outlets=3, official=False) is not None) is worth
+
+
+@pytest.mark.parametrize(("title", "refused"), [
+    ("MIDDLE EAST LATEST: IRGC SAYS THREE OIL TANKERS HIT NAVAL MINES IN STRAIT OF HORMUZ", False),  # #1850 emptied the 12:00 UTC slot
+    ("Ukraine war live: Russia strikes Kyiv overnight, killing four", False),
+    ("Middle East latest", True),
+    ("Podcast: what the Fed did", True),
+])
+def test_a_live_blog_label_in_front_of_one_event_is_that_event(title: str, refused: bool) -> None:
+    from app.newsdesk import tgformat
+
+    t = tgformat.live_event(title)
+    assert (not t or bool(tgformat.ROUNDUP.search(t))) is refused
+
+
+def test_a_slot_whose_story_telegram_refused_or_held_is_refilled() -> None:
+    from types import SimpleNamespace
+
+    from app.newsdesk import events
+
+    assert events.refused_by_checks(SimpleNamespace(tg_status="held", x_status="dry_run"))  # QA 12-04: X posted it, the channel didn't
+    assert events.refused_by_checks(SimpleNamespace(tg_status="skipped", x_status="pending"))
+    assert not events.refused_by_checks(SimpleNamespace(tg_status="failed", x_status="skipped"))  # a fault: the next story would hit it too
+    assert not events.refused_by_checks(SimpleNamespace(tg_status="delivered", x_status="skipped"))

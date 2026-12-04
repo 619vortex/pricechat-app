@@ -293,7 +293,9 @@ def refused_by_checks(ev: NdEvent) -> bool:
     """Released, and then both platforms' own checks refused it: nothing went out and nothing will (owner, 2026-12-02: "Make the slot picker
     continue through eligible stories if a candidate fails publication checks"). A delivery that failed, was missed or is uncertain is NOT
     this: the next story would hit the same fault, and an uncertain post may be out."""
-    return ev.tg_status == "skipped" and ev.x_status == "skipped"
+    # owner QA 2026-12-04 ("Refill publishing slots whenever a candidate fails"): the channel is what readers see. Telegram refusing the
+    # story (its checks) or holding it (no picture) leaves the slot open for the next story, whatever X did (19 of 45 slots went empty)
+    return ev.tg_status in ("skipped", "held")
 
 
 def slot_filled(db: Session, t: datetime, p: Policy) -> NdEvent | None:
@@ -643,6 +645,21 @@ def _major_significance(story: NdStory) -> "editorial.Significance | None":
     return editorial.Significance(MAJOR_KIND[kind], 28.0, f"major: {why}") if kind else None
 
 
+_BROAD_KIND = (("death of a major figure", "corporate"), ("bank failure", "macro"), ("market threshold", "macro"), ("attack", "geopolitics"),
+               ("military", "geopolitics"), ("deployment", "geopolitics"), ("disaster", "geopolitics"), ("central-bank", "macro"),
+               ("economic data", "macro"), ("trade measure", "macro"), ("hack", "corporate"), ("failure", "corporate"))
+
+
+def _broad_significance(story: NdStory, outlets: int, official: bool) -> "editorial.Significance | None":
+    from app.newsdesk import importance
+
+    d = importance.judge(story.title or "", story.summary or "", outlets=outlets, official=official)
+    if importance.ORDER.get(d.tier, 0) < importance.ORDER[importance.SIGNIFICANT]:
+        return None
+    kind = next((k for words, k in _BROAD_KIND if words in d.reason), "corporate")
+    return editorial.Significance(kind, 28.0 if d.tier == importance.MAJOR else 24.0, d.reason[:120])
+
+
 def important(held: list[chaos.Verdict], rows: list[NdStory], now: datetime) -> list[chaos.Verdict]:
     """Stories the chaos filter turned away only for not being market chaos, that still matter (app/newsdesk/editorial.significance):
     geopolitics, regulation milestones, mega-cap corporate shocks, big institutions on crypto rails, large ETF flows. Verified only by an
@@ -656,9 +673,14 @@ def important(held: list[chaos.Verdict], rows: list[NdStory], now: datetime) -> 
             # owner, 2026-11-18 replay: "Nasdaq enters correction as Wall Street sells off" and "Nvidia beats estimates as revenue jumps 103%
             # to $115.8 billion" (two outlets each) never became events: neither chaos nor significance() reads them as news that matters
             sig = _major_significance(v.story)
+        others = editorial.corroborating(v.story, rows)
+        if sig is None:
+            # owner QA 2026-12-04: "Remove the restrictive market chaos filter and replace it with broad editorial significance." Anything
+            # the general editor judges significant or major (a major figure's death, a bank failure, a depeg, a yield or currency
+            # threshold, an attack, a disaster...) is a candidate, verified like the rest (an official source or a second outlet)
+            sig = _broad_significance(v.story, len({o.source for o in others} | {v.story.source}), v.story.tier == 0)
         if sig is None:
             continue
-        others = editorial.corroborating(v.story, rows)
         evidence = "official" if v.story.tier == 0 else "two outlets" if {o.source for o in others} - {v.story.source} else ""
         if not evidence:
             continue

@@ -113,6 +113,18 @@ HARD = [
                                              r"forces|soldiers|air defen[cs]es?|patriots?)\b")),
     (14.0, "a ceasefire or agreement", _rx(r"\b(ceasefire|truce|peace deal|trade deal|agreement)\b.{0,30}\b(agreed|reached|signed|takes effect)\b|"
                                            r"\b(agree|agrees|agreed|signs?|signed)\b.{0,30}\b(ceasefire|truce|deal|agreement)\b")),
+    # owner QA 2026-12-04: broad editorial significance. Missed in the 7-day replay: "Billionaire investor Warren Buffett dies at 96" (16
+    # outlets), "United Fidelity Bank fails ...", "USD1 breaks peg", "10-year crosses the 5% line", "Iran's currency hits ... 3 million rials"
+    (22.0, "the death of a major figure", _rx(r"\b(?:investor|billionaire|chairman|chairwoman|chair|founder|ceo|chief executive|tycoon|president|"
+                                               r"prime minister|chancellor|king|queen|pope|supreme leader|ayatollah|governor|fed chair|leader|"
+                                               r"warren buffett|charlie munger)\b.{0,60}\b(?:dies|died|has died|is dead|dead at \d+|passes away|passed away)\b")),
+    (22.0, "a bank failure", _rx(r"\bbanks?\b.{0,40}\b(?:fails?|failed|failure|seized|shut down|closed by regulators|taken over by (?:the )?fdic)\b|"
+                                 r"\b(?:fdic|regulators?)\b.{0,30}\b(?:seiz\w*|clos\w*)\b.{0,30}\bbanks?\b|"
+                                 r"\b(?:stablecoin|usdt|usdc|usd1|dai|usde|tether)\b.{0,40}\b(?:breaks?|lost|loses) (?:its |the )?(?:dollar )?peg\b")),
+    (16.0, "a market threshold", _rx(r"\b(?:yields?|10-year|30-year|treasur\w+|bund|gilt|jgb)\b.{0,30}\b(?:tops?|topped|crosses?|crossed|breaks? above|"
+                                     r"above|hits?|highest since|lowest since)\b.{0,20}\d|"
+                                     r"\b(?:rials?|lira|pesos?|rubles?|roubles?|rupees?|yen|yuan|won|naira|hryvnia|currency)\b.{0,50}"
+                                     r"\b(?:record low|all-time low|new low|milestone|plunges?|plunged|collapses?|collapsed|lowest)\b")),
     # a routine print counts little on its own (owner, 2026-11-18: one outlet's "UK inflation accelerated to 3.6%" is not a post); a
     # multi-year extreme adds 8 below
     (10.0, "official economic data", _rx(r"\b(inflation|cpi|consumer prices|unemployment|jobless claims|payrolls|jobs report|gdp|retail sales)\b"
@@ -132,7 +144,7 @@ SHARP = _rx(r"\b(plunges?|plunged|crash(?:es|ed)?|craters?|cratered|soars?|soare
 FINANCE = _rx(r"\b(markets?|stocks?|shares?|bonds?|yields?|treasur\w+|dollar|currency|banks?|exchanges?|crypto\w*|tokens?|coins?|stablecoins?|"
               r"etfs?|funds?|investors?|traders?|prices?|tariffs?|trade|economy|economic|rates?|inflation|oil|gas|gold|silver|chips?|ai|ipo|"
               r"earnings|revenue|profits?|valuation|sec|cftc|ceo|company|companies|deal)\b")
-FINANCIAL_EVENTS = {"a natural disaster", "a hack or theft", "a failure", "a central-bank decision", "a takeover or deal", "an enforcement action", "an outage",
+FINANCIAL_EVENTS = {"the death of a major figure", "a bank failure", "a market threshold", "a natural disaster", "a hack or theft", "a failure", "a central-bank decision", "a takeover or deal", "an enforcement action", "an outage",
                     "an official investigation", "official economic data"}
 # the aftermath of an older event: "survivors begin receiving payments from $305m bankruptcy"
 AFTER = _rx(r"\b(?:from|after|over|since)\s+(?:the |its |a |an )?(?:\$[\d.,]+\s*(?:b|bn|billion|m|mn|million)\s+)?(?:\w+\s+){0,2}"
