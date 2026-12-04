@@ -311,7 +311,7 @@ async def flush(db: Session, client: Any, force: bool = False) -> bool:
             await client.edit_caption(msg["chat"], msg["id"], cap, btns, html=True)
     except Exception as exc:  # noqa: BLE001 - "message is not modified", rate limits: try again next time
         if "not modified" not in str(exc):
-            log.info("GUMMY Life message not edited (%s)", type(exc).__name__)
+            log.info("GUMMY Life message not edited (%s: %s)", type(exc).__name__, str(exc)[:300])
             msg["dirty"] = True
             save(db, row, v, rnd)
             db.commit()
