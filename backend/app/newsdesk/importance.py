@@ -296,7 +296,7 @@ def states_named(head: str) -> set[str]:
 def _hard(head: str) -> tuple[float, str]:
     states = [k for k, rx in nw.STATES.items() if rx.search(head)]
     m = ATTACK_VERB.search(head)
-    if m and m.group(0).lower().startswith("hit") and re.match(r"\s+(?:a |an |the )?(?:new |fresh |all-time |multi-year )?(?:record|high|low|peak|level|milestone|"
+    if m and m.group(0).lower().startswith("hit") and re.match(r"\s+(?:a |an |the )?(?:grim |bleak |historic |dismal )?(?:new |fresh |all-time |multi-year )?(?:record|high|low|peak|level|milestone|"
                                                                  r"bottom|top|\$|\d)", head[m.end():], re.I):
         m = None  # "India's oil imports hit record high": a figure of speech, not a strike
     if m and m.group(0).lower().startswith("target") and not ACTOR_OR_TARGET.search(head):

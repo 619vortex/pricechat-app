@@ -441,6 +441,17 @@ def stub_story_photo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _six_slots(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production paces news flexibly since 2026-12-04 (events.FLOW). The slot tests were written for the six-slot plan, which stays
+    available: they keep it. A test marked flow gets flexible pacing (tests/test_flow_pacing_20261204.py)."""
+    if request.node.get_closest_marker("flow"):
+        return
+    from app.newsdesk import events
+
+    monkeypatch.setattr(events, "FLOW", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_emblems(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The emblem library (app/newsdesk/emblems, owner 2026-12-04) reads Commons: off in tests, so the older picture tests keep checking what
     they were written for. A test marked real_emblem gets it (tests/test_owner_format_20261204.py)."""

@@ -698,6 +698,19 @@ def told(db: Any, now: datetime, hours: int = 168, *, skip_event: int | None = N
     return out
 
 
+# owner QA 2026-12-04: "Distinguish a price movement from subsequent reporting explaining its cause." On 12-03 seven reports of why Bitcoin
+# fell ("Bitcoin plunges 10% as NSA, Big Tech urge quantum-proof encryption") were folded into post 265, a bare price alert.
+CAUSE = re.compile(r"[,]?[ ]+(?:as|after|amid|on|over|because of|due to|following|driven by|on fears|in wake of)[ ]+(?!\d)(?!(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|the day\b|the week\b)[A-Za-z$]", re.I)
+MOVE_WORD = re.compile(r"[0-9.]+ ?%|plung|crash|tumbl|sink|sank|slump|surg|soar|jump|rall|drop|fall|fell|slid|record (?:low|high)|lowest|highest", re.I)
+
+
+def explains_move(title: str, before: list[str]) -> bool:
+    """A headline giving the cause of a move when everything told about that event so far only stated the move."""
+    if not (MOVE_WORD.search(title or "") and CAUSE.search(title or "")):
+        return False
+    return bool(before) and not any(CAUSE.search(t or "") for t in before)
+
+
 def repeat_of(title: str, summary: str, history: list[Told], now: datetime) -> str:
     """"" when this is a new event or a substantial development of one already told; else why it is a repeat."""
     ev = event_of(title, summary)
@@ -707,6 +720,8 @@ def repeat_of(title: str, summary: str, history: list[Told], now: datetime) -> s
         return ""
     if (dev := development(ev, [h.event for h in same], f"{title} {summary or ''}")):
         return ""
+    if explains_move(title, [h.title for h in same]):
+        return ""  # the first report of WHY a move we posted happened is a new development (QA 2026-12-04: the Bitcoin crash's cause)
     first = min(same, key=lambda h: h.at)
     hours = max(1, int((now - first.at).total_seconds() // 3600))
     return (f"same event as {first.ref} ({hours} h ago: \"{first.title[:70]}\") and {len(same)} post(s) since; no substantial new development "
@@ -737,11 +752,22 @@ def judge(db: Any, title: str, summary: str = "", now: datetime | None = None, *
     return qualify(title, summary, outlets=outlets, base=a, repeat=rep)
 
 
+BROAD_CLASSES = {"the death of a major figure", "a bank failure", "a market threshold"}  # importance.HARD (recovery batch 3)
+
+
 def qualify(title: str, summary: str = "", *, outlets: int = 0, base: Assessment | None = None, repeat: str = "") -> Assessment:
     """The consequence path, then (only if that says no, and never for a repeat) the exceptional-story path."""
     a = base or assess(title, summary, repeat=repeat)
     if a.ok or repeat or a.strength != "none":
         return a
+    from app.newsdesk import importance
+
+    _, cls = importance._hard(title or "")
+    if cls in BROAD_CLASSES and not a.reason.startswith("why would our audience care"):
+        # owner QA 2026-12-04: Buffett's death, a bank failure, a depeg, the 10-year at 5% and the rial's record low were all refused here
+        # ("no concrete consequence"). The consequence is the event itself.
+        parts = {**a.parts, "consequence": 45}
+        return audience_gate(Assessment(True, "strong", cls, "", sum(parts.values()), parts, a.event), title, summary)
     e = exceptional(title, summary, outlets=outlets)
     if not e.ok:
         x = extraordinary(title, summary, outlets=outlets) if EXTRAORDINARY_LIVE else None
@@ -944,6 +970,10 @@ def audience(title: str, summary: str, a: Assessment) -> tuple[int, str, str]:
         return score - 30, "", f"a routine military update: {m.group(0)}, with nothing hit and no casualties stated"
     outcome = PEACE_DONE.search(head) or SANCTION_ACT.search(head) or RATE_ACT.search(head) or HARD_OUTCOME.search(head) or ev.deaths or ev.pct \
         or ev.money >= 1e9 or (ev.kin() == "conflict" and HARD_CONFLICT.search(main) and not INTERCEPTED.search(main)) or AGREED.search(head)
+    if not outcome and ev.kin() == "conflict" and LANDED.search(head) and not INTERCEPTED.search(head):  # owner QA 2026-12-04: "IRGC says three
+        from app.newsdesk import importance  # oil tankers hit naval mines" is a report of a hit, not diplomacy talk (#1850)
+
+        outcome = importance._hard(head)[1] == "an attack that hit"
     if (m := DIPLOMACY.search(head)) and not outcome and (ev.states or LEADERS.search(head) or ev.kin() == "conflict"):
         return score - 30, "", f"diplomacy talk ({m.group(0)}): remarks, meetings or offers, with no signed outcome or consequence"
     angles: list[tuple[int, str]] = []
@@ -995,6 +1025,8 @@ def audience(title: str, summary: str, a: Assessment) -> tuple[int, str, str]:
         angles.append((15, why.removeprefix("exceptional: ")))
     elif why.endswith("(a decisive act by an institution)") and (BEAT.search(head) or SCANDAL.search(head) or HOSTILE.search(head)):
         angles.append((10, f"a decisive act: {why.removeprefix('exceptional: ').removesuffix(' (a decisive act by an institution)')}"))
+    if why in BROAD_CLASSES:  # owner QA 2026-12-04: a major figure's death, a bank failure or depeg, a market threshold is the angle itself
+        angles.append((15, why))
     if not angles:  # being on the beat is not a reason on its own: a routine stablecoin partnership is still routine
         return score, "", (f"{a.why or 'on the beat'}, but routine: no crash or pump, no billions, no major attack, casualties, scandal, surprise "
                            f"or market-moving decision for a crypto, markets or world-news reader")

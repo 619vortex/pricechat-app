@@ -95,6 +95,8 @@ def over_limit(db: Session, s: NdTelegramSettings, now: datetime, slot: str = "r
     plan = events.policy(engine.settings_row(db).state or {})
     if slot == "slot":
         cap = max(s.max_per_day, len(plan.slot_hours) + 1)
+        if events.sched(plan) == "flow":  # flexible pacing (owner QA 2026-12-04): the desk's own safety guard decides, not a slot count
+            cap = max(cap, events.FLOW_SAFETY_PER_DAY)
     elif slot == "breaking":  # between-slot breaking news is part of the plan too (at most breaking_per_day): a full day of slots never blocks it
         cap = max(s.max_per_day, len(plan.slot_hours) + 1 + plan.breaking_per_day + plan.market_breaking_per_day)
     else:

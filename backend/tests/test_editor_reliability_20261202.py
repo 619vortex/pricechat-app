@@ -79,7 +79,8 @@ def test_the_next_story_is_tried_when_both_platforms_refuse_the_first(db: Sessio
     assert events.release(db, SLOT + timedelta(minutes=8), events.policy({})) is other  # no 20-minute wait after a post that never went out
 
 
-@pytest.mark.parametrize("tg,x", [("delivered", "skipped"), ("skipped", "published"), ("failed", "skipped"), ("uncertain", "skipped"), ("pending", "pending")])
+# owner QA 2026-12-04: a story Telegram refused or held no longer keeps the slot, even if X posted it (tests/test_owner_format_20261204.py)
+@pytest.mark.parametrize("tg,x", [("delivered", "skipped"), ("failed", "skipped"), ("uncertain", "skipped"), ("pending", "pending")])
 def test_anything_else_keeps_the_slot(db: Session, tg: str, x: str) -> None:
     a, b = _three(db)
     first = events.release(db, SLOT + timedelta(minutes=1), events.policy({}))

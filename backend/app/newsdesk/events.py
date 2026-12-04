@@ -250,8 +250,19 @@ def policy(desk_state: dict[str, Any] | None = None) -> Policy:
     return p
 
 
+# owner QA 2026-12-04, recovery phase 2: "Stop making important news wait four hours. Publish significant verified stories when they happen.
+# Use flexible pacing for ordinary news rather than rigid slots." "flow" keeps every editorial check of the slot pipeline (_release_slot) but
+# releases the best story whenever the spacing for its tier has passed since the last post, instead of at six fixed Dubai hours. The
+# six-slot plan stays available: set FLOW = False (or a desk policy of "windows") to go back.
+FLOW = True
+FLOW_GAP = {"major": timedelta(minutes=20), "significant": timedelta(minutes=45), "notable": timedelta(minutes=100)}
+FLOW_NOTABLE_MAX_AGE = timedelta(hours=3)  # an ordinary story is posted while it is news, or not at all
+FLOW_SAFETY_PER_DAY = 16  # a malfunction guard (a feed or a judgement gone wrong), not a quota
+
+
 def sched(p: Policy) -> str:
-    return p.schedule or DEFAULT_SCHEDULE
+    s = p.schedule or DEFAULT_SCHEDULE
+    return "flow" if FLOW and s == "slots" else s
 
 
 # --- the schedule --------------------------------------------------------------------------------------------------
@@ -1009,7 +1020,7 @@ def release(db: Session, now: datetime, p: Policy = POLICY) -> NdEvent | None:
         waiting = [e for e in waiting if e not in held]
     if not waiting:
         return None
-    if sched(p) == "slots":
+    if sched(p) in ("slots", "flow"):
         return _release_slot(db, now, p, out, waiting)
     times = sorted(_utc(e.released_at, now) for e in out)
     last_any = times[-1] if times else None
@@ -1276,7 +1287,8 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
     3. an open slot takes the best SIGNIFICANT story, else the best NOTABLE one; diversity only ranks, except that two posts in a row from
        one desk hold a NOTABLE story; a story failing the factual checks is rejected and the next one is tried;
     4. otherwise the slot waits, and every candidate says why (tier, score, reason)."""
-    slot = current_slot(now, p)
+    flow = sched(p) == "flow"
+    slot = None if flow else current_slot(now, p)
     open_slot = slot is not None and slot_filled(db, slot, p) is None
     if not open_slot:  # between slots, as before: an open slot's post is chosen from every candidate, moves and stories ranked together
         moved = _release_market_major(db, now, p, out, waiting)
@@ -1284,7 +1296,7 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
             return moved
     ranked = review(db, waiting, now, p, out)
     upcoming = next_slot(now, p)
-    early = not open_slot and upcoming - now < p.breaking_before_slot and slot_filled(db, upcoming, p) is None
+    early = not flow and not open_slot and upcoming - now < p.breaking_before_slot and slot_filled(db, upcoming, p) is None
     day = [e for e in out if now - _utc(e.released_at, now) < timedelta(hours=24)]
     last = max((_utc(e.released_at, now) for e in day), default=None)
     gap_ok = last is None or now - last >= p.min_gap
@@ -1341,6 +1353,9 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
                            f"waiting for the {slot_label(upcoming)} Dubai slot")
         if rel is not None:
             return rel
+    # 3. flexible pacing: the best story goes once the spacing for its tier has passed (owner QA 2026-12-04)
+    if flow:
+        return _release_flow(db, now, p, out, ranked, last, covered)
     # 3. the slot
     if not open_slot:
         for ev, d in ranked:
@@ -1365,6 +1380,37 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
                 importance.record(ev, d, "diversity", "waiting", now, f"{topical} {ev.topic or 'other'} posts on this subject in 12 hours (a notable story)")
                 continue
         rel = _release(db, ev, d, now, "slot", f"the {slot_label(slot)} Dubai slot", {"slot_at": slot.isoformat()})
+        if rel is not None:
+            return rel
+    return None
+
+
+def _release_flow(db: Session, now: datetime, p: Policy, out: list[NdEvent], ranked: list[tuple[NdEvent, "importance.Decision"]],
+                  last: datetime | None, covered: Any) -> NdEvent | None:
+    """Flexible pacing: a significant story waits FLOW_GAP after the last post, a notable one longer and only while it is fresh and verified;
+    diversity ranks and holds a notable story from a desk that just posted twice, never a significant one; no fixed hours, no daily quota."""
+    day = [e for e in out if now - _utc(e.released_at, now) < timedelta(hours=24)]
+    if len(day) >= FLOW_SAFETY_PER_DAY:
+        for ev, d in ranked:
+            importance.record(ev, d, "pacing", "waiting", now, f"{len(day)} posts in 24 hours: the safety guard (a malfunction check, not a quota)")
+        return None
+    for ev, d in ranked:
+        gap = FLOW_GAP.get(d.tier, FLOW_GAP["notable"])
+        if last is not None and now - last < gap:
+            importance.record(ev, d, "pacing", "waiting", now, f"{d.tier}: next post {int((gap - (now - last)).total_seconds() // 60) + 1} min after the spacing ({d.reason})")
+            continue
+        if d.tier == importance.NOTABLE and ev.kind in ("news", "update"):
+            if not d.verified:
+                importance.record(ev, d, "pacing", "waiting", now, f"a notable story from one outlet: it goes only once confirmed ({d.reason})")
+                continue
+            if _age(ev, now) > FLOW_NOTABLE_MAX_AGE.total_seconds() / 60:
+                importance.record(ev, d, "pacing", "refused", now, f"a notable story first reported {int(_age(ev, now))} min ago: no longer news")
+                continue
+            run = editorial.diversity(ev, covered, now)[1]
+            if run:
+                importance.record(ev, d, "diversity", "waiting", now, f"{run} (a notable story; significant ones are never held by it)")
+                continue
+        rel = _release(db, ev, d, now, "slot", f"flexible pacing: {d.tier}, {int((now - last).total_seconds() // 60) if last else 'no'} min since the last post")
         if rel is not None:
             return rel
     return None

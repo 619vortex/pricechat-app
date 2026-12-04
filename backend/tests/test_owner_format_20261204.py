@@ -294,3 +294,31 @@ def test_a_slot_whose_story_telegram_refused_or_held_is_refilled() -> None:
     assert events.refused_by_checks(SimpleNamespace(tg_status="skipped", x_status="pending"))
     assert not events.refused_by_checks(SimpleNamespace(tg_status="failed", x_status="skipped"))  # a fault: the next story would hit it too
     assert not events.refused_by_checks(SimpleNamespace(tg_status="delivered", x_status="skipped"))
+
+
+def test_the_first_report_of_why_a_posted_move_happened_is_not_a_repeat() -> None:
+    """QA 2026-12-04: on 12-03 seven reports of the cause of Bitcoin's fall were folded into post 265, a bare price alert."""
+    from app.newsdesk import newsworthy
+
+    alert = ["Bitcoin plunges 13.3% in 24 hours to $51,900."]
+    assert newsworthy.explains_move("Bitcoin Plunges 10% as NSA, Big Tech Urge Quantum-Proof Encryption", alert)
+    assert not newsworthy.explains_move("Bitcoin plunges 12% in 24 hours to $52,248", alert)  # the move again
+    assert not newsworthy.explains_move("Bitcoin falls 5% on Thursday", alert)  # a day is not a cause
+    assert not newsworthy.explains_move("Bitcoin crashes as quantum fears spread", ["Bitcoin plunges 10% as NSA warns on encryption"])  # told
+
+
+@pytest.mark.parametrize(("title", "ok"), [
+    ("Billionaire investor Warren Buffett dies at 96", True),
+    ("United Fidelity Bank fails in biggest US bank collapse since 2024", True),
+    ("Donald Trump-backed WLFI loses nearly half a billion dollars in market value as USD1 breaks peg", True),
+    ("10-year crosses the 5% line on a busy day for data and crude", True),
+    ("Iran's currency hits grim new milestone of 3 million rials to the dollar", True),
+    ("IRGC says three oil tankers hit naval mines in Strait of Hormuz", True),
+    ("Taylor Swift's cat dies", False),
+    ("Russia launches first legal bitcoin trading on Moscow Exchange", False),
+])
+def test_the_why_care_gate_takes_the_stories_the_qa_found_missing(title: str, ok: bool) -> None:
+    """QA 2026-12-04: each of these was refused as having "no concrete consequence" (or as diplomacy talk) by the last gate."""
+    from app.newsdesk import newsworthy
+
+    assert newsworthy.qualify(title, "", outlets=3).ok is ok
