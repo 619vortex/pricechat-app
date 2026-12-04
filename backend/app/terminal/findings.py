@@ -467,6 +467,39 @@ def x_text(r: TmFinding, number: int | None = None) -> str:
     return text[:280]
 
 
+MOVE_KINDS = ("unexplained", "anomaly", "record", "divergence", "cross")
+SPAN_HOURS = {"1h": 3.0, "4h": 8.0, "24h": 24.0, "day": 24.0}
+
+
+def move_of(r: TmFinding, now: datetime) -> tuple[str, bool | None, datetime, float] | None:
+    """The move a finding measured itself, for its V4 chart: (instrument, up, end, hours). A Hyperliquid move ends where the signal fired
+    and shows the hours around it; a liquidation flow shows the coin's last 24 hours. None for a finding with no market series."""
+    from app.newsdesk import marketlane as ml
+
+    f = r.facts or {}
+    asset = str(f.get("asset") or r.subject or "").split(",")[0].strip().upper()
+    if asset not in ml.INSTRUMENTS:
+        return None
+    if r.kind in MOVE_KINDS and f.get("pct") is not None:
+        at = datetime.fromisoformat(str(f["signal_at"])) if f.get("signal_at") else now
+        at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        return asset, float(f["pct"]) > 0, min(now, at + timedelta(minutes=15)), SPAN_HOURS.get(str(f.get("window") or "1h"), 6.0)
+    if r.kind == "flow" and f.get("sides"):
+        return asset, None, now, 24.0
+    return None
+
+
+async def picture(db: Session, r: TmFinding, now: datetime, *, transport: Any = None, reader: Any = None) -> Any:
+    """The finding's picture from the News Desk's own pipeline (app/newsdesk/lanepictures): its own measured move as a V4 chart, else a
+    licensed photograph of its subject. Findings carry no article, so there is no link preview: nothing means it is held."""
+    from app.newsdesk import lanepictures
+
+    move = move_of(r, now)
+    title = r.headline or ""
+    return await lanepictures.for_story(title, r.body or "", [], "markets" if move else "news", platform="telegram", db=db, now=now,
+                                        transport=transport, reader=reader, key=f"finding:{r.id}", move=move)
+
+
 def _caption(r: TmFinding) -> tuple[str, str]:
     """The channel post: a bold headline, the finding, where the data comes from, not-advice, @thepricechat."""
     import html
@@ -544,10 +577,17 @@ async def approve(db: Session, settings: Any, client: Any, finding_id: int, who:
     if rights is None:
         return {"ok": False, "why": problem}
     s = tgl.settings_row(db)
+    pic = await picture(db, r, now)  # owner, 2026-12-04 (mandatory): no image, no publication. Never a headline card (owner, 2026-12-01)
+    if not pic.ok:
+        return {"ok": False, "why": f"no picture: {pic.why} (owner, 2026-12-04: no image, no publication)"}
+    if pic.image and pic.credit:
+        line = f"{'Chart' if pic.kind == 'chart' else 'Photo'}: {pic.credit}"
+        import html as _h
+
+        htm, plain = f"{htm}\n<i>{_h.escape(line)}</i>", f"{plain}\n{line}"
     message = {"link": f"finding:{r.id}", "title": r.headline, "headline": r.headline, "plain": plain, "html": htm, "source": "Price Chat", "sources": [],
-               "fingerprint": f"finding:{r.key}"[:64], "writer": f"finding-{r.kind}", "card": None}  # owner, 2026-12-01: no headline card
-    if not tgl.has_picture(message):  # owner, 2026-12-04 (mandatory): no image, no publication; a finding has no picture of its own yet
-        return {"ok": False, "why": "no picture: a finding needs its chart or photo before it can go out (owner, 2026-12-04: no image, no publication)"}
+               "fingerprint": f"finding:{r.key}"[:64], "writer": f"finding-{r.kind}", "card": pic.image or None, "preview": pic.preview}
+    r.facts = {**(r.facts or {}), "picture": {k: v for k, v in pic.meta.items() if isinstance(v, (str, int, float, bool))}}
     post = await tgl.send(db, s, client, message, handle, rights, now)
     if post is None:
         return {"ok": False, "why": (s.state or {}).get("problem") or "not delivered"}

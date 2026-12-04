@@ -2,6 +2,7 @@
 once; Telegram posts it as text only (no real picture fits: no AI image, no stand-in photo) with the BREAKING tag it earned and the sources and
 @thepricechat on the last line; X posts the same words with no picture. Exceptional market moves and material updates may break too, under a
 rolling cap; filler ranks lower in a slot. No approval step, no real service."""
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -36,46 +37,60 @@ class TextTg(Tg):
         return {"message_id": 500 + len(self.sent), "chat": {"id": -100123, "type": "channel"}}
 
 
-async def test_breaking_news_goes_out_with_the_article_preview_on_telegram_and_is_held_on_x_without_a_picture(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+async def test_breaking_news_without_a_picture_is_held_on_telegram_and_x(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     _both_report(live)
     await _desk_tick(db)
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     assert ev.slot == "breaking"
     tg = TextTg()
+    # owner, 2026-12-04 (URGENT): no photo of ours and no chart -> the story is skipped, breaking news included: never the article's link
+    # preview, never the words alone
     sent = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
-    assert sent["sent"] == 501 and tg.sent[0]["image"] is None  # no photo of ours: the message carries the article's large preview
+    assert not sent["sent"] and tg.sent == []
+    db.expire_all()
+    ev = db.get(NdEvent, ev.id)
+    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held"
+    x = live["x"]
+    await engine.follow_telegram(db, get_settings(), None, 0, BETWEEN + timedelta(minutes=1))
+    assert x.posts == [] and x.uploads == []
+
+
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the wire wording
+async def test_breaking_news_goes_out_in_the_wire_wording_under_its_picture(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+    _both_report(live)
+    await _desk_tick(db)
+    tg = TextTg()
+    sent = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
+    assert sent["sent"] == 501 and tg.sent[0]["image"] is not None and "preview_url" not in tg.sent[0]
     cap = tg.sent[0]["caption"]
     assert cap.startswith("<b>BREAKING:</b> ") and "Ras Tanura" in cap
     assert cap.endswith('· <a href="https://t.me/thepricechat">@thepricechat</a>') and cap.count("\n\n") == 1  # story, then one footer line
     for poster in ("PRICE CHAT NEWS", "Verified across", "Why it matters", "AI illustration"):
         assert poster not in cap
-    db.expire_all()
-    ev = db.get(NdEvent, ev.id)
-    assert {k: ev.facts["visual"][k] for k in ("style", "kind", "layout")} == {"style": "wire", "kind": "link_preview", "layout": "link_preview"}  # owner, 2026-11-23: the article's preview
     x = live["x"]
-    # owner, 2026-12-04 (mandatory): no image, no publication, breaking news included. No verified photo or chart for X -> held, never words alone
-    assert await engine.follow_telegram(db, get_settings(), None, 0, BETWEEN + timedelta(minutes=1)) == "rejected"
-    assert x.posts == [] and x.uploads == []
-    post = db.get(NdPost, db.get(NdEvent, ev.id).x_post_id)
-    assert post.status == "rejected" and "No picture" in (post.error or "")
-    assert post.text.startswith("BREAKING: ") and "@" not in post.text and network.x_length(post.text) <= 280  # the wire wording is still written
+    assert await engine.follow_telegram(db, get_settings(), None, 0, BETWEEN + timedelta(minutes=1)) == "published"
+    assert x.posts[0]["text"].startswith("BREAKING: ") and "@" not in x.posts[0]["text"] and network.x_length(x.posts[0]["text"]) <= 280
 
 
-async def test_admin_can_switch_back_to_clean(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the style switch
+async def test_admin_can_switch_back_to_clean(client: Any, db: Session, live: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     network.configure(db, post_style="clean")
+    own = "Missile hits Aramco's Ras Tanura, the kingdom's largest oil export terminal"  # the writer's own headline, not an outlet's
+    monkeypatch.setattr(network, "local_copy", lambda ev: network.Copy(headline=own, short="", context="", stakes="", question="", writer="local"))
     _both_report(live)
     await _desk_tick(db)
     tg = TextTg()
     await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
     cap = tg.sent[0]["caption"]
-    # clean's own rules: sources · @thepricechat on one line; no real photo of this story exists in the test, so a text post (2026-11-16: no
-    # stand-in photo, no headline card). No JUST IN: owner, 2026-11-18, a label only for a MAJOR consequence within 90 minutes of the report
+    # clean's news format (owner, 2026-12-04): the uploaded picture, one short headline, then the source and @thepricechat on one line;
+    # no description, no context sentence. JUST IN: owner, 2026-11-18, a label only for a MAJOR consequence within 90 minutes
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     # 2026-11-23: the editor rates a missile strike on Saudi Aramco's oil terminal MAJOR (an attack on energy), so JUST IN is the owner's rule
     # applied, not broken; the label follows the tier
     assert cap.startswith("<b>JUST IN:</b>") == (ev.facts["editor"]["tier"] == "major")
-    assert cap.endswith(' · <a href="https://t.me/thepricechat">@thepricechat</a>')
-    assert ev.facts["visual"]["style"] == "clean" and tg.sent[0]["image"] is None
+    parts = cap.split("\n\n")
+    assert len(parts) == 2 and parts[0].endswith(own) and re.sub(r"<[^>]+>", "", parts[1]).endswith("@thepricechat") and "\n" not in parts[1], cap
+    assert ev.facts["visual"]["style"] == "clean" and tg.sent[0]["image"] is not None
 
 
 # ---------------------------------------------------------------- the breaking lane in the wire style

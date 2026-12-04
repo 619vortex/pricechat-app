@@ -133,16 +133,17 @@ async def send(db: Session, d: EdDecision, now: datetime, settings: Any, state: 
     if rights is None:
         return {"sent": False, "why": problem}
     dr = draft(d)
-    from app.newsdesk import preview
+    from app.newsdesk import lanepictures
 
-    # owner, 2026-12-04 (mandatory): no image, no publication. The article's preview counts only when its page offers a large real photo
-    got, _ = await preview.first_working([x for x in [dr["link"], *[str(m.get("link") or "") for m in (d.sources or [])[:3]]] if x], story=d.title or "")
-    if got is None:
-        d.facts = {**(d.facts or {}), "pipeline": {**p, "status": "held", "holds": [*p.get("holds", []), "no picture: no article with a large preview picture"]}}
+    # owner, 2026-12-04 (mandatory): no image, no publication, and an article's link preview is not a picture: the shared picture pipeline
+    pic = await lanepictures.for_story(d.title or dr["headline"], dr["plain"], [{"name": m.get("name"), "url": m.get("link")} for m in (d.sources or [])[:6]],
+                                       "news", d.facts or {}, platform="telegram", db=db, now=now)
+    if not pic.image:
+        d.facts = {**(d.facts or {}), "pipeline": {**p, "status": "held", "holds": [*p.get("holds", []), f"no picture: {pic.why[:200]}"]}}
         return {"sent": False, "why": "no picture (no image, no publication)"}
     message = {"link": f"editor:{d.id}", "title": d.title, "headline": dr["headline"], "plain": dr["plain"], "html": dr["html"],
                "source": dr["source"] or "Price Chat", "sources": [{"name": m.get("name"), "url": m.get("link")} for m in (d.sources or [])[:6]],
-               "fingerprint": f"editor:{d.key}"[:64], "writer": "ai-editor", "preview": got.url,
+               "fingerprint": f"editor:{d.key}"[:64], "writer": "ai-editor", "card": pic.image, "preview": "",
                "label": "BREAKING" if d.urgency == "breaking" else "", "evidence": (d.facts or {}).get("confirmed_by", "")}
     post = await tgl.send(db, tgl.settings_row(db), client, message, handle, rights, now)
     if post is None:

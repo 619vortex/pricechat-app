@@ -10,14 +10,14 @@ EVERY existing accuracy gate:
 - own words: the first sentence may not be the outlet's headline (owner: "no copied wording").
 The Terminal's market-relevance filters are deliberately NOT applied (owner, 2026-12-03).
 
-Picture: the News Desk's subject library (app/newsdesk/photography: a licensed Wikimedia Commons photograph whose licence is read live
-from Commons every time) or text only. Never a picture from a Telegram post.
+Picture: the News Desk's own pipeline (app/newsdesk/lanepictures, owner 2026-12-04): a V4 chart for a market move, the Visual Editor's
+licensed photograph of the person, company, place or event (licence read live from Commons every time), else the source article's own
+large link preview. Nothing: the candidate is held (no image, no publication). Never a picture from a Telegram post.
 """
 
 from __future__ import annotations
 
 import html as _html
-import io
 import logging
 import re
 from typing import Any
@@ -139,25 +139,33 @@ def picture_plan(text: str) -> dict[str, Any]:
     return {"plan": "library", "subject": s.key, "name": s.name} if s is not None else {"plan": "text_only", "why": "no library subject in the words"}
 
 
-async def fetch_picture(text: str) -> tuple[bytes | None, dict[str, Any]]:
-    """The licensed photograph (live licence check on Commons), framed for Telegram; (None, why) for text only."""
-    from app.newsdesk import photography
+def outlet_sources(c: PlCandidate) -> list[dict[str, Any]]:
+    from app.pulse import engine
 
-    s = photography.subject_of(text or "")
-    if s is None:
-        return None, {"plan": "text_only", "why": "no library subject in the words"}
-    got = await photography.library_photo(s)
-    if got is None:
-        return None, {"plan": "text_only", "why": f"no {s.name} photograph with a verified licence right now"}
-    img, meta = got
-    framed, _box = photography.frame(img, "telegram")
-    buf = io.BytesIO()
-    framed.convert("RGB").save(buf, format="JPEG", quality=88)
-    return buf.getvalue(), {"plan": "library", "subject": s.key, "url": meta.get("url"), "page": meta.get("page"), "credit": meta.get("credit"),
-                            "licence": meta.get("licence")}
+    return [{"name": x.get("name"), "url": x.get("url")} for x in (c.sources or []) if engine.pv.kind_of(x) in ("outlet", "primary")][:6]
+
+
+async def fetch_picture(text: str, c: PlCandidate | None = None, *, transport: Any = None, now: Any = None) -> tuple[bytes | None, dict[str, Any]]:
+    """The candidate's picture from the News Desk's own pipeline (app/newsdesk/lanepictures.for_story). (png, meta) for a chart or a photo;
+    (None, meta) with meta["preview"] when the source article's large preview is the picture; (None, meta) with meta["plan"] "held" when
+    there is none: the candidate is not sent (owner, 2026-12-04: no image, no publication)."""
+    from app.newsdesk import lanepictures
+
+    title = (c.title if c is not None else "") or (text or "").split("\n")[0]
+    words = " ".join(x for x in (text or "", (c.summary if c is not None else "") or "") if x)[:800]
+    pic = await lanepictures.for_story(title, words, outlet_sources(c) if c is not None else [], (c.category if c is not None else "") or "news",
+                                       platform="telegram", now=now, transport=transport, key=f"pulse:{getattr(c, 'id', '') or 'draft'}")
+    m = pic.meta or {}
+    meta = {"plan": pic.kind, "kind": pic.kind, "why": pic.why, "credit": pic.credit, "url": m.get("url"), "page": m.get("page"),
+            "subject": m.get("library"), "licence": m.get("licence"), "instrument": m.get("instrument"), "preview": pic.preview}
+    return (pic.image or None), {k: v for k, v in meta.items() if v not in (None, "")}
 
 
 async def still_licensed(meta: dict[str, Any]) -> bool:
+    """A queued library photograph is still in the library with a live licence. A chart is redrawn at approval and a preview re-read, so
+    neither is reused here; a searched photo is never reused without the Visual Editor's fresh look."""
     from app.newsdesk import photography
 
+    if meta.get("kind", "photo") != "photo":
+        return False
     return bool(meta.get("subject") and meta.get("url")) and await photography.still_licensed(str(meta["subject"]), str(meta["url"]))

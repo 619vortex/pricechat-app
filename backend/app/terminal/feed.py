@@ -665,11 +665,11 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
     image, pmeta = await pictures.for_topic(db, t, now, transport=transport)
     if image and pmeta.get("style") == "clean":
         message["html"], message["plain"] = clean.with_credit(message["html"], message["plain"], pmeta)
-    preview_url = str(pmeta.get("preview_url") or "") if pmeta.get("kind") == "link_preview" else ""
-    if not image and not preview_url:  # owner, 2026-12-04 (mandatory): no image, no publication; the Terminal's button included
-        raise ValueError("Not sent: no licensed picture passed the Visual Editor and no source article shows a large preview picture. "
-                         "Every post needs a picture (owner, 2026-12-04): try Regenerate in the picture panel, or choose another story.")
-    message.update({"card": image or None, "preview": preview_url})
+    preview_url = ""  # owner, 2026-12-04 (URGENT): an article's link preview is not a picture
+    if not image:  # owner, 2026-12-04 (mandatory): no image, no publication; the Terminal's button included
+        raise ValueError("Not sent: no licensed photo or chart passed the Visual Editor. Every post needs an uploaded picture (owner, "
+                         "2026-12-04; article previews don't count): try Regenerate in the picture panel, or choose another story.")
+    message.update({"card": image, "preview": ""})
     own = client is None
     if own:
         from app.telegram.service import make_client

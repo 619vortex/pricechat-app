@@ -59,24 +59,24 @@ async def approve(db: Session, cid: int, now: datetime, settings: Any, client: A
         return {"ok": False, "why": problem}
     meta = (c.draft or {}).get("image") or {}
     card = c.image_png if c.image_png and await draft.still_licensed(meta) else None
+    if card is None:  # owner, 2026-12-04: no image, no publication. The picture again, fresh: a chart redrawn, a licence re-read, a preview re-checked
+        card, meta = await draft.fetch_picture((c.draft or {}).get("text") or "", c, now=now)
+        if card is None and not meta.get("preview"):
+            engine.log(db, c, "send", False, f"no picture: {meta.get('why') or 'nothing passed'} (no image, no publication)", now)
+            db.commit()
+            return {"ok": False, "why": f"no picture: {meta.get('why') or 'no chart, photograph or article preview passed'} (owner, 2026-12-04: no image, no publication)"}
+        c.image_png, c.draft = card, {**(c.draft or {}), "image": meta}
     htm = (c.draft or {}).get("html") or ""
     plain = (c.draft or {}).get("text") or ""
     if card is not None and meta.get("credit"):
-        htm += f"\n<i>Photo: {draft._html.escape(str(meta['credit']))}</i>"
+        htm += f"\n<i>{'Chart' if meta.get('kind') == 'chart' else 'Photo'}: {draft._html.escape(str(meta['credit']))}</i>"
     lead = draft.lead_source(c) or {}
     message = {"link": f"pulse:{c.id}", "title": c.title, "headline": plain.split("\n")[0][:200], "plain": plain, "html": htm,
                "source": str(lead.get("name") or "Price Chat")[:60], "sources": [{"name": x.get("name"), "url": x.get("url")} for x in (c.sources or [])
                                                                                 if engine.pv.kind_of(x) in ("outlet", "primary")][:6],
                "fingerprint": f"pulse:{c.key}"[:64], "writer": "pulse", "card": card}
-    if card is None:  # owner, 2026-12-04 (mandatory): no image, no publication. The source article's own preview, else nothing is sent
-        from app.newsdesk import preview
-
-        got, _ = await preview.first_working([str(x.get("url") or "") for x in message["sources"]], story=c.title or "")
-        if got is None:
-            engine.log(db, c, "send", False, "no picture: no licensed photo and no article preview (no image, no publication)", now)
-            db.commit()
-            return {"ok": False, "why": "no picture: no licensed photo and no article with a large preview picture (owner, 2026-12-04: no image, no publication)"}
-        message["preview"] = got.url
+    if card is None:  # the source article's own large preview is the picture (checked by fetch_picture just now or at queue time)
+        message["preview"] = str(meta.get("preview") or "")
     c.approved_at = now
     post = await tgl.send(db, s, client, message, handle, rights, now)
     if post is None:

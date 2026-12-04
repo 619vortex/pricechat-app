@@ -56,7 +56,7 @@ async def _desk(db: Session, at: Any) -> None:
     await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
 
 
-@pytest.mark.usefixtures("x_stand_in_picture")  # owner, 2026-12-04: no image, no publication on X; this test is about speed and dedup through the whole pipeline
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication on X; this test is about speed and dedup through the whole pipeline
 @pytest.mark.parametrize("case,a,b,says", REPLAYS, ids=[r[0] for r in REPLAYS])
 async def test_replay_major_event_through_the_whole_pipeline(case: str, a: str, b: str, says: str, client: Any, db: Session, live: dict[str, Any]) -> None:
     _closed_lane(db)

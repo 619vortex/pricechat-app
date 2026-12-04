@@ -179,13 +179,17 @@ async def test_a_post_with_no_picture_no_preview_and_no_owner_choice_is_never_se
     assert not lane._paused(lane.settings_row(db), NOW)  # held, not a Telegram problem: the lane keeps running
 
 
-async def test_the_article_preview_goes_as_telegrams_own_preview_above_the_words(db: Any) -> None:
+async def test_an_article_preview_alone_is_never_sent(db: Any) -> None:
+    """Owner, 2026-12-04 (URGENT): "Article previews are NOT acceptable as images ... disable article link previews completely." A message
+    whose only picture would be the article's link preview is held: nothing goes to Telegram."""
+    from sqlalchemy import select
+
+    from app.models.newsdesk import NdTelegramPost
     from app.newsdesk import telegram as lane
 
     tg = _Tg()
     post = await lane.send(db, lane.settings_row(db), tg, _message(preview=ART), "@Pricechatupdates", RIGHTS, NOW)
-    assert post is not None and post.status == "delivered"
-    assert tg.sent == [{"photo": False, "caption": "words", "html": True, "silent": True, "preview_url": ART}]
+    assert post is None and tg.sent == [] and db.scalars(select(NdTelegramPost)).first() is None
 
 
 async def test_not_even_an_owners_text_only_flag_sends_the_words_alone(db: Any) -> None:
@@ -276,9 +280,9 @@ async def test_the_terminal_button_refuses_a_text_only_send_even_when_asked(db: 
     t = await verified_topic(db)
     _no_picture(monkeypatch)
     tg = Tg()
-    with pytest.raises(ValueError, match="Every post needs a picture"):
+    with pytest.raises(ValueError, match="Every post needs an uploaded picture"):
         await feed.publish_telegram(db, get_settings(), t, None, client=tg)
-    with pytest.raises(ValueError, match="Every post needs a picture"):  # owner, 2026-12-04: the old "Send without picture" choice is gone
+    with pytest.raises(ValueError, match="Every post needs an uploaded picture"):  # owner, 2026-12-04: the old "Send without picture" choice is gone
         await feed.publish_telegram(db, get_settings(), t, None, client=tg, text_ok=True)
     assert tg.sent == []
 
@@ -303,7 +307,8 @@ async def test_the_terminal_button_sends_the_licensed_photo_with_its_credit(db: 
     assert any(r[0] == meta["url"] for r in lane.settings_row(db).state["used_photos"])  # one photograph, one story
 
 
-async def test_the_terminal_button_uses_the_articles_preview_when_no_licensed_photo_passes(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_terminal_button_never_uses_the_articles_preview_when_no_licensed_photo_passes(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-04 (URGENT): an article's link preview is not a picture; the owner's button refuses rather than send it."""
     from app.config.settings import get_settings
     from app.terminal import feed
     from tests.test_newsdesk_telegram import Tg
@@ -313,8 +318,9 @@ async def test_the_terminal_button_uses_the_articles_preview_when_no_licensed_ph
     p = preview.Preview(ART, True, "", IMG, 1200, 720, "Reuters", "Russia launches missile strikes on Kyiv")
     _no_picture(monkeypatch, b"", preview.meta_for(p, {}))
     tg = Tg()
-    out = await feed.publish_telegram(db, get_settings(), t, None, client=tg)
-    assert out["ok"] and tg.sent[0]["card"] is False and tg.sent[0]["preview_url"] == ART and out["picture"]["kind"] == "link_preview"
+    with pytest.raises(ValueError, match="article previews don't count"):
+        await feed.publish_telegram(db, get_settings(), t, None, client=tg)
+    assert tg.sent == []
 
 
 # --- 7. the library's new subjects (owner, 2026-11-23: "expand the approved image library using properly licensed sources") ---------------

@@ -158,7 +158,7 @@ def audit_image(headline: str, image: bytes | None, meta: dict[str, Any], platfo
         problems.append("no credit drawn on the picture")
     elif len(credit) > CREDIT_MAX or not clean.drawable(credit):
         problems.append(f"credit too long or undrawable for a phone ({len(credit)} characters)")
-    if lib:
+    if lib and not lib.startswith("emblem:"):  # an emblem (app/newsdesk/emblems) is chosen by its own rule: the story names it
         people = {s.key for s in photography.PEOPLE} | {p[0].key for p in photography.PAIRS} | {t[0].key for t in photography.TRIOS}
         named = photography.people_of(headline)
         subject = photography.subject_of(headline)

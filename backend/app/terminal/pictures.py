@@ -58,8 +58,9 @@ def _used(db: Session) -> tuple[set[str], list[list[Any]]]:
 
 
 async def picture_of(db: Session, ev: NdEvent, now: datetime, *, transport: Any = None, platform: str = "telegram") -> tuple[bytes, dict[str, Any]]:
-    """The picture a post of this event carries: a licensed picture, else the article's preview, else held (b"" and the reasons)."""
-    from app.newsdesk import preview, visual
+    """The picture a post of this event carries: a licensed picture, else held (b"" and the reasons). Owner, 2026-12-04 (URGENT): an
+    article's link preview is not a picture."""
+    from app.newsdesk import visual
 
     used, records = _used(db)
     try:
@@ -68,12 +69,7 @@ async def picture_of(db: Session, ev: NdEvent, now: datetime, *, transport: Any 
         return b"", {"kind": "held", "layout": "held", "why": f"the story's figures did not check out: {e}"}
     if image:
         return image, meta
-    links = [str(x.get("url") or "") for x in ev.sources or []]
-    got, looks = await preview.first_working(links, transport)
-    if got is not None:
-        return b"", preview.meta_for(got, meta)
-    return b"", {**meta, "kind": "held", "layout": "held", "previews": [p.out() for p in looks],
-                 "why": meta.get("why") or "no licensed picture passed the Visual Editor"}
+    return b"", {**meta, "kind": "held", "layout": "held", "why": meta.get("why") or "no licensed picture passed the Visual Editor"}
 
 
 async def for_topic(db: Session, t: TtTopic, now: datetime, *, transport: Any = None, fresh: bool = False) -> tuple[bytes, dict[str, Any]]:

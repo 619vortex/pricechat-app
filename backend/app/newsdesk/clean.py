@@ -156,6 +156,57 @@ def _esc(text: str, quote: bool = False) -> str:
     return _html_escape(text, quote=quote)
 
 
+def headline_caption(c: Any, links: list[Any] | None = None, *, prefix: str = "", outlets: list[str] | None = None) -> tuple[str, str, str]:
+    """Owner, 2026-12-04 ("Restore the clean Watcher Guru-style presentation"; "Preserve source attribution where required, without
+    displaying large article previews"): the uploaded picture carries the caption: one short headline (with its earned label), then the
+    source and @thepricechat on one line. No description. The source is a link on Telegram, which shows no preview under a photo.
+    (HTML, plain with the signature, plain without it: what the checks read.)"""
+    head = str(getattr(c, "headline", "") or "").strip()
+    story = f"{prefix} {head}" if prefix else head
+    lead = f"<b>{_esc(prefix)}</b> {_esc(head)}" if prefix else _esc(head)
+    src_html, src_plain = _source_links(list(links or [])[:1], (outlets or [])[:1])
+    src_html = src_html.replace("🔗 ", "")
+    sig_html = f'<a href="{HANDLE_URL}">{HANDLE}</a>'
+    footer_html = f"{src_html} · {sig_html}" if src_html else sig_html
+    footer_plain = f"{src_plain} · {HANDLE}" if src_plain else HANDLE
+    checked = f"{story}\n\n{src_plain}" if src_plain else story
+    return f"{lead}\n\n{footer_html}", f"{story}\n\n{footer_plain}", checked
+
+
+def headline_x(c: Any, links: list[Any] | None = None, *, prefix: str = "", outlets: list[str] | None = None) -> str:
+    """The same headline on X, under the same uploaded picture, with the source named but not linked (a link would add the article's
+    card) and no description."""
+    head = str(getattr(c, "headline", "") or "").strip()
+    _, src_plain = _source_links(list(links or [])[:1], (outlets or [])[:1])
+    story = f"{prefix} {head}" if prefix else head
+    return f"{story}\n\n{src_plain}" if src_plain else story
+
+
+_QUAL = r"(?:nearly|almost|up\s+to|as\s+much\s+as|at\s+least|more\s+than|over|under|less\s+than|fewer\s+than|as\s+many\s+as)"
+_FIG = r"\$?\d[\d,]*(?:\.\d+)?\s*(?:%|percent|[kmb]n?\b|million|billion|trillion)?"
+_QUALIFIED = re.compile(rf"\b{_QUAL}\s+({_FIG})", re.I)
+_ANY_FIG = re.compile(_FIG, re.I)
+_HEDGE = re.compile(rf"\b(?:{_QUAL[3:-1]}|could|may|might|seen|estimated|about|around|roughly|some)\b", re.I)
+
+
+def _num(fig: str) -> str:
+    return re.sub(r"[^\d.]", "", fig or "").rstrip(".")
+
+
+def dropped_qualifier(headline: str, source: str) -> str:
+    """Why the headline overstates a figure, or "": the reporting gives it only with a limit ("nearly 5%", "up to $500M", "more than 100")
+    and the headline prints it bare ("up 5%", "costs $500M"). Owner, 2026-11-13: accuracy is a hard gate."""
+    qualified = {_num(m.group(1)) for m in _QUALIFIED.finditer(source or "")}
+    if not qualified:
+        return ""
+    plain = {_num(m.group(0)) for m in _ANY_FIG.finditer(_QUALIFIED.sub(" ", source or ""))}
+    for m in _ANY_FIG.finditer(headline or ""):
+        n = _num(m.group(0))
+        if n and n in qualified and n not in plain and not _HEDGE.search((headline or "")[max(0, m.start() - 40):m.start()]):
+            return f"the reporting says {n} only with a limit (nearly, up to, more than...): the headline prints it bare"
+    return ""
+
+
 def prefix_for(ev: Any) -> str:
     f = getattr(ev, "facts", None) or {}
     kicker = str(f.get("kicker") or "")
@@ -164,6 +215,8 @@ def prefix_for(ev: Any) -> str:
     if kicker.startswith("UPDATE") or getattr(ev, "kind", "") == "update":
         return "UPDATE:"
     label = str(getattr(ev, "label", "") or "")
+    if label in (JUST_IN_LABEL, BREAKING_LABEL) and getattr(ev, "slot", "") == "slot":
+        return ""  # owner, 2026-12-04: BREAKING / JUST IN only for genuinely fresh developments, never on a scheduled slot's post
     if label in (JUST_IN_LABEL, BREAKING_LABEL):  # the desk's own label, still true when it goes out: never "JUST IN" on a story hours old
         from app.newsdesk import wire
 
@@ -1062,20 +1115,30 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
         got = await photography.library_photo(who[0], transport=transport, records=records, exclude=exclude)
         if got is not None:
             return _photo_out(got, base, platform)
-    if b.cls in ("conflict", "disaster"):  # the event itself, dated, or nothing
+    if b.cls in ("conflict", "disaster"):  # the event itself, dated; else a map of where it happened (owner, 2026-12-04), else nothing
         got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)
-        return _photo_out(got, base, platform) if got is not None else text_only(base, f"no dated photograph of this {b.cls}")
+        if got is not None:
+            return _photo_out(got, base, platform)
+        if (pic := await _emblem(ev, text, b.cls, platform, transport, base)) is not None:
+            return pic
+        return text_only(base, f"no dated photograph or map of this {b.cls}")
     person = person_subject(ev)
     lib = photography.subject_of(text)
     if person and not (lib and not lib.fallback and lib.rx().search(text).start() < text.find(person.split()[-1])):
         got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)  # the person first in its plans
         if got is not None:
             return await _person_out(got, ev, text, used, transport, records, base, platform)
+    if lib is not None and lib.key in photography.PORTRAITS and (pic := await _emblem(ev, text, b.cls, platform, transport, base, logo_first=lib.key)) is not None:
+        return pic  # owner, 2026-12-04: a company's own logo rather than its chief's portrait (12-02: Binance's hacking story showed CZ)
     if lib is not None and lib.key in photography.PORTRAITS and (ACT_OF_VIOLENCE.search(text) or ACCUSATION.search(text)):
         # a company shown by its chief's portrait: never on a story of violence (validation.audit_image's rule, applied before), and never on
         # a charge, arrest or crime story, where the face reads as the accused's (audit 2026-12-01, TG81: "Saudi national charged in OpenAI
-        # bugging" carried Sam Altman's portrait)
+        # bugging" carried Sam Altman's portrait). The company's own logo instead, when the emblem library has it (owner, 2026-12-04)
+        if (pic := await _emblem(ev, text, b.cls, platform, transport, base, logo_first=lib.key)) is not None:
+            return pic
         lib = None
+    if lib is not None and not photography.asset_leads(text, lib):
+        lib = None  # owner, 2026-12-04: a stock coin or oil field only for a story about the asset itself (photography.asset_leads)
     if lib is not None:
         got = await photography.library_photo(lib, transport=transport, records=records, exclude=exclude)
         if got is not None:
@@ -1083,9 +1146,27 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
     got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)
     if got is not None:
         return await _person_out(got, ev, text, used, transport, records, base, platform)
-    # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph -> text only; no drawn poster stands in (the outage graphic
+    # owner, 2026-12-04: no photograph, but the story names an agency, a company or a country: its seal, logo or flag from the emblem
+    # library (app/newsdesk/emblems: real, licence-checked files, never a drawn poster)
+    if (pic := await _emblem(ev, text, b.cls, platform, transport, base)) is not None:
+        return pic
+    # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph -> no picture; no drawn poster stands in (the outage graphic
     # was such a stand-in)
-    return text_only(base, f"no photograph shows this {b.cls} story's subject")
+    return text_only(base, f"no photograph or emblem shows this {b.cls} story's subject")
+
+
+async def _emblem(ev: Any, text: str, cls: str, platform: str, transport: Any, base: dict[str, Any], logo_first: str = "") -> tuple[bytes, dict[str, Any]] | None:
+    from app.newsdesk import emblems
+
+    e = emblems.choose(text, str(getattr(ev, "summary", "") or ""), event_class=cls, logo_first=logo_first)
+    if e is None:
+        return None
+    got = await emblems.picture(e, platform, transport=transport)
+    if got is None:
+        return None
+    data, meta = got
+    logger.info("visual editor: event %s gets the %s of %s", getattr(ev, "id", None), e.kind, e.name)
+    return data, {**base, **meta}
 
 
 async def _quote_check(ev: Any, transport: Any, now: datetime | None, db: Any) -> Any:

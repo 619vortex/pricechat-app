@@ -81,18 +81,18 @@ async def _link_card(monkeypatch: pytest.MonkeyPatch, works: bool) -> list[Any]:
     return looked
 
 
-async def test_a_tweet_with_a_link_goes_with_the_articles_card_when_no_licensed_photo_exists(db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Owner, 2026-12-04: no image, no publication. A link counts only when its article shows a large real photo (the same check as
-    Telegram's article preview); the licensed photo is looked for first."""
-    asked = found(monkeypatch, b"")
+async def test_a_link_alone_never_counts_as_the_picture_on_x(db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-04 (second brief): "A link alone does not qualify." Even when the article shows a large photo, X's link card is the
+    publisher's, not an uploaded picture: with no chart or licensed photograph the tweet is held, and the link card is not even looked at."""
+    asked = found(monkeypatch, b"", "no licensed photo of Bybaz")
     looked = await _link_card(monkeypatch, True)
     post = await pending(db, web)
-    post.text = post.text + "\n\nhttps://coindesk.test/1"  # X shows the linked article's own card
+    post.text = post.text + "\n\nhttps://coindesk.test/1"
     db.commit()
     monkeypatch.setattr(engine.gates, "gate", lambda *a, **k: {"ok": True, "reason": "", "checks": []})
     monkeypatch.setattr(engine, "final_problems", lambda p: [])
-    assert await approve(db, web, post) == "published"
-    assert len(asked) == 1 and looked == [["https://coindesk.test/1"]] and web.uploaded == [] and len(web.posted) == 1
+    assert await approve(db, web, post) == "held"
+    assert len(asked) == 1 and looked == [] and web.uploaded == [] and web.posted == []
 
 
 async def test_a_link_whose_article_shows_no_photo_is_held(db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:

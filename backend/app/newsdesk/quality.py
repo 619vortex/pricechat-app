@@ -206,9 +206,45 @@ def already_posted(db: Any, ev: Any, now: Any) -> str | None:
     told += [(str((p.facts or {}).get("title") or ""), p.created_at) for p in db.scalars(select(NdPost).where(
         NdPost.status.in_(("published", "uncertain")), NdPost.created_at >= since, NdPost.key != own))]
     for other, at in told:
-        if other and (other.strip().lower() == title.lower() or same_story(title, other)):
+        if other and (other.strip().lower() == title.lower() or same_story(title, other)
+                      or (at is not None and abs((now - at).total_seconds()) <= 48 * 3600 and same_toll(title, other))):
             return f"already posted on {at:%d %b %H:%M}: {other[:90]!r}"
     return None
+
+
+_NUMBER_WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                                                    "sixteen seventeen eighteen nineteen twenty".split())}
+_SPELLING = {"centre": "center", "centres": "centers", "defence": "defense", "programme": "program", "metre": "meter", "theatre": "theater",
+             "organisation": "organization", "harbour": "harbor", "offence": "offense"}
+
+
+def _plain_words(text: str) -> str:
+    return re.sub(r"[A-Za-z]+", lambda m: _NUMBER_WORDS.get(m.group(0).lower()) or _SPELLING.get(m.group(0).lower()) or m.group(0), text or "")
+
+
+def same_toll(a: str, b: str) -> bool:
+    """One deadly incident told twice in other words (Telegram 280 and 281, 2026-12-04: "Five reported dead in serious incident at Russian
+    nuclear centre" / "Emergency at Russian nuclear research center kills 5"): the same death toll, the same country, and at least two other
+    key words in common once spellings ("centre"/"center") and number words ("five"/"5") are made the same."""
+    from app.newsdesk import newsworthy as nw
+
+    pa, pb = _plain_words(a), _plain_words(b)
+    ea, eb = nw.event_of(pa), nw.event_of(pb)
+    ta, tb = ea.deaths or _toll(pa), eb.deaths or _toll(pb)
+    if not ta or ta != tb or not ((ea.states | ea.places) & (eb.states | eb.places)):
+        return False
+    place = {w[:5].lower() for w in " ".join(sorted(ea.states | ea.places | eb.states | eb.places)).split()}
+    shared = {w for w in ea.title_stems & eb.title_stems if w not in place and w not in _DEATH_STEMS and not w.isdigit()}
+    return len(shared) >= 1
+
+
+_DEATH_STEMS = {"kills", "kille", "dead", "death", "dies", "died"}
+_TOLL = re.compile(r"\b(\d+)\s+(?:[a-z]+\s+){0,2}(?:dead|killed|died)\b", re.I)
+
+
+def _toll(text: str) -> int:
+    m = _TOLL.search(text)
+    return int(m.group(1)) if m else 0
 
 
 def checks_same(a: str, b: str) -> bool:
@@ -251,6 +287,8 @@ def incident_kinds(title: str) -> set[str]:
 
 def same_incident(a: str, b: str, hours_apart: float) -> bool:
     """Whether two headlines report one incident (see the rules above)."""
+    if hours_apart <= 48 and same_toll(a, b):  # the same death toll at the same place (Telegram 280/281, 2026-12-04)
+        return True
     from app.newsdesk import newsworthy
 
     ea, eb = newsworthy.event_of(a or ""), newsworthy.event_of(b or "")

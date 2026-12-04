@@ -127,9 +127,9 @@ async def test_a_pin_that_no_longer_passes_the_licence_check_is_not_published(db
     assert meta.get("url") != _rec(1).url and image == b"" and meta["kind"] == "text"  # gold 0 was turned down: text only
 
 
-async def test_a_no_photo_pin_still_looks_for_the_article_preview_and_else_is_held(db: Any, library: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Owner, 2026-12-04 (mandatory): no image, no publication. "No photo" no longer means words alone: the article's own preview is
-    looked up, and with none the post is held."""
+async def test_a_no_photo_pin_is_held_and_the_articles_preview_is_never_looked_up(db: Any, library: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-04 (mandatory): no image, no publication. "No photo" never means words alone, and (URGENT, same day) "Article
+    previews are NOT acceptable as images": the post is held without even looking for the article's preview."""
     from app.newsdesk import preview
 
     library["records"] = []
@@ -150,7 +150,7 @@ async def test_a_no_photo_pin_still_looks_for_the_article_preview_and_else_is_he
     db.commit()
     got = await pictures.for_event(db, ev.id, NOW)
     assert got is not None and got[0] == b"" and pictures.out(got[0], got[1])["held"], got
-    assert looked  # the article's preview was looked for
+    assert not looked  # the article's preview is not a picture: never looked for
 
 
 async def test_a_sent_post_is_never_regenerated(db: Any, library: dict[str, Any]) -> None:

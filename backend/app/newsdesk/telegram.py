@@ -202,12 +202,9 @@ async def compose(settings: Settings, ev: NdEvent, transport: Any = None, *, db:
         if result.ok:
             # owner, 2026-12-01: the branded headline card is gone from every path. Owner, 2026-12-04: no image, no publication: the
             # source article's own preview is this format's picture; with none, has_picture holds the post
-            from app.newsdesk import preview
-
-            got, _ = await preview.first_working([x["url"] for x in srcs], transport, story=ev.title or ev.headline or "")
             return {"headline": ev.headline, "summary": summary, "html": h, "plain": plain, "sources": srcs, "writer": origin, "card": None, "choice": choice,
                     "link": f"event:{ev.id}", "title": ev.title, "source": (srcs[0]["name"] if srcs else "Price Chat")[:60], "fingerprint": checks.fingerprint(ev.headline),
-                    "label": b.label, "evidence": ev.evidence, "preview": got.url if got is not None else ""}, ""
+                    "label": b.label, "evidence": ev.evidence, "preview": ""}, ""
         logger.info("tgnews: %s text refused: %s", origin, result.reason)
     return None, result.reason if result else "nothing to say"
 
@@ -259,6 +256,11 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
             pkg = None
         if pkg is not None:
             ev.facts = f = {**f, "package": pkg.out()}
+        if pkg is None and ev.kind in ("news", "update"):
+            # owner, 2026-12-04: one short, accurate headline (the local writer's, else the desk's factual one, app/newsdesk/network). The
+            # older fallback printed the outlet's headline with its description and source list: a news story whose headline failed
+            # every check is skipped instead
+            return None, f"{HOLD} no headline passed its accuracy checks"
     head = visual.post_headline(ev)
     src = visual.source_name(ev)
     plain = f"{head}\n\nSource: {src}"
@@ -283,22 +285,13 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
         return None, f"no picture could be made ({type(e).__name__})"
     preview_url = ""
     text_ok = False  # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. No text-only post on any path, the owner's included
-    if not image:  # no licensed photo or chart: the source article's own large preview (what the channel carried 11-23..11-30), else held
-        from app.newsdesk import preview
-
-        links = [x.url for x in pkg.links if x.kind != "pricechat"] if pkg is not None else []
-        links += [str(x.get("url") or "") for x in ev.sources or []]
-        got, looks = await preview.first_working(links, transport, story=str(getattr(ev, "title", "") or getattr(ev, "headline", "") or ""))
-        if got is None:
-            # owner, 2026-12-04 (mandatory): no relevant licensed photo, no chart and no working article preview -> NOT PUBLISHED. The story
-            # is held (the Terminal can find it a picture) and the slot takes another one. Never text only, never a drawn card (2026-12-01)
-            why = "; ".join(f"{p.url and preview.site_of(p.url)}: {p.why}" for p in looks) or "the story has no source article link"
-            ev.facts = {**(ev.facts or {}), "visual": {**meta, "kind": "held", "layout": "held", "previews": [p.out() for p in looks]}}
-            logger.info("tgnews: event %s held, no picture: no licensed photo or chart and no working article preview (%s)", ev.id, why[:300])
-            return None, f"{HOLD} no picture: no licensed photo or chart and no working article preview ({why[:200]})"
-        else:
-            meta = preview.meta_for(got, meta)
-            preview_url = got.url
+    if not image:
+        # owner, 2026-12-04 (URGENT, after the Meduza post 279): "Article previews are NOT acceptable as images ... Standalone, relevant image
+        # uploaded directly ... If a suitable, permitted standalone image is unavailable, skip the story." No licensed photo or chart: the
+        # story is skipped (held for the Terminal) and the slot takes another one. Never an article preview, never text, never a drawn card.
+        ev.facts = {**(ev.facts or {}), "visual": {**meta, "kind": "held", "layout": "held"}}
+        logger.info("tgnews: event %s skipped, no standalone picture (no licensed photo or chart): %s", ev.id, str(meta.get("why") or "")[:200])
+        return None, f"{HOLD} no picture: no licensed photo or chart to upload (article previews are not pictures, owner 2026-12-04)"
     ev.facts = f = {**(ev.facts or {}), "visual": meta}  # the picture's own record (number_check) is kept, not the facts from before it
     if s is not None:  # what the picture looked like, so the next ones look different
         seen = {k: meta.get(k) for k in ("kind", "motif", "palette", "layout", "tone", "design")}
@@ -312,7 +305,9 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
     if pkg is not None and meta.get("style") == "clean":  # a photographer's name the picture couldn't draw: credited in the caption
         from app.newsdesk import clean
 
-        if not clean.is_chart_post(ev) and clean.is_chart_post(ev, str(meta.get("layout") or "")):  # a story whose picture has the chart
+        # a story whose picture has the chart. Never a news story (owner, 2026-12-04): its caption stays the one short headline and
+        # @thepricechat, under a chart as under a photo (no description, no source line, no links)
+        if not clean.is_chart_post(ev) and clean.is_chart_post(ev, str(meta.get("layout") or "")) and ev.kind not in ("news", "update"):
             clean.chart_recaption(pkg, ev, rows, x_links=network.x_links_on(desk_state))
             ev.facts = {**(ev.facts or {}), "package": pkg.out()}  # X posts the same words, under the same picture
         pkg.telegram_html, pkg.telegram_plain = clean.with_credit(pkg.telegram_html, pkg.telegram_plain, meta)
@@ -378,20 +373,23 @@ def expire(db: Session, now: datetime) -> None:
     db.commit()
 
 
+# Telegram's answers about the picture itself (its file, size or type), as opposed to a refusal of the post (rights, chat): only these
+# mean "this picture can't go"; anything else is a refusal and pauses the lane (send()), so a missing right is never retried every run
+_PICTURE_REFUSAL = re.compile(r"PHOTO_|IMAGE_|wrong file|file must|wrong type|HTTP URL|dimension|too big|bad image|failed to get", re.I)
+
+
 async def _deliver(client: Any, chat_id: int, message: dict[str, Any]) -> dict[str, Any]:
-    """A card goes as a photo with the message as its caption. If Telegram refuses the photo, nothing went out, so the text goes alone.
-    An update replies to the message it follows up."""
+    """The uploaded picture with the message as its caption (a photo caption never shows a link preview). Owner, 2026-12-04: no picture,
+    or Telegram refused it, and nothing goes out: never the words alone, never an article's link preview. An update replies to its original."""
     extra = {"reply_to": message["reply_to"]} if message.get("reply_to") else {}
-    if message.get("card"):
-        try:
-            return await client.send_photo(chat_id, message["card"], caption=message["html"], html=True, silent=True, **extra)
-        except TelegramRequestError as e:
-            if not message.get("preview"):  # owner, 2026-12-04: never the words alone
-                raise NoPicture(f"Telegram refused the picture ({e}): nothing was sent") from e
-            logger.info("tgnews: the picture was refused (%s): the article's preview goes instead", e)
-    if message.get("preview"):  # the source article's own preview, shown by Telegram large and above the words (app/newsdesk/preview)
-        return await client.send_message(chat_id, message["html"], html=True, silent=True, preview_url=message["preview"], **extra)
-    raise NoPicture("no picture and no article preview: nothing was sent (owner, 2026-12-04: no image, no publication)")
+    if not message.get("card"):
+        raise NoPicture("no uploaded picture: nothing was sent (owner, 2026-12-04: article previews are not pictures)")
+    try:
+        return await client.send_photo(chat_id, message["card"], caption=message["html"], html=True, silent=True, **extra)
+    except TelegramRequestError as e:
+        if not _PICTURE_REFUSAL.search(str(e)):  # a refusal of the post itself (rights, chat): send() pauses the lane as before
+            raise
+        raise NoPicture(f"Telegram refused the picture ({e}): nothing was sent") from e
 
 
 class NoPicture(Exception):
@@ -399,9 +397,10 @@ class NoPicture(Exception):
 
 
 def has_picture(message: dict[str, Any]) -> bool:
-    """A picture (licensed photo, V4 chart, card) or the source article's own preview. Owner, 2026-12-04 (mandatory): NO IMAGE = NO
-    PUBLICATION on every path to the channel (news, breaking, Pulse, AI editor, findings, the Terminal's own send): "text_ok" no longer counts."""
-    return bool(message.get("card") or message.get("preview"))
+    """An uploaded picture (a licensed photo or a V4 chart). Owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION on every path to
+    the channel (news, breaking, Pulse, AI editor, findings, the Terminal's own send). Neither "text_ok" nor an article's link preview counts
+    ("Article previews are NOT acceptable as images")."""
+    return bool(message.get("card"))
 
 
 async def send(db: Session, s: NdTelegramSettings, client: Any, message: dict[str, Any], handle: str, rights: dict[str, Any], now: datetime) -> NdTelegramPost | None:
@@ -410,7 +409,7 @@ async def send(db: Session, s: NdTelegramSettings, client: Any, message: dict[st
         logger.warning("tgnews: not sent, %s: %s", engine.emergency_stop(db), message.get("headline"))
         return None
     if not has_picture(message):
-        logger.warning("tgnews: not sent, no picture and no article preview (held for review): %s", message.get("headline"))
+        logger.warning("tgnews: not sent, no uploaded picture (held for review): %s", message.get("headline"))
         return None
     post = NdTelegramPost(story_link=message["link"][:500], title=message["title"][:300], headline=message["headline"][:200], text=message["plain"], source=message["source"][:60],
                           sources=message["sources"], fingerprint=message["fingerprint"], status="publishing", writer=message["writer"], chat=handle, created_at=now, updated_at=now)

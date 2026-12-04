@@ -116,7 +116,7 @@ async def _desk_tick(db: Session) -> None:
     await events.decide(db, BETWEEN, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
 
 
-async def test_a_world_monitor_event_breaks_on_telegram_with_its_preview_and_is_held_on_x_without_a_picture(client: Any, db: Session, live: dict[str, Any]) -> None:
+async def test_a_world_monitor_event_without_a_picture_is_held_on_telegram_and_on_x(client: Any, db: Session, live: dict[str, Any]) -> None:
     w = _gpu_online(client, db)
     # 1. detection: two World Monitor-catalog publishers report the same major event, 20 and 12 minutes ago
     _both_report(live)
@@ -129,13 +129,14 @@ async def test_a_world_monitor_event_breaks_on_telegram_with_its_preview_and_is_
     # 3. no GPU job (owner, 2026-11-19: no AI picture stands in for a missile strike) and so no wait for one
     assert db.scalars(select(NdRenderJob).where(NdRenderJob.event_id == ev.id)).first() is None
     tg = live["tg"]
-    # 4. publication at once: Telegram as clean text (no dated photograph of the strike exists), then X the same, no approval step
+    # 4. no dated photograph of the strike exists and no chart fits. Owner, 2026-12-04 (URGENT): "Article previews are NOT acceptable as
+    # images ... If a suitable, permitted standalone image is unavailable, skip the story": nothing goes to Telegram, neither the
+    # article's link preview nor the words alone; the story is held for the Terminal
     sent = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=5))
-    assert sent["sent"] == 501 and len(tg.sent) == 1 and tg.sent[0]["image"] is None
-    assert "<b>" in tg.sent[0]["caption"] and "Sources: DW · The National" in tg.sent[0]["caption"]  # feed links: named, not linked
+    assert not sent["sent"] and tg.sent == []
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert ev.tg_status == "delivered" and ev.facts["visual"]["kind"] == "link_preview"  # owner, 2026-11-23: the article's own preview, never bare text
+    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held" and not ev.tg_message_id
     x = live["x"]
     # owner, 2026-12-04 (mandatory): no image, no publication, breaking news included. No verified photo and no chart for X -> held, never words alone
     result = await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(minutes=1))
@@ -149,10 +150,11 @@ async def test_a_world_monitor_event_breaks_on_telegram_with_its_preview_and_is_
     await _desk_tick(db)
     await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(minutes=3))
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(minutes=3))
-    assert len(tg.sent) == 1 and x.posts == []
-    assert len(list(db.scalars(select(NdTelegramPost.id).where(NdTelegramPost.status == "sent")))) <= 1
+    assert tg.sent == [] and x.posts == []
+    assert len(list(db.scalars(select(NdTelegramPost.id).where(NdTelegramPost.status == "sent")))) == 0
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is not about pictures
 async def test_with_the_gpu_pc_offline_breaking_news_goes_at_once_with_the_desks_own_picture(client: Any, db: Session, live: dict[str, Any]) -> None:
     _both_report(live)
     await _desk_tick(db)

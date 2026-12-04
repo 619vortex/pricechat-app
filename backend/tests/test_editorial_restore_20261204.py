@@ -34,7 +34,7 @@ NOW = datetime(2026, 12, 4, 2, 34, tzinfo=timezone.utc)
 def test_text_ok_no_longer_counts_as_a_picture() -> None:
     assert lane.has_picture({"text_ok": True}) is False
     assert lane.has_picture({"card": b"png"}) is True
-    assert lane.has_picture({"preview": "https://www.aljazeera.com/news/x"}) is True
+    assert lane.has_picture({"preview": "https://www.aljazeera.com/news/x"}) is False  # owner, 2026-12-04: a preview is not a picture
 
 
 class _Tg:
@@ -66,9 +66,10 @@ async def test_a_refused_photo_never_falls_back_to_the_words_alone() -> None:
     with pytest.raises(lane.NoPicture):
         await lane._deliver(tg, -100, {"html": "Caption", "card": b"png"})
     assert tg.sent == []
-    tg = _Tg(refuse_photo=True)  # with the article's preview as well, the preview goes instead
-    await lane._deliver(tg, -100, {"html": "Caption", "card": b"png", "preview": "https://www.bbc.co.uk/news/articles/x"})
-    assert tg.sent[0]["preview_url"] == "https://www.bbc.co.uk/news/articles/x"
+    tg = _Tg(refuse_photo=True)  # owner, 2026-12-04: with the article's preview as well, still nothing (previews are not pictures)
+    with pytest.raises(lane.NoPicture):
+        await lane._deliver(tg, -100, {"html": "Caption", "card": b"png", "preview": "https://www.bbc.co.uk/news/articles/x"})
+    assert tg.sent == []
 
 
 def test_no_text_only_fallback_is_left_in_the_publishing_code() -> None:

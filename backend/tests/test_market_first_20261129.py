@@ -320,8 +320,9 @@ from tests.test_newsdesk_breaking_e2e import BETWEEN, _both_report, _desk_tick, 
 from tests.test_newsdesk_wire_e2e import TextTg  # noqa: E402
 
 
-async def test_live_channel_gets_the_branded_format_with_the_article_preview_and_x_is_unchanged(client: Any, db: Session, live: dict[str, Any],  # noqa: F811
-                                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the branded words and X's package
+async def test_live_channel_gets_the_branded_format_under_its_picture_and_x_is_unchanged(client: Any, db: Session, live: dict[str, Any],  # noqa: F811
+                                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "terminal_market_first", "live")
     _both_report(live)
     await _desk_tick(db)
@@ -332,10 +333,9 @@ async def test_live_channel_gets_the_branded_format_with_the_article_preview_and
     assert out.get("sent"), out
     sent = tg.sent[0]
     cap = sent["caption"]
-    # owner, 2026-12-04: the branded words keep the article's own large preview (11-30 this line blanked it and 253, 258, 259, 276, 277
-    # went out as text); no photo and no preview would mean held, never words alone
-    assert sent.get("preview_url") and sent["image"] is None
-    assert "Ras Tanura" in cap and cap.rstrip().endswith("@thepricechat") and "<a href" not in cap and "Source" not in cap
+    # owner, 2026-12-04 (URGENT): the branded words go as the uploaded picture's caption; never the article's link preview, never words alone
+    assert sent["image"] is not None and not sent.get("preview_url")
+    assert "Ras Tanura" in cap and cap.rstrip().endswith("@thepricechat")
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     pkg_after = dict((ev.facts or {}).get("package") or {})

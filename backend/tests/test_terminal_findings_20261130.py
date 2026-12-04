@@ -192,7 +192,29 @@ def channel(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return sent
 
 
-def test_approval_rechecks_and_a_finding_without_a_picture_is_never_sent(db: Session, channel: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+class _Falling:
+    """Hyperliquid's candles for the hours around the move: Bitcoin falling into the signal (61,000 at the end)."""
+
+    def candles(self, coin: str, interval: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        step, n = (end - start).total_seconds() / 24, 24
+        return [{"t": int((start.timestamp() + i * step) * 1000), "T": int((start.timestamp() + (i + 1) * step) * 1000) - 1,
+                 "o": 63000.0 - 2000.0 * i / n, "c": 63000.0 - 2000.0 * (i + 1) / n} for i in range(n)]
+
+
+def _no_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.newsdesk import visual
+
+    async def for_event(ev: Any, **kw: Any) -> tuple[bytes, dict[str, Any]]:
+        return b"", {"kind": "text", "why": "no photograph"}
+
+    monkeypatch.setattr(visual, "for_event", for_event)
+
+
+def test_approval_rechecks_then_the_finding_goes_with_its_own_v4_chart(db: Session, channel: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-04: no image, no publication, and "Restore professional image selection for ... Findings using the existing image
+    pipeline": a finding's own measured move is drawn as the Price Chat Terminal V4 card from Hyperliquid's candles (app/newsdesk/lanepictures)."""
+    from app.newsdesk import lanepictures
+
     btc_move(db)
     findings.tick(db, NOW, growth_flow=False)
     f = rows(db, kind="unexplained")[0]
@@ -202,9 +224,24 @@ def test_approval_rechecks_and_a_finding_without_a_picture_is_never_sent(db: Ses
     held = asyncio.run(findings.approve(db, get_settings(), object(), f.id, "owner", now=NOW + timedelta(minutes=1)))
     assert held["ok"] is False and "redistribution rights: hyperliquid" in held["why"]  # owner, 2026-11-30: not until the rights are confirmed
     monkeypatch.setattr(get_settings(), "confirmed_data_sources", "hyperliquid,SEC EDGAR,exchange announcements")
+    monkeypatch.setattr(lanepictures, "default_reader", lambda: _Falling())
     out = asyncio.run(findings.approve(db, get_settings(), object(), f.id, "owner", now=NOW + timedelta(minutes=2)))
-    # owner, 2026-12-04 (mandatory): no image, no publication. A finding has no chart or photo of its own yet (12-01: no headline card),
-    # so it is refused, never sent as words alone
+    assert out["ok"] is True and len(channel) == 1
+    sent = channel[0]
+    assert sent["card"][:4] == b"\x89PNG" and "Chart: Hyperliquid" in sent["plain"]
+    db.refresh(f)
+    assert f.status == "published" and f.facts["picture"]["kind"] == "chart"
+
+
+def test_a_finding_without_a_chart_or_photo_is_never_sent(db: Session, channel: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    btc_move(db)
+    findings.tick(db, NOW, growth_flow=False)
+    f = rows(db, kind="unexplained")[0]
+    monkeypatch.setattr(get_settings(), "terminal_findings_publish", "telegram")
+    monkeypatch.setattr(get_settings(), "confirmed_data_sources", "hyperliquid,SEC EDGAR,exchange announcements")
+    _no_photo(monkeypatch)  # and conftest's candles are empty: no chart either
+    out = asyncio.run(findings.approve(db, get_settings(), object(), f.id, "owner", now=NOW + timedelta(minutes=2)))
+    # owner, 2026-12-04 (mandatory): no image, no publication. Never sent as words alone, never a headline card (12-01)
     assert out["ok"] is False and "no picture" in out["why"] and channel == []
     db.refresh(f)
     assert f.status != "published" and not f.message_id

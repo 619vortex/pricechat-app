@@ -33,6 +33,15 @@ MIN_WIDTH, MIN_HEIGHT = 600, 314  # smaller previews show as a thumbnail, not th
 NOT_A_PHOTO = re.compile(r"(logo|favicon|placeholder|default[-_]?(?:image|og|share)|sprite|icon[-_]|apple-touch|brand[-_]?image|"
                          r"social[-_]?share[-_]?default|fallback)", re.I)
 TIMEOUT = 12.0
+# owner, 2026-12-04 ("A link alone does not qualify"): the image audit of t.me/s/Pricechatupdates found previews Telegram showed only as a
+# small thumbnail beside the text, though their pictures were large: every CNA article (209 CBS; 223, 224, 230, 237, 242 CNA). CNA's pages
+# declare a small card (twitter:card "summary"); CBS's declare a large one and still showed small. A page that declares a small card is
+# refused, and these sites are refused outright until a fresh audit shows them large.
+THUMBNAIL_SITES = frozenset({"channelnewsasia.com", "cna.asia", "cbsnews.com"})
+# a live blog or a "latest" page leads with whatever picture the newest entry has, rarely the post's story (225: a South Korean destroyer for
+# "Two Italians killed in Iranian drone attack in Kuwait", The National's "Middle East latest")
+LIVE_PAGE = re.compile(r"(/live/|/live-|liveblog|live-blog|live-updates|/latest/|-latest-|as-it-happened)", re.I)
+LIVE_TITLE = re.compile(r"^(?:live\b|.*\blive updates?\b|.*\blive:|.*\blatest:|.*\bas it happened\b|middle east latest\b)", re.I)
 
 
 @dataclass
@@ -74,6 +83,32 @@ def parse(page: str, url: str) -> tuple[str, str, str]:
     return (urljoin(url, image) if image else ""), site, title
 
 
+def small_card(page: str) -> bool:
+    """The page asks for a small preview card (twitter:card "summary", not "summary_large_image")."""
+    head = page[: page.lower().find("</head>") + 7] if "</head>" in page.lower() else page
+    return _meta(head, "twitter:card").strip().lower() == "summary"
+
+
+def text_card(data: bytes) -> bool:
+    """A headline card, not a photograph: flat, colourless and low in contrast (the audit's Meduza card, 222: grey text on a dark ground).
+    Read from the bytes already peeked; a picture that can't be decoded from them is given the benefit of the doubt."""
+    from PIL import ImageFile, ImageFilter, ImageStat
+
+    ImageFile.LOAD_TRUNCATED_IMAGES = True
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            small = img.convert("RGB").resize((96, 96))
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        ImageFile.LOAD_TRUNCATED_IMAGES = False
+    grey = small.convert("L")
+    contrast = ImageStat.Stat(grey).stddev[0]
+    flat = sum(1 for v in grey.filter(ImageFilter.FIND_EDGES).getdata() if v < 8) / (96 * 96)
+    colour = ImageStat.Stat(small.convert("HSV")).mean[1]
+    return colour < 12 and flat >= 0.78 and contrast < 32
+
+
 async def _read(client: httpx.AsyncClient, url: str, limit: int, headers: dict[str, str]) -> tuple[int, bytes, str]:
     async with client.stream("GET", url, headers=headers, timeout=TIMEOUT, follow_redirects=True) as r:
         buf = bytearray()
@@ -96,6 +131,10 @@ async def check(url: str, transport: Any = None) -> Preview:
     """Whether Telegram's preview of this article will show a real, large picture."""
     if not url.startswith("https://"):
         return Preview(url, False, "not an https link")
+    if site_of(url) in THUMBNAIL_SITES or any(site_of(url).endswith("." + s) for s in THUMBNAIL_SITES):
+        return Preview(url, False, f"{site_of(url)} previews show only as a small thumbnail on Telegram (image audit 2026-12-04)", site=site_of(url))
+    if LIVE_PAGE.search(urlparse(url).path):
+        return Preview(url, False, "a live blog: its lead picture is whatever the newest entry shows, not this story", site=site_of(url))
     try:
         async with httpx.AsyncClient(transport=transport) as client:
             status, body, final = await _read(client, url, PAGE_MAX, UA)
@@ -105,6 +144,10 @@ async def check(url: str, transport: Any = None) -> Preview:
             image, site, title = parse(page, final)
             if not image:
                 return Preview(url, False, "the article offers no preview picture (paywall, robot block or none set)", site=site, title=title)
+            if LIVE_TITLE.search(title or ""):
+                return Preview(url, False, "a live blog: its lead picture is whatever the newest entry shows, not this story", image, site=site, title=title)
+            if small_card(page):
+                return Preview(url, False, "the page asks for a small preview card: Telegram would show a thumbnail", image, site=site, title=title)
             if NOT_A_PHOTO.search(urlparse(image).path):
                 return Preview(url, False, "the preview picture is a logo or a placeholder, not a photo", image, site=site, title=title)
             status, head, _ = await _read(client, image, IMAGE_PEEK, {"User-Agent": UA["User-Agent"]})
@@ -116,6 +159,8 @@ async def check(url: str, transport: Any = None) -> Preview:
             w, h = size
             if w < MIN_WIDTH or h < MIN_HEIGHT:
                 return Preview(url, False, f"the preview picture is small ({w}x{h}): Telegram would show a thumbnail", image, w, h, site, title)
+            if text_card(head):
+                return Preview(url, False, "the preview picture is a headline card, not a photograph", image, w, h, site, title)
             return Preview(url, True, "", image, w, h, site, title)
     except httpx.HTTPError as e:
         return Preview(url, False, f"the article could not be read ({type(e).__name__})")

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -112,6 +113,7 @@ async def tick(db: Session, tg: Tg, at: datetime) -> dict[str, Any]:
     return await lane.tick(db, get_settings(), tg, at)
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is not about pictures
 async def test_both_platforms_reread_the_price_and_print_the_same_fresh_figure(db: Session) -> None:
     await desk_pass(db, NOW)
     tg = Tg()
@@ -126,6 +128,7 @@ async def test_both_platforms_reread_the_price_and_print_the_same_fresh_figure(d
     assert ev.x_status == "dry_run" and "6.4%" in db.get(NdPost, ev.x_post_id).text  # X printed what Telegram printed, read seconds before
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is not about pictures
 async def test_no_fresh_price_holds_the_post_on_both_platforms_and_a_new_one_rewrites_it(db: Session) -> None:
     await desk_pass(db, NOW)
     livedata.forget()  # 20 minutes later the desk's reading is old, and Yahoo doesn't answer (the test's fetchers return nothing)

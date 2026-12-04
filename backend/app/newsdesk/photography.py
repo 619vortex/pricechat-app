@@ -280,6 +280,30 @@ LIBRARY: tuple[Subject, ...] = (
 )
 # subjects whose photograph is a person (a company shown by its founder or chief): never on a story of violence, always captioned
 PORTRAITS = frozenset({"binance", "anthropic", "openai", "strategy"})
+# owner, 2026-12-04 image audit: a stock photograph of an asset (a bitcoin coin, an oil field at sunset, a gold bar) is the picture only of a
+# story about the asset itself. When someone else leads the headline ("BlackRock drives Bitcoin ETFs to worst month", "Coinbase CEO says
+# Bitcoin has bottomed", "Mercado Bitcoin restores services after hack", "Senate Democrats move to curb Iran war funds as oil slips"), the
+# coin or the oil field says nothing about the story (Telegram 214, 216, 244, 247, 255): the actor's own photo, the article's preview, or held.
+ASSET_PHOTOS = frozenset({"gold", "silver", "bitcoin", "ether", "oil", "dogecoin", "natgas", "copper", "grains", "stocks", "tokyo_stocks"})
+_LEAD_LABEL = re.compile(r"^\s*(?:(?:just in|breaking|update|alert|watch|exclusive)\s*[:\-–—|]\s*)*(?:the\s+|a\s+|an\s+)?", re.I)
+# where the asset comes from is no other actor: "Saudi crude output jumps 26%" is about the oil (post 163), "Senate Democrats ... as oil slips" is not
+_ORIGIN = re.compile(r"(?:(?:U\.?S\.?|UK|EU|Global|World|Gulf|American|Chinese|Russian|Iranian|Iraqi|Saudi|Emirati|Qatari|Kuwaiti|Libyan|Nigerian|"
+                     r"Venezuelan|Canadian|Mexican|Brazilian|Norwegian|British|European|Indian|Japanese|Korean|Australian|Kazakh|Asian|African)\s+)+")
+
+
+def asset_leads(text: str, subject: "Subject") -> bool:
+    """Whether the asset is the headline's own subject: nothing is named before it (labels like "JUST IN:" and an article aside), and it is
+    not part of a name ("Mercado Bitcoin", "Bitcoin Magazine" are companies)."""
+    if subject.key not in ASSET_PHOTOS:
+        return True
+    t = text or ""
+    m = subject.rx().search(t)
+    if m is None:
+        return False
+    before = t[_LEAD_LABEL.match(t).end():m.start()].strip()
+    after = re.match(r"[\s’']*([A-Z][a-z]+)", t[m.end():])
+    named_after = after is not None and after.group(1) in {"Magazine", "Suisse", "Depot", "Core", "Exchange", "Bank", "Foundation"}
+    return (not before or bool(_ORIGIN.fullmatch(before + " "))) and not named_after
 # -------------------------------------------------------------------------------------------------- people (owner, 2026-11-19)
 # "Trump/Xi/Zelensky story -> relevant real photograph of the people or event." Leaders and the market's most-named people, each file looked
 # at before it went in (official White House photos are public domain; Kremlin, Web Summit and Commons photographers' files are CC BY/BY-SA/

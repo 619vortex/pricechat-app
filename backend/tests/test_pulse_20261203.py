@@ -255,6 +255,7 @@ def test_shadow_records_what_would_publish_and_never_sends(db: Session, mode: An
     assert load.pulse_3h == 1 and load.last_1h == 1
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is not about pictures
 def test_approval_queues_and_only_the_owners_approval_sends(db: Session, mode: Any, own_words: None) -> None:
     s = mode("approval")
     channel(db)

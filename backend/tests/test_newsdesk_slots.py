@@ -172,6 +172,7 @@ async def test_priority_subjects_rank_first_but_never_lower_the_bar(db: Session)
 # --- delivery --------------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.tg_no_picture  # this test is about the picture rule itself: no stand-in picture
 async def test_a_market_check_without_its_chart_is_held_on_telegram_never_sent_as_words(db: Session) -> None:
     """Owner, 2026-12-04 (mandatory): no image, no publication. With no prices there is no chart: the market check is held, not sent as text."""
     now = SLOT + timedelta(minutes=1)

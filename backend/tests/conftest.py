@@ -398,6 +398,68 @@ def stub_x_picture(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(XClient, "upload_image", stand_in_upload)
 
 
+def stub_tg_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST HELPER: every classic-format Telegram message of the News Desk gets a stand-in uploaded picture, for tests about evidence, words,
+    timing or delivery rather than pictures (owner, 2026-12-04: no image, no publication; article previews are not pictures). The picture
+    rule itself is covered by tests/test_lane_pictures_20261204.py and the visual tests; a test marked tg_no_picture opts out."""
+    from app.newsdesk import telegram as nd_telegram
+
+    real = nd_telegram.compose
+
+    async def with_picture(*a: object, **k: object) -> object:
+        message, reason = await real(*a, **k)
+        if message is not None and not message.get("card"):
+            message = {**message, "card": b"\x89PNG\r\n\x1a\n stand-in"}
+        return message, reason
+
+    monkeypatch.setattr(nd_telegram, "compose", with_picture)
+
+
+def stub_story_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST HELPER: a story the Visual Editor finds no picture for gets a small stand-in licensed photograph (made up: nothing is read), for
+    tests about words, gates, timing or delivery rather than pictures. Owner, 2026-12-04: no image, no publication, and an article's link
+    preview is not a picture, so without this such a test's story would (rightly) be held. A real picture (a chart, a library photo) is
+    kept. The picture rules themselves: tests/test_lane_pictures_20261204.py, tests/test_newsdesk_pictures_20261123.py."""
+    import io
+
+    from PIL import Image
+
+    from app.newsdesk import visual
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 36), (40, 90, 160)).save(buf, "PNG")  # PNG: the tests' fake Telegram checks the bytes it is sent
+    real = visual.for_event
+
+    async def with_photo(ev: object, **kw: object) -> tuple[bytes, dict[str, object]]:
+        image, meta = await real(ev, **kw)
+        if image:
+            return image, meta
+        return buf.getvalue(), {"style": (meta or {}).get("style", ""), "kind": "photo", "layout": "photo", "url": f"https://upload.wikimedia.org/stand-in-{abs(hash(getattr(ev, 'key', '') or id(ev)))}.jpg",
+                                "credit_line": "Photo: Test / Wikimedia Commons (CC BY 4.0)"}
+
+    monkeypatch.setattr(visual, "for_event", with_photo)
+
+
+@pytest.fixture(autouse=True)
+def _no_emblems(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The emblem library (app/newsdesk/emblems, owner 2026-12-04) reads Commons: off in tests, so the older picture tests keep checking what
+    they were written for. A test marked real_emblem gets it (tests/test_owner_format_20261204.py)."""
+    if request.node.get_closest_marker("real_emblem"):
+        return
+    from app.newsdesk import emblems
+
+    async def none(*a: object, **k: object) -> None:
+        return None
+
+    monkeypatch.setattr(emblems, "picture", none)
+
+
+@pytest.fixture
+def stand_in_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt-in: a story with no picture gets a stand-in licensed photo (see stub_story_photo)."""
+    stub_story_photo(monkeypatch)
+
+
 @pytest.fixture
 def x_stand_in_picture(monkeypatch: pytest.MonkeyPatch) -> None:
     """Opt-in: X posts carry a stand-in picture (see stub_x_picture)."""
@@ -414,6 +476,13 @@ def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
         return None
 
     monkeypatch.setattr(_recap, "xyz_change", _no_xyz)
+    from app.newsdesk import lanepictures as _lanepictures
+
+    class _OfflineCandles:  # the lanes' V4 charts read Hyperliquid: never from a test unless the test supplies its own reader
+        def candles(self, *a: object, **k: object) -> list[object]:
+            return []
+
+    monkeypatch.setattr(_lanepictures, "default_reader", lambda: _OfflineCandles())
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_collect", "test_x_social", "test_brand_publishing_safety"):
         from app.newsdesk import events
 
@@ -435,6 +504,8 @@ def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
             # owner, 2026-12-04: no image, no publication on X. These tests check the desk's gates and delivery, not pictures: each X post
             # carries a stand-in picture (tests/test_editorial_restore_20261204.py and the visual tests cover the picture rule itself)
             stub_x_picture(monkeypatch)
+        if not request.node.get_closest_marker("tg_no_picture"):
+            stub_tg_picture(monkeypatch)  # the same for Telegram (the classic format has no picture of its own)
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_slots", "test_newsdesk_visual",
                                                   "test_newsdesk_editorial", "test_x_follows_telegram", "test_newsdesk_x_live"):
         from app.newsdesk import events as nd_events

@@ -456,7 +456,7 @@ def review(ev: Any, image: bytes, meta: dict[str, Any]) -> tuple[bytes, dict[str
             why = "not visually verified and not an editor-approved library photo (owner, 2026-11-19)"
         if not why and "photo" not in ALLOWED.get(b.cls, set()):
             why = f"a photograph does not fit a {b.cls} story"
-        if not why:
+        if not why and layout != "emblem":  # a flag, map, seal or logo is flat by design (app/newsdesk/emblems): no photo pixel rules
             try:
                 lib = bool(meta.get("library"))  # an editor-vetted library photograph (app/newsdesk/photography): only a broken download fails
                 why = pixel_problem(Image.open(io.BytesIO(image)), ui=not lib, sharp_min=35.0 if lib else SHARP_MIN) or ""

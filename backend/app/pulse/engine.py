@@ -429,11 +429,13 @@ async def step(db: Session, settings: Any, c: PlCandidate, now: datetime, mode: 
     if mode == "approval":
         from app.pulse import draft
 
-        png, meta = await draft.fetch_picture(c.draft.get("text") or "")
+        png, meta = await draft.fetch_picture(c.draft.get("text") or "", c, now=now)
         c.image_png = png
         c.draft = {**c.draft, "image": meta}
         c.status, c.queued_at = "awaiting_approval", now
-        log(db, c, "queue", True, "queued for the owner's approval" + (" with a licensed photo" if png else " (text only)"), now)
+        shown = {"chart": " with a V4 chart", "photo": " with a licensed photo", "link_preview": " with the article's preview"}.get(str(meta.get("kind")),
+                                                                                                                                 " (no picture yet: it can't be sent without one)")
+        log(db, c, "queue", True, "queued for the owner's approval" + shown, now)
         await _owner_preview(db, settings, c, now)
 
 

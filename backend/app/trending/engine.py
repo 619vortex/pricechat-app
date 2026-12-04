@@ -714,17 +714,16 @@ async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, 
         post.status, post.note = "queued", f"X guard: {problem}"
         db.commit()
         return "blocked"
-    # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. A tweet carries a licensed picture (the Visual Editor's), or a link whose
-    # article passes the preview check (a large real photo X shows as the publisher's own card). Never the words alone, the owner's choice included
+    # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. A tweet carries an uploaded picture from the News Desk's own pipeline
+    # (app/newsdesk/lanepictures: a V4 chart for a move, else the Visual Editor's licensed photograph). A link alone does not count (owner,
+    # 2026-12-04: "A link alone does not qualify"): X's link card is the publisher's, and it may show nothing. Never the words alone.
     image, meta = await picture_for(db, post, topic, now)
     if not image:
-        card_ok, card_why = await link_card_ok(post.text)
-        if not card_ok:
-            post.status, post.hold_reason = "held", f"{NO_PICTURE}: {meta.get('why') or 'no licensed picture passed the Visual Editor'}; {card_why}"[:500]
-            post.note = "No picture: try the picture again, or add the article's link (Edit) if its page has a large photo"
-            db.commit()
-            logger.info("trending: post %s held: %s", post.id, post.hold_reason)
-            return "held"
+        post.status, post.hold_reason = "held", f"{NO_PICTURE}: {meta.get('why') or 'no licensed picture passed the Visual Editor'}"[:500]
+        post.note = "No picture: try the picture again (Regenerate in the Terminal), or skip it"
+        db.commit()
+        logger.info("trending: post %s held: %s", post.id, post.hold_reason)
+        return "held"
     client = make_x_client(db, settings, runtime)
     try:
         media = None
@@ -779,7 +778,7 @@ async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, 
     return "published"
 
 
-NO_PICTURE = "No picture and no link"
+NO_PICTURE = "No picture and no link"  # kept: older held tweets' reasons start with it
 LINK = re.compile(r"https://[^\s/]+\.[^\s/]+")
 
 
@@ -789,27 +788,21 @@ def has_link(text: str) -> bool:
 
 
 async def picture_for(db: Session, post: TtPost, topic: TtTopic | None, now: datetime) -> tuple[bytes, dict[str, Any]]:
-    """The trend's picture from the News Desk's Visual Editor (licensed photos, its library, its drawn cards; every licence checked),
-    for a stand-in event that is never stored. (b"", {"why": ...}) when nothing passes."""
-    from app.models.newsdesk import NdEvent
-    from app.newsdesk import visual
+    """The trend's picture from the News Desk's own pipeline (app/newsdesk/lanepictures.for_story: a V4 chart when the trend is a market
+    move, else the Visual Editor's licensed photograph of its subject; every licence checked), for a stand-in event that is never stored.
+    (b"", {"why": ...}) when nothing passes: X needs an uploaded picture."""
+    from app.newsdesk import lanepictures, visual
 
     head = ((topic.title if topic is not None else "") or (post.text or "").split("\n")[0]).strip()
-    ev = NdEvent(key=f"trending:{post.id}", kind="news", title=head, headline=head, summary="", topic="", label="", evidence="",
-                 category=post.category or "news", sources=[{"name": x.get("name", ""), "url": x.get("url", "")} for x in post.sources or []],
-                 facts={}, released_at=now)
-    choice = ((topic.parts or {}).get(visual.PIN_KEY) if topic is not None else None)
-    if isinstance(choice, dict):  # the owner's Regenerate in the Terminal (app/terminal/pictures.regenerate): the same picture goes out
-        ev.facts = {visual.PIN_KEY: choice}
-    try:
-        image, meta = await visual.for_event(ev, db=db, platform="x", style="clean", now=now)
-    except Exception as e:  # noqa: BLE001 - no picture is a hold, never a crash
-        logger.info("trending: picture for post %s failed (%s)", post.id, type(e).__name__)
-        return b"", {"why": f"the picture step failed ({type(e).__name__})"}
-    finally:
-        if ev in db:
-            db.expunge(ev)
-    return (image or b""), meta or {}
+    srcs = [x for x in ((topic.sources if topic is not None else None) or post.sources or []) if isinstance(x, dict)]
+    summary = " ".join(str(x.get("title") or "") for x in srcs[1:3] if x.get("reliable", True))[:600]  # other outlets' words help find the subject
+    choice = ((topic.parts or {}).get(visual.PIN_KEY) if topic is not None else None)  # the owner's Regenerate in the Terminal
+    pic = await lanepictures.for_story(head, summary, [{"name": x.get("name") or x.get("outlet") or "", "url": x.get("url") or ""} for x in srcs],
+                                       post.category or "news", platform="x", db=db, now=now, key=f"trending:{post.id}",
+                                       pin=choice if isinstance(choice, dict) else None)
+    if not pic.image:
+        logger.info("trending: no picture for post %s: %s", post.id, pic.why)
+    return pic.image, {**pic.meta, "why": pic.why, "credit": pic.credit}
 
 
 async def link_card_ok(text: str) -> tuple[bool, str]:

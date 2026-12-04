@@ -1,0 +1,222 @@
+"""Owner, 2026-12-04 (second message): "Approve the described visual format. Before deployment: keep the local AI writer ... Fix headline
+accuracy using source facts, event dates and publication dates. Retry incorrect headlines, then skip if necessary. Allow straightforward
+factual headlines ... Add a reusable library of permitted flags, company logos, public-domain photos and maps. Build a simple factual
+headline fallback for when the GPU is offline. Preserve source attribution where required, without displaying large article previews."
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace as NS
+from typing import Any
+
+import httpx
+import pytest
+from PIL import Image
+
+from app.newsdesk import clean, emblems, network
+
+WED = datetime(2026, 12, 2, 16, tzinfo=timezone.utc)
+THU = datetime(2026, 12, 3, 16, tzinfo=timezone.utc)
+
+
+def _ev(title: str, summary: str = "", when: datetime = WED, **kw: Any) -> Any:
+    return NS(kind="news", title=title, headline="", summary=summary, facts=kw.pop("facts", {}), released_at=when, created_at=None, label="",
+              slot="slot", id=1, sources=[], **kw)
+
+
+# --- the caption: headline, the source, @thepricechat ------------------------------------------------------------------------
+
+def test_telegram_caption_is_the_headline_then_the_linked_source_and_the_handle() -> None:
+    c = NS(headline="Microsoft Outlook outage could cost up to $500M in credits")
+    links = [NS(kind="article", name="Bloomberg", url="https://www.bloomberg.com/a"), NS(kind="article", name="CNBC", url="https://cnbc.com/b")]
+    html, plain, checked = clean.headline_caption(c, links)
+    head, footer = html.split("\n\n")
+    assert head == "Microsoft Outlook outage could cost up to $500M in credits"
+    assert footer == '<a href="https://www.bloomberg.com/a">Bloomberg</a> · <a href="https://t.me/thepricechat">@thepricechat</a>'
+    assert "CNBC" not in html  # one source, one short line
+    assert plain.endswith("Source: Bloomberg · @thepricechat") and checked.endswith("Source: Bloomberg")
+
+
+def test_x_names_the_source_without_a_link_so_no_article_card_is_drawn() -> None:
+    c = NS(headline="Bitcoin drops 23% in November as US spot funds bleed $6.2B")
+    x = clean.headline_x(c, [NS(kind="article", name="Unchained", url="https://unchainedcrypto.com/x")])
+    assert x == "Bitcoin drops 23% in November as US spot funds bleed $6.2B\n\nSource: Unchained"
+    assert "http" not in x
+
+
+def test_a_label_is_bold_and_only_earned_by_a_fresh_breaking_post() -> None:
+    c = NS(headline="Exchange halts withdrawals")
+    html, _, _ = clean.headline_caption(c, [], prefix="BREAKING:")
+    assert html.startswith("<b>BREAKING:</b> Exchange halts withdrawals")
+    slot = NS(facts={}, kind="news", label="\U0001f6a8 BREAKING", slot="slot")
+    assert clean.prefix_for(slot) == ""
+
+
+# --- accuracy: figures keep their limits, what is to come stays to come ----------------------------------------------------
+
+@pytest.mark.parametrize("headline,ok", [
+    ("Iran threatens oil infrastructure, sending crude up 5%", False),
+    ("Iran threat sends crude nearly 5% higher", True),
+    ("Crude climbs nearly 5% as Iran threatens oil infrastructure", True),  # the outlet's own words are fine: they are accurate
+])
+def test_a_figure_keeps_its_limit(headline: str, ok: bool) -> None:
+    ev = _ev("Crude climbs nearly 5% as Iran threatens oil infrastructure across Persian Gulf")
+    assert (network.headline_problems(headline, ev, []) == []) is ok
+
+
+def test_up_to_needs_a_hedge_and_more_than_100_dead_stays_more_than() -> None:
+    assert clean.dropped_qualifier("Outage costs Microsoft $500M", "Microsoft Outlook outage seen costing up to $500M")
+    assert not clean.dropped_qualifier("Outage could cost Microsoft $500M", "Microsoft Outlook outage seen costing up to $500M")
+    assert clean.dropped_qualifier("100 dead off West Africa", "More than 100 people died off West Africa")
+    assert not clean.dropped_qualifier("Over 100 dead off West Africa", "More than 100 people died off West Africa")
+
+
+def test_a_listing_still_to_come_is_never_written_as_done_until_its_day() -> None:
+    summary = "Superplanet starts trading on Nasdaq as SUPA on Thursday with 2,155 bitcoin, no debt."
+    title = "Metaplanet's Superplanet to Hit Nasdaq Thursday With 2,155 Bitcoin on Its Books"
+    assert network.headline_problems("Superplanet debuts on Nasdaq with 2,155 BTC", _ev(title, summary, WED), [])
+    assert not network.headline_problems("Superplanet set to list on Nasdaq Thursday with 2,155 BTC", _ev(title, summary, WED), [])
+    assert not network.headline_problems("Superplanet debuts on Nasdaq with 2,155 BTC", _ev(title, summary, THU), [])  # Thursday itself
+
+
+def test_resembling_the_outlet_is_never_a_reason_to_skip() -> None:
+    title = "Cerebras stock soars 19% on Nvidia AI inference partnership"
+    assert network.headline_problems("Cerebras shares jump 19% after Nvidia partnership", _ev(title), []) == []
+    assert network.headline_problems(title, _ev(title), []) == []
+    assert not hasattr(clean, "copied_headline")
+
+
+def test_the_writer_is_told_when_the_post_goes_out_and_when_the_reporting_was_published() -> None:
+    ev = _ev("Superplanet to hit Nasdaq Thursday", "It starts trading on Thursday.", facts={"published_at": "2026-12-02T09:15:00+00:00"})
+    told = network.reporting(ev, [])
+    assert "This post goes out on Wednesday 02 December 2026, 16:00 UTC" in told
+    assert "published 2026-12-02 09:15 UTC" in told
+    assert "never write it as done" in network.MODEL_PROMPT
+
+
+def test_a_feed_footer_is_not_reporting() -> None:
+    ev = _ev("Bitcoin rebound on thin ice", "Bitcoin fell about 23% in November. The post Spot Bitcoin ETFs Bleed a Record Sum appeared first on Unchained .")
+    assert "appeared first" not in network.reporting(ev, [])
+
+
+# --- the GPU PC offline: a simple factual headline -------------------------------------------------------------------------
+
+def test_with_no_local_or_model_copy_the_desk_writes_a_factual_sentence_case_headline() -> None:
+    ev = _ev("Metaplanet’s Superplanet to Hit Nasdaq Thursday With 2,155 Bitcoin on Its Books",
+             "Metaplanet has closed its 2,100 BTC investment in Super League, which is now Superplanet and starts trading on Nasdaq as SUPA on "
+             "Thursday with 2,155 bitcoin, no debt.")
+    c = network.desk_copy(ev)
+    assert c.headline.startswith("Metaplanet’s Superplanet to hit Nasdaq Thursday with 2,155")
+    assert network.headline_problems(c.headline, ev, []) == []
+
+
+async def test_a_refused_local_draft_falls_back_to_the_desks_factual_headline() -> None:
+    ev = _ev("Metaplanet’s Superplanet to Hit Nasdaq Thursday With 2,155 Bitcoin on Its Books",
+             "Superplanet starts trading on Nasdaq as SUPA on Thursday with 2,155 bitcoin, no debt.",
+             facts={"local_copy": {"headline": "Superplanet debuts on Nasdaq with 2,155 BTC"}})
+    c = await network._write(None, ev, [])
+    assert c.writer != "local"
+    assert "debuts" not in c.headline and "Thursday" in c.headline
+    assert any("still to come" in r for r in c.rejected)
+
+
+# --- the emblem library ---------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("text,kind,name", [
+    ("FAA chief tells US lawmakers ground stop caused by bad installation", "seal", "the FAA"),
+    ("Senate Democrats move to curb Iran war funds", "seal", "the Senate"),
+    ("Trump-backed World Liberty faces OCC review over USD1 depeg", "seal", "the OCC"),
+    ("Binance uses bitcoin to serve North Korean hackers", "logo", "Binance"),
+    ("Russia strikes key Ukrainian bridge in major daytime attack", "map", "Ukraine"),
+    ("Russian attack hits UK ambassador's residence in Kyiv", "map", "Ukraine"),
+    ("Migrant boat from Senegal capsizes off Mauritania, killing at least 10", "map", "Mauritania"),
+    ("Ukraine drones hit Russian refinery, sparking a blaze", "map", "Russia"),
+    ("Japan's parliament approves stimulus package", "flag", "Japan"),
+    ("RUSSIA POUNDS UKRAINE WITH WAVES OF DRONES, KILLS AT LEAST 17", "map", "Ukraine"),
+])
+def test_the_emblem_is_the_thing_the_story_is_about(text: str, kind: str, name: str) -> None:
+    e = emblems.choose(text)
+    assert e is not None and (e.kind, e.name) == (kind, name)
+
+
+def test_no_emblem_when_the_story_names_nothing_in_the_library() -> None:
+    assert emblems.choose("Bitcoin targets $100K as traders pile in") is None
+
+
+def test_every_library_file_is_a_commons_file_title() -> None:
+    for e in (*emblems.FLAGS, *emblems.MAPS, *emblems.ORGS, *emblems.LOGOS):
+        assert e.file.startswith("File:") and e.kind in emblems.KIND_LABEL
+
+
+def _commons(licence: str, restrictions: str = "") -> httpx.MockTransport:
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 600), (0, 90, 60)).save(buf, "PNG")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "api.php" in str(request.url):
+            page = {"title": "File:Flag of Senegal.svg", "imageinfo": [{
+                "thumburl": "https://upload.wikimedia.org/flag.png", "descriptionurl": "https://commons.wikimedia.org/wiki/File:Flag_of_Senegal.svg",
+                "width": 900, "height": 600, "mime": "image/svg+xml",
+                "extmetadata": {"LicenseShortName": {"value": licence}, "Artist": {"value": "Someone"}, "Restrictions": {"value": restrictions}}}]}
+            return httpx.Response(200, json={"query": {"pages": {"1": page}}})
+        return httpx.Response(200, content=buf.getvalue(), headers={"content-type": "image/png"})
+    return httpx.MockTransport(handler)
+
+
+@pytest.mark.real_emblem
+async def test_an_emblem_is_drawn_whole_in_the_frame_with_its_credit() -> None:
+    emblems._cache.clear()
+    e = emblems.choose("Senegal's president announces a new cabinet")
+    got = await emblems.picture(e, "telegram", transport=_commons("Public domain"))
+    assert got is not None
+    data, meta = got
+    img = Image.open(io.BytesIO(data))
+    assert img.size == (1280, 1024)
+    assert meta["layout"] == "emblem" and meta["kind"] == "photo" and meta["library"] == "emblem:flag:Senegal"
+    assert meta["credit_line"] == "Flag: Wikimedia Commons (public domain)"
+
+
+@pytest.mark.real_emblem
+async def test_an_emblem_whose_licence_no_longer_passes_is_never_used() -> None:
+    emblems._cache.clear()
+    e = emblems.choose("Senegal's president announces a new cabinet")
+    assert await emblems.picture(e, "telegram", transport=_commons("All rights reserved")) is None
+    emblems._cache.clear()
+    assert await emblems.picture(e, "telegram", transport=_commons("Public domain", "trademarked")) is None
+    emblems._cache.clear()
+
+
+@pytest.mark.real_emblem
+async def test_a_war_story_without_an_event_photo_gets_the_map_of_where_it_happened(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Before 2026-12-04 such a story went without a picture, and so was skipped: now the locator map of the place it happened."""
+    from app.newsdesk import photos
+    from tests.test_newsdesk_visual_editor_20261119 import AT, KNESSET, ev, photo_like
+
+    async def discover(client: Any, queries: list[str], terms: list[str], **kw: Any) -> list[Any]:
+        return [KNESSET]  # the Knesset is not the strike: refused
+
+    async def fetch(client: Any, p: Any, min_width: int = 0, colour: bool = True) -> Image.Image:
+        return photo_like()
+
+    monkeypatch.setattr(photos, "discover", discover)
+    monkeypatch.setattr(photos, "fetch", fetch)
+    emblems._cache.clear()
+    data, meta = await clean.picture(ev("Israeli air strike kills senior Hamas commander in Gaza"), now=AT, transport=_commons("Public domain"))
+    emblems._cache.clear()
+    assert data and meta["layout"] == "emblem" and meta["emblem"] == "map" and meta["subject"] == "Palestine"
+
+
+@pytest.mark.parametrize(("a", "b", "same"), [
+    ("Five reported dead in serious incident at Russian nuclear centre", "Emergency at Russian nuclear research center kills 5", True),  # TG 280/281
+    ("Bus crash kills 10 in India", "Ten killed as bus plunges into gorge in India", True),
+    ("Russian strike kills 5 in Kharkiv apartment block", "Five dead as Russian drones hit Odesa port", False),
+    ("Earthquake kills 12 in eastern Turkey", "Flooding kills 12 in Turkey's Black Sea region", False),
+])
+def test_one_deadly_incident_told_in_other_words_is_one_story(a: str, b: str, same: bool) -> None:
+    from app.newsdesk import quality
+
+    assert quality.same_toll(a, b) is same and quality.same_incident(a, b, 0.5) is same
+    assert quality.same_incident(a, b, 72) is False or not same  # two days later it may be a new development

@@ -248,7 +248,8 @@ async def test_post_203_as_telegram_and_x_send_it_now(db: Session, wall_street: 
 
 @pytest.mark.parametrize("style", ["clean", "wire", "classic"])
 async def test_every_post_style_prints_the_levels_the_reference_and_the_market_data_line(db: Session, wall_street: list[str],
-                                                                                         monkeypatch: pytest.MonkeyPatch, style: str) -> None:
+                                                                                         monkeypatch: pytest.MonkeyPatch, style: str,
+                                                                                         stand_in_photo: None) -> None:
     from app.newsdesk import network
     from app.newsdesk import telegram as lane
 
@@ -380,7 +381,7 @@ async def test_x_never_publishes_a_queued_post_built_from_the_2047_price(db: Ses
     assert result == engine.STALE and post.status == "expired" and "20:47 UTC" in post.error
 
 
-async def test_the_urgency_line_survives_beside_the_market_data_line(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_urgency_line_survives_beside_the_market_data_line(db: Session, monkeypatch: pytest.MonkeyPatch, stand_in_photo: None) -> None:
     """2026-11-20's silver crash (tests/test_market_urgency_20261120.py): the clean caption keeps "no one-day drop this large ... since
     June 2026" and now also says what the change is measured from and where the price came from."""
     import time
