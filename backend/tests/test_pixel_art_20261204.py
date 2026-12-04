@@ -102,3 +102,39 @@ def test_the_live_game_stays_classic(monkeypatch):
     assert P.style(S()) == "classic"
     monkeypatch.setenv("GUMMY_ART_STYLE", "pixel")
     assert P.style(S()) == "pixel"
+
+
+# --- the polish pass (2026-12-04): lying BAKED, his own ghost, the fever under the crust, a clear face while GUMMY eats
+
+
+@pytest.mark.parametrize("stage", range(5))
+def test_baked_lies_flat_along_the_couch(stage):
+    spr_, pts = B.draw("baked", stage, "", P.script(P.scene_of(stage, "sleeping", False, "", "baked", False, "", "", "", "", NEEDS))[0].pose, 0)
+    x0, y0, x1, y1 = spr_.getbbox()
+    assert pts.get("scene") and (x1 - x0) > 1.4 * (y1 - y0)  # clearly horizontal, not a blob
+    assert pts["head"][0] < pts["belly"][0]  # head on the left armrest, belly to the right
+
+
+def test_the_two_ghosts_look_different():
+    g, _ = B.draw("gummy", 3, "", B.Pose(dead=True, eyes="x"), 0)
+    b, pts = B.draw("baked", 3, "", B.Pose(dead=True, eyes="x", lie=90, arms=(20, ("belly", 2, 0))), 0)
+    assert pts.get("scene")
+    assert B.ramp("gummy", 3, "", True)["base"] != B.ramp("baked", 3, "", True)["base"]
+    beats = P.script(P.scene_of(3, "dead", False, "", "baked", False, "", "", "", "", NEEDS))
+    assert any(fx[0] == "bagel" for fx in beats[0].fx) and beats[0].pose.lie
+
+
+def test_baked_twice_baked_fever_is_red_not_crust():
+    def reds(flush):
+        im, _ = B.draw("baked", 3, "", B.Pose(flush=flush), 0)
+        return sum(1 for r, g, b, a in im.getdata() if a and r > 200 and g < 80 and b < 100)
+    assert reds(True) >= reds(False) + 20
+
+
+def test_gummy_keeps_his_face_clear_while_eating():
+    sc = P.scene_of(3, "ok", False, "", "gummy", False, "", "eat-pizza", "", "", NEEDS)
+    for beat in P.script(sc)[3:]:
+        _, pts = B.draw("gummy", 3, "", beat.pose, 0)
+        mx, my = pts["mouth"]
+        for hx, hy in pts["hands"]:  # no paw on his face: hands sit at or below his chin, or well away from it
+            assert hy > my + 6 or abs(hx - mx) > 14

@@ -35,6 +35,7 @@ BRANCH: dict[str, dict[str, tuple[Col, Col, Col]]] = {
 }
 BRANCHES = tuple(BRANCH["gummy"])
 GHOST: tuple[Col, Col, Col] = ((214, 218, 236), (140, 146, 176), (246, 248, 255))
+GHOST_BAKED: tuple[Col, Col, Col] = ((180, 232, 206), (88, 156, 132), (232, 255, 244))  # a minty, see-through couch ghost
 DOUGH: Col = (238, 226, 184)
 
 # per stage: head rx, ry; body rx, ry; ear r; arm length, arm width; foot rx, ry
@@ -75,7 +76,7 @@ class Pose:
 
 def ramp(who: str, stage: int, branch: str, dead: bool) -> dict[str, Col]:
     if dead:
-        base, dk, lt = GHOST
+        base, dk, lt = GHOST if who == "gummy" else GHOST_BAKED
     else:
         base, dk, lt = BRANCH[who].get(branch, BASE[who]) if stage >= 2 else BASE[who]
         if who == "baked" and stage <= 1:  # dough, still baking
@@ -168,10 +169,20 @@ def _face(p: Pen, who: str, r: dict[str, Col], hx: float, hy: float, hrx: float,
     p.ell(mz[0], mz[1], hrx * 0.42, hry * 0.32, r["hi"] if who == "gummy" else mix(r["hi"], CREAM, 0.3))
     # cheeks
     cheek = (255, 70, 110) if who == "gummy" else (236, 150, 120)
-    if pose.flush:  # a fever: a hot red forehead and burning cheeks
-        p.ell(hx, hy - hry * 0.55, hrx * 0.62, hry * 0.26, mix(r["base"], (255, 40, 40), 0.55))
+    if pose.flush:  # a fever: a hot red forehead and burning cheeks with heat lines
+        hot = (236, 34, 64)
+        if who == "baked" and stage == 3:  # the crust stays golden; the fever is a red band under it, from temple to temple
+            yb = hy - hry * 0.36
+            p.ell(hx, yb, hrx * 0.72, 1.6, mix(r["base"], hot, 0.8))
+        else:  # pinkish red, never the brown a green bear plus red makes
+            p.ell(hx, hy - hry * 0.55, hrx * 0.62, hry * 0.26, mix(r["base"], (255, 50, 90), 0.75))
         for s in (-1, 1):
-            p.ell(hx + s * (ex + 3), ey + 4, 3.5, 2.2, (255, 70, 70))
+            cx = hx + s * (ex + 3)
+            p.ell(cx, ey + 4, 4.2, 2.8, (140, 16, 40))
+            p.ell(cx, ey + 4, 3.4, 2.1, hot)
+            for k in (-2, 0, 2):  # the manga hatching that says "hot"
+                p.px(cx + k, ey + 3, (255, 170, 180))
+                p.px(cx + k - 1, ey + 4, (255, 170, 180))
     if pose.blush and not pose.dead:
         for s in (-1, 1):
             cx = hx + s * (ex + 3)
@@ -340,8 +351,8 @@ def draw(who: str, stage: int, branch: str, pose: Pose, f: int, outfit: str = ""
         p.rect(bx - brx - 7, gy + 2, bx + brx + 7, gy + 2, (100, 104, 130))
         p.rect(bx - brx - 8, gy - 1, bx - brx - 7, gy + 1, (176, 180, 200))
         p.rect(bx + brx + 7, gy - 1, bx + brx + 8, gy + 1, (176, 180, 200))
-    _branch_body(p, who, branch, stage, bx, by, brx, bry, f, r)
     _stage_body(p, who, stage, bx, by, brx, bry, hx, hy, hrx, hry, f, r, pose)
+    _branch_body(p, who, branch, stage, bx, by, brx, bry, f, r)  # over the stage marks, so a galaxy belly never hides the medal
     # the head (on its own layer)
     if er:
         for i, s in enumerate((-1, 1)):
@@ -414,7 +425,9 @@ def draw(who: str, stage: int, branch: str, pose: Pose, f: int, outfit: str = ""
     for lay in (body, head, arms):
         if pose.tint:
             _tint(lay, pose.tint)
-    if pose.lie:
+    if pose.lie and who == "baked":
+        out = _lie_baked(head, pts, r, pose, stage, f, hx, hy, hrx, hry)
+    elif pose.lie:
         out = _lie_compose(body, head, arms, pts, pose.lie, hx, hy, hrx, hry)
     else:
         out = body
@@ -476,6 +489,89 @@ def _orbit(p: Pen, who: str, bx: float, by: float, brx: float, bry: float, hx: f
             c = (226, 166, 84) if k % 3 else (255, 226, 150)
             p.ell(x, y, 2.4, 1.8, (130, 80, 40))
             p.ell(x, y, 1.6, 1.2, c)
+
+
+SCENE: tuple[int, int] = (160, 140)  # BAKED lying down is drawn straight onto the scene (pts["scene"]): stretched along his couch
+
+
+def _limb(p: Pen, a: tuple[float, float], b: tuple[float, float], w: float, r: dict[str, Col], paw: bool = True) -> None:
+    ln = math.hypot(b[0] - a[0], b[1] - a[1])
+    ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+    p.blob((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, ln / 2 + w * 0.5, w, r["base"], r["shade"], r["light"], r["line"], ang=ang, shine=None)
+    if paw and w >= 2.6:
+        p.ell(b[0], b[1], w * 0.75, w * 0.75, r["light"])
+
+
+def _lie_baked(head: Image.Image, pts: dict[str, Any], r: dict[str, Col], pose: Pose, stage: int, f: int, hx: float, hy: float, hrx: float,
+               hry: float) -> Image.Image:
+    """BAKED flat out on the couch, side on: his head propped on a cushion on the left armrest, his body long along the seat with the belly
+    a round hill on top, one arm dangling off the front, a paw on the belly and his feet crossed up on the far armrest. As a ghost the
+    same lounge floats above the couch with a wisp for legs."""
+    g = GEOM["baked"][stage]
+    brx, bry, aw, frx, fry = g[2] * K, g[3] * K, g[6] * K, g[7] * K, g[8] * K
+    ln, th = brx * 1.25, bry * 0.7  # half length, half thickness
+    ghost = pose.dead
+    seat = 95 - (18 + pose.lift if ghost else 0)
+    bx = 80 + (hrx * 1.15 - (frx * 2 if not ghost else th * 1.4)) / 2
+    by = seat - th
+    nhx, nhy = bx - ln - hrx * 0.15, by - th * 0.4 - hry * 0.35
+    out = new(*SCENE)
+    p = Pen(out)
+    if not ghost:  # a cushion under his head
+        cx, cy = nhx - hrx * 0.2, seat - 4
+        p.ell(cx, cy, hrx * 0.95 + 1, 6.5, (150, 96, 40))
+        p.ell(cx, cy, hrx * 0.95, 5.5, (246, 204, 104))
+        p.ell(cx - 2, cy - 2, hrx * 0.55, 2, (255, 232, 160))
+        p.rect(cx - hrx * 0.6, cy + 1, cx + hrx * 0.6, cy + 1, (226, 170, 70))
+    if ghost:  # a wisp instead of legs, curling up at the end
+        w = (0, 1, 1, 0, -1, -1)[f % 6]
+        for k, (dx, dy, rr) in enumerate(((ln * 0.9, 0, 0.75), (ln + th * 0.55, -th * 0.3 + w, 0.5), (ln + th * 1.0, -th * 0.75 + w, 0.32))):
+            p.blob(bx + dx, by + dy, th * rr * 1.1, th * rr, r["base"], r["shade"], r["light"], r["line"], shine=None)
+    else:  # the far leg lies along the seat, its foot on the armrest
+        _limb(p, (bx + ln * 0.6, by + th * 0.35), (bx + ln + frx * 0.6, by + th * 0.3), fry * 1.15, r, paw=False)
+        p.blob(bx + ln + frx * 0.8, by + th * 0.1, fry * 1.05, frx * 1.05, r["base"], r["shade"], r["light"], r["line"], shine=None)
+    p.blob(bx, by, ln, th, r["base"], r["shade"], r["light"], r["line"])
+    # the belly: a hill on top of him
+    bcx, bcy = bx + ln * 0.12, by - th * 0.45
+    brx2, bry2 = ln * 0.62 * pose.belly, th * 1.15 * min(pose.belly, 1.25)
+    p.blob(bcx, bcy, brx2, bry2, r["base"], r["shade"], r["light"], r["line"], shine=None, lit=0)
+    p.ell(bcx + 0.5, bcy - 0.5, brx2 * 0.76, bry2 * 0.7, mix(r["light"], CREAM, 0.15))
+    if not ghost:
+        if stage >= 3:
+            p.px(bcx, bcy - 1, r["shade"])
+        if stage >= 2:
+            for dx, dy in ((-5, -0.3), (3, -0.55), (7, -0.1)):
+                p.rect(bcx + dx, bcy + bry2 * dy, bcx + dx + 1, bcy + bry2 * dy, (196, 150, 80))
+        # the near leg, crossed over and up on the armrest: a foot with its sole to us
+        hip = (bx + ln * 0.6, by - th * 0.1)
+        foot = (bx + ln + frx * 0.9, by - th * 0.95)
+        _limb(p, hip, foot, fry * 1.15, r, paw=False)
+        p.blob(foot[0], foot[1], fry * 1.15, frx * 1.1, r["base"], r["shade"], r["light"], r["line"], shine=None)
+        p.ell(foot[0] + 0.5, foot[1] + 0.5, fry * 0.6, frx * 0.55, r["hi"])
+        for k in (-1, 0, 1):
+            p.px(foot[0] + fry * 0.75, foot[1] + k * frx * 0.55, r["hi"])
+    belly_top = (bcx, bcy - bry2 * 0.55)
+    hand = [(bx - ln * 0.3 - 2, seat + (10 if not ghost else 8)), belly_top]
+    for i in (0, 1):
+        spec = pose.arms[i]
+        if isinstance(spec, tuple) and spec[0] == "belly":
+            hand[i] = (belly_top[0] + spec[1] - 3, belly_top[1] + spec[2] + 2)
+        elif i == 1 and isinstance(spec, (int, float)):
+            hand[i] = (bx - ln * 0.05, by - th * 0.35)
+    # the paw on his belly goes behind his head; the dangling arm is in front of everything
+    _limb(p, (bx - ln * 0.55, by - th * 0.55), hand[1], aw, r)
+    dx, dy = int(round(nhx - hx)), int(round(nhy - hy))
+    lay = new(*SCENE)
+    lay.paste(head, (dx, dy))
+    out.alpha_composite(lay)
+    _limb(p, (bx - ln * 0.3, by + th * 0.1), hand[0], aw, r)
+    if pose.tint:
+        _tint(out, pose.tint)
+    for k in ("head", "mouth", "eye", "top"):
+        if k in pts:
+            pts[k] = (pts[k][0] + dx, pts[k][1] + dy)
+    pts.update({"belly": belly_top, "chest": (bx - ln * 0.4, by - th), "hip": (bx + ln * 0.6, by), "hands": hand, "scene": True})
+    return out
 
 
 def _lie_compose(body: Image.Image, head: Image.Image, arms: Image.Image, pts: dict[str, Any], ang: int, hx: float, hy: float, hrx: float,
@@ -576,6 +672,14 @@ def _star(p: Pen, x: float, y: float, s: float, c: Col, line: Col | None) -> Non
     p.poly(pts, c, line)
 
 
+def _heart(p: Pen, x: float, y: float, s: float, c: Col) -> None:
+    """A heart s pixels across each lobe, centred on (x, y)."""
+    r = s * 0.5
+    p.ell(x - r * 0.95, y - r * 0.4, r, r, c)
+    p.ell(x + r * 0.95, y - r * 0.4, r, r, c)
+    p.poly([(x - s * 0.97, y - r * 0.2), (x + s * 0.97, y - r * 0.2), (x, y + s)], c)
+
+
 def _crown(p: Pen, x: float, y: float, f: int) -> None:
     rows = ("y...y...y", "yy.yWy.yy", "yyyyyyyyy", "yyyyyyyyy", "yryybyyry", "YYYYYYYYY")
     p.paste(spr(rows, {"y": YEL, "Y": GOLD_D, "r": RED, "b": BLUE, "W": WHITE}, (110, 66, 20)), x - 5, y - 6)
@@ -596,25 +700,35 @@ def _branch_body(p: Pen, who: str, branch: str, stage: int, bx: float, by: float
         p.px(bx - 1, by - bry * 0.2, GREY_D)
         p.line([(bx + 2, by - bry * 0.1), (bx + 2, by + bry * 0.4)], GREY_D)
         p.ell(bx + 2, by - bry * 0.18, 1.5, 2, GREY_D)
-    elif branch == "athlete":  # a gold medal on a blue ribbon
-        p.line([(bx - brx * 0.4, by - bry * 0.7), (bx, by - bry * 0.05)], BLUE)
-        p.line([(bx + brx * 0.4, by - bry * 0.7), (bx, by - bry * 0.05)], BLUE)
-        p.ell(bx, by + 1, 3, 3, GOLD_D)
-        p.ell(bx, by + 1, 2, 2, YEL)
-    elif branch == "rascal":  # a studded collar
-        y = by - bry * 0.78
-        p.rect(bx - brx * 0.6, y, bx + brx * 0.6, y + 2, (40, 34, 52))
+    elif branch == "athlete":  # a big gold medal with a star, on a red-white-blue ribbon
+        for s in (-1, 1):
+            p.poly([(bx + s * brx * 0.45, by - bry * 0.75), (bx + s * brx * 0.45 + s * 3, by - bry * 0.7), (bx + s * 2, by - 1), (bx + s * 0.5 - s * 1.5, by - 2)],
+                   BLUE if s < 0 else RED, INK)
+        p.ell(bx, by + 3, 6, 6, (110, 66, 20))
+        p.ell(bx, by + 3, 5, 5, GOLD_D)
+        p.ell(bx, by + 3, 4, 4, YEL)
+        _star(p, bx, by + 3, 2.8, WHITE, None)
+        p.px(bx - 3, by + 1, (255, 250, 210))
+    elif branch == "rascal":  # a chunky studded collar
+        y = by - bry * 0.8
+        p.rect(bx - brx * 0.64, y - 1, bx + brx * 0.64, y + 3, INK)
+        p.rect(bx - brx * 0.62, y, bx + brx * 0.62, y + 2, (60, 50, 80))
         for k in range(-2, 3):
-            p.px(bx + k * brx * 0.22, y + 1, (220, 224, 236))
-    elif branch == "sweetheart":  # a beating heart on the belly
+            sx = bx + k * brx * 0.24
+            p.rect(sx - 1, y, sx, y + 1, (236, 240, 250))
+            p.px(sx, y + 1, (150, 156, 176))
+    elif branch == "sweetheart":  # a big beating heart on the belly
         k = 1 if f % 4 < 2 else 0
-        p.ell(bx - 2, by - 1, 2.5 + k * 0.5, 2.5 + k * 0.5, RED)
-        p.ell(bx + 2, by - 1, 2.5 + k * 0.5, 2.5 + k * 0.5, RED)
-        p.poly([(bx - 4.5 - k, by), (bx + 4.5 + k, by), (bx, by + 5 + k)], RED)
-        p.px(bx - 3, by - 2, WHITE)
-    elif branch == "dreamer":  # a crescent moon on the belly
-        p.ell(bx, by + 1, 4, 4, (255, 236, 160))
-        p.ell(bx + 2, by, 3.5, 3.5, r["light"])
+        _heart(p, bx, by + 1, 6 + k, (150, 10, 40))
+        _heart(p, bx, by + 1, 5 + k, RED)
+        p.rect(bx - 4, by - 2, bx - 3, by - 1, (255, 200, 210))
+    elif branch == "dreamer":  # a crescent moon on the belly, and a twinkle
+        p.ell(bx, by + 1, 6.5, 6.5, (110, 80, 30))
+        p.ell(bx, by + 1, 5.5, 5.5, (255, 226, 120))
+        p.ell(bx + 3, by - 1, 5, 5, (110, 80, 30))
+        p.ell(bx + 3.5, by - 1.5, 4.5, 4.5, r["light"])
+        if f % 6 < 4:
+            _star(p, bx + 6, by + 6, 2.4, WHITE, None)
 
 
 def _branch_head(p: Pen, who: str, branch: str, stage: int, hx: float, hy: float, hrx: float, hry: float, f: int, r: dict[str, Col]) -> None:
@@ -640,15 +754,19 @@ def _branch_head(p: Pen, who: str, branch: str, stage: int, hx: float, hy: float
             p.poly([(hx + dx - 3, top + 3), (hx + dx + (i - 1) * 2, top - h + (f // 3) % 2), (hx + dx + 3, top + 3)], (130, 70, 220), (70, 30, 140))
         p.px(hx - 2, hy + hry * 0.62, WHITE)
         p.px(hx - 2, hy + hry * 0.62 + 1, WHITE)
-    elif branch == "sweetheart":  # a bow on the ear
+    elif branch == "sweetheart":  # a big bow on the ear
         x, y = hx + hrx * 0.7, top + 1
-        p.poly([(x, y), (x - 4, y - 3), (x - 4, y + 3)], PINK, (200, 70, 130))
-        p.poly([(x, y), (x + 4, y - 3), (x + 4, y + 3)], PINK, (200, 70, 130))
-        p.ell(x, y, 1.5, 1.5, (255, 200, 226))
+        for s in (-1, 1):
+            p.poly([(x, y), (x + s * 7, y - 5), (x + s * 8, y), (x + s * 7, y + 5)], (255, 90, 160), (120, 20, 70))
+            p.px(x + s * 5, y - 2, (255, 200, 226))
+        p.ell(x, y, 2.5, 2.5, (120, 20, 70))
+        p.ell(x, y, 1.6, 1.6, (255, 150, 200))
     elif branch == "dreamer":  # a sleepy star on a string, bobbing over him
         o = (0, 1, 1, 0)[(f // 2) % 4]
-        p.line([(hx + hrx - 2, top - 2), (hx + hrx + 3, top - 8 + o)], (200, 200, 230))
-        _star(p, hx + hrx + 4, top - 10 + o, 3, (255, 240, 170), GOLD_D)
+        p.line([(hx + hrx - 2, top - 2), (hx + hrx + 3, top - 8 + o)], (230, 230, 250))
+        _star(p, hx + hrx + 5, top - 12 + o, 6.2, (90, 60, 20), None)
+        _star(p, hx + hrx + 5, top - 12 + o, 5, (255, 236, 130), (210, 150, 30))
+        p.px(hx + hrx + 4, top - 13 + o, WHITE)
     elif branch == "foodie":  # a little chef's toque
         for dx in (-4, 0, 4):
             p.ell(hx + dx, top - 4, 3.5, 3.5, (220, 216, 226))

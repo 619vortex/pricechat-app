@@ -119,8 +119,13 @@ def _idle(sc: Scene) -> list[Beat]:
     g = sc.who == "gummy"
     c = sc.cond
     if c == "dead":
-        return _loop(8, 180, lambda i: Beat(Pose(eyes="x", mouth="wavy", dead=True, blush=0, lift=4 + (0, 1, 2, 1, 0, -1, -2, -1)[i],
-                                                arms=(30, 30) if g else (20, 20), legs="none"), fx=[("halo", ("top", 0, -3))]))
+        bob = (0, 1, 2, 1, 0, -1, -2, -1)
+        if g:  # an upright little angel with a gold halo
+            return _loop(8, 180, lambda i: Beat(Pose(eyes="x", mouth="wavy", dead=True, blush=0, lift=4 + bob[i], arms=(30, 30), legs="none"),
+                                                fx=[("halo", ("top", 0, -3))]))
+        # BAKED's ghost still lounges: a minty wisp floating over his couch, an arm dangling, a smirk and a bagel for a halo
+        return _loop(8, 240, lambda i: Beat(Pose(eyes="x", mouth="smirk", dead=True, blush=0, lift=bob[i], arms=(20, ("belly", 2, 0)), lie=90,
+                                                 legs="none"), at="couch", fx=[("bagel", ("top", 4, -4), i)]))
     if c in ("sleeping",):
         return _sleep(sc)
     if c == "napping":
@@ -286,13 +291,14 @@ def _eat(sc: Scene, yum: bool = False) -> list[Beat]:
             if i < 3:
                 return Beat(_gp(eyes="sparkle", mouth="grin", brows="raised", arms=(160, 20), lift=2 if i == 1 else 0),
                             fx=[("food", ("hand0", 0, -6), food, 0), ("spark", ("hand0", 8, -12))])
+            # bites: both paws hold it under his chin like a hamster, so nothing ever covers his face
             if i < 5:
-                return Beat(_gp(eyes="happy", mouth="big", arms=(("mouth", -7, 9), 20)), fx=[("food", ("mouth", -2, 2), food, 0)])
+                return Beat(_gp(eyes="happy", mouth="big", arms=(("mouth", -10, 14), ("mouth", 10, 14))), fx=[("food", ("mouth", 0, 9), food, 0)])
             if i < 11:
                 bites = (i - 5) // 2 + 1
-                return Beat(_gp(eyes="happy", mouth="chew", blush=2, arms=(("mouth", -8, 10), 20), sx=1.03 if i % 2 else 1),
-                            fx=[("food", ("mouth", -4, 6), food, bites), ("crumbs", ("mouth", 0, 8), i)])
-            return Beat(_gp(eyes="heart" if yum or i > 11 else "happy", mouth="smile", blush=2, arms=(("mouth", 4, 0), ("belly", 4, 0))),
+                return Beat(_gp(eyes="happy", mouth="chew", blush=2, arms=(("mouth", -10, 15), ("mouth", 10, 15)), sx=1.03 if i % 2 else 1),
+                            fx=[("food", ("mouth", 0, 10), food, bites), ("crumbs", ("mouth", 0, 12), i)])
+            return Beat(_gp(eyes="heart" if yum or i > 11 else "happy", mouth="smile", blush=2, arms=(150, ("belly", 4, 0))),
                         fx=[("heart", ("head", -16 + (i - 11) * 2, -14 - (i - 11) * 3)), ("heart", ("head", 16, -10 - (i - 11) * 3))])
         out = _loop(15, 100, g)
         out[-1].ms = 500
@@ -654,6 +660,9 @@ def _put(p: Pen, name: str, x: float, y: float) -> None:
     p.paste(s, x - s.width // 2, y - s.height // 2)
 
 
+WRAPPER = ("x.........x", "xx.xxxxx.xx", "xxxxwwxsxxx", "xxxxxsxsxxx", "xx.xxxxx.xx", "x.........x")  # an empty sweet wrapper, twisted ends
+
+
 def _fx(p: Pen, fx: tuple[Any, ...], pts: dict[str, Any], ox: float, oy: float, f: int, who: str) -> None:
     kind = fx[0]
     if kind in ("tub_back", "tub"):
@@ -661,10 +670,9 @@ def _fx(p: Pen, fx: tuple[Any, ...], pts: dict[str, Any], ox: float, oy: float, 
         _tub(p, x, y, kind == "tub")
         return
     if kind == "wrappers":
-        for x, y, c in ((44, 122, PINK), (116, 128, TEAL), (70, 134, YEL)):
-            p.rect(x - 2, y - 1, x + 2, y + 1, c)
-            p.px(x - 3, y - 2, c)
-            p.px(x + 3, y + 2, c)
+        for x, y, c in ((44, 122, PINK), (116, 127, TEAL), (72, 133, YEL), (100, 135, PINK)):
+            s = spr(WRAPPER, {"x": c, "s": mix(c, INK, 0.35), "w": WHITE}, (40, 24, 40))
+            p.paste(s, x - s.width // 2, y - s.height // 2)
         return
     x, y = _point(fx[1], pts, ox, oy)
     a = fx[2:]
@@ -683,6 +691,18 @@ def _fx(p: Pen, fx: tuple[Any, ...], pts: dict[str, Any], ox: float, oy: float, 
     elif kind == "halo":
         p.ell(x, y, 8, 2.5, (255, 220, 90))
         p.rect(x - 5, y, x + 5, y, (255, 250, 200))
+    elif kind == "bagel":  # BAKED's halo: a glowing, slightly tilted bagel with sesame seeds
+        o = (0, 0, 1, 1)[(a[0] // 2) % 4] if a else 0
+        p.ell(x, y + o, 11.5, 5.5, (255, 244, 190), ang=-10)
+        p.ell(x, y + o, 9.5, 4.2, (150, 90, 30), ang=-10)
+        p.ell(x, y + o, 8.5, 3.3, (240, 178, 88), ang=-10)
+        p.ell(x - 1, y + o - 1, 6, 1.6, (255, 214, 140), ang=-10)
+        p.ell(x, y + o + 0.5, 3.4, 1.2, (130, 76, 30), ang=-10)
+        for dx, dy in ((-6, 0), (-3, -2), (2, -2), (6, -1), (4, 2), (-4, 2)):
+            p.px(x + dx, y + o + dy, (255, 248, 224))
+        if a and a[0] % 4 < 2:
+            p.px(x + 10, y + o - 4, (255, 250, 210))
+            p.px(x - 11, y + o + 1, (255, 250, 210))
     elif kind == "bubble":
         r = a[0]
         if r <= 0:  # pop
@@ -762,9 +782,12 @@ def _fx(p: Pen, fx: tuple[Any, ...], pts: dict[str, Any], ox: float, oy: float, 
             r = 18 + k * 0.6
             p.px(x + r * math.cos(t), y - 6 + r * 0.4 * math.sin(t), (255, 170, 220) if k % 2 else WHITE)
     elif kind == "dizzy":  # stars going round his head
-        for k in range(3):
+        for k in range(3):  # big, dark-edged stars with a white glint, so they read on a phone
             t = a[0] * 0.8 + k * 2.1
-            B._star(p, x + 14 * math.cos(t), y + 3 * math.sin(t), 2.4, YEL, GOLD_D)
+            sx, sy = x + 17 * math.cos(t), y - 2 + 4 * math.sin(t)
+            B._star(p, sx, sy, 5.2, (60, 30, 20), None)
+            B._star(p, sx, sy, 4.2, YEL if k != 1 else WHITE, (190, 120, 20))
+            p.px(sx - 1, sy - 1, WHITE if k != 1 else YEL)
     elif kind == "wobble":  # jelly wobble lines either side
         for sgn in (-1, 1):
             o = (a[0] % 2) * sgn
@@ -1017,13 +1040,15 @@ def render_frame(sc: Scene, beat: Beat, f: int) -> Image.Image:
     spr_, pts = B.draw(who, sc.stage, sc.branch, pose, f, outfit, crown="K" in marks)
     ax, ay = _anchor(who, beat.at)
     ax, ay = ax + beat.dx, ay + beat.dy
-    if pose.lie or beat.at == "couch":
+    if pts.get("scene"):  # drawn in place on the couch
+        ox, oy = beat.dx, beat.dy
+    elif pose.lie or beat.at == "couch":
         bb = spr_.getbbox() or (0, 0, spr_.width, spr_.height)
         ox, oy = ax - (bb[0] + bb[2]) / 2, ay - bb[3]
     else:
         ox, oy = ax - B.CX, ay - B.GY
     ox, oy = int(round(ox)), int(round(oy))
-    if not pose.dead and beat.at not in ("bed",):  # a soft shadow under him
+    if not pose.dead and beat.at not in ("bed",) and not pts.get("scene"):  # a soft shadow under him
         sw = int((B.GEOM[who][sc.stage][2]) * B.K * (1.6 if not pose.lie else 2.6))
         sy = int(ay) + 1 if not pose.lie else int(ay)
         if beat.at == "floor" or who == "baked":
