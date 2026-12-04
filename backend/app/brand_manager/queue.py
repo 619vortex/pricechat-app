@@ -172,8 +172,10 @@ def length_limits(st: dict[str, Any], v: BmVideo | None = None) -> dict[str, Any
 def claim(db: Session, settings: Any, w: BmWorker, info: dict[str, Any] | None, now: datetime | None = None) -> dict[str, Any] | None:
     now = now or utcnow()
     w.last_seen_at = now
-    if info:
-        w.info = {k: info[k] for k in list(info)[:20]}
+    if info:  # keeps the News Desk GPU worker's keys: the same token claims News Desk pictures (render_queue.keep_newsdesk)
+        from app.newsdesk.render_queue import keep_newsdesk
+
+        w.info = keep_newsdesk(w.info, {k: info[k] for k in list(info)[:20]})
     expire_leases(db, now)
     db.commit()
     autos = {a.brand_id: a for a in db.scalars(select(BmAutomation))}

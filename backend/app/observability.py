@@ -224,8 +224,11 @@ def _ago(now: datetime, then: datetime | None) -> str:
 # /api/health, the Admin "Background jobs" card (GET /api/jobs/monitors) and the startup log show the same states, so they
 # are useful even before the owner alert chat is set.
 STORIES_QUIET = timedelta(hours=3)  # the News Desk stored no new story
-TG_QUIET = timedelta(hours=12)  # the News Desk's Telegram lane delivered nothing to the channel
-TG_HOURS = range(9, 23)  # UTC hours the Telegram silence is judged in (stories are mostly written by day)
+# the News Desk's Telegram lane delivered nothing to the channel for this long, counted within the UTC day hours only (2026-12-04, owner:
+# 12 h was far too slow; a quiet night never pages at 06:00, the first possible alert is 11:00 UTC). Held while publishing is off,
+# paused or under the emergency stop.
+TG_QUIET = timedelta(hours=5)
+TG_HOURS = range(6, 22)  # UTC hours the Telegram silence is judged in
 BACKUP_MAX_AGE = timedelta(hours=26)  # the nightly backup runs every 24 h
 FAILING_RUNS = 3  # an enabled job failing this many runs in a row (its own alert comes from app/alerts.job_outcome)
 KEY_SILENCE = "ops:silence:"
@@ -311,22 +314,31 @@ def silence_monitors(db: Session, sched: Any, now: datetime | None = None) -> li
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         out.append(_m("newsdesk_stories", "News Desk: new stories", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
-    try:  # 2) the Telegram lane: nothing delivered to the channel for 12 h (judged by day only)
+    try:  # 2) the Telegram lane: nothing delivered to the channel for TG_QUIET of daytime (TG_HOURS UTC) while publishing is on
         from app.members.telegram_missions import channel_handle
         from app.models.newsdesk import NdTelegramPost, NdTelegramSettings
+        from app.newsdesk import engine as nd_engine
 
         t = db.get(NdTelegramSettings, 1)
         if not _runs_here(db, sched, "newsdesk.telegram"):
             out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", "off", "the Telegram lane doesn't run on this server"))
         elif (t is not None and not t.enabled) or not channel_handle(db):
             out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", "off", "the Telegram lane is off or has no channel"))
+        elif stop := nd_engine.emergency_stop(db):
+            out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", "off", f"publishing is held ({stop})"))
         else:
             last = _aware(db.scalar(select(func.max(NdTelegramPost.delivered_at)).where(NdTelegramPost.status == "delivered")))
-            quiet = now - (last or up_since) > TG_QUIET
-            status = "hold" if now.hour not in TG_HOURS else "alert" if quiet else "ok"
+            until = _iso((t.state or {}).get("paused_until")) if t is not None else None
+            day = now.replace(hour=TG_HOURS.start, minute=0, second=0, microsecond=0)
+            quiet = now - max(last or up_since, day) > TG_QUIET  # daytime silence only: a quiet night doesn't count
+            if now.hour not in TG_HOURS or (until is not None and until > now):
+                status = "hold"  # night, or the lane paused itself after a send problem (its own state says why)
+            else:
+                status = "alert" if quiet else "ok"
             out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", status, f"last post delivered {_ago(now, last)}",
                           f"Price Chat alert: the News Desk has posted nothing to the Telegram channel for over "
-                          f"{TG_QUIET.total_seconds() / 3600:.0f} h (last: {_ago(now, last)}).\nCheck Admin > X > News Desk > Telegram.\n"
+                          f"{TG_QUIET.total_seconds() / 3600:.0f} h of daytime (last: {_ago(now, last)}; judged "
+                          f"{TG_HOURS.start:02d}:00-{TG_HOURS.stop:02d}:00 UTC).\nCheck Admin > X > News Desk > Telegram.\n"
                           f"Time: {_when(now)}"))
         db.rollback()  # channel_handle may have added a settings row: a monitor writes nothing
     except Exception as exc:  # noqa: BLE001
@@ -439,11 +451,11 @@ def pc_monitors(db: Session, now: datetime) -> list[dict[str, Any]]:
         out.append(_m("wm_reports", "World Monitor bridge: reports", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
         out.append(_m("wm_feeds", "World Monitor bridge: feeds", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
     try:
-        from app.models.brand_manager import BmWorker
         from app.models.newsdesk import NdSettings
         from app.newsdesk import render_queue
 
-        workers = [w for w in db.scalars(select(BmWorker).where(BmWorker.enabled.is_(True))) if (w.info or {}).get("newsdesk")]
+        # judged on the News Desk worker's own check-ins (render_queue.SEEN_KEY): the shared token's other workers used to wipe it
+        workers = render_queue.newsdesk_workers(db)
         s = db.get(NdSettings, 1)
         label = "News Desk GPU worker (PC)"
         if not workers:
@@ -451,7 +463,7 @@ def pc_monitors(db: Session, now: datetime) -> list[dict[str, Any]]:
         elif s is not None and not render_queue.enabled(s.state or {}):
             out.append(_m("gpu_worker", label, "off", "GPU pictures are switched off"))
         else:
-            last = max((_aware(w.last_seen_at) for w in workers if w.last_seen_at), default=None)
+            last = max((t for w in workers if (t := render_queue.seen_at(w)) is not None), default=None)
             if render_queue.online(db, now):
                 st = "ok"
             elif day is None:
