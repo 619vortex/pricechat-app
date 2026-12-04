@@ -35,6 +35,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.newsdesk import confirm
 from app.newsdesk import newsworthy as nw
 from app.newsdesk import vehicles
 
@@ -587,8 +588,14 @@ def routine_war(head: str, main: Facts, wars: set[frozenset[str]] | None = None,
     return any(states <= war for war in (*ONGOING_WARS, *(wars or ())))
 
 
+AWAITING = "awaiting independent confirmation: repeated reporting is not proof"
+UNCONFIRMED_MAJOR = "a major event not independently confirmed: held until it is"
+HOLD = (AWAITING, UNCONFIRMED_MAJOR)  # events.flow holds these; each run re-judges, so confirmation releases them
+
+
 def judge(title: str, summary: str = "", *, outlets: int = 1, official: bool = False, age_min: float | None = None, kind: str = "news",
-          facts: dict[str, Any] | None = None, wars: set[frozenset[str]] | None = None) -> Decision:
+          facts: dict[str, Any] | None = None, wars: set[frozenset[str]] | None = None, confirmed: bool | None = None,
+          attested: bool | None = None) -> Decision:
     """The verdict on one story or measured move. Pure: no database, no network. Only the headline's own facts count (a summary's
     background never makes a story bigger than its headline says), except the death toll a summary states for the headline's event."""
     head = re.sub(r"\s+", " ", (title or "").strip())
@@ -665,6 +672,13 @@ def judge(title: str, summary: str = "", *, outlets: int = 1, official: bool = F
     if tier == MAJOR and not verified:
         tier = SIGNIFICANT
         found.append("one outlet: major only once confirmed")
+    # owner, 2026-12-04: "Do not treat repeated reporting as proof" (confirm.py). confirmed is None where no event's sources are known.
+    if attested is False and hard_name in confirm.HIGH_STAKES and ORDER[tier] > ORDER[NOTABLE]:
+        tier, verified = NOTABLE, False
+        found.append(AWAITING)
+    elif confirmed is False and tier == MAJOR:
+        tier = SIGNIFICANT
+        found.append(UNCONFIRMED_MAJOR)
     if tier == MAJOR and money and not hard and not move and not people:
         # a sum on its own (flows, holdings, sales, a valuation) is never breaking news: "US spot Bitcoin ETFs are almost $1 billion short of a
         # record monthly outflow" broke as major in the backtest
@@ -818,8 +832,12 @@ def _judge_milestone(head: str, f: dict[str, Any], age_min: float | None) -> Dec
 def judge_event(ev: Any, age_min: float | None = None) -> Decision:
     from app.newsdesk import events
 
+    kind = getattr(ev, "kind", "news") or "news"
+    known = kind in ("news", "update") and bool(getattr(ev, "sources", None))
+    sure = confirm.confirmed(ev)[0] if known else None
+    attested = confirm.confirmed(ev, strict=True)[0] if known else None
     return judge(ev.title or ev.headline or "", ev.summary or "", outlets=len(events.outlets_of(ev)), official=(getattr(ev, "evidence", "") == "official"),
-                 age_min=age_min, kind=getattr(ev, "kind", "news") or "news", facts=ev.facts or {})
+                 age_min=age_min, kind=kind, facts=ev.facts or {}, confirmed=sure, attested=attested)
 
 
 def record(ev: Any, d: Decision | None, stage: str, outcome: str, at: Any, why: str = "") -> None:

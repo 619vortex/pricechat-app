@@ -475,7 +475,8 @@ def _sources(v: chaos.Verdict) -> list[dict[str, Any]]:
     for x in [v.story, *sorted(v.others, key=lambda o: (o.tier, o.published_at or datetime.max))]:
         if x.source not in names and (x.link or "").startswith("https://") and len(out) < 3:
             names.add(x.source)
-            out.append({"name": x.source, "url": x.link, "at": x.published_at.isoformat() if x.published_at else None})
+            out.append({"name": x.source, "url": x.link, "at": x.published_at.isoformat() if x.published_at else None,
+                        "title": (x.title or "")[:200], "lede": (x.summary or "")[:300]})  # confirm.origin: whose report it repeats
     return out
 
 
@@ -1207,6 +1208,11 @@ def review(db: Session, waiting: list[NdEvent], now: datetime, p: Policy, out: l
             importance.record(ev, None, "recency", "refused", now, f"an infrastructure incident first reported {int(age)} min ago: news while it happens")
             continue
         d = importance.judge_event(ev, age)
+        if ev.kind in ("news", "update") and (hold := next((f for f in d.facts if f in importance.HOLD), None)):
+            from app.newsdesk import confirm
+
+            importance.record(ev, d, "verify", "waiting", now, f"{hold} ({confirm.confirmed(ev, strict=hold == importance.AWAITING)[1]})")  # owner, 12-04
+            continue
         if ev.kind == "update" and d.tier == importance.NOISE and (ev.facts or {}).get("development"):
             # a material development of a story we told (events.development measured it) is worth telling, at least as notable
             d = importance.Decision(importance.NOTABLE, importance.TIER_AT[-1][1], f"notable: an update ({(ev.facts or {})['development']})", d.facts, d.parts, d.verified)
