@@ -117,7 +117,8 @@ def look(game: dict[str, Any], now: float) -> str:
     from app.gummy_game import pet
 
     if pet.on(game):
-        return pet.look(game, now)
+        lk = pet.look(game, now)
+        return lk + "/n" + needs_code(game) if _pixel() else lk
     kiwi = "k" if now < float(game.get("kiwi_until") or 0) and not game["dead"] else ""
     costume = str(game.get("costume") or "") if now < float(game.get("costume_until") or 0) else ""
     outfit = (str(game.get("outfit") or "") or costume) if not engine.is_night(now) else ""
@@ -157,9 +158,40 @@ def _buttons(game: dict[str, Any], now: float) -> list[list[dict[str, str]]]:
     return rows
 
 
+# The four needs the pixel picture shows (owner, 2026-12-04: "Four visible needs inside the image"), in four steps each, so the picture is
+# redrawn when a bar visibly changes and not on every point. The step's middle value is what the bar draws; under 25 is the red step.
+NEEDS = ("food", "happy", "hygiene", "affection")
+STEP_MID = (12, 37, 62, 87)
+
+
+def _pixel() -> bool:
+    try:
+        from app.gummy_game import pixel_art
+
+        return pixel_art.style() == "pixel"
+    except Exception:  # noqa: BLE001 - the classic picture never depends on the pixel renderer
+        return False
+
+
+def needs_code(game: dict[str, Any]) -> str:
+    st = game.get("stats") or {}
+    return "".join(str(min(3, max(0, int(float(st.get(k, 50) or 0) // 25)))) for k in NEEDS)
+
+
+def _needs(code: str) -> dict[str, float]:
+    return {k: float(STEP_MID[int(c)]) for k, c in zip(NEEDS, code) if c.isdigit() and int(c) < 4}
+
+
 def _gif(lk: str) -> bytes:
     if lk.startswith("p/"):
-        _, stage, cond, kiwi, outfit, vis, branch, react, marks, *room = lk.split("/")
+        parts = lk.split("/")
+        needs = _needs(parts.pop()[1:]) if parts[-1].startswith("n") and len(parts) > 9 else None
+        _, stage, cond, kiwi, outfit, vis, branch, react, marks, *room = parts
+        if needs is not None:
+            from app.gummy_game import pixel_art
+
+            return pixel_art.gif(int(stage), cond, kiwi == "k", outfit, characters.current().key, vis == "v", branch, react, marks,
+                                 room[0] if room else "", needs)
         from app.gummy_game import art
 
         return art.gif(int(stage), cond, kiwi == "k", outfit, characters.current().key, vis == "v", branch, react, marks, room[0] if room else "")

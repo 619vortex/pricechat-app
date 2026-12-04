@@ -302,6 +302,8 @@ class Settings(BaseSettings):
     league_mode: str = Field("off", pattern="^(off|live)$")
     # the strategic League rules (app/gummy_game/strategy.py), only while league_mode is live: off | preview (counted, shown to the owner only) | live
     league_strategy: str = Field("off", pattern="^(off|preview|live)$")
+    # GUMMY_ART_STYLE: classic (art.py) or pixel (pixel_art.py, owner-approved 2026-12-04); one variable switches back
+    gummy_art_style: str = Field("classic", pattern="^(classic|pixel)$")
     # the Telegram Ads onboarding funnel (app/gummy_game/ads.py): off | preview (only the owner's Telegram) | live
     tg_ads_mode: str = Field("off", pattern="^(off|preview|live)$")
     # daily care goals (app/gummy_game/goals.py): off | prepare (goals, no claims) | live (claims while the treasury is funded and verified)
