@@ -151,12 +151,14 @@ def test_the_picture_changes_with_the_room_and_the_message_fits(who: str) -> Non
         for r in ("sweep", "pour", "mend"):
             assert art.frame(who, 0, "ok", 2, react=r, home="30-00-0").size == (art.W, art.W)
         rows = pet.buttons(g, NINE, characters.current().prefix)
-        assert [b["callback_data"].split(":")[1] for b in rows[2]] == list(home.CHORES) and rows[2][0]["text"].endswith("8")
+        # G1 (owner, 2026-12-04): 🧹 Tidy sits in the care row (red: the room is filthy), 🔧 Fix comes in the row under it only while needed
+        assert rows[0][-1]["callback_data"].endswith(":tidy") and rows[0][-1]["style"] == "danger"
+        assert [b["callback_data"].split(":")[1] for b in rows[1]] == ["fix"] and rows[1][0]["text"].endswith("0/2")
         g["feed"] = ["x" * 150] * 3
         assert len(pet.caption(g, NINE)) < 1024 and len(home.page(g, "GUMMY")) < 1024
-        assert pet.need(g, NINE)[1] == home.WANT[who]
+        assert pet.need(g, NINE) == ("tidy", home.WANT[who])
         g["home"]["on"] = False
-        assert len(pet.look(g, NINE).split("/")) == 9 and len(pet.buttons(g, NINE, "x:")) == 3
+        assert len(pet.look(g, NINE).split("/")) == 9 and len(pet.buttons(g, NINE, "x:")) == 2 and len(pet.buttons(g, NINE, "x:")[0]) == 3
 
 
 def test_every_code_is_drawn() -> None:
@@ -194,7 +196,10 @@ def press(db: Session, bot: Bot, who: str, data: str, uid: int = 5) -> str:
 
 def test_a_chore_in_the_group_counts_picks_the_side_and_is_closed_to_the_other_team(room: Session) -> None:
     bot = Bot()
-    assert "TEAM GUMMY now" in press(room, bot, "gummy", "clean")
+    # G1: the first chore asks first (never a silent team), one tap on 🚩 Join says yes, then the chore counts
+    assert "Join TEAM GUMMY for this week?" in press(room, bot, "gummy", "clean") and room.query(GgTeam).count() == 0
+    assert "TEAM GUMMY until Sunday" in press(room, bot, "gummy", "join")
+    assert "Sunday" not in press(room, bot, "gummy", "clean")
     with characters.use("gummy"):
         _, v, _ = svc.load(room)
         day = str(e.day_key(NINE + 3600))
@@ -208,6 +213,7 @@ def test_a_chore_in_the_group_counts_picks_the_side_and_is_closed_to_the_other_t
 
 
 def test_off_means_no_chores(room: Session) -> None:
+    teams.choose(room, on(), 5, "gummy", NINE + 3600)
     with characters.use("gummy"):
         row, v, rnd = svc.load(room)
         home.ensure(v["game"], False, NINE)
@@ -220,5 +226,5 @@ def test_the_menu_has_a_room_page(room: Session) -> None:
     with characters.use("gummy"):
         _, v, _ = svc.load(room)
         text, kb = menu.page(room, on(), "room", v["game"], {}, "5", NINE + 3600)
-        assert "Tidy days: 0" in text and kb[0][0]["callback_data"] == "gg:m:do:clean"
+        assert "Tidy days: 0" in text and kb[0][0]["callback_data"] == "gg:m:do:tidy"  # G1: one 🧹 Tidy for rubbish and the plant
         assert any(b["callback_data"] == "gg:m:room" for r in menu.page(room, on(), "home", v["game"], {}, "5", NINE + 3600)[1] for b in r)

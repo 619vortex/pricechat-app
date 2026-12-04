@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app.gummy_game import characters, engine, goals, menu, pet
+from app.gummy_game import characters, engine, goals, menu, pet, teams
 from app.gummy_game import service as svc
 from tests.test_league_20261202 import S, Bot, put
 
@@ -47,8 +47,9 @@ def test_the_popup_says_how_long_and_what_else_is_ready(db: Session, who: str) -
     put(db)
     bot = Bot()
     with characters.use(who):
+        teams.choose(db, S, 9, who, time.time())  # G1: the team is joined first, with one tap
         first = tap(db, bot, "cuddle")
-        assert "⏳ Again in 5 min." in first[1][1]
+        assert first[1][1].count("\n") == 0 and "Again in" not in first[1][1]  # G1: one short line, nothing else
         again = tap(db, bot, "cuddle")
         assert "Ready now:" in again[1][1] and " min" in again[1][1] and len(again[1][1]) <= 200 and again[2].get("alert") is True
         assert engine.RULES["actions"]["cuddle"]["label"] not in again[1][1].split("Ready now:")[1]

@@ -74,8 +74,8 @@
       ]
     },
     "slap": {
-      "label": "Slap",
-      "emoji": "👋",
+      "label": "Play",
+      "emoji": "🎾",
       "points": 1,
       "boss_damage": 12,
       "effects": {
@@ -86,18 +86,18 @@
         12
       ],
       "lines": [
-        "{name} slapped GUMMY. He said thank you.",
-        "{name} slapped GUMMY back to 2021.",
-        "{name} slapped GUMMY. His bag dropped 3%.",
-        "{name} slapped GUMMY. He's calling it a 'healthy correction'.",
-        "{name} slapped GUMMY so hard he forgot his seed phrase. He never had one.",
-        "{name} slapped GUMMY. He's now 5% more aerodynamic.",
-        "{name} slapped GUMMY and he said 'buy the dip'. Concerning."
+        "{name} played tag with GUMMY. He lost, demanded a rematch, and lost the rematch.",
+        "{name} played hide and seek with GUMMY. He hid behind his drip stand. He is wider than the drip stand.",
+        "{name} threw a ball for GUMMY. He caught it with his face and called it technique.",
+        "{name} had a pillow fight with GUMMY. He crowned himself champion of the ward.",
+        "{name} played catch with GUMMY. He's now training for the Olympics. Of catch.",
+        "{name} tickled GUMMY. He laughed so hard the heart monitor applauded.",
+        "{name} play-wrestled GUMMY. He tapped out, then told everyone he won."
       ],
       "night_lines": [
-        "{name} slapped sleeping GUMMY. He mumbled 'five more minutes, mum' and rolled over.",
-        "{name} slapped GUMMY awake for a second. He said 'buy the dip' and fell back asleep.",
-        "{name} slapped GUMMY in his sleep. He's now dreaming about a lawsuit."
+        "{name} tickled sleeping GUMMY. He mumbled 'I demand a rematch' and rolled over.",
+        "{name} rolled a ball past sleeping GUMMY. He chased it in his dream and won gold.",
+        "{name} played with GUMMY's ear while he slept. He giggled and accused the pillow."
       ]
     },
     "heal": {
@@ -199,11 +199,16 @@
       "lines": [
         "{name} gave GUMMY a bath. He narrated it.",
         "{name} scrubbed GUMMY. Three coins and a nurse's pen fell out.",
-        "{name} washed GUMMY. He's squeaking. He wasn't before."
+        "{name} washed GUMMY. He's squeaking. He wasn't before.",
+        "{name} washed behind GUMMY's ears. He screamed like it was surgery. It was soap.",
+        "{name} gave GUMMY a bubble bath. He made a bubble crown and won't take it off.",
+        "{name} rinsed GUMMY. He asked for a towel, a robe and a press conference.",
+        "{name} scrubbed GUMMY till he shone. He's calling it his comeback."
       ],
       "night_lines": [
         "{name} sponged sleeping GUMMY. He dreamt he was a dish.",
-        "{name} washed GUMMY in his sleep. He smiled in bubbles."
+        "{name} washed GUMMY in his sleep. He smiled in bubbles.",
+        "{name} wiped sleeping GUMMY's face. He whispered 'thank you, my public'."
       ]
     },
     "cuddle": {
@@ -218,11 +223,15 @@
       "lines": [
         "{name} cuddled GUMMY. He whispered 'don't tell the others'.",
         "{name} hugged GUMMY. He's keeping the arm.",
-        "{name} cuddled GUMMY. His heart monitor played a song."
+        "{name} cuddled GUMMY. His heart monitor played a song.",
+        "{name} hugged GUMMY. He cried a little and blamed the onions. There were no onions.",
+        "{name} cuddled GUMMY. He's planning a statue of you. In gummy.",
+        "{name} held GUMMY's paw. He told the nurse you're engaged."
       ],
       "night_lines": [
         "{name} cuddled sleeping GUMMY. He held on.",
-        "{name} hugged GUMMY goodnight. He purred, which is new."
+        "{name} hugged GUMMY goodnight. He purred, which is new.",
+        "{name} tucked a teddy next to sleeping GUMMY. He introduced it to everyone in his dream."
       ]
     },
     "rest": {
@@ -236,7 +245,10 @@
       "lines": [
         "{name} tucked GUMMY in. He asked for a story, water, and a legacy.",
         "{name} made GUMMY lie down. He sighed for effect.",
-        "{name} closed GUMMY's curtains. He opened one eye to check it was for him."
+        "{name} closed GUMMY's curtains. He opened one eye to check it was for him.",
+        "{name} tucked GUMMY in. He thanked the pillow, the blanket and his agent.",
+        "{name} sang GUMMY to sleep. He critiqued the second verse, then snored.",
+        "{name} fluffed GUMMY's pillow. He sank into it like the last act of an opera."
       ],
       "night_lines": [
         "{name} sang GUMMY a lullaby. He cried at the bridge.",
@@ -466,34 +478,22 @@
   "missions": {
     "list": [
       {
-        "key": "feed",
-        "text": "Feed GUMMY {goal} times",
-        "action": "feed",
-        "goal": 40
-      },
-      {
-        "key": "exercise",
-        "text": "Exercise GUMMY {goal} times",
-        "action": "exercise",
-        "goal": 25
-      },
-      {
-        "key": "educate",
-        "text": "Teach GUMMY {goal} lessons",
-        "action": "educate",
-        "goal": 25
-      },
-      {
-        "key": "slap",
-        "text": "Slap some sense into GUMMY {goal} times",
-        "action": "slap",
-        "goal": 50
-      },
-      {
         "key": "carers",
-        "text": "{goal} different caretakers today",
+        "text": "{goal} different people look after GUMMY today",
         "action": "*people",
-        "goal": 15
+        "goal": 6
+      },
+      {
+        "key": "trio",
+        "text": "3 people, 3 kinds of care, within an hour",
+        "action": "*trio",
+        "goal": 3
+      },
+      {
+        "key": "pairs",
+        "text": "{goal} people each give GUMMY two kinds of care",
+        "action": "*pairs",
+        "goal": 4
       }
     ],
     "win_line": "🎯 Mission done: {mission}! +{xp} evolution XP.",
@@ -537,8 +537,8 @@
       }
     },
     "first_slap": {
-      "name": "Tough Love",
-      "title": "Certified Slapper",
+      "name": "Playtime",
+      "title": "Playmate",
       "need": {
         "slap": 1
       }

@@ -74,7 +74,7 @@ def member(db: Session, tg: int) -> Member:
 def tap(g: dict[str, Any], ps: dict[str, Any], uid: str, action: str, now: float, seed: int = 1) -> dict[str, list[str]]:
     out = e.act(g, ps, uid, f"N{uid}", action, now, e.Rnd(5))
     assert out["ok"], out["toast"]
-    return pet.after_act(g, ps[uid], uid, f"N{uid}", action, now, out["announce"], random.Random(seed))
+    return pet.after_act(g, ps[uid], uid, f"N{uid}", action, now, out["announce"], random.Random(seed), said=out["toast"])
 
 
 # --- the pet -----------------------------------------------------------------------------------------------------------------------------------
@@ -126,7 +126,8 @@ def test_foods_are_discovered_and_the_first_to_find_one_is_named() -> None:
     while pet.snack(t) != love:
         t += pet.SNACK_SECONDS
     out = tap(g, ps, "1", "feed", t)
-    assert g["pet"]["known"][love]["by"] == "N1" and g["pet"]["react"]["k"] == "yum-" + love and any("first" in x for x in out["toast"])
+    assert g["pet"]["known"][love]["by"] == "N1" and g["pet"]["react"]["k"] == "yum-" + love and any("N1 found out" in x for x in g["feed"])
+    assert W.SERVED[love] in out["line"] and out["line"] in g["feed"]  # G1: one food per tap, the same in the popup and the feed
     assert len(set(pet.tastes(g["pet"]))) == 4
 
 
@@ -196,7 +197,9 @@ def test_the_message_stays_short_and_the_buttons_fit_the_moment() -> None:
             assert len(re.sub(r"<[^>]+>", "", pet.caption(g, NOON))) <= 1024
             rows = pet.buttons(g, NOON, characters.current().prefix)
             data = [b["callback_data"].split(":")[1] for r in rows for b in r]
-            assert {"rest", "exercise", "heal"} <= set(data) and len(rows) == 3 and all(len(r) <= 4 for r in rows)
+            # G1: the sugar crash needs rest, a walk and medicine, none of which has a button any more: one 💊 Cure does them in turn
+            assert data == ["feed", "slap", "wash", "cure", "help", "menu"] and len(rows) == 3 and all(len(r) <= 4 for r in rows)
+            assert pet.cure_action(g) in ("rest", "exercise", "heal") and "Cure ×3" in pet.caption(g, NOON)
             g["pet"]["ill"] = None
             g["mission"] = {"day": 1, "action": "educate", "text": "x", "progress": 0, "goal": 5, "done": False}
             assert "educate" in pet.actions(g, NOON)

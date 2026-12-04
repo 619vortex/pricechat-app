@@ -248,13 +248,26 @@ export function makeEngine(RULES) {
     return line;
   }
 
+  // fair rankings (engine.standing / engine.ranked): points, then kinds of care that day, then who got there first; never names or ids
+  function standing(p, day) {
+    const pts = p.day === day ? p.day_points : 0, tie = p.tie || {}, same = tie.day === day, at = same ? tie.at : null;
+    return [pts, same ? (tie.kinds || []).length : 0, at ? -at : -Infinity];
+  }
+  const cmpKey = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i] ? -1 : 1; return 0; };
+  const sameKey = (a, b) => cmpKey(a, b) === 0;
+  function ranked(items) {
+    const sorted = [...items].sort((x, y) => (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0)).sort((x, y) => cmpKey(x[0], y[0]));
+    const out = [];
+    sorted.forEach(([k, nm, uid], i) => out.push([out.length && sameKey(out[out.length - 1][1], k) ? out[out.length - 1][0] : i + 1, k, nm, uid]));
+    return out;
+  }
+
   function crown(s, players, day) {
     if (s.crowned === day) return null;
     s.crowned = day;
-    const cmp = (x, y) => (y[0] - x[0]) || (y[1] < x[1] ? -1 : y[1] > x[1] ? 1 : 0) || (y[2] < x[2] ? -1 : y[2] > x[2] ? 1 : 0);
-    const best = Object.entries(players).filter(([, p]) => p.day === day && p.day_points > 0).map(([k, p]) => [p.day_points, p.name, k]).sort(cmp);
+    const best = ranked(Object.entries(players).filter(([, p]) => p.day === day && p.day_points > 0).map(([k, p]) => [standing(p, day), p.name, k]));
     if (!best.length) return null;
-    const line = fmt(RULES.crown_line, { name: best[0][1], points: best[0][0] });
+    const line = fmt(RULES.crown_line, { name: best.filter((x) => x[0] === 1).map((x) => x[2]).join(" & "), points: best[0][1][0] });
     say(s, line);
     return line;
   }
@@ -303,12 +316,11 @@ export function makeEngine(RULES) {
 
   function leaderboard(players, now, uid = null, n = 5) {
     const d = dayKey(now), w = weekKey(now);
-    const cmp = (x, y) => (y[0] - x[0]) || (y[1] < x[1] ? -1 : y[1] > x[1] ? 1 : 0) || (y[2] < x[2] ? -1 : y[2] > x[2] ? 1 : 0);
-    const rows = (get) => Object.entries(players).map(([k, p]) => [get(p), p.name, k]).sort(cmp);
-    const today = rows((p) => (p.day === d ? p.day_points : 0)).filter((x) => x[0] > 0).slice(0, n);
-    const week = rows((p) => (p.week === w ? p.week_points : 0)).filter((x) => x[0] > 0).slice(0, 3);
-    const out = ["Today: " + (today.map((x, i) => `${i + 1}.${x[1].slice(0, 10)} ${x[0]}`).join(" · ") || "nobody yet"),
-      "Week: " + (week.map((x, i) => `${i + 1}.${x[1].slice(0, 10)} ${x[0]}`).join(" · ") || "nobody yet")];
+    const today = ranked(Object.entries(players).filter(([, p]) => standing(p, d)[0] > 0).map(([k, p]) => [standing(p, d), p.name, k])).slice(0, n);
+    const wk = (p) => (p.week === w ? p.week_points : 0);
+    const week = ranked(Object.entries(players).filter(([, p]) => wk(p) > 0).map(([k, p]) => [[wk(p)], p.name, k])).slice(0, 3);
+    const out = ["Today: " + (today.map((x) => `${x[0]}.${x[2].slice(0, 10)} ${x[1][0]}`).join(" · ") || "nobody yet"),
+      "Week: " + (week.map((x) => `${x[0]}.${x[2].slice(0, 10)} ${x[1][0]}`).join(" · ") || "nobody yet")];
     if (uid && players[uid]) { const p = players[uid]; out.push(`You: ${p.day === d ? p.day_points : 0} today, level ${levelOf(p.points)}`); }
     return out.join("\n").slice(0, 200);
   }

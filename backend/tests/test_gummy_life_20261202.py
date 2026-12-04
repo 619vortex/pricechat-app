@@ -67,15 +67,15 @@ def test_he_sleeps_but_every_button_works_24_7() -> None:
     assert not e.act(s, ps, "0", "P0", "feed", night + 3700, rnd)["ok"]  # cooldowns still apply at night
 
 
-def test_reactions_on_the_game_message_are_taps(db: Session, community: None) -> None:
+def test_reactions_on_the_game_message_are_only_reactions(db: Session, community: None) -> None:
+    """G1 (owner, 2026-12-04): an emoji reaction is never a hidden care tap and never picks a team. (It was a tap before.)"""
     bot = Bot()
     asyncio.run(svc.post(db, bot, CHAT))
     r = {"chat": {"id": CHAT}, "message_id": 77, "user": {"id": 5, "first_name": "Ann"}, "old_reaction": [],
          "new_reaction": [{"type": "emoji", "emoji": "🍌"}]}
-    assert asyncio.run(svc.on_reaction(db, bot, LIVE, r)) is True
-    row = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == 5))
-    assert row.data["counts"]["feed"] == 1 and not any(c[0] == "answer" and c[1] for c in bot.calls)  # no pop-up, the ticker shows it
-    assert any(c[0] == "send_message" and "GUMMY live" in c[2] for c in bot.calls)
+    calls = len(bot.calls)
+    assert asyncio.run(svc.on_reaction(db, bot, LIVE, r)) is False
+    assert db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == 5)) is None and len(bot.calls) == calls  # nothing done, nothing said
     assert asyncio.run(svc.on_reaction(db, bot, LIVE, {**r, "message_id": 12})) is False  # another message: ignored
     assert asyncio.run(svc.on_reaction(db, bot, LIVE, {**r, "new_reaction": [{"type": "emoji", "emoji": "🍌"}],
                                                           "old_reaction": [{"type": "emoji", "emoji": "🍌"}]})) is False  # not newly added

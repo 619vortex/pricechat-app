@@ -275,6 +275,8 @@ def cq(a: str, uid: int, chat: int = -100) -> dict[str, Any]:
 
 
 def stats(db: Session, **st: float) -> None:
+    for uid in (*range(1, 7), OWNER):  # G1: everybody here already joined TEAM GUMMY (a team is never given silently)
+        team(db, uid, "gummy")
     with characters.use("gummy"):
         row, v, rnd = svc.load(db)
         v["game"]["stats"].update(st)

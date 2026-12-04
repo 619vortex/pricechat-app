@@ -34,7 +34,8 @@ def test_every_target_fits_the_crowd_and_never_passes_the_full_one(who: str) -> 
         for d in range(5):
             full = e._mission_for(d)
             small, big = e._mission_for(d, 3.0), e._mission_for(d, 500.0)
-            assert small["goal"] == (3 if small["action"] == "*people" else 6) and str(small["goal"]) in small["text"]
+            # G1: cooperation missions (people, pairs of kinds, three people within an hour), scaled to the people who come
+            assert small["goal"] == {"*people": 3, "*pairs": 2, "*trio": 3}[small["action"]] and str(small["goal"]) in small["text"]
             assert big["goal"] == full["goal"] and big["text"] == full["text"]
         st: dict[str, Any] = {}
         abilities.propose_mission(st, e.Rnd(1), 3.0)

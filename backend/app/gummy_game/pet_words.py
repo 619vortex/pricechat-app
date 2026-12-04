@@ -24,10 +24,60 @@ BRANCHED = {
 }
 FOODS = {"pizza": ("🍕", "Pizza"), "taco": ("🌮", "Taco"), "sushi": ("🍣", "Sushi"), "donut": ("🍩", "Donut"), "banana": ("🍌", "Banana"), "cheese": ("🧀", "Cheese"),
          "broccoli": ("🥦", "Broccoli"), "noodles": ("🍜", "Noodles"), "pickle": ("🥒", "Pickle"), "cake": ("🍰", "Cake"), "egg": ("🍳", "Egg"), "kiwi": ("🥝", "Kiwi")}
-LOVES = {"gummy": "😍 {food}! He wept. He's writing it a poem.", "baked": "😍 {food}. He raised an eyebrow. Both, actually. It's a first."}
-HATES = {"gummy": "🤢 {food}?! He fainted onto a pillow he'd placed there earlier.", "baked": "😑 {food}. He pushed it under the cushion. Slowly. Looking at you."}
-FINE = {"gummy": ["He ate it like it was his last. He says that every time.", "He inhaled it and asked who else is eating.", "He said grace, then he said seconds."],
-        "baked": ["He ate it lying down. Skilled.", "He chewed at his own pace. It's still happening.", "Acceptable, he says. High praise."]}
+# how the food of the half hour is served, in a sentence ("Ann fed GUMMY a taco")
+SERVED = {"pizza": "a slice of pizza", "taco": "a taco", "sushi": "some sushi", "donut": "a donut", "banana": "a banana", "cheese": "some cheese",
+          "broccoli": "broccoli", "noodles": "noodles", "pickle": "a pickle", "cake": "cake", "egg": "an egg", "kiwi": "a kiwi"}
+# one food per tap (owner, 2026-12-04): what he does with each food, the loved ones, the hated ones, and when he's already full
+LOVES = {"gummy": ["He wept. He's writing it a poem.", "He proposed to it. It said yes.", "He declared today a national holiday, in his honour."],
+         "baked": ["He raised an eyebrow. Both, actually. It's a first.", "He sat up. Partially. Historic.",
+                   "He said 'okay, that's good'. Out loud. Witnesses fainted."]}
+HATES = {"gummy": ["He fainted onto a pillow he'd placed there earlier.", "He's drafting a complaint to the chef, the hospital and the moon.",
+                   "He chewed once and asked for his lawyer."],
+         "baked": ["He pushed it under the cushion. Slowly. Looking at you.", "He's pretending he already ate. Badly.",
+                   "He fed it to the couch. The couch declined."]}
+FOOD_LINES: dict[str, dict[str, str]] = {
+    "gummy": {"pizza": "He ate the crust first, to build suspense.", "taco": "He held it up like an award and thanked his family.",
+              "sushi": "He bowed to every piece. It took a while.", "donut": "He wore it as a crown, then ate the crown.",
+              "banana": "He peeled it like a magic trick and waited for applause.", "cheese": "He called it 'aged, like me' and cried a bit.",
+              "broccoli": "He ate it bravely. He'd like a medal for it.", "noodles": "He slurped so loudly the nurse filed a report.",
+              "pickle": "He crunched it and gasped at the plot twist.", "cake": "He blew out candles that weren't there and made a wish.",
+              "egg": "He tried to hatch it first. Breakfast won.", "kiwi": "He ate it and swore loyalty to every Kiwi alive."},
+    "baked": {"pizza": "He let it come to him. It took a while. Worth it.", "taco": "He ate the filling and wore the shell as a hat.",
+              "sushi": "He ate it lying down. Rice everywhere. No regrets.", "donut": "He looked through the hole and said 'deep'.",
+              "banana": "He asked someone else to peel it. Then he ate it very slowly.", "cheese": "He says it smells like the couch. A compliment.",
+              "broccoli": "He ate one floret and called it a full serving.", "noodles": "He's eating one noodle an hour. He's still going.",
+              "pickle": "He said 'crunchy' and needed a nap after.", "cake": "He ate it and used the plate as a pillow.",
+              "egg": "His review: 'It was an egg.'", "kiwi": "He ate it skin and all. Peeling is effort."},
+}
+FULL = {"gummy": ["He's full. He held up a tiny hand and whispered 'no more, I'm only a bear'.",
+                  "He's full. He lay down like a beached jelly and asked for a priest.",
+                  "He's full. He's writing a will. It leaves everything to the snack.",
+                  "He's full. One more bite and he says he'll become a planet.",
+                  "He's full. He hid it under his pillow for emergencies. Everything is an emergency.",
+                  "He's stuffed. He asked everyone to whisper near his tummy."],
+        "baked": ["He's full. He pointed at the food, then at the fridge. A whole sentence, for him.",
+                  "He's full. He's not saying no. He's just not opening his mouth.",
+                  "He's full. He balanced it on his belly for later.",
+                  "He's full. He offered it to the couch. The couch is also full.",
+                  "He's full. He said 'tomorrow' and closed his eyes.",
+                  "He's stuffed. Horizontal by choice and by physics."]}
+# Play when he needs love more than fun: the play turns into a cuddle (affection comes from Play, and a little from Feed and Wash)
+PLAY_HUG = {"gummy": ["{name} came to play, and GUMMY just hugged them. He needed that. He says it was for you.",
+                      "{name} came to play. GUMMY held on and whispered 'five more minutes'.",
+                      "{name} tried to play tag. GUMMY tagged them with a hug and won't let go.",
+                      "{name} played with GUMMY. Halfway through he needed a cuddle. He got one. He cried.",
+                      "{name} came to play. GUMMY declared it a hug instead. He's the boss of play.",
+                      "{name} played peekaboo with GUMMY. On 'boo' he hugged them and wept, beautifully."],
+            "baked": ["{name} came to play. BAKED leaned on them instead. That's the game now.",
+                      "{name} tried to play tag. BAKED hugged them so he wouldn't have to run.",
+                      "{name} came to play. BAKED patted the couch. They sat. That was the play.",
+                      "{name} played with BAKED. He rested his head on them. 'Good game,' he said.",
+                      "{name} came to play. BAKED hugged at twenty percent. Personal best.",
+                      "{name} played with BAKED. He fell asleep on their arm. They've lost the arm."]}
+HOW_TO = {"gummy": "GUMMY needs food, fun, baths and a tidy room. 🍕 Feed, 🎾 Play (fun and love), 🧼 Wash, 🧹 Tidy. When he's ill or "
+                   "something breaks, it takes a few of you. He remembers who came.",
+          "baked": "BAKED needs food, fun, baths and a tidy couch. 🍕 Feed, 🎾 Play (fun and love), 🧼 Wash, 🧹 Tidy. When he's ill or "
+                   "something breaks, it takes a few of you. He'll pretend not to notice."}
 # what each action does to his mood, on top of the engine: they are not the same bear
 LIKES = {"gummy": {"wash": 4, "cuddle": 6, "rest": -1, "heal": 3, "exercise": -3}, "baked": {"wash": -2, "cuddle": 2, "rest": 6, "heal": 3, "exercise": -4}}
 WANTS = {
@@ -37,7 +87,16 @@ WANTS = {
               "cuddle": "Not asking for a hug. Just leaving a gap here.", "slap": "Even I'm a bit bored, and I like the ceiling.", "heal": "I feel like a Monday."},
 }
 CONTENT = {"gummy": "I'm fine. FINE. Don't make it weird.", "baked": "All good. Nobody move."}
-WANT_CURE = {"gummy": "I have {ill}. Tell my story.", "baked": "I've got {ill}. Not a big deal. Unless you're offering."}
+WANT_CURE = {"gummy": "I have the {ill}. Tell my story.", "baked": "I've got the {ill}. Not a big deal. Unless you're offering."}
+# a 💊 Cure tap that helped but didn't finish the cure ({left}: taps still needed)
+CURE_STEP = {
+    "gummy": ["💊 {name} gave GUMMY his medicine. He called it the bravest moment in history. {left} more to go.",
+              "💊 {name} nursed GUMMY. He's dictating his memoirs, just in case. {left} more to go.",
+              "💊 {name} took GUMMY's temperature. He wants the number framed. {left} more to go."],
+    "baked": ["💊 {name} gave BAKED his medicine. He took it lying down. Literally. {left} more to go.",
+              "💊 {name} nursed BAKED. He says he'll get better at his own pace. {left} more to go.",
+              "💊 {name} brought BAKED soup and a blanket. He's milking this. {left} more to go."],
+}
 ASLEEP = {"gummy": "Asleep. He still feels everything.", "baked": "Asleep. You can barely tell the difference."}
 NAPS = {"gummy": ["😴 GUMMY collapsed into a nap, one hand on his forehead.", "😴 GUMMY announced he'd never sleep again and was asleep by 'again'."],
         "baked": ["😴 BAKED moved from resting to napping. Experts noticed.", "😴 BAKED's eyes closed the rest of the way."]}
@@ -56,14 +115,6 @@ THINKS = {
     "baked": {"feed": "Brings snacks. Never asks questions. Perfect.", "heal": "Fluffs my couch. I'd move for them. Slightly.", "wash": "Washes me. We don't discuss it.",
               "cuddle": "Good hugger. Low admin.", "rest": "Gets it.", "slap": "Pokes me. I allow it.", "educate": "Talks a lot. Nice voice to nap to.",
               "exercise": "Keeps trying to move me. I admire the hope."},
-}
-TRAIT_LINES: dict[str, dict[str, list[str]]] = {
-    "gummy": {"greedy": ["Then he checked your pockets."], "delicate": ["He asked for a second opinion."], "spotless": ["He polished himself afterwards."],
-              "cuddly": ["He didn't let go for a while."], "dreamy": ["He stared out of the window about it."], "cheeky": ["He winked. Both eyes."],
-              "bookish": ["He cited a source."], "sporty": ["He did a lap of the bed."]},
-    "baked": {"greedy": ["He's still looking at your sandwich."], "delicate": ["He requested a softer cushion."], "spotless": ["He smells of lavender and denial."],
-              "cuddly": ["He leaned on you a bit. Don't mention it."], "dreamy": ["He thanked you in his sleep."], "cheeky": ["He smirked for a full minute."],
-              "bookish": ["He said 'well, actually'."], "sporty": ["He lifted the remote. Twice."]},
 }
 IDLE: dict[str, list[tuple[str, str]]] = {
     "gummy": [("faint", "🎭 GUMMY fainted dramatically, checked who was watching, and fainted again."), ("play", "🎭 GUMMY raced his own IV pole. The pole won."),

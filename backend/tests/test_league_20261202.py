@@ -229,6 +229,9 @@ def test_a_tap_in_the_game_is_scored_softened_and_never_changes_the_daily_goal_r
     monkeypatch.setattr(svc.time, "time", lambda: NINE + 3600)
     bot = Bot()
     cq = lambda a: {"id": "1", "data": f"gg:{a}", "from": {"id": 5, "first_name": "Ann"}, "message": {"message_id": 5, "chat": {"id": -100, "type": "supergroup"}}}  # noqa: E731
+    run(svc.handle_callback(db, bot, S, cq("cuddle")))  # G1: the first care asks to join the team first, and counts nothing
+    assert "Join TEAM GUMMY" in bot.last("answer_callback")[1][1] and str(MONDAY) not in (svc.load(db)[1].get("league") or {})
+    run(svc.handle_callback(db, bot, S, cq("join")))
     run(svc.handle_callback(db, bot, S, cq("cuddle")))
     _, v, _ = svc.load(db)
     assert v["league"][str(MONDAY)]["care"] == {"5": {"cuddle": 1}}

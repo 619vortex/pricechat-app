@@ -40,6 +40,9 @@ STATS = ("health", "food", "happy", "iq")
 DAY = 86400
 HOUR = 3600
 GENTLE_FLOOR = 15
+# Boss battles are paused (owner, 2026-12-04: "a living pet, not a dashboard"). The service sets the game's "no_bosses" flag from this, so no
+# boss spawns and one already there leaves quietly (nothing stolen). True brings them back; stored boss_wins are kept either way.
+BOSSES = False
 
 
 class Rnd:
@@ -168,13 +171,18 @@ def scaled(full: int, kind: str, crowd: float | None) -> int:
     full one, so it grows back with the group. Kinds: people, care (a number of actions), boss (hit points)."""
     if crowd is None:
         return full
-    want = {"people": max(3, math.ceil(0.8 * crowd)), "care": max(6, math.ceil(2 * crowd)), "boss": max(60, math.ceil(16 * crowd))}[kind]
+    want = {"people": max(3, math.ceil(0.8 * crowd)), "pairs": max(2, math.ceil(0.5 * crowd)), "care": max(6, math.ceil(2 * crowd)),
+            "boss": max(60, math.ceil(16 * crowd))}[kind]
     return min(full, want)
+
+
+MISSION_SCALE = {"*people": "people", "*pairs": "pairs", "*trio": None}  # *trio is always 3 people: never scaled
 
 
 def _mission_for(day: int, crowd: float | None = None) -> dict[str, Any]:
     m = RULES["missions"]["list"][day % len(RULES["missions"]["list"])]
-    goal = scaled(m["goal"], "people" if m["action"] == "*people" else "care", crowd)
+    kind = MISSION_SCALE.get(m["action"], "care")
+    goal = scaled(m["goal"], kind, crowd) if kind else m["goal"]
     return {"day": day, "key": m["key"], "action": m["action"], "goal": goal, "text": m["text"].format(goal=goal),
             "progress": 0, "people": [], "done": False}
 
@@ -197,6 +205,8 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
     """Bring the state up to `now`: hourly decay in steps (skipping the night), random events, the day's mission and boss.
     Returns the announcements made (also in the feed)."""
     out: list[str] = []
+    if s.get("no_bosses"):
+        s["boss"] = None
     t = s["last_tick"]
     was_night = is_night(t)
     while t < now:
@@ -244,6 +254,9 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
                 _die(s, t, "health", out)
                 continue
         plan = s["boss_plan"]
+        if s.get("no_bosses"):  # paused: one already here leaves without taking anything
+            s["boss"] = None
+            continue
         if plan and not plan["spawned"] and t >= plan["at"] and not s["boss"]:
             b = _boss_def(plan["key"])
             plan["spawned"] = True
@@ -461,6 +474,82 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
     return {"ok": True, "toast": toast, "points": got, "announce": announce, "new_achievements": new}
 
 
+def matched(window: list[list[Any]]) -> int:
+    """How many different people each brought a kind of care of their own (one person doing three kinds counts once)."""
+    kinds: dict[str, list[str]] = {}
+    for _, u, a in window:
+        if a not in kinds.setdefault(u, []):
+            kinds[u].append(a)
+    took: dict[str, str] = {}
+
+    def give(u: str, seen: set[str]) -> bool:
+        for a in kinds[u]:
+            if a not in seen:
+                seen.add(a)
+                if a not in took or give(took[a], seen):
+                    took[a] = u
+                    return True
+        return False
+
+    return sum(give(u, set()) for u in kinds)
+
+
+def coop(s: dict[str, Any], uid: str, action: str, now: float) -> list[str]:
+    """Today's cooperation mission (owner, 2026-12-04: missions about people together, not one button many times), for what act() doesn't
+    count: "*trio" (3 people, 3 kinds of care, within an hour), "*pairs" (people who each gave 2 kinds today), and "*people" for room chores.
+    The service calls it after every tap that counted (idempotent for "*people"); the preview's engine has no such taps. Returns the
+    announcement, the same win line and XP as before."""
+    m = s.get("mission")
+    if not m or m["done"] or m["day"] != day_key(now) or s["dead"]:
+        return []
+    if m["action"] == "*people":
+        if uid not in m["people"]:
+            m["people"].append(uid)
+        m["progress"] = len(m["people"])
+    elif m["action"] == "*pairs":
+        mine = m.setdefault("kinds", {}).setdefault(uid, [])
+        if action not in mine:
+            mine.append(action)
+        m["progress"] = sum(1 for k in m["kinds"].values() if len(k) >= 2)
+    elif m["action"] == "*trio":
+        m["window"] = [x for x in m.get("window") or [] if now - x[0] <= HOUR] + [[now, uid, action]]
+        m["progress"] = max(m["progress"], min(m["goal"], matched(m["window"])))
+    else:
+        return []
+    if m["progress"] < m["goal"]:
+        return []
+    m["done"] = True
+    m["window"] = []
+    out: list[str] = []
+    line = RULES["missions"]["win_line"].format(mission=m["text"], xp=RULES["missions"]["win_xp"])
+    _say(s, line)
+    out.append(line)
+    _xp(s, RULES["missions"]["win_xp"], out)
+    return out
+
+
+# --- fair rankings ----------------------------------------------------------------------------------------------------------------
+
+
+def standing(p: dict[str, Any], day: int) -> tuple[int, int, float]:
+    """How a caretaker's day ranks (owner, 2026-12-04: never by name or Telegram id): points, then how many kinds of care they gave that
+    day, then who reached that score first. The service keeps p["tie"] = {day, kinds, at}; without it the last two are unknown (equal)."""
+    pts = p["day_points"] if p.get("day") == day else 0
+    tie = p.get("tie") or {}
+    same = tie.get("day") == day
+    at = tie.get("at") if same else None
+    return pts, len(tie.get("kinds") or []) if same else 0, -float(at) if at else float("-inf")
+
+
+def ranked(items: list[tuple[Any, str, str]]) -> list[tuple[int, Any, str, str]]:
+    """[(key, name, uid)] -> [(place, key, name, uid)], best first. Equal keys share a place; inside a shared place they're listed by name,
+    which decides nothing."""
+    out: list[tuple[int, Any, str, str]] = []
+    for i, (k, nm, uid) in enumerate(sorted(sorted(items, key=lambda x: x[1]), key=lambda x: x[0], reverse=True)):
+        out.append((out[-1][0] if out and out[-1][1] == k else i + 1, k, nm, uid))
+    return out
+
+
 # --- what people see ------------------------------------------------------------------------------------------------------------
 
 
@@ -483,14 +572,15 @@ def chain_buy(s: dict[str, Any], usd: float, now: float, rnd: Rnd) -> str | None
 
 
 def crown(s: dict[str, Any], players: dict[str, dict[str, Any]], day: int) -> str | None:
-    """Yesterday's head caretaker (most points that day), announced once in the message. None when nobody played."""
+    """Yesterday's head caretaker (standing(): points, then kinds of care, then who got there first), announced once in the message. A
+    complete tie crowns everyone in it. None when nobody played."""
     if s.get("crowned") == day:
         return None
     s["crowned"] = day
-    best = sorted(((p["day_points"], p["name"], k) for k, p in players.items() if p.get("day") == day and p["day_points"] > 0), reverse=True)
+    best = ranked([(standing(p, day), p["name"], k) for k, p in players.items() if p.get("day") == day and p["day_points"] > 0])
     if not best:
         return None
-    line = RULES["crown_line"].format(name=best[0][1], points=best[0][0])
+    line = RULES["crown_line"].format(name=" & ".join(x[2] for x in best if x[0] == 1), points=best[0][1][0])
     _say(s, line)
     return line
 
@@ -574,12 +664,11 @@ def buttons(s: dict[str, Any], prefix: str = "gg:") -> list[list[dict[str, str]]
 def leaderboard(players: dict[str, dict[str, Any]], now: float, uid: str | None = None, n: int = 5) -> str:
     """The 🏆 popup (Telegram allows 200 characters in an alert): today's and this week's top caretakers, and your place."""
     d, w = day_key(now), week_key(now)
-    today = sorted(((p["day_points"] if p["day"] == d else 0, p["name"], k) for k, p in players.items()), reverse=True)
-    week = sorted(((p["week_points"] if p["week"] == w else 0, p["name"], k) for k, p in players.items()), reverse=True)
-    today = [x for x in today if x[0] > 0][:n]
-    week = [x for x in week if x[0] > 0][:3]
-    out = ["Today: " + (" · ".join(f"{i + 1}.{x[1][:10]} {x[0]}" for i, x in enumerate(today)) or "nobody yet"),
-           "Week: " + (" · ".join(f"{i + 1}.{x[1][:10]} {x[0]}" for i, x in enumerate(week)) or "nobody yet")]
+    today = ranked([(standing(p, d), p["name"], k) for k, p in players.items() if standing(p, d)[0] > 0])[:n]
+    week = ranked([((p["week_points"] if p["week"] == w else 0,), p["name"], k) for k, p in players.items()
+                   if (p["week_points"] if p["week"] == w else 0) > 0])[:3]
+    out = ["Today: " + (" · ".join(f"{x[0]}.{x[2][:10]} {x[1][0]}" for x in today) or "nobody yet"),
+           "Week: " + (" · ".join(f"{x[0]}.{x[2][:10]} {x[1][0]}" for x in week) or "nobody yet")]
     if uid and uid in players:
         p = players[uid]
         out.append(f"You: {p['day_points'] if p['day'] == d else 0} today, level {level_of(p['points'])}")

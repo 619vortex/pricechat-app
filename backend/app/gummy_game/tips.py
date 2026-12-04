@@ -113,26 +113,40 @@ def pick(db: Session, ps: dict[str, dict[str, Any]], day: int, now: datetime | N
     cfg, st = config(db), state(db)
     wcfg = gummy_welcome.config(db)
     official = gummy_passport.official_ids(db)
-    ranked = sorted(((p["day_points"], uid) for uid, p in ps.items() if p.get("day") == day and p.get("day_points", 0) > 0), reverse=True)
+    from app.gummy_game import engine
+
+    # fair order (owner, 2026-12-04): engine.standing (points, kinds of care, who got there first), never names or Telegram ids
+    ranked = engine.ranked([(engine.standing(p, day), p["name"], uid) for uid, p in ps.items() if p.get("day") == day and p.get("day_points", 0) > 0])
     out: list[dict[str, Any]] = []
     no_wallet = 0
-    for pts, uid in ranked[:10]:
+    groups: list[list[tuple[int, Any, str, str]]] = []
+    for x in ranked[:10]:
+        if groups and groups[-1][0][0] == x[0]:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    for group in groups:
         if len(out) >= int(cfg["per_day"]):
             break
-        p = ps[uid]
-        if len(p.get("days") or []) < int(cfg["min_days"]):
-            continue
-        member = gummy_welcome.member_of_tg(db, int(uid))
-        wallet = gummy_welcome.wallet_of(db, member) if member is not None else None
-        if member is None or wallet is None:
-            no_wallet += 1
-            continue
-        if member.id in official or _recent(st, member.id, now, int(cfg["cooldown_days"])):
-            continue
-        ok, _ = gummy_welcome.qualifies(db, wcfg, int(uid), now)
-        if not ok:
-            continue
-        out.append({"tg": int(uid), "name": p["name"], "member_id": member.id, "to": wallet.address, "points": int(pts)})
+        ok_here = []
+        for _, key, _, uid in group:
+            p = ps[uid]
+            if len(p.get("days") or []) < int(cfg["min_days"]):
+                continue
+            member = gummy_welcome.member_of_tg(db, int(uid))
+            wallet = gummy_welcome.wallet_of(db, member) if member is not None else None
+            if member is None or wallet is None:
+                no_wallet += 1
+                continue
+            if member.id in official or _recent(st, member.id, now, int(cfg["cooldown_days"])):
+                continue
+            ok, _ = gummy_welcome.qualifies(db, wcfg, int(uid), now)
+            if not ok:
+                continue
+            ok_here.append({"tg": int(uid), "name": p["name"], "member_id": member.id, "to": wallet.address, "points": int(key[0])})
+        if len(out) + len(ok_here) > int(cfg["per_day"]):
+            break  # a complete tie across the last places: nobody in it is tipped, so no tie is ever broken by chance, name or id
+        out += ok_here
     return out, no_wallet
 
 

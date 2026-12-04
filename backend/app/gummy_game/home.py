@@ -19,7 +19,7 @@ from typing import Any
 
 from app.gummy_game import characters, engine
 
-CHORES = ("clean", "water", "fix")
+CHORES = ("clean", "water", "fix", "tidy")  # tidy (owner, 2026-12-04) is the group's one room button: it cleans, and waters the plant too
 MAX_TRASH, TIDY, FLIES, MOUSE, FILTHY = 8, 2, 4, 6, 5
 GAP_HOURS = (1.0, 2.5)  # a piece of rubbish this often: the first for a big crowd, the second for a small one
 EVERY_MEALS = 4  # ... and one after so many meals
@@ -32,14 +32,21 @@ BREAK_HOURS = (11.0, 18.0)
 TIDY_SHARE, TIDY_SAMPLES = 0.6, 30  # of the day's ten-minute looks
 DECOR = ((1, "fairy lights"), (2, "a lava lamp"), (4, "balloons"), (7, "a radio"), (11, "a cactus"), (16, "a trophy"))
 BUDS = 3  # watered days to the next size of the plant
-LABEL = {"clean": "🧹 Clean", "water": "💧 Water", "fix": "🔧 Fix"}
+LABEL = {"clean": "🧹 Clean", "water": "💧 Water", "fix": "🔧 Fix", "tidy": "🧹 Tidy"}
 REACT = {"clean": "sweep", "water": "pour", "fix": "mend"}
 
 DID = {"clean": {"gummy": ["🧹 {name} picked up GUMMY's rubbish. He'd named it.", "🧹 {name} swept around GUMMY. He lifted his feet like royalty.",
-                           "🧹 {name} cleaned up. GUMMY says he was about to."],
+                           "🧹 {name} cleaned up. GUMMY says he was about to.",
+                           "🧹 {name} tidied GUMMY's room. He gave a tearful speech about the old mess.",
+                           "🧹 {name} cleaned up. GUMMY found a sock he'd been mourning for weeks.",
+                           "🧹 {name} swept up. GUMMY announced that the room is now, basically, a palace."],
                  "baked": ["🧹 {name} cleaned up around BAKED. He lifted one foot. Eventually.", "🧹 {name} found the floor. BAKED had wondered about it.",
-                           "🧹 {name} tidied. BAKED supervised, horizontally."]},
-       "water": {"gummy": ["💧 {name} watered the plant. GUMMY asked if he could have some too."], "baked": ["💧 {name} watered the plant. BAKED told it not to get up."]},
+                           "🧹 {name} tidied. BAKED supervised, horizontally.",
+                           "🧹 {name} tidied around BAKED. He moved his feet one inch. Teamwork.",
+                           "🧹 {name} cleaned up. BAKED says he liked it better 'lived in'.",
+                           "🧹 {name} swept under BAKED. Found: three snacks, a remote, his ambition."]},
+       "water": {"gummy": ["💧 {name} watered the plant. GUMMY asked if he could have some too.", "💧 {name} watered the plant. GUMMY told it to be brave."],
+                 "baked": ["💧 {name} watered the plant. BAKED told it not to get up.", "💧 {name} watered the plant. BAKED says it's his plant now. He did nothing."]},
        "fix": {"gummy": ["🔧 {name} is mending {thing} ({n}/{need}). GUMMY is holding the torch wrong."],
                "baked": ["🔧 {name} is mending {thing} ({n}/{need}). BAKED is holding the instructions."]}}
 BROKE = {"lamp": {"gummy": "💡 The lamp went out. GUMMY assumes it's an omen.", "baked": "💡 The lamp went out. BAKED prefers it."},
@@ -164,6 +171,15 @@ def ate(g: dict[str, Any]) -> None:
 # --- a tap -----------------------------------------------------------------------------------------------------------------------------------
 
 
+WATERED = " 💧 And the plant got a drink."
+
+
+def tidy_as(g: dict[str, Any]) -> str | None:
+    """What a 🧹 Tidy does right now: pick up rubbish, else water a thirsty plant, else nothing."""
+    h = g["home"]
+    return "clean" if h["trash"] > 0 else "water" if h["water"] < THIRSTY else None
+
+
 def todo(g: dict[str, Any]) -> list[str]:
     """The chores there are to do now."""
     h = g["home"]
@@ -176,6 +192,10 @@ def act(g: dict[str, Any], p: dict[str, Any], uid: str, name: str, chore: str, n
     no = {"ok": False, "points": 0, "announce": []}
     if g["dead"]:
         return {**no, "toast": "Housework can wait. He needs reviving first."}
+    if chore == "tidy":
+        chore = tidy_as(g) or "tidy"
+        if chore == "tidy":
+            return {**no, "toast": {"gummy": "It's spotless already. GUMMY is polishing the polish.", "baked": "It's tidy already. BAKED is worried."}[who]}
     if chore not in todo(g):
         return {**no, "toast": {"clean": "It's clean already!", "water": "The plant has had enough.", "fix": "Nothing is broken."}[chore]}
     last = (p.get("last") or {}).get(chore)
@@ -185,7 +205,10 @@ def act(g: dict[str, Any], p: dict[str, Any], uid: str, name: str, chore: str, n
     bonus = ""
     n = need = 0
     thing = ""
+    watered = False
     if chore == "clean":
+        if h["water"] < THIRSTY:  # tidying waters the plant too
+            h["water"], watered = min(100.0, h["water"] + 50), True
         h["trash"] -= 1
         if h["trash"] < FLIES:
             h["mouse"] = False
@@ -207,7 +230,7 @@ def act(g: dict[str, Any], p: dict[str, Any], uid: str, name: str, chore: str, n
             h["broken"] = None
             engine._apply(g, {"happy": 6})
             bonus = MENDED.format(names=", ".join(x[1] for x in b["by"]), thing=thing)
-    line = rnd.choice(DID[chore][who]).format(name=name, thing=thing, n=n, need=need)
+    line = rnd.choice(DID[chore][who]).format(name=name, thing=thing, n=n, need=need) + (WATERED if watered else "")
     engine._say(g, line)
     if bonus:
         engine._say(g, bonus)
@@ -215,26 +238,38 @@ def act(g: dict[str, Any], p: dict[str, Any], uid: str, name: str, chore: str, n
     h["by"][uid] = [name, (h["by"].get(uid) or [name, 0])[1] + 1]
     p["counts"][chore] = p["counts"].get(chore, 0) + 1
     p["last"][chore] = now
+    if watered:
+        p["counts"]["water"] = p["counts"].get("water", 0) + 1
     got = engine._award(p, POINTS[chore], now)
     engine._xp(g, got * engine.RULES["xp_per_point"], announce)
     if g.get("pet"):
         from app.gummy_game import pet
 
         g["pet"]["react"] = {"k": "cheer" if bonus else REACT[chore], "until": now + pet.REACT_SECONDS}
-    return {"ok": True, "toast": line + (f" {bonus}" if bonus else ""), "points": got, "announce": announce}
+    return {"ok": True, "toast": line + (f" {bonus}" if bonus else ""), "points": got, "announce": announce, "chore": chore}
 
 
 # --- what people see ----------------------------------------------------------------------------------------------------------------------------
 
 
 def buttons(g: dict[str, Any], prefix: str) -> list[dict[str, str]]:
-    """One row, only what needs doing."""
-    h, out = g["home"], []
-    for c in todo(g):
-        extra = f" {h['trash']}" if c == "clean" else f" {len(h['broken']['by'])}/{needed(g)}" if c == "fix" else ""
-        hot = (c == "clean" and h["trash"] >= FILTHY) or (c == "water" and h["water"] < WILTED)
-        out.append({"text": LABEL[c] + extra, "callback_data": prefix + c, **({"style": "danger"} if hot else {})})
+    """One row, only what needs doing: 🧹 Tidy (rubbish and the plant) and 🔧 Fix."""
+    out = [tidy_button(g, prefix)] if tidy_as(g) else []
+    if g["home"]["broken"]:
+        out.append(fix_button(g, prefix))
     return out
+
+
+def tidy_button(g: dict[str, Any], prefix: str, wanted: bool = False) -> dict[str, str]:
+    """Always in the group's care row: red while the room is filthy or the plant wilting, green when it's what he wants most."""
+    h = g["home"]
+    hot = h["trash"] >= FILTHY or h["water"] < WILTED
+    style = "danger" if hot else "success" if wanted else ""
+    return {"text": LABEL["tidy"], "callback_data": prefix + "tidy", **({"style": style} if style else {})}
+
+
+def fix_button(g: dict[str, Any], prefix: str) -> dict[str, str]:
+    return {"text": f"{LABEL['fix']} {len(g['home']['broken']['by'])}/{needed(g)}", "callback_data": prefix + "fix", "style": "danger"}
 
 
 def line(g: dict[str, Any]) -> str:

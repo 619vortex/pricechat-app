@@ -213,6 +213,7 @@ def care(g: dict[str, Any], now: float) -> list[str]:
     if not pet.on(g):
         return ["feed", "heal", "slap", "exercise"]
     want, acts = pet.need(g, now)[0], pet.actions(g, now)
+    want = want if want in pet.CARE else ""  # the room (tidy) and medicine (cure) aren't on the ads screen
     return ([want] + [a for a in acts if a != want] if want else acts)[:4]
 
 
@@ -312,6 +313,11 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
 
     with characters.use(who) as c:
         before = _actions(db, uid)
+        from app.gummy_game import teams
+
+        ask = teams.refusal(db, settings, uid, time.time())
+        if ask is not None and ask[1]:  # the ad's screen is the explicit choice of bear (its answer says "You're TEAM ... until Sunday")
+            teams.choose(db, settings, uid, who, time.time())
         await service.handle_callback(db, client, settings, {**cq, "data": c.prefix + parts[2]})
         ps, _ = service.players(db)
         p = ps.get(str(uid))

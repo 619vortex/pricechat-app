@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from app.gummy_game import ads, art, characters, engine as e, league, menu, pet
+from app.gummy_game import ads, art, characters, engine as e, league, menu, pet, teams
 from app.gummy_game import pet_words as W
 from app.gummy_game import service as svc
 
@@ -40,6 +40,7 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def start(db: Session, **pet_kw: Any) -> None:
+    teams.choose(db, S, 9, "gummy", time.time())  # G1: a team is joined with one tap before care counts (never silently)
     row, v, rnd = svc.load(db)
     pet.ensure(v["game"], True, time.time())
     v["game"]["pet"].update(pet_kw)
@@ -115,19 +116,25 @@ def test_an_outfit_is_chosen_from_what_is_unlocked_with_the_same_gap(db: Session
     assert "changed" in bot.of("answer_callback")[-1][1][1] and svc.load(db)[1]["game"]["pet"]["worn"] == "cape"
 
 
-def test_the_game_message_has_six_kinds_of_care_the_wanted_one_green_and_one_quiet_row(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_game_message_has_four_care_buttons_the_wanted_one_green_and_one_quiet_row(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """G1 (owner, 2026-12-04): Feed · Play · Wash (· Tidy with the room on), then only what's needed, then ❓ How to play · ☰ More. Goals and
+    the League moved into ☰ More (the menu's home page still has both)."""
     start(db)
     monkeypatch.setattr(league, "mode", lambda s=None: "live")
     _, v, _ = svc.load(db)
     g = v["game"]
     g["stats"].update(hygiene=12, food=90, energy=90, happy=90, health=90, affection=90)
     rows = svc._buttons(g, time.time())
-    care = [b for r in rows[:2] for b in r]
-    assert len(care) == 6 and [b["callback_data"] for b in care if b.get("style") == "success"] == ["gg:wash"]
-    assert rows[-1][-1]["callback_data"] == "gg:menu" and any(b["callback_data"] == "gg:league" for b in rows[-1])
-    assert "❗" in pet.bars(g["stats"]) and "style" not in rows[-1][-1]
+    assert [b["callback_data"] for b in rows[0]] == ["gg:feed", "gg:slap", "gg:wash"] and len(rows) == 2
+    assert [b["text"].split(" ", 1)[1] for b in rows[0]] == ["Feed", "Play", "Wash"]
+    assert [b["callback_data"] for b in rows[0] if b.get("style") == "success"] == ["gg:wash"]
+    assert [b["callback_data"] for b in rows[-1]] == ["gg:help", "gg:menu"] and "style" not in rows[-1][-1]
+    assert not any(b["callback_data"] in ("gg:league", "gg:goals") for r in rows for b in r)
+    home_kb = menu.page(db, S, "home", g, {}, "9", time.time())[1]
+    assert {"gg:goalsnew", "gg:m:league"} <= {b["callback_data"] for r in home_kb for b in r}  # still reachable
+    assert "❗" in pet.bars(g["stats"]) and "⚡" not in pet.bars(g["stats"])  # four needs; energy is never shown
     cap = pet.caption(g, time.time())
-    assert cap.count("<blockquote>") == cap.count("</blockquote>")
+    assert len(cap.split("\n")) <= 3 and "IQ" not in cap and "▰" not in cap
     assert {r[0]["style"] for r in ads._kb_pick(db)} == {"danger", "success"}
 
 

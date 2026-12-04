@@ -176,7 +176,7 @@ async def handle(db: Session, client: Any, settings: Any, cq: dict[str, Any], ac
         await league.command(db, client, settings, chat["id"], False)
         return
     old = service.look(v["game"], now)
-    if show == "do" and len(parts) == 3 and parts[2] in (*pet.CARE, *home.CHORES, "revive"):
+    if show == "do" and len(parts) == 3 and parts[2] in (*pet.CARE, *home.CHORES, "revive", "cure"):
         await service.handle_callback(db, client, settings, {**cq, "data": characters.current().prefix + parts[2]})
         show = "room" if parts[2] in home.CHORES else "care"
     elif show == "wear" and len(parts) == 3:

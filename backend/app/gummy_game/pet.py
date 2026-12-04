@@ -31,6 +31,10 @@ REACT_SECONDS, NAP_SECONDS, SNACK_SECONDS = 40, 1500, 1800
 REACT = {"feed": "eat", "slap": "play", "heal": "heal", "educate": "read", "exercise": "gym", "wash": "wash", "cuddle": "cuddle", "rest": "nap",
          "revive": "zap", "dress": "pose"}
 BOND = {"cuddle": 2, "wash": 2, "rest": 2, "heal": 2}
+# affection, the fourth need (owner, 2026-12-04): Play fills it most, Feed and Wash a little (attention); any other care 1, as before
+AFFECTION = {"slap": 8, "feed": 3, "wash": 3}
+BUTTONS = ("feed", "slap", "wash")  # the group's care row, then 🧹 Tidy (home.py); the other kinds of care only come through 💊 Cure
+HUG_BELOW = 40  # Play turns into a cuddle when his affection is below this
 BOND_DAY_CAP, BOND_HELLO = 15, 3
 BOND_LEVELS = ((0, "a new face"), (10, "a familiar face"), (30, "a friend"), (80, "a best friend"), (200, "family"))
 ILL_HOURS = 6
@@ -232,11 +236,12 @@ def _evolved(g: dict[str, Any], out: list[str]) -> None:
 
 
 def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, action: str, now: float, announced: list[str],
-              rnd: random.Random) -> dict[str, list[str]]:
-    """After engine.act accepted a tap: needs, taste, cures, the relationship, unlocks and the reaction. {"toast", "announce"}."""
+              rnd: random.Random, said: str = "") -> dict[str, Any]:
+    """After engine.act accepted a tap (said: the engine's line for it): needs, taste, cures, the relationship, unlocks and the reaction.
+    {"toast": [...], "announce": [...], "line": the one line people see for this tap (popup and ticker) when it isn't the engine's own}."""
     p = g["pet"]
     who = _who()
-    out: dict[str, list[str]] = {"toast": [], "announce": []}
+    out: dict[str, Any] = {"toast": [], "announce": [], "line": "", "said": said}
     if action not in REACT:
         return out
     p["react"] = {"k": REACT[action], "until": now + REACT_SECONDS}
@@ -250,7 +255,8 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
         p["since"][action] += 1
         for k, d in COST.get(action, {}).items():
             _add(g, k, d, FLOOR[k])
-        _add(g, "affection", 1)
+        hug = action == "slap" and g["stats"]["affection"] < HUG_BELOW and not engine.is_night(now)
+        _add(g, "affection", AFFECTION.get(action, 1))
         like = W.LIKES[who].get(action)
         if like:
             engine._apply(g, {"happy": like})
@@ -260,14 +266,15 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
 
             if home.on(g):
                 home.ate(g)
+        elif hug:  # he needed love more than a game
+            p["react"]["k"] = "cuddle"
+            _replace_line(g, out, rnd.choice(W.PLAY_HUG[who]).format(name=name))
         if action == "rest":
             p["nap_until"] = max(float(p.get("nap_until") or 0), now + NAP_SECONDS) if g["stats"]["energy"] < 90 else p["nap_until"]
         elif napping(g, now) and not engine.is_night(now):
             p["nap_until"] = 0
             out["toast"].append(W.WOKEN[who])
-        _cure(g, name, action, now, out)
-        if rnd.random() < 0.3:
-            out["toast"].append(rnd.choice(W.TRAIT_LINES[who][W.TRAITS[max(p["care"], key=lambda a: p["care"][a])]]))
+        _cure(g, name, action, now, out, rnd)
     _bond(g, player, action, now, out)
     _unlocks(g, out["announce"])
     if birthday(g, now) and player.get("bday_guest") != engine.day_key(now):
@@ -277,34 +284,67 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
     return out
 
 
-def _feed(g: dict[str, Any], name: str, now: float, out: dict[str, list[str]], rnd: random.Random) -> None:
-    p, who = g["pet"], _who()
+def _replace_line(g: dict[str, Any], out: dict[str, Any], line: str) -> None:
+    """This tap's line replaces the engine's (already said as the newest line of the feed), so the feed and the popup say the same thing."""
+    old = out.get("line") or out.get("said") or ""
+    if old in g["feed"]:
+        g["feed"][g["feed"].index(old)] = line
+    out["line"] = line
+
+
+def _feed(g: dict[str, Any], name: str, now: float, out: dict[str, Any], rnd: random.Random) -> None:
+    """One food per tap (owner, 2026-12-04): the food of the half hour, named once, in the feed, the ticker and the popup alike."""
+    p, who, me = g["pet"], _who(), characters.current().name
     food = snack(now)
-    emoji, label = W.FOODS[food]
+    emoji = W.FOODS[food][0]
     feel = tastes(p).get(food, "fine")
+    served = f"{name} fed {me} {W.SERVED[food]}."
     if feel == "love":
         engine._apply(g, {"happy": 8})
         p["react"]["k"] = "yum-" + food
-        out["toast"].append(W.LOVES[who].format(food=label))
+        line = f"😍 {served} {rnd.choice(W.LOVES[who])}"
     elif feel == "yuck":
         engine._apply(g, {"happy": -2})
         p["react"]["k"] = "yuck-" + food
-        out["toast"].append(W.HATES[who].format(food=label))
+        line = f"🤢 {served} {rnd.choice(W.HATES[who])}"
     else:
         p["react"]["k"] = "eat-" + food
-        out["toast"].append(f"{emoji} {label}. {rnd.choice(W.FINE[who])}")
+        line = f"{emoji} {served} {W.FOOD_LINES[who][food]}"
+    if engine.is_night(now):
+        line += " (In his sleep.)"
+    _replace_line(g, out, line)
     if feel != "fine" and food not in p["known"]:
         p["known"][food] = {"feel": feel, "by": name}
-        line = f"🔎 {name} found out: {characters.current().name} {'LOVES' if feel == 'love' else 'cannot stand'} {label}!"
-        engine._say(g, line)
-        out["toast"].append("🔎 You discovered that first!")
+        engine._say(g, f"🔎 {name} found out: {me} {'LOVES' if feel == 'love' else 'cannot stand'} {W.FOODS[food][1]}!")
         if feel == "love":
             _unlock(g, "chefhat", out["announce"])
     if g["stats"]["food"] >= 99 and not p["ill"] and now - float(p.get("ill_at") or 0) > 6 * engine.HOUR and rnd.random() < 0.2:
         _fall_ill(g, "sugar", now)
 
 
-def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, list[str]]) -> None:
+def full(g: dict[str, Any], name: str, now: float, rnd: random.Random) -> str:
+    """Feeding a bear who is already full (food >= the overfed mark) changes nothing: no mood, no points, no care counted. He says so."""
+    p, who = g["pet"], _who()
+    p["react"] = {"k": "faint" if who == "gummy" else "nap", "until": now + REACT_SECONDS}
+    line = f"🙅 {name} offered {characters.current().name} more food. {rnd.choice(W.FULL[who])}"
+    engine._say(g, line)
+    return line
+
+
+def cure_todo(g: dict[str, Any]) -> dict[str, int]:
+    """What the illness still needs: {kind of care: how many more}. {} when he's well."""
+    ill = g["pet"].get("ill")
+    if not ill:
+        return {}
+    return {a: n - ill["done"].get(a, 0) for a, n in W.ILLNESS[ill["key"]]["cure"].items() if ill["done"].get(a, 0) < n}
+
+
+def cure_action(g: dict[str, Any]) -> str | None:
+    """The 💊 Cure button: the kind of care the illness needs that has no button of its own (medicine, rest, a cuddle, a walk)."""
+    return next((a for a in cure_todo(g) if a not in BUTTONS), None)
+
+
+def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, Any], rnd: random.Random | None = None) -> None:
     ill = g["pet"]["ill"]
     if not ill:
         return
@@ -317,6 +357,8 @@ def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, 
     left = sum(max(0, n - ill["done"].get(a, 0)) for a, n in cure.items())
     if left:
         out["toast"].append(f"🩹 That helps! {left} more to cure the {W.ILLNESS[ill['key']]['name']}.")
+        if action not in BUTTONS:  # it came through 💊 Cure: a nursing line, not the old button's (which may call him "perfectly healthy")
+            _replace_line(g, out, (rnd or random.Random(now)).choice(W.CURE_STEP[_who()]).format(name=name, left=left))
         return
     g["pet"]["ill"] = None
     g["pet"]["cures"] += 1
@@ -325,6 +367,7 @@ def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, 
     line = W.CURED[_who()].format(names=", ".join(ill["by"][:5]), ill=W.ILLNESS[ill["key"]]["name"])
     engine._say(g, line)
     out["announce"].append(line)
+    out["cured"] = line
 
 
 def bond_level(n: int) -> str:
@@ -467,24 +510,26 @@ def egg_vote(g: dict[str, Any], uid: str, name: str, now: float) -> tuple[bool, 
 
 
 def need(g: dict[str, Any], now: float) -> tuple[str, str]:
-    """(the care he wants most, what he's thinking)."""
+    """(the button for what he wants most: feed | slap | wash | tidy | cure | "", what he's thinking). Four needs: food, fun, clean and love
+    (Play fills fun and love); energy and IQ are never a task."""
     p, st, who = g["pet"], g["stats"], _who()
     if p["ill"]:
-        ill = W.ILLNESS[p["ill"]["key"]]
-        todo = [a for a, n in ill["cure"].items() if p["ill"]["done"].get(a, 0) < n]
-        return (todo or ["heal"])[0], W.WANT_CURE[who].format(ill=ill["name"])
-    low = {"feed": st["food"], "wash": st["hygiene"], "rest": st["energy"] if not napping(g, now) else 100, "cuddle": st["affection"] + 10,
-           "slap": st["happy"] + 5, "heal": st["health"] + 5}
+        todo = cure_todo(g)
+        first = next(iter(todo), "heal")
+        return (first if first in BUTTONS else "cure"), W.WANT_CURE[who].format(ill=W.ILLNESS[p["ill"]["key"]]["name"])
+    low = {"feed": st["food"], "wash": st["hygiene"], "slap": st["happy"] + 5, "cuddle": st["affection"] + 10}
     a = min(low, key=lambda k: low[k])
     from app.gummy_game import home
 
     if home.on(g) and g["home"]["trash"] >= home.FILTHY and low[a] >= 25:
-        return "", home.WANT[who]
-    return (a, W.WANTS[who][a]) if low[a] < 50 else ("", W.CONTENT[who])
+        return "tidy", home.WANT[who]
+    if low[a] >= 50:
+        return "", W.CONTENT[who]
+    return ("slap" if a == "cuddle" else a), W.WANTS[who][a]
 
 
 def actions(g: dict[str, Any], now: float) -> list[str]:
-    """The six care buttons that fit this moment, always in the same order."""
+    """The six care buttons that fit this moment, always in the same order (the private menu's old care page and the ads welcome)."""
     p, st = g["pet"], g["stats"]
     score = {"feed": 100 - st["food"] + 15, "heal": max(0, 75 - st["health"]) * 2, "wash": 100 - st["hygiene"], "cuddle": 105 - st["affection"],
              "rest": 100 - st["energy"], "slap": 100 - st["happy"], "educate": 30, "exercise": 30 if st["energy"] > 35 else 0}
@@ -496,9 +541,6 @@ def actions(g: dict[str, Any], now: float) -> list[str]:
         for a, n in W.ILLNESS[p["ill"]["key"]]["cure"].items():
             if p["ill"]["done"].get(a, 0) < n:
                 score[a] += 300
-    if g["boss"]:
-        for a in ("slap", "exercise", "educate"):
-            score[a] += 200
     m = g.get("mission")
     if m and not m["done"] and m["action"] in score:
         score[m["action"]] += 250  # today's mission can always be done
@@ -510,83 +552,108 @@ def actions(g: dict[str, Any], now: float) -> list[str]:
 
 
 def buttons(g: dict[str, Any], now: float, prefix: str) -> list[list[dict[str, str]]]:
+    """The group's buttons (owner, 2026-12-04: "a living pet, not a dashboard"): one row Feed · Play · Wash · Tidy, then only what's needed
+    right now (💊 Cure while an illness needs medicine, 🔧 Fix while something is broken, 🥚 when it's time for a new generation), then
+    ❓ How to play · ☰ More. The colour shows what he wants most."""
     if g["dead"]:
         return engine.buttons(g, prefix)
     want = need(g, now)[0]
-    acts = [button(g, a, now, prefix, want) for a in actions(g, now)]
-    rows = [acts[:3], acts[3:]]
+    row = [button(g, a, now, prefix, want) for a in BUTTONS]
     from app.gummy_game import home
 
-    chores = home.buttons(g, prefix) if home.on(g) else []
-    if chores:
-        rows.append(chores)
+    if home.on(g):
+        row.append(home.tidy_button(g, prefix, want == "tidy"))
+    rows = [row]
+    extra = []
+    if cure_action(g):
+        extra.append({"text": "💊 Cure", "callback_data": prefix + "cure", **({"style": "success"} if want == "cure" else {})})
+    if home.on(g) and g["home"]["broken"]:
+        extra.append(home.fix_button(g, prefix))
+    if extra:
+        rows.append(extra)
     if egg_ready(g, now):
         n = len([x for x in g["pet"]["votes"] if now - x[2] <= GEN_WINDOW])
         rows.append([{"text": f"🥚 New egg {n}/{GEN_VOTES}", "callback_data": prefix + "egg", "style": "primary"}])
-    return [*rows, [{"text": "☰ More", "callback_data": prefix + "menu"}]]
+    return [*rows, [{"text": "❓ How to play", "callback_data": prefix + "help"}, {"text": "☰ More", "callback_data": prefix + "menu"}]]
 
 
 def button(g: dict[str, Any], a: str, now: float, prefix: str, want: str = "", me: dict[str, Any] | None = None) -> dict[str, str]:
-    """me: the person looking (private screens only): a kind of care that rests for them shows how long. One care button: green is what he wants most, red fights the boss (Telegram colours; older apps show them plain)."""
+    """me: the person looking (private screens only): a kind of care that rests for them shows how long. One care button: green is what he
+    wants most (Telegram colours; older apps show them plain). Feed shows the food of the half hour; the word always says what it does."""
     r = engine.RULES["actions"][a]
-    emoji, label = W.FOODS[snack(now)] if a == "feed" else (r["emoji"], r["label"])
-    style = "danger" if g["boss"] and a in ("slap", "exercise", "educate") else "success" if a == want else ""
+    emoji, label = (W.FOODS[snack(now)][0] if a == "feed" else r["emoji"]), r["label"]
+    style = "success" if a == want else ""
     wait = engine.waiting(me, a, now)
     if wait:
         return {"text": f"⏳ {math.ceil(wait / 60)}m {label}", "callback_data": prefix + a}
     return {"text": f"{emoji} {label}", "callback_data": prefix + a, **({"style": style} if style else {})}
 
 
+NEED_BARS = (("🍔", "food"), ("😊", "happy"), ("🧼", "hygiene"), ("💗", "affection"))
+
+
 def bars(st: dict[str, float]) -> str:
-    """His six needs, two to a line; an empty one is marked."""
+    """His four needs (food, fun, clean, love), two to a line; an empty one is marked. Health, energy and IQ are kept but not shown."""
     def one(icon: str, k: str) -> str:
         n = max(0, min(5, engine.r0(st[k] / 100 * 5)))
         return f"{icon} <code>{'▰' * n}{'▱' * (5 - n)}</code>{'❗' if st[k] < 25 else ' '}"
 
-    return "\n".join(f"{one(*a)} {one(*b)}" for a, b in ((("❤️", "health"), ("🍔", "food")), (("😊", "happy"), ("🧼", "hygiene")), (("⚡", "energy"), ("💗", "affection"))))
+    return "\n".join(f"{one(*NEED_BARS[i])} {one(*NEED_BARS[i + 1])}" for i in (0, 2))
 
 
-def caption(g: dict[str, Any], now: float) -> str:
-    """The game message's text (Telegram HTML, under 1024 characters)."""
-    p, st = g["pet"], g["stats"]
-    title = engine.text("title", "🍬 <b>GUMMY Life Support</b>")
-    cake = " 🎂" if birthday(g, now) else ""
-    lines = [f"{title} · {stage_name(g)} · age {age_years(g, now)}{cake}" + (f" · gen {p['gen']}" if p["gen"] > 1 else "")]
-    if g["dead"]:
-        r = engine.RULES["revive"]["needed"]
-        lines.append(f"{engine.text('dead', '💀 <b>DEAD</b>')}: {g['cause']}. {engine.a_revive()} {len(g['revive_votes'])}/{r}")
-    elif engine.is_night(now) or napping(g, now):
-        d = p.get("dream")
-        lines.append("💤 " + (f"Dreaming of {W.DREAMS[d['key']]['text']}" if d else W.ASLEEP[_who()]))
-    else:
-        lines.append(f"💭 “{need(g, now)[1]}”")
-    if p["ill"]:
-        ill = W.ILLNESS[p["ill"]["key"]]
-        todo = [f"{engine.RULES['actions'][a]['emoji']}×{n - p['ill']['done'].get(a, 0)}" for a, n in ill["cure"].items() if p["ill"]["done"].get(a, 0) < n]
-        lines.append(f"{ill['emoji']} <b>{ill['name'].capitalize()}</b>: cure it together {' '.join(todo)}")
+WORD = {"feed": "Feed", "slap": "Play", "wash": "Wash"}
 
+
+def together(g: dict[str, Any], now: float) -> str:
+    """What the group can do together right now: cure him, mend what broke, or today's mission. "" when there's nothing."""
     from app.gummy_game import home
 
-    if home.on(g) and not g["dead"]:
-        lines.append(home.line(g))
-    lines += [bars(st), f"🧠 IQ {engine.r0(st['iq'])} · {', '.join(personality(p))}"]
-    if g["boss"]:
-        b = g["boss"]
-        bd = engine._boss_def(b["key"])
-        left = max(0, math.ceil((b["ends_at"] - now) / 60))
-        lines.append(f"{bd['emoji']} <b>{bd['name']}</b> {engine.bar(b['hp'], b['max'])} {b['hp']}/{b['max']} HP · {left // 60}h{left % 60:02d} left")
-    m = g["mission"]
-    if m:
-        lines.append(f"🎯 {m['text']}: " + ("done ✅" if m["done"] else f"{m['progress']}/{m['goal']}"))
-    nxt = next((e for e in engine.RULES["evolutions"] if e["xp"] > g["evo_xp"]), None)
-    if nxt:
-        lean = f" → looking like a {W.BRANCH_WORD[leaning(p)]}" if nxt["stage"] >= 2 and any(p["since"].values()) else ""
-        lines.append(f"✨ {math.floor(g['evo_xp'])}/{nxt['xp']}{lean}")
+    if g["dead"]:
+        return ""
+    todo = cure_todo(g)
+    if todo:
+        ill = W.ILLNESS[g["pet"]["ill"]["key"]]
+        need_: dict[str, int] = {}
+        for a, n in todo.items():
+            w = WORD.get(a, "Cure")
+            need_[w] = need_.get(w, 0) + n
+        icon = {"Feed": W.FOODS[snack(now)][0], "Play": engine.RULES["actions"]["slap"]["emoji"], "Wash": engine.RULES["actions"]["wash"]["emoji"], "Cure": "💊"}
+        helped = len(g["pet"]["ill"]["by"])
+        return (f"{ill['emoji']} <b>{ill['name'].capitalize()}</b>! Cure him together: " + " · ".join(f"{icon[w]} {w} ×{n}" for w, n in need_.items())
+                + (f" ({helped} helped)" if helped else ""))
+    if home.on(g) and g["home"]["broken"]:
+        e, thing = home.BREAKS[g["home"]["broken"]["kind"]]
+        n, need_n = len(g["home"]["broken"]["by"]), home.needed(g)
+        return f"{e} {thing.capitalize()} broke! 🔧 Fix it: {need_n} different people ({n}/{need_n})"
+    m = g.get("mission")
+    if m and not m["done"] and m["day"] == engine.day_key(now):
+        return f"🎯 {engine._esc(m['text'])}: {m['progress']}/{m['goal']}"
+    return ""
+
+
+def caption(g: dict[str, Any], now: float, score: str = "") -> str:
+    """The game message's text (Telegram HTML), at most three short lines (owner, 2026-12-04): what he feels or wants, in his own voice; what
+    the group can do together right now (if anything); today's care score for both bears (score, from the League while it's on)."""
+    p = g["pet"]
+    who = characters.current()
+    cake = " 🎂" if birthday(g, now) and not g["dead"] else ""
+    if g["dead"]:
+        r = engine.RULES["revive"]["needed"]
+        first = f"{engine.text('dead', '💀 <b>DEAD</b>')}: {engine._esc(g['cause'] or '')}. {engine.a_revive()} {len(g['revive_votes'])}/{r}"
+    elif engine.is_night(now) or napping(g, now):
+        d = p.get("dream")
+        first = f"💤 <b>{who.name}</b> is asleep" + (f", dreaming of {W.DREAMS[d['key']]['text']}" if d else ". " + W.ASLEEP[who.key].split(". ", 1)[-1])
     else:
-        lines.append("✨ Fully grown")
-    if g["feed"]:
-        lines.append("<blockquote>" + "\n".join(engine._esc(x[:150]) for x in g["feed"]) + "</blockquote>")
-    return "\n".join(lines)
+        first = f"{who.emoji} <b>{who.name}</b>: “{engine._esc(need(g, now)[1])}”"
+    return "\n".join(x for x in (first + cake, together(g, now), score or score_line(g, now)) if x)
+
+
+def score_line(g: dict[str, Any], now: float) -> str:
+    """Today's care score of both bears: the League's day score, which league.tick keeps in the game while the League is on (until G2)."""
+    x = g.get("league_today") or {}
+    if x.get("day") != engine.day_key(now) or not (x.get("gummy") or x.get("baked")):
+        return ""
+    return f"⚔️ Today's care score: 🍬 GUMMY {x['gummy']:g} · BAKED 💚 {x['baked']:g}"
 
 
 def look(g: dict[str, Any], now: float) -> str:

@@ -57,6 +57,7 @@ def load(db: Session) -> tuple[Any, dict[str, Any], engine.Rnd]:
     v = copy.deepcopy(dict(row.value or {}))  # a deep copy: editing the stored dict in place would make the save look like no change
     if v.get("game"):
         v["game"]["crowd"] = crowd(v, time.time())
+        v["game"]["no_bosses"] = not engine.BOSSES  # boss battles paused (engine.BOSSES)
     return row, v, engine.Rnd(int(v.get("rng") or 1))
 
 
@@ -142,9 +143,13 @@ def _buttons(game: dict[str, Any], now: float) -> list[list[dict[str, str]]]:
     from app.gummy_game import league
 
     top = [{"text": "🎯 My goals", "callback_data": prefix + "goals"}] if goals.mode() != "off" and not game["dead"] else []
-    if pet.on(game) and not game["dead"]:  # one quiet row under his care: goals, the League, everything else
-        lg = [{"text": "⚔️ League", "callback_data": prefix + "league"}] if league.mode() == "live" else []
-        return [*rows[:-1], [*([{**top[0], "text": "🎯 Goals"}] if top else []), *lg, *rows[-1]]]
+    if now < float(game.get("join_until") or 0) and not game["dead"]:  # somebody was just asked to join the team (only while the League is on)
+        from app.gummy_game import teams
+
+        c = characters.current()
+        rows = [*rows[:-1], [{"text": f"{teams.ICON[c.key]} Join TEAM {c.name}", "callback_data": prefix + "join", "style": "primary"}], rows[-1]]
+    if pet.on(game) and not game["dead"]:  # goals and the League live in ☰ More now (owner, 2026-12-04: a pet, not a dashboard)
+        return rows
     if league.mode() == "live":
         rows = rows[:-1] + [[*top, {"text": "⚔️ League", "callback_data": prefix + "league"}], rows[-1]]
     elif top:
@@ -336,12 +341,14 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
     return True
 
 
-def _nudge(db: Session, settings: Any, uid: int, p: dict[str, Any], now: float) -> str | None:
+def _nudge(db: Session, settings: Any, uid: int, p: dict[str, Any], now: float, room: int = 1000) -> str | None:
     """Once a day, for caretakers without a Passport, while the GUMMY welcome campaign is visible. Counted as a GUMMY Welcome touch, so a
-    Passport made afterwards is attributed to the game."""
+    Passport made afterwards is attributed to the game. room: what's left in the popup; a nudge that doesn't fit whole waits for another tap."""
     from app.members import gummy_welcome
 
     if gummy_welcome.member_of_tg(db, uid) is not None or p.get("nudged") == engine.day_key(now):
+        return None
+    if len(engine.RULES["passport_nudge"]) + 2 > room:
         return None
     if not gummy_welcome.visible(settings, gummy_welcome.is_owner_tg(db, uid)):
         return None
@@ -352,6 +359,31 @@ def _nudge(db: Session, settings: Any, uid: int, p: dict[str, Any], now: float) 
     p["nudged"] = engine.day_key(now)
     gummy_welcome.event(db, "card", tg_user_id=uid, source="game")
     return engine.RULES["passport_nudge"]
+
+
+POPUP = 200  # Telegram shows at most 200 characters in a callback answer
+JOIN_SECONDS = 600  # how long the 🚩 Join TEAM button stays under the game after somebody was asked
+
+
+def cut(text: str, limit: int = POPUP) -> str:
+    """Never mid-word: at the last space that fits, with an ellipsis."""
+    if len(text) <= limit:
+        return text
+    head = text[: limit - 1]
+    return (head.rsplit(" ", 1)[0] if " " in head else head).rstrip(" ,.;:") + "…"
+
+
+def fit(first: str, *more: str, limit: int = POPUP) -> str:
+    """The popup (owner, 2026-12-04): the first line always (cut at a word if it must be), then each further part only if it fits whole."""
+    out = cut(first, limit)
+    for x in more:
+        if x and len(out) + 1 + len(x) <= limit:
+            out += "\n" + x
+    return out
+
+
+def _achievement_lines(keys: list[str]) -> list[str]:
+    return [f"🏅 {engine.RULES['achievements'][k]['name']}!" for k in keys]
 
 
 async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str, Any]) -> None:
@@ -373,7 +405,9 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
 
     if action == "help":
         _, hv, _ = load(db)
-        await client.answer_callback(cq.get("id"), PET_HELP.replace("GUMMY", characters.current().name)[:200] if pet.on(hv["game"]) else engine.help_text(), alert=True)
+        from app.gummy_game import pet_words
+
+        await client.answer_callback(cq.get("id"), pet_words.HOW_TO[characters.current().key][:POPUP] if pet.on(hv["game"]) else engine.help_text(), alert=True)
         return
     ps, rows = players(db)
     from app.gummy_game import goals, menu
@@ -402,6 +436,9 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     if action == "top":
         await client.answer_callback(cq.get("id"), engine.leaderboard(ps, now, str(uid)), alert=True)
         return
+    if action == "join":
+        await _join(db, client, settings, cq, uid, name, now)
+        return
     if await _not_your_team(db, client, settings, cq, uid, now):
         return
     row, v, rnd = load(db)
@@ -410,6 +447,12 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     if action in home.CHORES:
         await _chore(db, client, settings, cq, action, uid, name, ps, rows, (row, v, rnd), now)
         return
+    if action == "cure":  # 💊: the kind of care the illness needs that has no button of its own
+        cure = pet.cure_action(v["game"]) if pet.on(v["game"]) else None
+        if cure is None:
+            await client.answer_callback(cq.get("id"), "He doesn't need medicine right now. Feed, Play, Wash or Tidy instead.")
+            return
+        action = cure
     from app.members.gummy_welcome import member_of_tg
 
     member = member_of_tg(db, uid) is not None
@@ -421,7 +464,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     duo.mark_player(db, uid, p0, now)  # plays both games? (the shared achievements)
     if member:  # Passport members wear the badge everywhere in the game (owner, 2026-12-02)
         name = f"{engine.RULES['member_badge']} {name}"
-    from app.gummy_game import league
+    from app.gummy_game import activity, league
 
     from app.gummy_game import strategy
 
@@ -429,46 +472,80 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     smode = strategy.mode(settings) if playing else "off"  # the strategic League (LEAGUE_STRATEGY): preview counts beside the game, live is the game
     if playing:
         strategy.equalize(v["game"], smode == "live")
-    ticked = engine.tick(v["game"], now, rnd) if playing else []  # first, so only what the tap itself gives is softened
-    before, times = dict(v["game"]["stats"]), league.done_today(v, str(uid), action, now) if playing else 0
-    seen = (league.look(db, v, before, action, now) if smode != "off" and action in league.CARE and not v["game"]["dead"] and not engine.is_night(now)
+    ticked = engine.tick(v["game"], now, rnd)  # first, so only what the tap itself gives is softened (act would tick first anyway)
+    g = v["game"]
+    if (pet.on(g) and action == "feed" and not g["dead"] and g["stats"]["food"] >= engine.RULES["actions"]["feed"]["overfed_at"]
+            and not engine.waiting(p0, "feed", now)):  # he's full: nothing improves, nothing counts, he says so
+        p0["name"] = name
+        p0.setdefault("last", {})["feed"] = now
+        line = pet.full(g, name, now, random.Random())
+        activity.record(db, uid, "full", _private(cq), now)
+        _store_players(db, ps, rows, {str(uid)})
+        save(db, row, v, rnd)
+        db.commit()
+        await client.answer_callback(cq.get("id"), cut(line))
+        await _to_chat(db, client, [line], ticked, settings)
+        await flush(db, client)
+        return
+    before, times = dict(g["stats"]), league.done_today(v, str(uid), action, now) if playing else 0
+    seen = (league.look(db, v, before, action, now) if smode != "off" and action in league.CARE and not g["dead"] and not engine.is_night(now)
             else None)
-    out = engine.act(v["game"], ps, str(uid), name, action, now, rnd)
+    out = engine.act(g, ps, str(uid), name, action, now, rnd)
     out["announce"] = ticked + out["announce"]
     note = ""
-    if out["ok"] and playing and action in league.CARE and not v["game"]["dead"]:
+    if out["ok"] and playing and action in league.CARE and not g["dead"]:
         strat_live = seen is not None and smode == "live"
         if strat_live:
-            strategy.unpunish(v["game"], before, seen)  # a wasted tap gives nothing extra and isn't punished
+            strategy.unpunish(g, before, seen)  # a wasted tap gives nothing extra and isn't punished
         if not any(x.startswith("🤗") for x in out["announce"]):  # a group hug is everybody's
-            league.soften(v["game"], before, times, action, seen["factor"] if strat_live else 1.0, strategic=strat_live)
+            league.soften(g, before, times, action, seen["factor"] if strat_live else 1.0, strategic=strat_live)
         if strat_live:
-            strategy.charge(v["game"], action)  # energy is the shared budget
+            strategy.charge(g, action)  # energy is the shared budget
         out["announce"] += league.on_care(v, str(uid), action, now, seen["useful"] if seen is not None else None, smode == "live")
         if seen is not None and (smode == "live" or league._owner(db, uid)):  # the private answer; in preview the owner's only
             r = v["league"][str(engine.day_key(now))]
-            note = ("" if smode == "live" else "🧪 ") + strategy.feedback(r, before, v["game"]["stats"], action, seen, now)
+            note = ("" if smode == "live" else "🧪 ") + strategy.feedback(r, before, g["stats"], action, seen, now)
+    line = out["toast"]
+    cured = ""
+    extra_fun: dict[str, list[str]] = {"toast": [], "announce": []}
     if out["ok"]:
+        out["announce"] += engine.coop(g, str(uid), action, now)  # today's cooperation mission
         if member:  # the cosmetic ability: a kiwi sticker on GUMMY's picture for everyone to see
-            v["game"]["kiwi_until"] = now + engine.RULES["kiwi_sticker_minutes"] * 60
+            g["kiwi_until"] = now + engine.RULES["kiwi_sticker_minutes"] * 60
         _count(v, now, str(uid), action, ps[str(uid)], out)
         from app.gummy_game import fun
 
         extra_fun = fun.after_tap(v, str(uid), name, action, ps[str(uid)], now)
-        from app.gummy_game import teams
-
-        side = teams.cared(db, settings, uid, now)
-        if pet.on(v["game"]):
-            more = pet.after_act(v["game"], ps[str(uid)], str(uid), name, action, now, out["announce"], random.Random())
+        if pet.on(g):
+            more = pet.after_act(g, ps[str(uid)], str(uid), name, action, now, out["announce"], random.Random(), said=out["toast"])
             extra_fun = {"toast": more["toast"] + extra_fun["toast"], "announce": extra_fun["announce"] + more["announce"]}
+            line, cured = more.get("line") or line, more.get("cured") or ""
         if goals.mode(settings) != "off":
-            extra_fun["toast"] = goals.after_act(db, v["game"], ps[str(uid)], str(uid), name, action, now) + extra_fun["toast"]
-        if side:
-            extra_fun["toast"] = [side, *extra_fun["toast"]]
-            extra_fun["announce"] = [*extra_fun["announce"], f"{teams.ICON[characters.current().key]} {name} joined TEAM {characters.current().name}."]
+            extra_fun["toast"] = goals.after_act(db, g, ps[str(uid)], str(uid), name, action, now) + extra_fun["toast"]
         out["announce"] = out["announce"] + extra_fun["announce"]
+        activity.record(db, uid, action, _private(cq), now)
     touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)}
-    nudge = _nudge(db, settings, uid, ps[str(uid)], now) if out["ok"] else None
+    if pet.on(g):
+        text = (note + "\n" if note else "") + (cured or line)
+        if out.get("wait"):  # says what they can do meanwhile, and stays until they close it
+            can = engine.ready(ps[str(uid)], list(pet.BUTTONS), now)
+            text = fit(text, f"Ready now: {can}" if can else "Others can still help him meanwhile.")
+        else:
+            text = fit(text, *_achievement_lines(out["new_achievements"]))
+    else:
+        text = (note + "\n" if note else "") + out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
+        if out.get("wait"):
+            can = engine.ready(ps[str(uid)], [a for a in engine.RULES["actions"] if a != "revive"], now)
+            text += f"\nReady now: {can}" if can else "\nEverything is resting. Others can still help."
+        elif out["ok"] and engine.cooldown(action):
+            text += f"\n⏳ Again in {engine.cooldown(action) / 60:g} min."
+        for key in out["new_achievements"]:
+            a = engine.RULES["achievements"][key]
+            text += f"\n🏅 Achievement: {a['name']} (title: {a['title']})"
+        text = cut(text)
+    nudge = _nudge(db, settings, uid, ps[str(uid)], now, POPUP - len(text)) if out["ok"] else None
+    if nudge:
+        text += "\n\n" + nudge
     _store_players(db, ps, rows, touched)
     save(db, row, v, rnd)
     db.commit()
@@ -483,28 +560,29 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         except Exception as exc:  # noqa: BLE001 - counting never stops the game
             db.rollback()
             log.warning("ads count skipped (%s)", type(exc).__name__)
-    text = (note + "\n" if note else "") + out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
-    if out.get("wait"):  # says what they can do meanwhile, and stays until they close it
-        can = engine.ready(ps[str(uid)], pet.actions(v["game"], now) if pet.on(v["game"]) else [a for a in engine.RULES["actions"] if a != "revive"], now)
-        text += f"\nReady now: {can}" if can else "\nEverything is resting. Others can still help."
-    elif out["ok"] and engine.cooldown(action):
-        text += f"\n⏳ Again in {engine.cooldown(action) / 60:g} min."
-    for key in out["new_achievements"]:
-        a = engine.RULES["achievements"][key]
-        text += f"\n🏅 Achievement: {a['name']} (title: {a['title']})"
-    if nudge:
-        text += "\n\n" + nudge
-    await client.answer_callback(cq.get("id"), text[:200], alert=bool(out["new_achievements"] or nudge or out.get("wait")))
+    await client.answer_callback(cq.get("id"), text[:POPUP], alert=bool(out["new_achievements"] or nudge or out.get("wait")))
     if out["ok"]:
-        await _to_chat(db, client, [out["toast"]], out["announce"], settings)
+        await _to_chat(db, client, [line], out["announce"], settings)
         await flush(db, client)
     await _refresh_panel(db, client, settings, cq, uid, ps, v)
 
 
+async def _join(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, name: str, now: float) -> None:
+    """🚩 Join TEAM <bear>: the one-tap yes to teams.refusal's question (owner, 2026-12-04: nobody is put on a team silently)."""
+    from app.gummy_game import teams
+
+    c = characters.current()
+    said = teams.choose(db, settings, uid, c.key, now)
+    joined = "until Sunday!" in said
+    await client.answer_callback(cq.get("id"), cut(said), alert=not joined)
+    if joined:
+        await _to_chat(db, client, [f"{teams.ICON[c.key]} {name} joined TEAM {c.name}."], [], settings)
+
+
 async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], chore: str, uid: int, name: str, ps: dict[str, Any], rows: dict[str, Any],
                  doc: tuple[Any, dict[str, Any], engine.Rnd], now: float) -> None:
-    """🧹 💧 🔧 his room (home.py): a tap like any other, for the same team, points and records."""
-    from app.gummy_game import ads, home, pet, teams
+    """🧹 Tidy (and the old 🧹 💧 buttons) and 🔧 Fix, his room (home.py): a tap like any other, for the same team, points and records."""
+    from app.gummy_game import activity, ads, home, pet
     from app.members.gummy_welcome import member_of_tg
 
     row, v, rnd = doc
@@ -518,15 +596,14 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
     shown = f"{engine.RULES['member_badge']} {name}" if p["member"] else name
     out = home.act(v["game"], p, str(uid), shown, chore, now, random.Random())
     if not out["ok"]:
-        await client.answer_callback(cq.get("id"), out["toast"][:200])
+        await client.answer_callback(cq.get("id"), cut(out["toast"]))
         return
+    done = out.get("chore") or chore
     extra: dict[str, list[str]] = {"toast": [], "announce": []}
-    pet._bond(v["game"], p, chore, now, extra)
-    _count(v, now, str(uid), chore, p, out)
-    side = teams.cared(db, settings, uid, now)
-    if side:
-        extra["toast"].insert(0, side)
-        extra["announce"].append(f"{teams.ICON[characters.current().key]} {name} joined TEAM {characters.current().name}.")
+    pet._bond(v["game"], p, done, now, extra)
+    out["announce"] += engine.coop(v["game"], str(uid), done, now)  # tidying counts for today's cooperation mission too
+    _count(v, now, str(uid), done, p, out)
+    activity.record(db, uid, done, _private(cq), now)
     _store_players(db, ps, rows, {str(uid)})
     save(db, row, v, rnd)
     db.commit()
@@ -535,27 +612,36 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
     except Exception as exc:  # noqa: BLE001 - counting never stops the game
         db.rollback()
         log.warning("ads count skipped (%s)", type(exc).__name__)
-    await client.answer_callback(cq.get("id"), " ".join([out["toast"], *extra["toast"]])[:200])
+    await client.answer_callback(cq.get("id"), cut(out["toast"]))
     await _to_chat(db, client, [out["toast"]], out["announce"] + extra["announce"], settings)
     await flush(db, client)
 
 
 async def _not_your_team(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, now: float) -> bool:
-    """One team per person (teams.py): says so, and opens the choice when there is one."""
-    from app.gummy_game import menu, teams
+    """One team per person (teams.py). Before a care counts for a bear the person hasn't joined this season, they're asked: in the group a
+    popup and a 🚩 Join button under the game for a few minutes; in the private chat the same question as a message with the button."""
+    from app.gummy_game import teams
 
     no = teams.refusal(db, settings, uid, now)
     if no is None:
         return False
-    if no[1] and not _private(cq):
-        await client.answer_callback(cq.get("id"), "", url=menu.open_url(db).rsplit("=", 1)[0] + "=league")
-    elif no[1]:
-        from app.gummy_game import league
-
-        await client.answer_callback(cq.get("id"), no[0][:200], alert=True)
-        await league.command(db, client, settings, cq["message"]["chat"]["id"], False)
-    else:
-        await client.answer_callback(cq.get("id"), no[0][:200], alert=True)
+    text, can = no
+    if not can:
+        await client.answer_callback(cq.get("id"), cut(text), alert=True)
+        return True
+    c = characters.current()
+    if _private(cq):
+        await client.answer_callback(cq.get("id"), cut(text), alert=True)
+        await client.send_message(cq["message"]["chat"]["id"], text, [[{"text": f"{teams.ICON[c.key]} Join TEAM {c.name}", "callback_data": c.prefix + "join"}]])
+        return True
+    row, v, rnd = load(db)
+    v["game"]["join_until"] = now + JOIN_SECONDS
+    if v.get("msg"):
+        v["msg"]["dirty"] = True
+    save(db, row, v, rnd)
+    db.commit()
+    await client.answer_callback(cq.get("id"), cut(text.rstrip(".") + " under the picture."), alert=True)
+    await flush(db, client)
     return True
 
 
@@ -655,6 +741,14 @@ def _count(v: dict[str, Any], now: float, uid: str, action: str, p: dict[str, An
             d["new"] += 1
     if p.get("member") and uid not in d["members"]:
         d["members"].append(uid)
+    tie = p.get("tie") or {}
+    if tie.get("day") != int(day):  # for fair rankings (engine.standing): the kinds of care today, and when today's score was reached
+        tie = {"day": int(day), "kinds": [], "at": None}
+    if action not in tie["kinds"]:
+        tie["kinds"].append(action)
+    if out.get("points"):
+        tie["at"] = now
+    p["tie"] = tie
     for line in out.get("announce") or []:
         for pre, key in MOMENT_KINDS.items():
             if line.startswith(pre):
@@ -686,9 +780,11 @@ def stats(db: Session, now: float | None = None) -> dict[str, Any]:
             "days": days, "deaths": v["game"]["deaths"], "revives": v["game"]["revives"], "stage": v["game"]["stage"]}
 
 
-def board(ps: dict[str, dict[str, Any]], day: int, n: int = 10) -> list[tuple[int, str]]:
-    best = sorted(((p["day_points"], p["name"]) for p in ps.values() if p.get("day") == day and p["day_points"] > 0), reverse=True)
-    return best[:n]
+def board(ps: dict[str, dict[str, Any]], day: int, n: int = 10) -> list[tuple[int, int, str]]:
+    """The day's caretakers, best first: (place, points, name). Ranked by engine.standing (points, then kinds of care, then who got there
+    first), never by name or id; a complete tie shares the place."""
+    best = engine.ranked([(engine.standing(p, day), p["name"], k) for k, p in ps.items() if p.get("day") == day and p["day_points"] > 0])
+    return [(place, key[0], nm) for place, key, nm, _ in best[:n]]
 
 
 def claim_row(db: Session, settings: Any, v: dict[str, Any], now: float) -> list[dict[str, str]] | None:
@@ -722,6 +818,9 @@ async def _to_chat(db: Session, client: Any, actions: list[str], moments: list[s
         log.warning("GUMMY chat activity skipped (%s)", type(exc).__name__)
 
 
+REACTIONS_ACT = False  # emoji reactions on the game message were silent taps that also picked a team: switched off (2026-12-04)
+
+
 class _Quiet:
     """The Telegram client for a reaction tap: Telegram has no pop-up for a reaction, so the answer goes to the chat ticker only."""
 
@@ -750,9 +849,9 @@ def reaction_action(game: dict[str, Any], emojis: list[str]) -> str | None:
 
 
 async def on_reaction(db: Session, client: Any, settings: Any, r: dict[str, Any]) -> bool:
-    """A message_reaction update. Only reactions on the current game message, from a person (not an anonymous admin), and only the
-    emojis just added count. It is a tap in every way (cooldowns, points, XP, the chat ticker). True when it did something."""
-    if mode(settings) == "off":
+    """A message_reaction update. Emoji reactions are just reactions again (owner, 2026-12-04): they never care for him and never pick a
+    team, so this does nothing (False) while REACTIONS_ACT is off. The old mapping stays below, unused, in case the owner wants it back."""
+    if mode(settings) == "off" or not REACTIONS_ACT:
         return False
     _, v, _ = load(db)
     msg = v.get("msg") or {}
@@ -902,7 +1001,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         if top:
             from app.gummy_game import chat as gchat
 
-            text = engine.text("board", "🏆 <b>Today's GUMMY caretakers</b>") + "\n" + "\n".join(f"{i + 1}. {html_escape(nm)}: {pts}" for i, (pts, nm) in enumerate(top))
+            text = engine.text("board", "🏆 <b>Today's GUMMY caretakers</b>") + "\n" + "\n".join(f"{place}. {html_escape(nm)}: {pts}" for place, pts, nm in top)
             text += "\n\n🥝 = Kiwi Passport member"
             fav = story.favourites_line(db, ps_today, today) if story.mode(settings) == "live" else None
             if fav:
@@ -927,6 +1026,17 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                     v["claim_btn_at"] = time.time()
             except Exception as exc:  # noqa: BLE001
                 log.info("GUMMY leaderboard not posted (%s)", type(exc).__name__)
+    if v.get("activity_purged") != today:  # the activity log keeps 90 days (activity.py), checked once a day
+        from app.gummy_game import activity
+
+        try:
+            with db.begin_nested():
+                gone = activity.purge(db, time.time())
+            v["activity_purged"] = today
+            if gone:
+                log.info("%s activity log: %s old rows deleted", characters.current().key, gone)
+        except Exception as exc:  # noqa: BLE001 - the game never stops for it
+            log.warning("activity purge skipped (%s)", type(exc).__name__)
     if crowned is not None or (v["game"].get("crowned") == today - 1 and v.get("stats_day") != today):
         v["stats_day"] = today  # once a day, with the crown: the numbers, in the logs (and Admin)
         log.warning("%s life stats: %s", characters.current().key, json.dumps(stats(db), default=str))

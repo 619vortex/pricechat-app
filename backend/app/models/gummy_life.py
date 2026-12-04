@@ -100,3 +100,17 @@ class TgAdUser(IdMixin, Base):
     joined_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     group_acted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class GgActivity(IdMixin, Base):
+    """The game's activity log, privacy-conscious (2026-12-04, app/gummy_game/activity.py): one row per tap that counted. `who` is a salted
+    hash of the Telegram id (never the id, never a name). Rows older than 90 days are deleted by the minute job (once a day)."""
+
+    __tablename__ = "gg_activity"
+    __table_args__ = (Index("ix_gg_activity_game_at", "game", "at"),)
+
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
+    game: Mapped[str] = mapped_column(String(8), nullable=False)  # gummy | baked
+    who: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # feed, slap, wash, clean, water, fix, full, heal...
+    private: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # tapped in the private chat (menu, goals) or the group

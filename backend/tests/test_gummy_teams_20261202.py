@@ -33,10 +33,17 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Any:
     return now
 
 
-def test_the_first_care_is_the_side_and_the_other_bear_is_closed_until_monday(db: Session, clock: Any) -> None:
+def test_the_first_care_asks_to_join_and_the_other_bear_is_closed_until_monday(db: Session, clock: Any) -> None:
+    """G1 (owner, 2026-12-04): nobody is put on a team silently. The first care asks (a popup and a 🚩 Join button under the game for a few
+    minutes); it counts nothing until they say yes with one tap. (Before G1 the first care silently picked the side.)"""
     put(db)
     bot = Bot()
-    assert "TEAM GUMMY now" in tap(db, bot, "gummy")
+    assert "Join TEAM GUMMY for this week?" in tap(db, bot, "gummy") and bot.last("answer_callback")[2]["alert"]
+    assert points(db, GgPlayer) == 0 and db.query(GgTeam).count() == 0
+    with characters.use("gummy"):
+        assert any(b["callback_data"] == "gg:join" for r in svc._buttons(svc.load(db)[1]["game"], clock[0]) for b in r)
+    assert "TEAM GUMMY until Sunday" in tap(db, bot, "gummy", "join")
+    tap(db, bot, "gummy")
     assert "TEAM GUMMY this season" in tap(db, bot, "baked") and bot.last("answer_callback")[2]["alert"]
     assert points(db, GgPlayer) > 0 and points(db, BkPlayer) == 0 and db.query(GgTeam).one().team == "gummy"
     assert teams.sizes(db, clock[0]) == {"gummy": 1, "baked": 0}
@@ -44,20 +51,21 @@ def test_the_first_care_is_the_side_and_the_other_bear_is_closed_until_monday(db
     for action in ("top", "help", "league"):
         tap(db, bot, "baked", action)  # looking is allowed
     clock[0] += 7 * e.DAY
-    tap(db, bot, "baked")  # a new season: choose first
-    assert "start=league" in bot.last("answer_callback")[2]["url"] and points(db, BkPlayer) == 0
-    assert "TEAM BAKED until Sunday" in teams.choose(db, S, 5, "baked", clock[0])
+    assert "You were TEAM GUMMY. Join TEAM BAKED" in tap(db, bot, "baked") and points(db, BkPlayer) == 0  # a new season: asked, right here
+    assert "TEAM BAKED until Sunday" in tap(db, bot, "baked", "join")
     tap(db, bot, "baked")
     assert points(db, BkPlayer) > 0
     assert "TEAM BAKED this season" in tap(db, bot, "gummy")
 
 
-def test_staying_keeps_the_side_and_locks_the_new_season(db: Session, clock: Any) -> None:
+def test_staying_is_confirmed_with_one_tap_and_locks_the_new_season(db: Session, clock: Any) -> None:
     put(db)
     bot = Bot()
-    tap(db, bot, "gummy")
+    tap(db, bot, "gummy", "join")
     clock[0] += 7 * e.DAY
-    assert "now, until" not in tap(db, bot, "gummy") and db.query(GgTeam).one().week == teams.week(clock[0])
+    assert "Stay TEAM GUMMY?" in tap(db, bot, "gummy") and db.query(GgTeam).one().week < teams.week(clock[0])  # G1: never renewed silently
+    tap(db, bot, "gummy", "join")
+    assert db.query(GgTeam).one().week == teams.week(clock[0])
     assert "Monday" in teams.choose(db, S, 5, "baked", clock[0])
 
 
@@ -67,10 +75,10 @@ def test_somebody_who_played_both_chooses_and_keeps_what_they_earned(db: Session
         db.add(M(tg_user_id=5, name="Ann", points=7, data=e.new_player("Ann") | {"points": 7}))
     db.commit()
     bot = Bot()
-    assert "one team" in tap(db, bot, "gummy", chat="private") and bot.last("send_message")[1][2][0][0]["callback_data"] == "lg:join:gummy"
+    assert "one team" in tap(db, bot, "gummy", chat="private") and bot.last("send_message")[1][2][0][0]["callback_data"] == "gg:join"
     assert points(db, GgPlayer) == 7 and db.query(GgTeam).count() == 0
     asyncio.run(league.handle_callback(db, bot, S, {"id": "1", "data": "lg:join:baked", "from": {"id": 5}, "message": {"message_id": 3, "chat": {"id": 5}}}))
-    assert "TEAM BAKED" in bot.last("answer_callback")[1][1]
+    assert "TEAM BAKED" in bot.last("answer_callback")[1][1]  # the League's own choice still works too
     tap(db, bot, "baked")
     assert points(db, BkPlayer) > 7 and points(db, GgPlayer) == 7
     asyncio.run(league.command(db, bot, S, 5, False, None, clock[0]))

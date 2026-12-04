@@ -1,7 +1,8 @@
 """One team per person (owner, 2026-12-02: "user can only choose 1 team, GUMMY or BAKED ... need to be competitive"). While the League is on.
 
-The first care somebody gives is their side: TEAM GUMMY or TEAM BAKED. From then on they can't look after the other bear until the season is
-over (Sunday night). On a new season they may change sides, before their first care of it. Somebody who already played both chooses first.
+Before somebody's first care of a season counts, they're asked, with one tap, to join that bear's team: TEAM GUMMY or TEAM BAKED (2026-12-04:
+never silently). From then on they can't look after the other bear until the season is over (Sunday night). On a new season they're asked
+again (stay, or change sides).
 Looking is always allowed: the pictures, the scoreboard, the other bear's page. Nothing already earned is taken away.
 Kept in gg_teams, one row per Telegram account (the database refuses a second)."""
 
@@ -50,38 +51,29 @@ def can_choose(db: Session, uid: int, now: float) -> bool:
 
 
 def refusal(db: Session, settings: Any, uid: int, now: float) -> tuple[str, bool] | None:
-    """Why this person can't look after this bear, and whether they can choose a side now."""
+    """Why this person's care can't count for this bear yet, and whether they can join this bear's team now (one tap: the 🚩 Join button).
+    Nobody is put on a team without saying yes (owner, 2026-12-04): a first care, a new season, or having played both all ask first."""
     if not _league(settings):
         return None
     r, me = row(db, uid), characters.current().key
+    w, ME, icon = week(now), me.upper(), ICON[me]
+    ask = f"Tap “{icon} Join TEAM {ME}”."
     if r is None:
-        return ("You've looked after both bears. From now on it's one team: choose GUMMY or BAKED.", True) if played_both(db, uid) else None
+        if played_both(db, uid):
+            return f"You've looked after both bears. It's one team a week now: join TEAM {ME} for this week? {ask}", True
+        return f"{icon} Join TEAM {ME} for this week? Your care counts for {ME} until Sunday, and the other bear waits till Monday. {ask}", True
+    if r.week >= w:
+        if r.team == me:
+            return None
+        return f"{ICON[r.team]} You're TEAM {r.team.upper()} this season. You can look, but {ME} isn't yours to feed. You can change sides on Monday.", False
     if r.team == me:
-        return None
-    if r.week < week(now):
-        return f"You were TEAM {r.team.upper()} last season. Choose your team for this one.", True
-    return f"{ICON[r.team]} You're TEAM {r.team.upper()} this season. You can look, but {me.upper()} isn't yours to feed. You can change sides on Monday.", False
+        return f"New week! Stay TEAM {ME}? {ask}", True
+    return f"New week! You were TEAM {r.team.upper()}. Join TEAM {ME} for this week? {ask}", True
 
 
 def cared(db: Session, settings: Any, uid: int, now: float) -> str | None:
-    """A care that counted: it settles the side. What to tell them, the first time."""
-    from sqlalchemy.exc import IntegrityError
-
-    from app.models.gummy_life import GgTeam
-
-    if not _league(settings):
-        return None
-    r, me, w = row(db, uid), characters.current().key, week(now)
-    if r is None:
-        try:
-            with db.begin_nested():
-                db.add(GgTeam(tg_user_id=int(uid), team=me, week=w))
-        except IntegrityError:  # the other bear was first, at the same moment
-            return None
-        return f"{ICON[me]} You're TEAM {me.upper()} now, until Sunday!"
-    if r.team == me and r.week < w:
-        r.week = w
-        db.flush()
+    """A care that counted. Teams are never given silently any more (owner, 2026-12-04): refusal() asks first and choose() settles it, so
+    there is nothing left to do here. Kept for callers; always None."""
     return None
 
 

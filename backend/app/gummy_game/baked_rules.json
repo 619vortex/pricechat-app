@@ -42,7 +42,7 @@
   },
   "actions": {
     "feed": {
-      "label": "Snack",
+      "label": "Feed",
       "emoji": "🍪",
       "points": 1,
       "boss_damage": 4,
@@ -75,8 +75,8 @@
       ]
     },
     "slap": {
-      "label": "Poke",
-      "emoji": "👉",
+      "label": "Play",
+      "emoji": "🎾",
       "points": 1,
       "boss_damage": 12,
       "effects": {
@@ -87,18 +87,18 @@
         12
       ],
       "lines": [
-        "{name} poked BAKED. He'll react tomorrow.",
-        "{name} poked BAKED. He said 'ow' in lowercase.",
-        "{name} poked BAKED. He filed a complaint with the couch.",
-        "{name} poked BAKED with a stick. He kept the stick.",
-        "{name} poked BAKED. He raised one eyebrow. That was his cardio.",
-        "{name} poked BAKED. He said 'rude, but effective'.",
-        "{name} poked BAKED. He pretended to be a cushion."
+        "{name} threw a ball for BAKED. He watched it go. 'Nice throw,' he said.",
+        "{name} played tag with BAKED. He's been 'it' since Tuesday. He's fine with it.",
+        "{name} played catch with BAKED. The ball landed on him. He counts that as a catch.",
+        "{name} tickled BAKED. He laughed once, quietly, so nobody would ask for more.",
+        "{name} played hide and seek with BAKED. He didn't hide. He still won.",
+        "{name} had a pillow fight with BAKED. He used the pillow as a pillow. Strategy.",
+        "{name} poked BAKED to play. He said 'ow' in lowercase and nearly smiled."
       ],
       "night_lines": [
-        "{name} poked sleeping BAKED. He snored sarcastically.",
-        "{name} poked BAKED at night. He said 'we're closed'.",
-        "{name} poked BAKED awake. He asked what year it is, then lost interest."
+        "{name} tried to play with sleeping BAKED. He played dead. Very convincing.",
+        "{name} rolled a ball to BAKED in the dark. It's his now. Possession is nine tenths.",
+        "{name} tickled BAKED in his sleep. He said 'not now' and meant 'never'."
       ]
     },
     "heal": {
@@ -187,7 +187,7 @@
       ]
     },
     "wash": {
-      "label": "Hose",
+      "label": "Wash",
       "emoji": "🧼",
       "points": 1,
       "boss_damage": 0,
@@ -197,11 +197,14 @@
       "lines": [
         "{name} hosed BAKED down. He didn't get up for it.",
         "{name} washed BAKED. The couch is cleaner too. Same thing, really.",
-        "{name} soaped BAKED. He wore the foam as a jacket."
+        "{name} soaped BAKED. He wore the foam as a jacket.",
+        "{name} washed BAKED. He described the experience as 'wet'.",
+        "{name} gave BAKED a bath. He floated. Effortlessly. His one sport.",
+        "{name} scrubbed BAKED. He asked if he could do it lying down. He was lying down."
       ],
       "night_lines": [
-        "{name} washed sleeping BAKED. He snored a bubble.",
-        "{name} wiped BAKED's face at night. He said 'tip's on the table'."
+        "{name} sponged BAKED in his sleep. He didn't notice. Neither did the couch.",
+        "{name} washed sleeping BAKED. He woke up clean and assumed it was weather."
       ]
     },
     "cuddle": {
@@ -216,7 +219,10 @@
       "lines": [
         "{name} leaned on BAKED. He leaned back. It's the Super Bowl of affection.",
         "{name} hugged BAKED. He patted once. That's a lot.",
-        "{name} cuddled BAKED. He pretended to be asleep so it would last."
+        "{name} cuddled BAKED. He pretended to be asleep so it would last.",
+        "{name} hugged BAKED. He hugged back at about ten percent. That's his max.",
+        "{name} cuddled BAKED. He said 'fine, one more minute'. It's been an hour.",
+        "{name} gave BAKED a squeeze. A crumb fell out. He ate it. Moment over."
       ],
       "night_lines": [
         "{name} leaned on sleeping BAKED. Structurally, it's perfect.",
@@ -234,7 +240,10 @@
       "lines": [
         "{name} put a blanket on BAKED. He's reached his final form.",
         "{name} dimmed the lights for BAKED. He called it leadership.",
-        "{name} told BAKED to rest. Finally, some respect."
+        "{name} told BAKED to rest. Finally, some respect.",
+        "{name} tucked BAKED in. He called it 'a promotion'.",
+        "{name} gave BAKED a second pillow. He's never been more himself.",
+        "{name} turned the lights off for BAKED. He says it's his best work."
       ],
       "night_lines": [
         "{name} added a blanket. BAKED is now mostly blanket.",
@@ -461,34 +470,22 @@
   "missions": {
     "list": [
       {
-        "key": "feed",
-        "text": "Deliver BAKED {goal} snacks",
-        "action": "feed",
-        "goal": 30
-      },
-      {
-        "key": "exercise",
-        "text": "Make BAKED move {goal} times",
-        "action": "exercise",
-        "goal": 20
-      },
-      {
-        "key": "educate",
-        "text": "Give BAKED {goal} lectures",
-        "action": "educate",
-        "goal": 20
-      },
-      {
-        "key": "slap",
-        "text": "Poke BAKED {goal} times to check he's real",
-        "action": "slap",
-        "goal": 40
-      },
-      {
         "key": "carers",
-        "text": "{goal} different caretakers on the couch today",
+        "text": "{goal} different people on the couch with BAKED today",
         "action": "*people",
-        "goal": 10
+        "goal": 5
+      },
+      {
+        "key": "trio",
+        "text": "3 people, 3 kinds of care, within an hour",
+        "action": "*trio",
+        "goal": 3
+      },
+      {
+        "key": "pairs",
+        "text": "{goal} people each give BAKED two kinds of care",
+        "action": "*pairs",
+        "goal": 3
       }
     ],
     "win_line": "🎯 Mission done: {mission}! +{xp} evolution XP.",
@@ -532,8 +529,8 @@
       }
     },
     "first_slap": {
-      "name": "Gentle Poke",
-      "title": "Certified Poker",
+      "name": "Playdate",
+      "title": "Reluctant Playmate",
       "need": {
         "slap": 1
       }

@@ -637,6 +637,11 @@ def tick(db: Session, settings: Any, v: dict[str, Any], now: float | None = None
     if not duo.active(db, settings):
         return out
     me, day, h = characters.current().key, engine.day_key(now), engine.hour_of(now)
+    try:  # today's care score of both bears, for the game message's third line (pet.score_line)
+        x = live(db, now, v, settings)
+        v["game"]["league_today"] = {"day": day, **{w: round(x["score"][w]["total"]) for w in NAMES}}
+    except Exception as exc:  # noqa: BLE001 - the message just shows no score line
+        log.info("league score for the caption skipped (%s)", type(exc).__name__)
     st = _state(db)
     before = repr(st)
     if st.get("first_week") is None:
