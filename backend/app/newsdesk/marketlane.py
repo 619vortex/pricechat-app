@@ -90,6 +90,25 @@ HISTORY_STEP = timedelta(minutes=5)
 CALIBRATE_EVERY = timedelta(hours=24)
 STATS_AFTER = timedelta(minutes=20)  # statistics are drafted this long after a session closes
 SIGN = "@thepricechat"
+# owner, 2026-12-04: "Keep market alerts limited, consolidated and accurate." On 12-03 13 of the channel's 18 posts were market alerts:
+# gold twice, ETH then BTC+SOL then ETH and SOL apart, rebounds, two Bitcoin levels outside the lane's budget, one crash three times.
+# One budget for percent and price-level posts (_budget, _count_post), and never more than CHANNEL_SHARE of the channel's last 24 hours
+# (news posts counted from nd_telegram_posts; at least one market alert a day is always possible).
+CHANNEL_SHARE = 0.30
+# After a post on a class (crypto, metals...) moving one way: a non-major move of that class the same way within CORRELATED is part of the
+# story already told (ETH, then BTC+SOL, then ETH again on 12-03), and a move back the other way within REBOUND is not posted unless major.
+CORRELATED = timedelta(hours=6)
+REBOUND = timedelta(hours=6)
+# owner, 2026-12-04: "Fix delivery failures, stuck events, permission alerts and retry storms." 12-03 18:07-20:09 the bot had no right to
+# post: a new event every pass (33 'held'), event 1774 stuck in 'sending', and nobody told. Now a failed send or rights check backs the lane
+# off (BACKOFF_FIRST doubling to BACKOFF_MAX) without new events (the failed one is retried), the owner hears once (DELIVERY_ALERT: at once
+# for a missing right, after DELIVERY_ALERT_AFTER failures otherwise) and once when posts go out again; an event left in 'sending' for
+# STUCK_SENDING becomes 'uncertain' (never resent) and is told.
+BACKOFF_FIRST = timedelta(minutes=30)
+BACKOFF_MAX = timedelta(hours=4)
+DELIVERY_ALERT_AFTER = 2
+DELIVERY_ALERT = "newsdesk:market-lane:delivery"  # not a digest kind: told at once
+STUCK_SENDING = timedelta(minutes=15)
 
 
 def _esc(s: str) -> str:
@@ -284,10 +303,15 @@ def from_history(state: dict[str, Any], key: str, at: datetime, slack: timedelta
     return best
 
 
+REF_SLACK = timedelta(minutes=10)
+
+
 def from_candles(reader: Any, inst: Inst, at: datetime) -> float | None:
-    """The close of the last 5-minute candle with trades ending at or before `at`, within 30 minutes of it."""
+    """The close of the last 5-minute candle with trades ending at or before `at`, within REF_SLACK of it (as the lane's own readings).
+    Owner, 2026-12-04 ("Investigate and correct historical inaccurate market figures"): it was 30 minutes, so "in an hour" could be a
+    move over up to 90 minutes (the window words must state only what the two prices support; Telegram 199 was the same fault on Yahoo)."""
     rows = reader.candles(inst.coin, "5m", at - timedelta(minutes=35), at)
-    good = [k for k in rows if k["T"] / 1000 <= _ts(at) + 1 and k["n"] > 0]
+    good = [k for k in rows if _ts(at) - REF_SLACK.total_seconds() <= k["T"] / 1000 <= _ts(at) + 1 and k["n"] > 0]
     return good[-1]["c"] if good else None
 
 
@@ -448,6 +472,10 @@ def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[lis
         prev = last.get(m.inst.key)
         if prev and prev["at"] < since:
             prev = None
+        cb = class_block(state, m.inst.cls, m.up, m.major, now, assets=[m.inst.key])
+        if cb:
+            drop.append((m, cb))
+            continue
         today = [x for x in (state.get("posted") or {}).get(m.inst.key, []) if x >= max(_ts(now - timedelta(days=1)), since)]
         if len(today) >= MAX_PER_ASSET_DAY and not m.major:
             drop.append((m, f"{len(today)} posts on {m.inst.name} in 24 hours"))
@@ -479,9 +507,48 @@ def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[lis
     return keep, drop
 
 
-def _budget(state: dict[str, Any], now: datetime, major: bool) -> str:
+def class_block(state: dict[str, Any], cls: str, up: bool, major: bool, now: datetime, *, assets: list[str] | tuple[str, ...] = (),
+                levels: bool = False) -> str:
+    """Why a move of class `cls` is the story already told ("" = it isn't): after the class's last post (state.class_last), a move back
+    within REBOUND unless major; the same way within CORRELATED unless major, for a market that wasn't in that post (a market that was is
+    judged by screen()'s own repeat and fresh-leg rules). A price level (levels=True, never major) the same way is always the same story."""
+    cl = (state.get("class_last") or {}).get(cls)
+    if not cl or float(cl.get("at") or 0) < float(state.get("live_since") or 0):
+        return ""
+    age = _ts(now) - float(cl["at"])
+    word = CLASSES.get(cls, cls)
+    told = f"the {word} {'rise' if cl['up'] else 'fall'} posted {int(age // 60)} min ago"
+    if bool(cl["up"]) != up and age < REBOUND.total_seconds() and not major:
+        return f"a move back within {int(REBOUND.total_seconds() // 3600)} h of {told}, not major"
+    if bool(cl["up"]) == up and age < CORRELATED.total_seconds() and not major and (levels or not set(assets) <= set(cl.get("assets") or [])):
+        return f"part of {told}"
+    return ""
+
+
+def channel_counts(db: Session, now: datetime) -> tuple[int, int]:
+    """(news posts, market alerts) on the channel in the last 24 hours, from nd_telegram_posts (market alerts: the lane's writers)."""
+    rows = db.execute(select(NdTelegramPost.writer, func.count()).where(NdTelegramPost.status.in_(("delivered", "publishing", "uncertain")),
+                                                                         NdTelegramPost.created_at >= now - timedelta(days=1))
+                      .group_by(NdTelegramPost.writer)).all()
+    market = sum(int(n) for w, n in rows if str(w or "").startswith("market-lane"))
+    return sum(int(n) for _, n in rows) - market, market
+
+
+def _count_post(state: dict[str, Any], now: datetime, major: bool, classes: dict[str, tuple[bool, list[str]]]) -> None:
+    """A market alert went out (or may have: uncertain): it counts against the one daily budget, percent and level posts alike."""
+    state["last_post_at"] = _ts(now)
+    state["lane_posts"] = [p for p in state.get("lane_posts") or [] if p[0] >= _ts(now - timedelta(days=1))] + [[_ts(now), bool(major)]]
+    cl = dict(state.get("class_last") or {})
+    for cls, (up, assets) in classes.items():
+        cl[cls] = {"at": _ts(now), "up": bool(up), "major": bool(major), "assets": list(assets)}
+    state["class_last"] = cl
+
+
+def _budget(state: dict[str, Any], now: datetime, major: bool, share: tuple[int, int] | None = None) -> str:
     """Why the lane may not post now ("" = it may): ROUTINE_PER_DAY routine alerts a day plus MAJOR_EXTRA_PER_DAY majors, ROUTINE_GAP between
-    routine alerts, MAJOR_GAP before a major one (owner, 2026-12-03: a news channel with a few market alerts)."""
+    routine alerts, MAJOR_GAP before a major one (owner, 2026-12-03: a news channel with a few market alerts). With `share` (news posts,
+    market alerts on the channel in 24 h, channel_counts): never more than CHANNEL_SHARE of the channel, rounded, at least one a day
+    (owner, 2026-12-04). Price-level posts use the same budget."""
     if "lane_posts" not in state:  # first pass after the change: the lane's own post times so far count as routine
         state["lane_posts"] = [[t, False] for t in sorted({t for ts in (state.get("posted") or {}).values() for t in ts})]
     day = [p for p in state.get("lane_posts") or [] if p[0] >= _ts(now - timedelta(days=1))]
@@ -493,11 +560,21 @@ def _budget(state: dict[str, Any], now: datetime, major: bool) -> str:
             return f"{majors} major market alerts in 24 hours, the limit"
         if lp and _ts(now) - lp < MAJOR_GAP.total_seconds():
             return f"another market alert under {int(MAJOR_GAP.total_seconds() // 60)} minutes ago"
-        return ""
+        return _share(share, len(day))
     if routine >= ROUTINE_PER_DAY:
         return f"{routine} routine market alerts in 24 hours, the limit"
     if lp and _ts(now) - lp < ROUTINE_GAP.total_seconds():
         return f"another market alert under {int(ROUTINE_GAP.total_seconds() // 3600)} hours ago"
+    return _share(share, len(day))
+
+
+def _share(share: tuple[int, int] | None, lane_day: int) -> str:
+    if share is None:
+        return ""
+    news, market = share[0], max(share[1], lane_day)
+    allowed = max(1, int(CHANNEL_SHARE * (news + market + 1) + 0.5))
+    if market + 1 > allowed:
+        return f"{market} market alerts and {news} news posts in 24 hours: another would be over {CHANNEL_SHARE:.0%} of the channel"
     return ""
 
 
@@ -789,6 +866,14 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
     out: dict[str, Any] = {"mode": m, "sent": []}
     if m == "off":
         return out
+    try:
+        stuck = sweep_stuck(db, now)
+        if stuck:
+            out["stuck"] = [e.id for e in stuck]
+            await _alert_stuck(db, stuck, now)
+    except Exception as e:  # noqa: BLE001 - the sweeper never stops the lane
+        db.rollback()
+        logger.warning("market lane: stuck-event sweep failed (%s)", type(e).__name__)
     if (stop := engine.emergency_stop(db)):
         out["skipped"] = stop
         return out
@@ -829,13 +914,15 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
         moves = [x for x in moves if x.major or x.inst.key not in lv_keys]
     gather = dict(state.get("gather") or {})
     seen_groups: set[str] = set()
+    channel = m != "preview"
     for g in group(moves):
         lead = g[0]
         major = any(x.major for x in g)
         gk = f"{lead.inst.cls}:{'up' if lead.up else 'down'}"
         seen_groups.add(gk)
         # owner, 2026-12-03 (news-first): about three routine alerts a day, a couple more only for major moves; correlated moves combined
-        why = _budget(state, now, major)
+        # owner, 2026-12-04: and never more than CHANNEL_SHARE of the channel's last 24 hours
+        why = _budget(state, now, major, channel_counts(db, now))
         if why:
             _log(state, now, "budget", asset=lead.inst.key, pct=round(lead.pct, 2), why=why)
             continue
@@ -844,12 +931,14 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
         if _ts(now) - gather[gk] < GATHER.total_seconds():
             _log(state, now, "gathering", asset=lead.inst.key, pct=round(lead.pct, 2), why=f"waiting {int(GATHER.total_seconds() // 60)} min for related moves")
             continue
+        if channel and (wait := _backoff(state, now)):  # no new event while Telegram refuses: the move waits (owner, 2026-12-04)
+            _log(state, now, "delivery backoff", asset=lead.inst.key, pct=round(lead.pct, 2), why=wait)
+            continue
         gather.pop(gk, None)
-        sent = await _publish(db, settings, client, state, g, now, reader=reader)
+        sent = await _publish(db, settings, client, state, g, now, reader=reader, retry_key=f"move:{gk}")
         if sent is not None:
             out["sent"].append(sent)
-            state["last_post_at"] = _ts(now)
-            state["lane_posts"] = [p for p in state.get("lane_posts") or [] if p[0] >= _ts(now - timedelta(days=1))] + [[_ts(now), bool(major)]]
+            _count_post(state, now, major, {lead.inst.cls: (lead.up, [x.inst.key for x in g])})
             for x in g:
                 state.setdefault("last", {})[x.inst.key] = {"at": _ts(now), "pct": x.pct, "window": x.window, "price": x.price}
                 state.setdefault("posted", {})[x.inst.key] = [t for t in state.get("posted", {}).get(x.inst.key, []) if t >= _ts(now - timedelta(days=1))] + [_ts(now)]
@@ -859,6 +948,7 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
             out["levels"] = await _levels(db, settings, client, state, reader, lv_first, second, now)
         except Exception as e:  # noqa: BLE001 - the levels format never stops the lane
             logger.warning("market lane: levels pass failed (%s)", type(e).__name__)
+    out["alerts"] = await _delivery_alerts(db, state, now)
     try:
         out["stats"] = await asyncio.to_thread(draft_stats, db, state, reader, now)
     except Exception as e:  # noqa: BLE001 - statistics never stop alerts
@@ -890,23 +980,41 @@ def _event(db: Session, g: list[Move], now: datetime, htm: str, plain: str) -> N
     return ev
 
 
-async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime, reader: Any = None) -> dict[str, Any] | None:
+async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime, reader: Any = None,
+                   retry_key: str = "") -> dict[str, Any] | None:
     htm, plain = caption(g, now)
     series = await asyncio.to_thread(chart_series, reader, g[0], now)
     png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))), series)
     try:
-        ev = _event(db, g, now, htm, plain)
+        ev = _reuse(db, state, retry_key, _event(db, g, now, htm, plain))
         db.commit()
     except IntegrityError:
         db.rollback()
         return None
     return await _deliver(db, client, state, ev, htm, plain, png, now, channel=mode(settings) != "preview", writer="market-lane",
-                          log={"asset": g[0].inst.key, "pct": round(g[0].pct, 2)})
+                          log={"asset": g[0].inst.key, "pct": round(g[0].pct, 2)}, retry_key=retry_key)
+
+
+def _reuse(db: Session, state: dict[str, Any], retry_key: str, fresh: NdEvent) -> NdEvent:
+    """The event a failed send left for this same move, refreshed with the new figures and sent again, instead of a new event every try
+    (owner, 2026-12-04: 33 'held' events in two hours on 12-03). `fresh` (flushed, not committed) is dropped then; otherwise it is the event."""
+    retry = (state.get("delivery") or {}).get("retry") or {}
+    old = db.get(NdEvent, int(retry["event"])) if retry_key and retry.get("key") == retry_key and retry.get("event") else None
+    if old is None or old.tg_status != "failed" or old.id == fresh.id:
+        return fresh
+    db.delete(fresh)
+    for k in ("title", "headline", "summary", "label", "category", "facts", "why"):
+        setattr(old, k, getattr(fresh, k))
+    old.released_at, old.tg_status, old.tg_note = fresh.released_at, "sending", "retried after a failed send"
+    db.flush()
+    return old
 
 
 async def _deliver(db: Session, client: Any, state: dict[str, Any], ev: NdEvent, htm: str, plain: str, png: bytes, now: datetime, *,
-                   channel: bool, writer: str, log: dict[str, Any]) -> dict[str, Any] | None:
-    """A lane event to the owner's chat (channel=False: preview) or to the channel."""
+                   channel: bool, writer: str, log: dict[str, Any], retry_key: str = "") -> dict[str, Any] | None:
+    """A lane event to the owner's chat (channel=False: preview) or to the channel. On the channel (owner, 2026-12-04): a rights check or
+    send that fails marks the event 'failed' and backs the lane off (_delivery_failed); a send Telegram may have taken is 'uncertain',
+    counted as posted and never resent; a delivered post clears the failure."""
     from app import alerts
     from app.newsdesk import engine
     from app.newsdesk import telegram as tgl
@@ -937,21 +1045,49 @@ async def _deliver(db: Session, client: Any, state: dict[str, Any], ev: NdEvent,
         tgl_mark(ev, "held", "no announcement channel")
         db.commit()
         return None
-    rights, problem = await tgl.bot_rights(client, handle)
+    try:
+        rights, problem = await tgl.bot_rights(client, handle)
+        no_right = rights is None  # Telegram answered: the bot may not post there (a setting only the owner can fix)
+    except Exception as e:  # noqa: BLE001 - Telegram unreachable: a failure like any other, never an event left in 'sending'
+        rights, problem, no_right = None, f"Telegram rights check failed ({type(e).__name__}: {str(e)[:160]})", False
     if rights is None:
-        tgl_mark(ev, "held", problem)
+        tgl_mark(ev, "failed", problem)
         db.commit()
+        _delivery_failed(state, now, problem, rights=no_right, event=ev.id, retry_key=retry_key)
+        _log(state, now, "not delivered", **log, event=ev.id, why=problem)
         return None
     s = tgl.settings_row(db)
     message = {"link": f"lane:{ev.id}", "title": ev.title, "headline": ev.headline, "plain": plain, "html": htm, "source": "Hyperliquid", "sources": ev.sources,
                "fingerprint": f"lane:{ev.key}"[:64], "writer": writer, "card": png, "label": ev.label, "evidence": ev.evidence}
-    post = await tgl.send(db, s, client, message, handle, rights, now)
+    err = ""
+    try:
+        post = await tgl.send(db, s, client, message, handle, rights, now)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        post, err = None, f"send failed ({type(e).__name__}: {str(e)[:160]})"
     if post is None:
-        tgl_mark(ev, "held", (s.state or {}).get("problem") or "not delivered")
+        claim = db.scalar(select(NdTelegramPost).where(NdTelegramPost.story_link == f"lane:{ev.id}").order_by(NdTelegramPost.id.desc()))
+        if claim is not None and claim.status in ("uncertain", "publishing"):  # Telegram may have posted it: never resent
+            why = f"Telegram didn't confirm the send ({(claim.error or 'no answer')[:160]}): never resent, check the channel"
+            tgl_mark(ev, "uncertain", why)
+            ev.tg_post_id = claim.id
+            db.commit()
+            _delivery_failed(state, now, why, rights=False)
+            _log(state, now, "uncertain", **log, event=ev.id, why=why)
+            return {"event": ev.id, "uncertain": True}
+        if engine.emergency_stop(db):
+            tgl_mark(ev, "held", "emergency stop")
+            db.commit()
+            return None
+        why = err or (s.state or {}).get("problem") or "not delivered"
+        tgl_mark(ev, "failed", why)
         db.commit()
+        _delivery_failed(state, now, why, rights=False, event=ev.id, retry_key=retry_key)
+        _log(state, now, "not delivered", **log, event=ev.id, why=why)
         return None
     ev.tg_status, ev.tg_post_id, ev.tg_message_id, ev.tg_note = "delivered", post.id, post.message_id, ""
     db.commit()
+    state.pop("delivery", None)
     _log(state, now, "posted", **log, event=ev.id, message=post.message_id)
     logger.info("market lane POSTED %s message %s", " ".join(f"{k}={v}" for k, v in log.items()), post.message_id)
     return {"event": ev.id, "message": post.message_id}
@@ -1010,11 +1146,34 @@ async def _levels(db: Session, settings: Any, client: Any, state: dict[str, Any]
         it = pl.item(inst, level, up, px, chg, pl.context(key, level, up, px, now, hourly, daily), now, weak=bool(weak))
         out["crossed"].append(it["phrase"])
         _log(state, now, f"level {pl.enqueue(lv, it)}", asset=key, level=level, up=up, text=it["phrase"])
+    if pl.channel(settings) and (wait := _backoff(state, now)):  # held crosses wait in the queue; no new event while Telegram refuses
+        if lv.get("queue"):
+            _log(state, now, "delivery backoff", why=wait)
+        return out
     for g in pl.due(lv, now):
-        sent = await _publish_levels(db, settings, client, state, g, now, reader=reader)
+        # owner, 2026-12-04: price levels share the lane's one budget and its class rules (a level the same way as a market post within
+        # CORRELATED is that story; the other way within REBOUND is a rebound), so a crash is one post, not a percent post and levels
+        kept = []
+        for x in g:
+            cb = class_block(state, INSTRUMENTS[x["key"]].cls, bool(x["up"]), False, now, levels=True)
+            if cb:
+                _log(state, now, "level consolidated", asset=x["key"], level=x["level"], up=x["up"], why=cb)
+            else:
+                kept.append(x)
+        if not any(not x.get("weak") for x in kept):
+            continue
+        why = _budget(state, now, False, channel_counts(db, now))
+        if why:
+            _log(state, now, "level budget", asset=kept[0]["key"], level=kept[0]["level"], up=kept[0]["up"], why=why)
+            continue
+        sent = await _publish_levels(db, settings, client, state, kept, now, reader=reader)
         if sent is not None:
-            pl.mark_posted(lv, g, now)
+            pl.mark_posted(lv, kept, now)
             out["sent"].append(sent)
+            classes: dict[str, tuple[bool, list[str]]] = {}
+            for x in kept:
+                classes.setdefault(INSTRUMENTS[x["key"]].cls, (bool(x["up"]), []))[1].append(x["key"])
+            _count_post(state, now, False, classes)
     return out
 
 
@@ -1034,18 +1193,99 @@ async def _publish_levels(db: Session, settings: Any, client: Any, state: dict[s
                         "data_source": "Hyperliquid oracle (two readings)", "html": htm},
                  status="lane", first_seen=now, released_at=now, why="market lane: price level", x_status="tg_only", x_note="market lane: Telegram only",
                  tg_status="sending")
+    rkey = f"level:{'+'.join(x['key'] for x in g)}:{'up' if g[0]['up'] else 'down'}"
     try:
         db.add(ev)
+        db.flush()
+        ev = _reuse(db, state, rkey, ev)
         db.commit()
     except IntegrityError:
         db.rollback()
         return None
     return await _deliver(db, client, state, ev, htm, plain, png, now, channel=pl.channel(settings), writer="market-lane-levels",
-                          log={"asset": g[0]["key"], "level": g[0]["level"], "up": g[0]["up"]})
+                          log={"asset": g[0]["key"], "level": g[0]["level"], "up": g[0]["up"]}, retry_key=rkey)
 
 
 def tgl_mark(ev: NdEvent, status: str, note: str) -> None:
     ev.tg_status, ev.tg_note = status, note[:300]
+
+
+# --- delivery failures (owner, 2026-12-04: "Fix delivery failures, stuck events, permission alerts and retry storms") ------------------------
+
+
+def _delivery_failed(state: dict[str, Any], now: datetime, why: str, *, rights: bool, event: int | None = None, retry_key: str = "") -> None:
+    """A rights check or send failed: back off BACKOFF_FIRST, doubling each failure in a row up to BACKOFF_MAX. The failed event is kept
+    for the retry (_reuse), so a refused channel never makes a new event every pass."""
+    d = dict(state.get("delivery") or {})
+    n = int(d.get("fails") or 0) + 1
+    wait = min(BACKOFF_MAX, BACKOFF_FIRST * (2 ** (n - 1)))
+    d.update(fails=n, until=_ts(now + wait), problem=why[:300], rights=bool(rights), since=d.get("since") or _ts(now), last_at=_ts(now))
+    if event is not None and retry_key:
+        d["retry"] = {"key": retry_key, "event": event}
+    state["delivery"] = d
+    _log(state, now, "backoff", why=f"{n} failed {'try' if n == 1 else 'tries'} in a row: next try in {int(wait.total_seconds() // 60)} min", problem=why[:160])
+
+
+def _backoff(state: dict[str, Any], now: datetime) -> str:
+    """Why the lane mustn't try the channel now ("" = it may)."""
+    d = state.get("delivery") or {}
+    until = float(d.get("until") or 0)
+    if until <= _ts(now):
+        return ""
+    return f"delivery failing ({str(d.get('problem') or '')[:120]}): next try at {datetime.fromtimestamp(until, timezone.utc):%H:%M} UTC"
+
+
+def sweep_stuck(db: Session, now: datetime) -> list[NdEvent]:
+    """Lane events left in 'sending' for STUCK_SENDING (the sender stopped mid-send: 12-03's event 1774): 'delivered' when the channel post
+    is on record, else 'uncertain'. Never resent. Returns the uncertain ones (to tell the owner)."""
+    rows = list(db.scalars(select(NdEvent).where(NdEvent.topic == "lane", NdEvent.tg_status == "sending", NdEvent.released_at <= now - STUCK_SENDING)))
+    out = []
+    for ev in rows:
+        post = db.scalar(select(NdTelegramPost).where(NdTelegramPost.story_link == f"lane:{ev.id}", NdTelegramPost.status == "delivered"))
+        if post is not None:
+            ev.tg_status, ev.tg_post_id, ev.tg_message_id, ev.tg_note = "delivered", post.id, post.message_id, "confirmed from the channel post's record"
+            continue
+        tgl_mark(ev, "uncertain", f"stuck in 'sending' over {int(STUCK_SENDING.total_seconds() // 60)} minutes (the sender stopped): never resent, check the channel")
+        out.append(ev)
+    if rows:
+        db.commit()
+    return out
+
+
+async def _alert_stuck(db: Session, stuck: list[NdEvent], now: datetime) -> int:
+    from app import alerts
+
+    ids = ",".join(str(e.id) for e in stuck[:8])
+    lines = [f"⚠️ Market alerts: {len(stuck)} alert{'s' if len(stuck) != 1 else ''} stuck mid-send, now marked uncertain (never resent):"]
+    lines += [f"- #{e.id} \"{(e.headline or '')[:100]}\"" for e in stuck[:8]]
+    return int(await alerts.notify_owner(db, f"newsdesk:market-lane:uncertain:{ids}", "\n".join(lines) + "\nCheck the channel and Admin > Terminal.", now=now))
+
+
+async def _delivery_alerts(db: Session, state: dict[str, Any], now: datetime) -> int:
+    """ONE owner alert when the bot has no right to post (at once) or sends keep failing (DELIVERY_ALERT_AFTER in a row), and one when
+    alerts go out again. Never raises."""
+    from app import alerts
+
+    try:
+        d = state.get("delivery") or {}
+        if d and (d.get("rights") or int(d.get("fails") or 0) >= DELIVERY_ALERT_AFTER) and not state.get("delivery_alerted"):
+            state["delivery_alerted"] = _ts(now)
+            fails = int(d.get("fails") or 0)
+            until = datetime.fromtimestamp(float(d.get("until") or 0), timezone.utc)
+            text = (f"🚨 Market alerts are not reaching the channel: {str(d.get('problem') or 'not delivered')[:300]}\n"
+                    f"{fails} failed {'try' if fails == 1 else 'tries'} in a row; the lane backs off (next try {until:%H:%M} UTC) and makes no new "
+                    "posts meanwhile. You'll hear once when alerts go out again.")
+            return int(await alerts.notify_owner(db, DELIVERY_ALERT, text, now=now, cooldown=False, open_=True))
+        if not d and state.get("delivery_alerted"):
+            state.pop("delivery_alerted", None)
+            if await alerts.notify_owner(db, f"{DELIVERY_ALERT}:recovered", "✅ Market alerts reach the channel again.", now=now, cooldown=False):
+                alerts._close(db, DELIVERY_ALERT)
+                return 1
+        return 0
+    except Exception as e:  # noqa: BLE001 - an alert never breaks the lane
+        logger.warning("market lane: delivery alert failed (%s)", type(e).__name__)
+        db.rollback()
+        return 0
 
 
 # --- statistics (owner approval) ------------------------------------------------------------------------------------------------------------
@@ -1218,7 +1458,10 @@ async def approve_stat(db: Session, settings: Any, client: Any, ev: NdEvent, now
         db.commit()
         return {"ok": True, "preview": True}
     handle = channel_handle(db)
-    rights, problem = await tgl.bot_rights(client, handle) if handle else (None, "no announcement channel")
+    try:
+        rights, problem = await tgl.bot_rights(client, handle) if handle else (None, "no announcement channel")
+    except Exception as e:  # noqa: BLE001 - owner, 2026-12-04: a rights check never raises out of a publishing path
+        rights, problem = None, f"Telegram rights check failed ({type(e).__name__})"
     if rights is None:
         return {"ok": False, "why": problem}
     s = tgl.settings_row(db)
@@ -1249,7 +1492,10 @@ def overview(db: Session, settings: Any, now: datetime | None = None) -> dict[st
             "stats": [{"id": e.id, "headline": e.headline, "body": e.summary, "status": e.tg_status, "note": e.tg_note, "asset": (e.facts or {}).get("asset"),
                        "at": e.first_seen.isoformat() if e.first_seen else None} for e in stats],
             "rules": {"confirm_seconds": LANE_CONFIRM, "mark_tolerance": MARK_TOLERANCE, "cooldown_hours": COOLDOWN.total_seconds() / 3600, "growth": GROWTH,
-                      "major_multiple": MAJOR_MULTIPLE, "daily_target": DAILY_TARGET, "lane_gap_minutes": LANE_GAP.total_seconds() / 60, "per_asset_day": MAX_PER_ASSET_DAY},
+                      "major_multiple": MAJOR_MULTIPLE, "daily_target": DAILY_TARGET, "lane_gap_minutes": LANE_GAP.total_seconds() / 60, "per_asset_day": MAX_PER_ASSET_DAY,
+                      "routine_per_day": ROUTINE_PER_DAY, "major_extra_per_day": MAJOR_EXTRA_PER_DAY, "channel_share": CHANNEL_SHARE,
+                      "correlated_hours": CORRELATED.total_seconds() / 3600, "rebound_hours": REBOUND.total_seconds() / 3600},
+            "delivery": {k: v for k, v in (state.get("delivery") or {}).items() if k != "retry"},
             "levels": _levels_overview(settings, state)}
 
 

@@ -346,5 +346,10 @@ def _pre_news_first_budget(monkeypatch):
     monkeypatch.setattr(_ml, "MAJOR_EXTRA_PER_DAY", 999)
     monkeypatch.setattr(_ml, "ROUTINE_GAP", _ml.LANE_GAP)
     monkeypatch.setattr(_ml, "MAJOR_GAP", _td(0))
+    # owner, 2026-12-04 ("Keep market alerts limited, consolidated and accurate"): the channel share and the class rules (one story per
+    # class and direction) are tested in test_market_recovery_20261204.py; off here like the rest of the budget
+    monkeypatch.setattr(_ml, "CHANNEL_SHARE", 1.0)
+    monkeypatch.setattr(_ml, "CORRELATED", _td(0))
+    monkeypatch.setattr(_ml, "REBOUND", _td(0))
     monkeypatch.setattr(_ml, "MAX_PER_ASSET_DAY", 3)
     monkeypatch.setattr(_ml, "REVERSAL_QUIET", _td(0))
