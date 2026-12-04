@@ -28,7 +28,8 @@ KEEP_SIGNALS = timedelta(days=3)
 TOPIC_WINDOW = timedelta(hours=24)  # signals seen in the last day make the topics
 PENDING_TTL = timedelta(hours=6)  # a suggestion nobody approved goes stale
 QUEUED_TTL = timedelta(hours=4)
-MAX_NEW_PER_SCAN = 5
+MAX_NEW_PER_SCAN = 2  # owner QA 2026-12-04 (recovery phase 3): was 5; drafts piled up unread
+MAX_OPEN_DRAFTS = 3  # suggestions waiting at once; a fast (incident) topic is never held by it
 ALERT_AFTER = 3  # failed reads in a row before the owner hears about a source
 # reads in a row that brought a problem (any: also those that never alert, such as GDELT's timeouts) before a source rests between reads.
 # 2026-11-24: GDELT timed out on every one of 82 reads in a day, each holding the scan up to 8 s and logging a line.
@@ -1218,8 +1219,13 @@ async def tick(db: Session, settings: Settings, runtime: Any, agent_id: int, now
     except Exception:  # noqa: BLE001
         logger.exception("trending: x pilot ledger failed")
     made = 0
+    from sqlalchemy import func as _f
+
+    waiting = int(db.scalar(select(_f.count()).select_from(TtPost).where(TtPost.status.in_(OPEN))) or 0)
     for t in sorted(topics, key=lambda t: (not _fast(t), -t.score)):
         if made >= MAX_NEW_PER_SCAN or (t.score < s.suggest_score and not _fast(t)):
+            break
+        if not _fast(t) and waiting + made >= MAX_OPEN_DRAFTS:
             break
         skip, retire = next_step(db, s, t, now)
         if skip:

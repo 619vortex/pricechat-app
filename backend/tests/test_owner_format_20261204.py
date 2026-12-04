@@ -322,3 +322,23 @@ def test_the_why_care_gate_takes_the_stories_the_qa_found_missing(title: str, ok
     from app.newsdesk import newsworthy
 
     assert newsworthy.qualify(title, "", outlets=3).ok is ok
+
+
+def test_the_channel_caption_is_one_headline_and_just_in_only_from_the_first_report() -> None:
+    """Telegram 282 (12-04): a copied description under the headline, and JUST IN on a story first reported 115 minutes earlier."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.newsdesk import NdEvent
+    from app.newsdesk import tgformat
+
+    now = datetime(2026, 12, 4, 13, 56, tzinfo=timezone.utc)
+    head = "U.S. unexpectedly lost 6,000 jobs in November even as unemployment rate dropped to 4%"
+    msg = {"headline": head, "summary": "The data isn't likely to sway the Fed from a 25-basis-point move next week, economists said."}
+    old = NdEvent(key="j", kind="news", title=head, headline=head, first_seen=now - timedelta(minutes=18), sources=[{"name": "CoinDesk", "url": "https://x.example/a"}],
+                  facts={"first_reported_at": (now - timedelta(minutes=115)).isoformat()})
+    _, plain = tgformat.compose(msg, old, now)
+    assert "sway the Fed" not in plain and not plain.startswith("JUST IN") and "@thepricechat" in plain
+    assert "Source: CoinDesk" in plain and "https://" not in plain
+    fresh = NdEvent(key="k", kind="news", title=head, headline=head, first_seen=now - timedelta(minutes=5),
+                    facts={"first_reported_at": (now - timedelta(minutes=12)).isoformat()})
+    assert tgformat.compose(msg, fresh, now)[1].startswith("JUST IN")

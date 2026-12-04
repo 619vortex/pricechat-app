@@ -178,6 +178,25 @@ def clean_headline(head: str, source_text: str = "") -> tuple[str, str]:
     return h.rstrip(" .;:"), outlet
 
 
+SUMMARY_LINE = False
+
+
+def _fresh_minutes(ev: NdEvent, now: datetime) -> float | None:
+    """Minutes since the development was first reported (facts.first_reported_at, else published_at, as wire.age_at_release), else since the
+    desk first saw it. Telegram 282 (12-04) said JUST IN on a jobs report first published 115 minutes before: first_seen was 18 minutes."""
+    f = ev.facts or {}
+    for k in ("first_reported_at", "published_at"):
+        try:
+            t = datetime.fromisoformat(str(f.get(k)))
+        except (TypeError, ValueError):
+            continue
+        t = t if t.tzinfo else t.replace(tzinfo=now.tzinfo)
+        return (now - t).total_seconds() / 60
+    if ev.first_seen is None:
+        return None
+    return (now - (ev.first_seen if ev.first_seen.tzinfo else ev.first_seen.replace(tzinfo=now.tzinfo))).total_seconds() / 60
+
+
 def compose(message: dict[str, Any], ev: NdEvent, now: datetime) -> tuple[str, str]:
     """The market-first caption for a desk news post: (html, plain)."""
     told = f"{message.get('summary') or ''} {ev.summary or ''}"  # the reporting's own casing; never the Title Case headline itself
@@ -187,16 +206,20 @@ def compose(message: dict[str, Any], ev: NdEvent, now: datetime) -> tuple[str, s
     summary = BOILER.sub("", str(message.get("summary") or "")).strip()
     if summary and len(_words(summary) - _words(head)) < 3:  # says nothing the headline doesn't
         summary = ""
+    if not SUMMARY_LINE:  # owner, 2026-12-04: picture, one short headline, @thepricechat; no copied description (Telegram 282 carried one)
+        summary = ""
     if summary and not summary.endswith((".", "!", "?")):
         summary += "."
     credit = ""
     if "alternative.me" in f"{message.get('plain') or ''} {summary}".lower():
         credit = "Fear & Greed Index: alternative.me"
+    elif not outlet and (src := next((str(x.get("name")) for x in (ev.sources or []) if isinstance(x, dict) and x.get("name")), "")):
+        credit = f"Source: {src}"  # owner, 2026-12-04: attribution on every post (X already carries it); a name, never a link (no preview)
     label = ""
     f = ev.facts or {}
     if "BREAKING" in (ev.label or "") and is_major(ev):
         label = "BREAKING: "
-    elif ev.first_seen is not None and now - (ev.first_seen if ev.first_seen.tzinfo else ev.first_seen.replace(tzinfo=now.tzinfo)) <= timedelta(minutes=30):
+    elif _fresh_minutes(ev, now) is not None and _fresh_minutes(ev, now) <= 30:  # from the FIRST REPORT, not when the desk saw it
         label = "JUST IN: "
     parts_html = [f"{label}<b>{html.escape(head, quote=False)}</b>"] + ([html.escape(summary, quote=False)] if summary else []) + ([html.escape(credit, quote=False)] if credit else []) + ["", SIGN]
     parts_plain = [f"{label}{head}"] + ([summary] if summary else []) + ([credit] if credit else []) + ["", SIGN]
