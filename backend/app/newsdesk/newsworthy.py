@@ -675,13 +675,16 @@ def told(db: Any, now: datetime, hours: int = 168, *, skip_event: int | None = N
             continue
         t = p.title or p.headline or ""
         out.append(Told("telegram", f"telegram post {p.message_id or p.id}", t, _aware(p.delivered_at or p.created_at, now) or now, event_of(t, p.text or "")))
-    for p in db.scalars(select(NdPost).where(NdPost.created_at >= since, NdPost.status.in_(("published", "uncertain", "publishing", "dry_run")))):
+    from app.trending.coordinate import sent_like
+
+    done = sent_like(db)  # dry-run records count only while X is in dry run (owner, 12-05)
+    for p in db.scalars(select(NdPost).where(NdPost.created_at >= since, NdPost.status.in_(done))):
         if p.id == skip_x or (skip_event is not None and (p.facts or {}).get("event_id") == skip_event):
             continue
         f = p.facts or {}
         t = str(f.get("title") or f.get("headline") or (p.text or "").split("\n")[0])
         out.append(Told("x-newsdesk", f"X post {p.id}", t, _aware(p.published_at or p.created_at, now) or now, event_of(t, p.text or "")))
-    for p in db.scalars(select(TtPost).where(TtPost.created_at >= since, TtPost.status.in_(("published", "uncertain", "publishing", "dry_run")))):
+    for p in db.scalars(select(TtPost).where(TtPost.created_at >= since, TtPost.status.in_(done))):
         if p.topic_id is not None and p.topic_id == skip_topic:
             continue
         lead = str(((p.sources or [{}])[0] or {}).get("title") or (p.text or "").split("\n")[0])

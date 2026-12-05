@@ -92,24 +92,12 @@ def over_limit(db: Session, s: NdTelegramSettings, now: datetime, slot: str = "r
     # owner, 2026-12-03 (news-first): market alerts have their own small budget (marketlane) and never use up the news posts' count or spacing
     news_only = or_(NdTelegramPost.writer.is_(None), NdTelegramPost.writer.notlike("market-lane%"))
     day = int(db.scalar(select(func.count()).select_from(NdTelegramPost).where(NdTelegramPost.status.in_(COUNTED), news_only, NdTelegramPost.created_at >= now - timedelta(days=1))) or 0)
-    plan = events.policy(engine.settings_row(db).state or {})
-    if slot == "slot":
-        cap = max(s.max_per_day, len(plan.slot_hours) + 1)
-        if events.sched(plan) == "flow":  # flexible pacing (owner QA 2026-12-04): the desk's own safety guard decides, not a slot count
-            cap = max(cap, events.FLOW_SAFETY_PER_DAY)
-    elif slot == "breaking":  # between-slot breaking news is part of the plan too (at most breaking_per_day): a full day of slots never blocks it
-        cap = max(s.max_per_day, len(plan.slot_hours) + 1 + plan.breaking_per_day + plan.market_breaking_per_day)
-    else:
-        cap = s.max_per_day
-    from app.config.settings import get_settings
-    from app.newsdesk import tgformat
-
-    if tgformat.mode(get_settings()) == "live":  # owner, 2026-11-29: 10-12 quality posts a day (the market lane's majors are never counted out)
-        from app.newsdesk import marketlane
-
-        cap = max(cap, marketlane.DAILY_TARGET)
+    # owner, 2026-12-05: "Respect configured daily limits". The owner's posts-a-day setting is the ceiling for every kind of news post
+    # (slot, breaking, flow); the desk's own pacing and safety cap can only post fewer. (Before, the limit could only go up: max(...) with
+    # the slot count, FLOW_SAFETY_PER_DAY or the market target, so a setting of 5 still allowed 16.) Market-lane alerts have their own budget.
+    cap = max(1, int(s.max_per_day or 0))
     if day >= cap:
-        return f"{day} posts in 24 hours, the limit"
+        return f"{day} news posts in the last 24 hours: the daily limit of {cap} is reached"
     last = _aware(db.scalar(select(func.max(NdTelegramPost.created_at)).where(NdTelegramPost.status.in_(COUNTED), news_only)), now)
     gap = timedelta(minutes=s.gap_minutes) if slot == "regular" else MIN_GAP
     if major:  # a verified major event (events.major_breaking) doesn't wait out the spacing; the daily cap above still holds
@@ -426,6 +414,7 @@ async def send(db: Session, s: NdTelegramSettings, client: Any, message: dict[st
     except NoPicture as e:
         db.delete(post)
         db.commit()
+        message["picture_refused"] = True  # the lane holds this story and tries the next one (owner, 12-05)
         logger.warning("tgnews: %s: %s", e, message.get("headline"))
         return None
     except TelegramRateLimitError as e:
@@ -521,6 +510,9 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
 
     def done(**extra: Any) -> dict[str, Any]:
         out.update(extra)
+        before = ((s.state or {}).get("last_run") or {}).get("skipped")
+        if out.get("skipped") and out["skipped"] != before:  # owner, 2026-12-05: why the channel is quiet, in plain words, once per change
+            logger.info("tgnews: not posting: %s", out["skipped"])
         s.state = {**(s.state or {}), "last_run": out}
         db.commit()
         return out
@@ -533,6 +525,8 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
     stop = engine.emergency_stop(db)
     if stop:  # the News Desk's emergency stop holds Telegram too, and this lane never takes over the desk's decisions while it is on
         return done(skipped=stop)
+    if (paused := engine.automation_paused(db)):  # the Terminal's pause: nothing automatic, and no taking over the paused desk's decisions
+        return done(skipped=paused)
     await _decide_if_desk_is_not(db, now, transport, quotes)
     await events.alert_slots(db, now, events.policy(engine.settings_row(db).state or {}))
     handle = channel_handle(db)
@@ -634,6 +628,13 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
             await validation.tick(db, now, settings=settings)
             return done(sent=post.message_id, event=ev.id, telegram_only=ev.status != events.RELEASED)  # a market-first substitute: X isn't asked to follow
         row = db.scalar(select(NdTelegramPost).where(NdTelegramPost.story_link == f"event:{ev.id}"))
+        if row is None and message.get("picture_refused"):
+            # owner, 2026-12-05: Telegram refused this story's picture (send deleted the claim). Hold it with the reason and try the next
+            # eligible story, so one bad image can't block the queue for its whole two-hour window
+            events.mark(ev, "telegram", "held", "Telegram couldn't take the picture; the next story went instead")
+            logger.info("tgnews: event %s held: Telegram refused its picture", ev.id)
+            db.commit()
+            continue
         if row is not None and row.status == "uncertain":
             events.mark(ev, "telegram", "uncertain", row.error or "", post_id=row.id)
             db.commit()

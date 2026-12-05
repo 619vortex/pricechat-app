@@ -1773,36 +1773,38 @@ def _fresh(key: str, now: datetime) -> bool:
 
 async def alert_slots(db: Session, now: datetime, p: Policy) -> int:
     """Owner alerts, never silent: a missed slot, and a platform that failed to deliver a slot's post. Returns how many were sent."""
-    if sched(p) != "slots":
-        return 0
     from app.alerts import notify_owner
 
     sent = 0
-    since = slots_since(db, now)
-    for sl in schedule(db, now, p)["slots"]:
-        at = datetime.fromisoformat(sl["at"])
-        if now - at > timedelta(hours=ALERT_HOURS) or (since is not None and at < since - p.slot_catch_up):
-            continue
-        if sl["state"] == "missed" and _fresh(f"newsdesk:slot:{sl['at']}", now):
-            sent += await notify_owner(db, f"newsdesk:slot:{sl['at']}", f"News Desk: the {sl['dubai']} Dubai slot was missed. Nothing was released within "
-                                       f"{int(p.slot_catch_up.total_seconds() // 60)} minutes: no story cleared the bar and no market check could be verified, "
-                                       "or the server was down. Check Admin > X > News Desk.", now=now)
-        for platform, status in (("Telegram", sl["telegram"]), ("X", sl["x"])):
-            if sl["event"] and status in FAILED and _fresh(f"newsdesk:delivery:{sl['event']}:{platform}", now):
-                ev = db.get(NdEvent, sl["event"])
-                note = (ev.tg_note if platform == "Telegram" else ev.x_note) if ev is not None else ""
-                sent += await notify_owner(db, f"newsdesk:delivery:{sl['event']}:{platform}", f"News Desk: the {sl['dubai']} Dubai post (event #{sl['event']}) "
-                                           f"was not delivered to {platform}: {status}" + (f" ({note[:240]})" if note else "") + "."
-                                           + (f"\n{(ev.headline or '')[:160]}" if ev is not None else "") + "\nCheck Admin > Terminal.", now=now)
+    # owner, 2026-12-05: under flexible pacing (the default since 12-04) there are no slots, but every delivery-failure alert below still
+    # runs. Before, this function returned 0 here for any schedule but "slots", so no failed post was ever reported.
+    if sched(p) == "slots":
+        since = slots_since(db, now)
+        for sl in schedule(db, now, p)["slots"]:
+            at = datetime.fromisoformat(sl["at"])
+            if now - at > timedelta(hours=ALERT_HOURS) or (since is not None and at < since - p.slot_catch_up):
+                continue
+            if sl["state"] == "missed" and _fresh(f"newsdesk:slot:{sl['at']}", now):
+                sent += await notify_owner(db, f"newsdesk:slot:{sl['at']}", f"News Desk: the {sl['dubai']} Dubai slot was missed. Nothing was released within "
+                                           f"{int(p.slot_catch_up.total_seconds() // 60)} minutes: no story cleared the bar and no market check could be verified, "
+                                           "or the server was down. Check Admin > X > News Desk.", now=now)
+            for platform, status in (("Telegram", sl["telegram"]), ("X", sl["x"])):
+                if sl["event"] and status in FAILED and _fresh(f"newsdesk:delivery:{sl['event']}:{platform}", now):
+                    ev = db.get(NdEvent, sl["event"])
+                    note = (ev.tg_note if platform == "Telegram" else ev.x_note) if ev is not None else ""
+                    sent += await notify_owner(db, f"newsdesk:delivery:{sl['event']}:{platform}", f"News Desk: the {sl['dubai']} Dubai post (event #{sl['event']}) "
+                                               f"was not delivered to {platform}: {status}" + (f" ({note[:240]})" if note else "") + "."
+                                               + (f"\n{(ev.headline or '')[:160]}" if ev is not None else "") + "\nCheck Admin > Terminal.", now=now)
     # owner, 2026-11-20: posts released between slots (breaking news, major market moves) are owed too: one that a platform didn't deliver
     # is told the same way
-    for ev in db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.slot.in_(("breaking", "extra")),
+    kinds = ("breaking", "extra") if sched(p) == "slots" else ("breaking", "extra", "slot")  # under flow every release is owed (12-05)
+    for ev in db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.slot.in_(kinds),
                                                NdEvent.released_at >= now - timedelta(hours=ALERT_HOURS))):
         for platform, status, note in (("Telegram", ev.tg_status, ev.tg_note), ("X", ev.x_status, ev.x_note)):
             key = f"newsdesk:delivery:{ev.id}:{platform}"
             if status in FAILED and _fresh(key, now):
                 at = _utc(ev.released_at, now)
-                sent += await notify_owner(db, key, f"News Desk: the {at.astimezone(DUBAI):%H:%M} Dubai {(urgency_of(ev) or 'major') + ' market move' if (ev.facts or {}).get('market_major') else 'breaking post'} "
+                sent += await notify_owner(db, key, f"News Desk: the {at.astimezone(DUBAI):%H:%M} Dubai {(urgency_of(ev) or 'major') + ' market move' if (ev.facts or {}).get('market_major') else 'news post' if ev.slot == 'slot' else 'breaking post'} "
                                            f"(event #{ev.id}) was not delivered to {platform}: {status}" + (f" ({(note or '')[:240]})" if note else "") + "."
                                            f"\n{(ev.headline or '')[:160]}\nCheck Admin > Terminal.", now=now)
     sent += await _alert_skip_run(db, now, p)

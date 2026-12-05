@@ -186,7 +186,7 @@ async def test_a_market_check_without_its_chart_is_held_on_telegram_never_sent_a
     assert sch["last_telegram"] is None  # nothing reached the channel
 
 
-async def test_the_old_four_a_day_telegram_limit_doesnt_drop_scheduled_slots(db: Session) -> None:
+async def test_the_owners_daily_limit_is_the_ceiling_for_every_kind_of_post(db: Session) -> None:  # owner, 2026-12-05 (was: slots above it)
     s = lane.settings_row(db)
     s.max_per_day = 4
     now = SLOT
@@ -194,7 +194,10 @@ async def test_the_old_four_a_day_telegram_limit_doesnt_drop_scheduled_slots(db:
         db.add(NdTelegramPost(story_link=f"event:old{i}", title="t", headline="h", text="x", source="s", sources=[], fingerprint=f"f{i}", status="delivered", chat="@c",
                               created_at=now - timedelta(hours=4 * (i + 1)), updated_at=now))
     db.commit()
-    assert lane.over_limit(db, s, now, "regular") and lane.over_limit(db, s, now, "slot") is None
+    for kind in ("regular", "slot", "breaking"):
+        assert "daily limit of 4" in (lane.over_limit(db, s, now, kind) or "")
+    s.max_per_day = 5
+    assert lane.over_limit(db, s, now + timedelta(hours=1), "slot") is None
 
 
 # --- never silent ----------------------------------------------------------------------------------------------------

@@ -72,6 +72,18 @@ def emergency_stop(db: Session) -> str:
     return ""
 
 
+PAUSED = "Automatic posting is paused in the Terminal"
+
+
+def automation_paused(db: Session) -> str:
+    """Owner, 2026-12-05 ("one global automation pause"): the Terminal's pause holds every AUTOMATIC lane (News Desk, Telegram, the market
+    lane, Trending), not just the desk's run. The owner's own publishing is never held by it; the emergency stop is still stronger."""
+    from app.models.trending import TtSettings
+
+    t = db.get(TtSettings, 1)
+    return PAUSED if t is not None and (t.state or {}).get("terminal_paused") else ""
+
+
 def blocked_reason(s: NdSettings, now: datetime) -> str | None:
     if s.kill_switch:
         return "Emergency stop is on"
@@ -586,6 +598,14 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         named = list(dict.fromkeys(x["name"] for x in ev.sources or []))[:2]
         shown = [next(x for x in ev.sources if x["name"] == n) for n in named]
         text, links, source_text, named = x_words(ev, b, shown, named, package=not own)
+        if own:  # owner, 2026-12-05: X's own words pass the same accuracy (claim) gate as Telegram's caption: figures, people, accusations, quotes
+            from app.newsdesk import network
+
+            if (claim := checks.final_gate(text, f"{source_text} {network.source_text_of(ev, [])}")):
+                events.mark(ev, "x", "skipped", f"failed the accuracy check: {'; '.join(claim)}"[:300])
+                logger.info("newsdesk: event %s not posted on X: its own text failed the accuracy check: %s", ev.id, "; ".join(claim))
+                db.commit()
+                continue
         urgent = ev.label == brief.BREAKING or ev.slot in ("extra", "breaking")
         market_kind = ev.kind in ("market", "recap") or bool(f.get("symbol"))
         post = enqueue(db, posts, kind="market" if market_kind else "news", category=ev.category or "viral", priority="breaking" if urgent else "scheduled", text=text, key=f"event:{ev.id}",

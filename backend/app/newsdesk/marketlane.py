@@ -988,7 +988,7 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
     except Exception as e:  # noqa: BLE001 - the sweeper never stops the lane
         db.rollback()
         logger.warning("market lane: stuck-event sweep failed (%s)", type(e).__name__)
-    if (stop := engine.emergency_stop(db)):
+    if (stop := engine.emergency_stop(db)) or (stop := engine.automation_paused(db)):  # the Terminal's pause holds this lane too (owner, 12-05)
         out["skipped"] = stop
         return out
     reader = reader or Reader()

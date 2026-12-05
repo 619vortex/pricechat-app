@@ -301,6 +301,8 @@ async def publish_now(db: Session, settings: Settings, runtime: Any, agent_id: i
     rule, the facts gate and the editorial bar still apply. In dry run it is recorded, not sent."""
     s = engine.settings_row(db)
     now = utcnow()
+    if _term(t).get("rumor"):  # owner, 2026-12-05: checked on the server too, not only by the greyed-out button
+        raise ValueError("Not published: this story is unverified. Wait for a reliable outlet or an official source.")
     if (why := coordinate.desk_blocked(db, now, s)) is not None:
         raise ValueError(f"Not published: {why}.")
     post = await draft(db, settings, t, text)
@@ -549,10 +551,16 @@ def automation_state(db: Session, s: TtSettings, now: datetime) -> dict[str, Any
     Trending's approval mode; the emergency stops are separate and stronger."""
     nd = db.get(NdSettings, 1)
     paused = (s.state or {}).get("terminal_paused")
-    stop = "News Desk emergency stop is on" if nd is not None and nd.kill_switch else "Trending stop is on" if s.kill_switch else None
+    # owner, 2026-12-05: only the emergency stop is a full stop. Trending's own stop holds Trending alone, so it is shown as that (before, it
+    # was shown as "stopped" while the News Desk and Telegram kept posting)
+    from app.newsdesk.engine import emergency_stop as engine_stop
+
+    stop = ("News Desk emergency stop is on" if nd is not None and nd.kill_switch else engine_stop(db)) or None
     attention: list[str] = []
     if stop:
         attention.append(stop)
+    elif s.kill_switch:
+        attention.append("Trending's own stop is on: trend posts are held; the News Desk and Telegram still post")
     if (why := coordinate.desk_blocked(db, now, s)) and why not in attention and not stop:
         attention.append(why[0].upper() + why[1:])
     health = (s.state or {}).get("health") or {}

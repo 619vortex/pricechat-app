@@ -46,8 +46,15 @@ SLOT_SOON = timedelta(minutes=60)
 # out right now, holds another lane: a sent/sending News Desk post, or an event released less than SENDING_WINDOW ago whose delivery is
 # still due, or one actually delivered on a platform. A candidate, a rejected/expired/missed event, a held or failed post never does.
 SENDING_WINDOW = timedelta(minutes=30)
-ND_POST_LIVE = ("published", "publishing", "uncertain", "queued", "dry_run")
+# owner, 2026-12-05: a dry-run record counts as sent only while X itself is in dry run (the simulation dedupes like the real thing); it never
+# holds back a LIVE post (a lane in dry run was holding the other lane's real posts back)
+ND_POST_LIVE = ("published", "publishing", "uncertain", "queued")
 DELIVERED = ("published", "delivered", "uncertain", "publishing", "dry_run")
+
+
+def sent_like(db: Session) -> tuple[str, ...]:
+    """The statuses that count as 'posted' for cross-lane dedupe now: dry-run records only while the News Desk's X lane is in dry run."""
+    return ("published", "publishing", "uncertain") + (() if newsdesk_live(db) else ("dry_run",))
 
 
 def event_out(e: NdEvent, now: datetime) -> bool:
@@ -89,7 +96,7 @@ def newsdesk_conflict(db: Session, titles: list[str], now: datetime, *, fast: bo
     """The News Desk already carried this story (a post sent or sending, or a released event that went out / is going out) in the last
     48 h. Never a candidate, a rejected or expired event, or an unsent post (owner, 2026-11-24)."""
     since = now - SAME_STORY_WINDOW
-    posts = db.scalars(select(NdPost).where(NdPost.created_at >= since, NdPost.status.in_(ND_POST_LIVE)))
+    posts = db.scalars(select(NdPost).where(NdPost.created_at >= since, NdPost.status.in_(ND_POST_LIVE + tuple(x for x in sent_like(db) if x == "dry_run"))))
     for p in posts:
         theirs = [str((p.facts or {}).get(k) or "") for k in ("title", "headline")] + [p.text or ""]
         if any(same_story(t, o) for t in titles for o in theirs if o):
@@ -109,8 +116,9 @@ def newsdesk_conflict(db: Session, titles: list[str], now: datetime, *, fast: bo
 
 
 def trend_covered(db: Session, titles: list[str], now: datetime) -> TtPost | None:
-    """For the News Desk: a trend post on the same story went out (or was recorded in dry run) in the last 48 h."""
-    rows = db.scalars(select(TtPost).where(TtPost.published_at >= now - SAME_STORY_WINDOW, TtPost.status.in_(SENT_LIVE + ("dry_run",))))
+    """For the News Desk: a trend post on the same story went out in the last 48 h. A dry-run record counts only while the desk's X lane is
+    in dry run too (owner, 2026-12-05: with Trending in dry run, its records were suppressing the News Desk's LIVE X posts)."""
+    rows = db.scalars(select(TtPost).where(TtPost.published_at >= now - SAME_STORY_WINDOW, TtPost.status.in_(SENT_LIVE + tuple(x for x in sent_like(db) if x == "dry_run"))))
     for p in rows:
         theirs = [str(x.get("title") or "") for x in p.sources or []] + [p.text]
         if any(same_story(t, o) for t in titles if t for o in theirs if o):

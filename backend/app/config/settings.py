@@ -229,7 +229,10 @@ class Settings(BaseSettings):
     x_account_username: str = ""
     # X bills per resource read (pay-per-use). Local guard rails on top of the console spending limit.
     # Local estimate per X write request (X does not report per-request charges through the API).
-    x_write_cost_estimate_usd: float = Field(0.015, ge=0)  # X's price for a post with no link; one with a link is $0.20
+    x_write_cost_estimate_usd: float = Field(0.015, ge=0)  # X's price for a post with no link ("Post: Create")
+    # X's price for a post whose text has a link ("Post: Create (with URL)", docs.x.com/x-api/getting-started/pricing, read 2026-12-05).
+    # The client charges this, not the plain estimate, whenever a post's text contains a URL (News Desk posts carry the article link).
+    x_write_url_cost_usd: float = Field(0.200, ge=0)
     # The News Desk (app/newsdesk). The model only rewrites headlines, and only with an Anthropic key; without one, posts are the attributed headline.
     newsdesk_model: str = "claude-haiku-5-5"
     # The Visual Editor's image check (app/newsdesk/editor.vision), owner 2026-11-19: entirely separate from the caption writers above.
@@ -464,8 +467,10 @@ class Settings(BaseSettings):
     job_trending_seconds: int = Field(300, ge=120)
     reddit_client_id: str = ""
     reddit_client_secret: SecretStr | None = None
-    x_daily_budget_usd: float = Field(1.0, ge=0)
-    x_monthly_budget_usd: float = Field(20.0, ge=0)
+    # Owner's caps across ALL X activity (2026-11-18, "never raise"): $5 a day, $30 a month. Enforced here too, so an environment edit
+    # can't lift them; lower values are fine.
+    x_daily_budget_usd: float = Field(1.0, ge=0, le=5.0)
+    x_monthly_budget_usd: float = Field(20.0, ge=0, le=30.0)
     # Admin › Finance (app/finance, owner 2026-12-02): optional READ-ONLY provider tokens for the automatic cost readings. Absent =
     # that reading says what to connect and the manual cost item counts instead. Never returned by any API.
     hcloud_token: SecretStr | None = None  # HCLOUD_TOKEN: a Hetzner Cloud project token (a Read-only one is enough)

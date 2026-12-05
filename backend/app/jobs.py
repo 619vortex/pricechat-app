@@ -610,14 +610,31 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
 
         if s.radar_mode == "off":
             raise JobSkipped("RADAR_MODE is off")
-        out = await asyncio.to_thread(engine.tick, ctx.db, ctx.now, s)
-        try:  # the owner's daily intelligence and performance report (app/terminal/dailyops), once a day at 08:00 UTC
-            from app.terminal import dailyops
+        return await asyncio.to_thread(engine.tick, ctx.db, ctx.now, s)  # the daily report has its own job now (newsdesk.daily_report)
 
-            out["daily_report"] = await dailyops.tick(ctx.db, ctx.now, s)
-        except Exception as e:  # noqa: BLE001 - the report never fails the radar pass
+    async def daily_report(ctx: JobContext) -> dict[str, Any]:
+        """Owner, 2026-12-05 ("restore daily reports"): the owner's two 08:00 UTC Telegram reports in a job of their own. They used to run
+        inside the radar and AI-editor passes, so with those jobs disabled neither report was ever sent. Each is sent once a day (its own
+        sent-marker). The editor's report is run here only while the editor job itself is off (it shares the editor's state)."""
+        from app.terminal import dailyops
+
+        out: dict[str, Any] = {}
+        try:
+            out["ops"] = await dailyops.tick(ctx.db, ctx.now, s)
+        except Exception as e:  # noqa: BLE001 - one report never stops the other
             ctx.db.rollback()
-            out["daily_report"] = f"failed: {type(e).__name__}"
+            out["ops"] = f"failed: {type(e).__name__}"
+        if "newsdesk.editor" in s.jobs_off(["newsdesk.editor"]):
+            try:
+                from app.terminal import edreport, editor as ed
+
+                st, state = ed._state(ctx.db, ctx.now)
+                out["editor"] = await edreport.tick(ctx.db, ctx.now, s, state)
+                ed._save(st, state, ctx.now)
+                ctx.db.commit()
+            except Exception as e:  # noqa: BLE001
+                ctx.db.rollback()
+                out["editor"] = f"failed: {type(e).__name__}"
         return out
 
     async def radar_catalysts(ctx: JobContext) -> dict[str, Any]:
@@ -962,6 +979,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 s.job_pulse_seconds, pulse, initial_delay_seconds=260, timeout_seconds=180),
         JobSpec("newsdesk.pulse_metrics", "Telegram Pulse: own channel", "Our channel's subscriber count (hourly), reaction totals, views when PULSE_OWN_VIEWS, snapshots at 1/6/24/72 h (off until PULSE_OWN_METRICS)",
                 s.job_pulse_metrics_seconds, pulse_metrics, initial_delay_seconds=280, timeout_seconds=120),
+        JobSpec("newsdesk.daily_report", "Terminal: daily reports", "The owner's two daily Telegram reports at 08:00 UTC (operations and editorial), each once a day; never publishes",
+                600, daily_report, initial_delay_seconds=320, timeout_seconds=120),
         JobSpec("newsdesk.editor", "Terminal: AI editor (shadow)", "The model decides which stories are worth publishing; deterministic checks verify; records what it would publish and when (never posts; off until TERMINAL_EDITOR=shadow)",
                 s.job_editor_seconds, editor, initial_delay_seconds=200, timeout_seconds=50),
         JobSpec("newsdesk.editor_signals", "Terminal: AI editor primary signals", "SEC 8-K filings, exchange announcements and listings (OKX, Bybit, Upbit, Binance, Coinbase, Hyperliquid) and market moves, anomalies, records and cross-asset patterns from the market lane's readings, fed to the AI editor (never posts; off until TERMINAL_EDITOR=shadow)",
