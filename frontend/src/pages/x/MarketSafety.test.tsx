@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Corrections, MarketPause } from "./MarketSafety";
 
 const calls: { url: string; init?: RequestInit }[] = [];
@@ -32,6 +32,45 @@ describe("Market-data posts", () => {
     fireEvent.click(screen.getByText("Resume market-data posts"));
     expect(save).toHaveBeenCalledWith({ market_pause: false });
     expect(confirm).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Liquidation pause", () => {
+  it("says price news goes on and resumes liquidation posts only after a confirmation", async () => {
+    const save = vi.fn(async () => undefined);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<MarketPause paused={false} reason={null} held={[]} busy={false} save={save} liqPaused liqReason="automatic: 3 implausible liquidation figures within 60 minutes" />);
+    expect(screen.getByText("Liquidation posts paused")).toBeTruthy();
+    expect(screen.getByText(/Price news checked against two markets goes on/)).toBeTruthy();
+    expect(screen.getByText("On")).toBeTruthy();  // market-data posts themselves stay on
+    fireEvent.click(screen.getByText("Resume liquidation posts"));
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Resume liquidation posts"));
+    expect(save).toHaveBeenCalledWith({ liq_pause: false });
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Scoped pauses (2026-11-24 review)", () => {
+  beforeEach(cleanup);  // earlier tests in this file leave their renders mounted
+  afterEach(cleanup);
+  it("shows each paused asset class and resumes only that class after a confirmation", async () => {
+    const save = vi.fn(async () => undefined);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const view = render(<MarketPause paused={false} reason={null} held={[]} busy={false} save={save} liqPaused
+                        classPause={{ crypto: { at: new Date().toISOString(), reason: "automatic: 3 implausible or contradicted crypto figures within 60 minutes" } }} />);
+    expect(view.getByText("Crypto market posts paused")).toBeTruthy();
+    expect(view.getByText(/3 implausible or contradicted crypto figures/)).toBeTruthy();
+    fireEvent.click(view.getByText("Resume crypto posts"));
+    expect(save).toHaveBeenCalledWith({ class_pause_clear: ["crypto"] });
+  });
+
+  it("can pause liquidation posts again once they are on, without touching price posts", async () => {
+    const save = vi.fn(async () => undefined);
+    const view = render(<MarketPause paused={false} reason={null} held={[]} busy={false} save={save} />);
+    expect(view.getByText("Liquidation posts on")).toBeTruthy();
+    fireEvent.click(view.getByText("Pause liquidation posts"));
+    expect(save).toHaveBeenCalledWith({ liq_pause: true });
   });
 });
 

@@ -12,6 +12,7 @@ from sqlalchemy import JSON, BigInteger, ForeignKey, Index, Integer, String, Tex
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
+from app.telegram import destinations
 
 ROLES = ("WORKER", "MANAGER")
 JOB_TELEGRAM_INVITES = "TELEGRAM_INVITES"
@@ -25,7 +26,7 @@ class WkSettings(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC", nullable=False)  # the reporting day
-    community_chat: Mapped[str] = mapped_column(String(64), default="@thepricechat", server_default="@thepricechat", nullable=False)
+    community_chat: Mapped[str] = mapped_column(String(64), default=destinations.COMMUNITY, server_default=destinations.COMMUNITY, nullable=False)
     community_chat_id: Mapped[int | None] = mapped_column(BigInteger)  # learned from Telegram
     default_target: Mapped[int] = mapped_column(Integer, default=5, server_default="5", nullable=False)
     join_window_hours: Mapped[int] = mapped_column(Integer, default=48, server_default="48", nullable=False)  # join before a submission still counts

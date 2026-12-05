@@ -28,6 +28,7 @@ MAX_BUFFER = 50_000
 COIN_M = re.compile(r"^([A-Z0-9]+)USD_(?:PERP|\d{6})$")
 COIN_M_CONTRACT_USD = {"BTC": 100.0}
 COIN_M_DEFAULT_USD = 10.0
+OKX_CT_REFRESH = 6 * 3600
 
 
 def coin_m_contract_usd(symbol: str) -> float | None:
@@ -36,18 +37,30 @@ def coin_m_contract_usd(symbol: str) -> float | None:
     return None if m is None else COIN_M_CONTRACT_USD.get(m.group(1), COIN_M_DEFAULT_USD)
 
 
-def base_of(symbol: str) -> str:
-    """BTC-USDT-SWAP / BTCUSDT / 1000PEPEUSDT / BTCUSD_PERP / BTCUSDT_261225 -> BTC / PEPE (the coin, as structure.symbols()
-    maps it back)."""
+MULTIPLIERS = (("1000000", 1_000_000), ("100000", 100_000), ("10000", 10_000), ("1000", 1_000), ("1M", 1_000_000))
+
+
+def base_and_mult(symbol: str) -> tuple[str, int]:
+    """The coin and how many coins one unit of the symbol is: 1000PEPEUSDT -> (PEPE, 1000), SHIB1000USDT (Bybit puts it last) ->
+    (SHIB, 1000), 1MBABYDOGEUSDT -> (BABYDOGE, 1000000), BTCPERP (Bybit's USDC perpetual) -> (BTC, 1), BTC-USDT-SWAP -> (BTC, 1).
+    2026-11-29: the last three were stored under SHIB1000 / 1MBABYDOGE / BTCPERP, and multiplier coins' price and size per 1,000."""
     s = symbol.upper().split("-")[0].split("_")[0]  # "_PERP" / "_261225": the contract, not the coin
-    for suffix in ("USDT", "USDC", "USD"):
+    for suffix in ("USDT", "USDC", "USD", "PERP"):
         if s.endswith(suffix) and len(s) > len(suffix):
             s = s[: -len(suffix)]
             break
-    for mult in ("1000000", "10000", "1000"):
-        if s.startswith(mult) and len(s) > len(mult):
-            return s[len(mult):]
-    return s
+    for text, mult in MULTIPLIERS:
+        if s.startswith(text) and len(s) > len(text) and s[len(text):].isalnum() and not s[len(text)].isdigit():
+            return s[len(text):], mult
+        if text.isdigit() and s.endswith(text) and len(s) > len(text) and not s[-len(text) - 1].isdigit():
+            return s[: -len(text)], mult
+    return s, 1
+
+
+def base_of(symbol: str) -> str:
+    """BTC-USDT-SWAP / BTCUSDT / 1000PEPEUSDT / BTCUSD_PERP / BTCUSDT_261225 -> BTC / PEPE (the coin, as structure.symbols()
+    maps it back)."""
+    return base_and_mult(symbol)[0]
 
 
 class Stream:
@@ -65,11 +78,13 @@ class LiqTape:
         self.buffer: deque[dict[str, Any]] = deque(maxlen=MAX_BUFFER)
         self.streams = {v: Stream(v) for v in ("okx", "binance", "bybit")}
         self.okx_ct: dict[str, tuple[float, str]] = {}  # instId -> (ctVal, ctValCcy)
+        self.okx_ct_at = 0.0  # when okx_ct was loaded: a contract listed after that is looked up again (at most every OKX_CT_REFRESH)
 
     def push(self, venue: str, symbol: str, t: int, side: str, px: float, qty: float, usd: float) -> None:
         if px > 0 and qty > 0 and side in ("long", "short"):
             with self.lock:
-                self.buffer.append({"venue": venue, "coin": base_of(symbol), "t": int(t), "side": side, "px": px, "qty": qty, "usd": usd})
+                coin, mult = base_and_mult(symbol)  # price and size per coin, whatever the contract's unit
+                self.buffer.append({"venue": venue, "coin": coin, "t": int(t), "side": side, "px": px / mult, "qty": qty * mult, "usd": usd})
                 self.streams[venue].received += 1
 
     def drain(self) -> list[dict[str, Any]]:
@@ -86,6 +101,12 @@ class LiqTape:
     def on_okx(self, msg: dict[str, Any]) -> None:
         for row in msg.get("data") or []:
             inst = str(row.get("instId", ""))
+            if inst not in self.okx_ct and time.time() - self.okx_ct_at > OKX_CT_REFRESH:
+                try:  # a contract listed since startup: its liquidations were dropped until the next restart (2026-11-29)
+                    _okx_contracts(self)
+                except Exception as e:  # noqa: BLE001
+                    self.okx_ct_at = time.time()
+                    logger.info("okx contract sizes not refreshed (%s)", type(e).__name__)
             ct, ccy = self.okx_ct.get(inst, (0.0, ""))
             for d in row.get("details") or []:
                 px, sz = float(d.get("bkPx") or 0), float(d.get("sz") or 0)
@@ -123,6 +144,7 @@ def tape() -> LiqTape:
 def _okx_contracts(t: LiqTape) -> None:
     rows = httpx.get("https://www.okx.com/api/v5/public/instruments", params={"instType": "SWAP"}, timeout=15).json().get("data") or []
     t.okx_ct = {r["instId"]: (float(r.get("ctVal") or 0), str(r.get("ctValCcy") or "")) for r in rows}
+    t.okx_ct_at = time.time()
 
 
 def _run(t: LiqTape, venue: str, symbols: tuple[str, ...]) -> None:

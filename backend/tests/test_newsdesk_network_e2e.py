@@ -6,6 +6,7 @@ import io
 from datetime import timedelta
 from typing import Any
 
+import pytest
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,6 +23,7 @@ DW_URL = "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-7991
 NAT_URL = "https://www.thenationalnews.com/news/gulf/2026/11/11/missile-strike-ras-tanura-terminal/"
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about the caption
 async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram_and_x(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     w = _gpu_online(client, db)
     at = SLOT + timedelta(minutes=2)
@@ -55,22 +57,25 @@ async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram
     assert cap.startswith("<b>Missile hits Aramco's Ras Tanura, the kingdom's largest oil export terminal</b>")
     assert 'href="https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345"' in cap and f'href="{NAT_URL}"' in cap  # tracking dropped
     assert "Price Chat News · Verified across 2 outlets" in cap and "Are markets pricing this in yet?" in cap
-    assert tg.sent[0]["image"] is None  # owner, 2026-11-19: the GPU's painted scene is never the news picture of a missile strike
+    # owner, 2026-11-19: the GPU's painted scene is never the news picture of a missile strike; owner, 2026-12-04: nor is the article's
+    # link preview. The caption goes under an uploaded licensed photo (a stand-in here)
+    assert tg.sent[0]["image"] is not None and tg.sent[0]["image"] != _picture(7) and "preview_url" not in tg.sent[0]
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert ev.facts["package"]["copy"]["writer"] == "local" and ev.facts["visual"]["kind"] == "text"  # the PC's caption still goes
-    # X: the same words and the article link, the same picture, posted automatically
+    assert ev.facts["package"]["copy"]["writer"] == "local" and ev.facts["visual"]["kind"] == "photo"  # the PC's caption still goes
+    # X: the same words and the article link, posted automatically (with a picture: tests/test_editorial_restore_20261204.py)
     x = live["x"]
     # the same moment as Telegram (owner, 2026-11-11): the Telegram job hands straight to X, no 5-minute wait for X's own tick
     assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=2)) == "published"
     text = x.posts[0]["text"]
     assert text.startswith("Missile hits Aramco's Ras Tanura") and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in text
-    assert network.x_length(text) <= 280 and "Source: DW" not in text and x.uploads == []
+    assert network.x_length(text) <= 280 and "Source: DW" not in text and len(x.uploads) == 1  # its picture
     db.expire_all()
     post = db.get(NdPost, db.get(NdEvent, ev.id).x_post_id)
     assert post.status == "published" and any(c["check"] == "no_link" and c["passed"] for c in post.checks)
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the words
 async def test_a_pc_caption_with_an_invented_figure_never_posts(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     w = _gpu_online(client, db)
     at = SLOT + timedelta(minutes=2)
@@ -91,6 +96,7 @@ async def test_a_pc_caption_with_an_invented_figure_never_posts(client: Any, db:
     assert pkg["copy"]["writer"] in ("angle", "desk") and pkg["copy"]["rejected"][0].startswith("local: figures")  # the hook's own plain draft
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about timing
 async def test_x_follows_telegram_at_once_but_never_through_a_pause(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     at = SLOT + timedelta(minutes=2)
     title = "Missile strike hits Saudi Aramco oil terminal at Ras Tanura"

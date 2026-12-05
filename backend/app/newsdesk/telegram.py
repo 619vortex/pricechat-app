@@ -5,6 +5,11 @@ when one happens. This lane delivers each released event once, with its own safe
 regular posts, 10 minutes between any two) and its own delivery record on the event. An update replies to the message it follows up.
 Neither lane's stop stops the other, and nothing here changes what X sends.
 
+Market-first (TERMINAL_MARKET_FIRST, owner 2026-11-29; app/newsdesk/tgformat and app/newsdesk/marketlane): live, this lane leaves market
+moves to the market lane, posts news only when it has a market link (or is a verified major event), never shows a link preview and writes
+every post in the one branded format; preview, the channel is unchanged and the owner's chat gets each post in the new format with its
+decision. X is never affected: X's words live in the event's package, which nothing here rewrites.
+
 Only a message id from Telegram counts as delivered. A send that may have reached Telegram is marked uncertain and never resent; a refused one is
 forgotten, so it can try again. A major story goes out as a Kiwi news card with the message as its caption.
 """
@@ -18,20 +23,22 @@ from typing import Any
 from urllib.parse import quote as urlquote
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db.singleton import get_or_create
 from app.config.settings import Settings
 from app.db.base import utcnow
 from app.models.newsdesk import NdEvent, NdStory, NdTelegramPost, NdTelegramSettings
-from app.newsdesk import brief, card, chaos, checks, engine, events, livedata, moves, sources, writer
+from app.newsdesk import brief, chaos, checks, engine, events, livedata, marketlane, moves, sources, writer
 from app.security import credentials
 from app.telegram.errors import TelegramError, TelegramRateLimitError, TelegramRequestError, TelegramUnavailableError
 
 logger = logging.getLogger(__name__)
 
 FORMAT = "visual"  # owner, 2026-11-09: a picture, one bold headline, a small source credit. "classic" = the older card and summary
+HOLD = "HOLD:"  # a compose result that waits for the owner in the Terminal (no picture, no article preview), never refused for good
 MAX_AGE = timedelta(hours=8)  # older than this isn't news on arrival
 MAX_LEN = 900
 SAME_TITLE = 0.34  # engine.corroboration's bar for two headlines being one story
@@ -52,12 +59,7 @@ PROMPT = ("You write for a market news channel on Telegram. From the story below
 
 
 def settings_row(db: Session) -> NdTelegramSettings:
-    row = db.get(NdTelegramSettings, 1)
-    if row is None:
-        row = NdTelegramSettings(id=1, state={})
-        db.add(row)
-        db.flush()
-    return row
+    return get_or_create(db, NdTelegramSettings, lambda: NdTelegramSettings(id=1, state={}))
 
 
 def _aware(at: datetime | None, now: datetime) -> datetime | None:
@@ -87,17 +89,16 @@ def rejected(story: NdStory) -> str | None:
 def over_limit(db: Session, s: NdTelegramSettings, now: datetime, slot: str = "regular", major: bool = False) -> str | None:
     """The lane's own safety limits. A scheduled slot (the desk's six a day) is held to the schedule's own count, so the old 3-4 a day
     setting can't silently drop slots; between any two posts there are still MIN_GAP minutes."""
-    day = int(db.scalar(select(func.count()).select_from(NdTelegramPost).where(NdTelegramPost.status.in_(COUNTED), NdTelegramPost.created_at >= now - timedelta(days=1))) or 0)
-    plan = events.policy(engine.settings_row(db).state or {})
-    if slot == "slot":
-        cap = max(s.max_per_day, len(plan.slot_hours) + 1)
-    elif slot == "breaking":  # between-slot breaking news is part of the plan too (at most breaking_per_day): a full day of slots never blocks it
-        cap = max(s.max_per_day, len(plan.slot_hours) + 1 + plan.breaking_per_day + plan.market_breaking_per_day)
-    else:
-        cap = s.max_per_day
+    # owner, 2026-12-03 (news-first): market alerts have their own small budget (marketlane) and never use up the news posts' count or spacing
+    news_only = or_(NdTelegramPost.writer.is_(None), NdTelegramPost.writer.notlike("market-lane%"))
+    day = int(db.scalar(select(func.count()).select_from(NdTelegramPost).where(NdTelegramPost.status.in_(COUNTED), news_only, NdTelegramPost.created_at >= now - timedelta(days=1))) or 0)
+    # owner, 2026-12-05: "Respect configured daily limits". The owner's posts-a-day setting is the ceiling for every kind of news post
+    # (slot, breaking, flow); the desk's own pacing and safety cap can only post fewer. (Before, the limit could only go up: max(...) with
+    # the slot count, FLOW_SAFETY_PER_DAY or the market target, so a setting of 5 still allowed 16.) Market-lane alerts have their own budget.
+    cap = max(1, int(s.max_per_day or 0))
     if day >= cap:
-        return f"{day} posts in 24 hours, the limit"
-    last = _aware(db.scalar(select(func.max(NdTelegramPost.created_at)).where(NdTelegramPost.status.in_(COUNTED))), now)
+        return f"{day} news posts in the last 24 hours: the daily limit of {cap} is reached"
+    last = _aware(db.scalar(select(func.max(NdTelegramPost.created_at)).where(NdTelegramPost.status.in_(COUNTED), news_only)), now)
     gap = timedelta(minutes=s.gap_minutes) if slot == "regular" else MIN_GAP
     if major:  # a verified major event (events.major_breaking) doesn't wait out the spacing; the daily cap above still holds
         gap = timedelta(0)
@@ -189,11 +190,11 @@ async def compose(settings: Settings, ev: NdEvent, transport: Any = None, *, db:
         h, plain, choice = brief.telegram_html(ev.headline, summary, srcs, b, ev.key, recent)
         result = brief.check(plain, source_text=told, names=names, brief=b, max_len=MAX_LEN)
         if result.ok:
-            at = _aware(datetime.fromisoformat(f["as_of"] if f.get("as_of") else f["published_at"]), now) if (f.get("as_of") or f.get("published_at")) else now
-            png = card.render(ev.headline, b, names, at or now, stat=str(f.get("stat") or ""), spark=list(f.get("spark") or []))
-            return {"headline": ev.headline, "summary": summary, "html": h, "plain": plain, "sources": srcs, "writer": origin, "card": png, "choice": choice,
+            # owner, 2026-12-01: the branded headline card is gone from every path. Owner, 2026-12-04: no image, no publication: the
+            # source article's own preview is this format's picture; with none, has_picture holds the post
+            return {"headline": ev.headline, "summary": summary, "html": h, "plain": plain, "sources": srcs, "writer": origin, "card": None, "choice": choice,
                     "link": f"event:{ev.id}", "title": ev.title, "source": (srcs[0]["name"] if srcs else "Price Chat")[:60], "fingerprint": checks.fingerprint(ev.headline),
-                    "label": b.label, "evidence": ev.evidence}, ""
+                    "label": b.label, "evidence": ev.evidence, "preview": ""}, ""
         logger.info("tgnews: %s text refused: %s", origin, result.reason)
     return None, result.reason if result else "nothing to say"
 
@@ -245,6 +246,11 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
             pkg = None
         if pkg is not None:
             ev.facts = f = {**f, "package": pkg.out()}
+        if pkg is None and ev.kind in ("news", "update"):
+            # owner, 2026-12-04: one short, accurate headline (the local writer's, else the desk's factual one, app/newsdesk/network). The
+            # older fallback printed the outlet's headline with its description and source list: a news story whose headline failed
+            # every check is skipped instead
+            return None, f"{HOLD} no headline passed its accuracy checks"
     head = visual.post_headline(ev)
     src = visual.source_name(ev)
     plain = f"{head}\n\nSource: {src}"
@@ -267,6 +273,15 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
     except Exception as e:  # noqa: BLE001 - no picture, no post (the wire style's text-only post is b"", not an error)
         logger.warning("tgnews: no picture for event %s (%s)", ev.id, type(e).__name__)
         return None, f"no picture could be made ({type(e).__name__})"
+    preview_url = ""
+    text_ok = False  # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. No text-only post on any path, the owner's included
+    if not image:
+        # owner, 2026-12-04 (URGENT, after the Meduza post 279): "Article previews are NOT acceptable as images ... Standalone, relevant image
+        # uploaded directly ... If a suitable, permitted standalone image is unavailable, skip the story." No licensed photo or chart: the
+        # story is skipped (held for the Terminal) and the slot takes another one. Never an article preview, never text, never a drawn card.
+        ev.facts = {**(ev.facts or {}), "visual": {**meta, "kind": "held", "layout": "held"}}
+        logger.info("tgnews: event %s skipped, no standalone picture (no licensed photo or chart): %s", ev.id, str(meta.get("why") or "")[:200])
+        return None, f"{HOLD} no picture: no licensed photo or chart to upload (article previews are not pictures, owner 2026-12-04)"
     ev.facts = f = {**(ev.facts or {}), "visual": meta}  # the picture's own record (number_check) is kept, not the facts from before it
     if s is not None:  # what the picture looked like, so the next ones look different
         seen = {k: meta.get(k) for k in ("kind", "motif", "palette", "layout", "tone", "design")}
@@ -280,7 +295,9 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
     if pkg is not None and meta.get("style") == "clean":  # a photographer's name the picture couldn't draw: credited in the caption
         from app.newsdesk import clean
 
-        if not clean.is_chart_post(ev) and clean.is_chart_post(ev, str(meta.get("layout") or "")):  # a story whose picture has the chart
+        # a story whose picture has the chart. Never a news story (owner, 2026-12-04): its caption stays the one short headline and
+        # @thepricechat, under a chart as under a photo (no description, no source line, no links)
+        if not clean.is_chart_post(ev) and clean.is_chart_post(ev, str(meta.get("layout") or "")) and ev.kind not in ("news", "update"):
             clean.chart_recaption(pkg, ev, rows, x_links=network.x_links_on(desk_state))
             ev.facts = {**(ev.facts or {}), "package": pkg.out()}  # X posts the same words, under the same picture
         pkg.telegram_html, pkg.telegram_plain = clean.with_credit(pkg.telegram_html, pkg.telegram_plain, meta)
@@ -307,10 +324,11 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
         srcs = [{"name": x.name, "url": x.url} for x in pkg.links if x.kind != "pricechat"]
         return {"headline": pkg.copy.headline, "summary": pkg.copy.context, "html": pkg.telegram_html, "plain": pkg.telegram_plain, "sources": srcs,
                 "writer": f"network-{pkg.copy.writer}", "card": image or None, "choice": {}, "link": f"event:{ev.id}", "title": ev.title, "source": src[:60],
-                "fingerprint": checks.fingerprint(f"{pkg.copy.headline} {ev.key}"), "label": ev.label, "evidence": ev.evidence}, ""
+                "fingerprint": checks.fingerprint(f"{pkg.copy.headline} {ev.key}"), "label": ev.label, "evidence": ev.evidence, "preview": preview_url, "text_ok": text_ok}, ""
     srcs = [{"name": x["name"], "url": x["url"]} for x in ev.sources or [] if str(x.get("url", "")).startswith("https://")][:3]
     return {"headline": head, "summary": "", "html": wire_html or visual.caption_html(head, src), "plain": plain, "sources": srcs, "writer": "visual", "card": image or None, "choice": {},
-            "link": f"event:{ev.id}", "title": ev.title, "source": src[:60], "fingerprint": checks.fingerprint(f"{head} {ev.key}"), "label": ev.label, "evidence": ev.evidence}, ""
+            "link": f"event:{ev.id}", "title": ev.title, "source": src[:60], "fingerprint": checks.fingerprint(f"{head} {ev.key}"), "label": ev.label, "evidence": ev.evidence,
+            "preview": preview_url, "text_ok": text_ok}, ""
 
 
 # --- rights and delivery ------------------------------------------------------------------------------------------
@@ -345,22 +363,43 @@ def expire(db: Session, now: datetime) -> None:
     db.commit()
 
 
+# Telegram's answers about the picture itself (its file, size or type), as opposed to a refusal of the post (rights, chat): only these
+# mean "this picture can't go"; anything else is a refusal and pauses the lane (send()), so a missing right is never retried every run
+_PICTURE_REFUSAL = re.compile(r"PHOTO_|IMAGE_|wrong file|file must|wrong type|HTTP URL|dimension|too big|bad image|failed to get", re.I)
+
+
 async def _deliver(client: Any, chat_id: int, message: dict[str, Any]) -> dict[str, Any]:
-    """A card goes as a photo with the message as its caption. If Telegram refuses the photo, nothing went out, so the text goes alone.
-    An update replies to the message it follows up."""
+    """The uploaded picture with the message as its caption (a photo caption never shows a link preview). Owner, 2026-12-04: no picture,
+    or Telegram refused it, and nothing goes out: never the words alone, never an article's link preview. An update replies to its original."""
     extra = {"reply_to": message["reply_to"]} if message.get("reply_to") else {}
-    if message.get("card"):
-        try:
-            return await client.send_photo(chat_id, message["card"], caption=message["html"], html=True, silent=True, **extra)
-        except TelegramRequestError as e:
-            logger.info("tgnews: the card was refused (%s); sending the text alone", e)
-    return await client.send_message(chat_id, message["html"], html=True, silent=True, **extra)
+    if not message.get("card"):
+        raise NoPicture("no uploaded picture: nothing was sent (owner, 2026-12-04: article previews are not pictures)")
+    try:
+        return await client.send_photo(chat_id, message["card"], caption=message["html"], html=True, silent=True, **extra)
+    except TelegramRequestError as e:
+        if not _PICTURE_REFUSAL.search(str(e)):  # a refusal of the post itself (rights, chat): send() pauses the lane as before
+            raise
+        raise NoPicture(f"Telegram refused the picture ({e}): nothing was sent") from e
+
+
+class NoPicture(Exception):
+    """A post that would have gone out as text only (owner, 2026-11-23: never automatically)."""
+
+
+def has_picture(message: dict[str, Any]) -> bool:
+    """An uploaded picture (a licensed photo or a V4 chart). Owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION on every path to
+    the channel (news, breaking, Pulse, AI editor, findings, the Terminal's own send). Neither "text_ok" nor an article's link preview counts
+    ("Article previews are NOT acceptable as images")."""
+    return bool(message.get("card"))
 
 
 async def send(db: Session, s: NdTelegramSettings, client: Any, message: dict[str, Any], handle: str, rights: dict[str, Any], now: datetime) -> NdTelegramPost | None:
     """The unique link is the claim: two runs can't both send one story. Returns the row only if Telegram confirmed the message."""
     if engine.emergency_stop(db):  # the last moment before Telegram: a stop switched on during this run still holds the post
         logger.warning("tgnews: not sent, %s: %s", engine.emergency_stop(db), message.get("headline"))
+        return None
+    if not has_picture(message):
+        logger.warning("tgnews: not sent, no uploaded picture (held for review): %s", message.get("headline"))
         return None
     post = NdTelegramPost(story_link=message["link"][:500], title=message["title"][:300], headline=message["headline"][:200], text=message["plain"], source=message["source"][:60],
                           sources=message["sources"], fingerprint=message["fingerprint"], status="publishing", writer=message["writer"], chat=handle, created_at=now, updated_at=now)
@@ -372,6 +411,12 @@ async def send(db: Session, s: NdTelegramSettings, client: Any, message: dict[st
         return None
     try:
         sent = await _deliver(client, rights["chat_id"], message)
+    except NoPicture as e:
+        db.delete(post)
+        db.commit()
+        message["picture_refused"] = True  # the lane holds this story and tries the next one (owner, 12-05)
+        logger.warning("tgnews: %s: %s", e, message.get("headline"))
+        return None
     except TelegramRateLimitError as e:
         db.delete(post)
         _pause(s, now, timedelta(seconds=e.retry_after or 60), f"Telegram rate limit: {e}")
@@ -465,6 +510,9 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
 
     def done(**extra: Any) -> dict[str, Any]:
         out.update(extra)
+        before = ((s.state or {}).get("last_run") or {}).get("skipped")
+        if out.get("skipped") and out["skipped"] != before:  # owner, 2026-12-05: why the channel is quiet, in plain words, once per change
+            logger.info("tgnews: not posting: %s", out["skipped"])
         s.state = {**(s.state or {}), "last_run": out}
         db.commit()
         return out
@@ -477,6 +525,8 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
     stop = engine.emergency_stop(db)
     if stop:  # the News Desk's emergency stop holds Telegram too, and this lane never takes over the desk's decisions while it is on
         return done(skipped=stop)
+    if (paused := engine.automation_paused(db)):  # the Terminal's pause: nothing automatic, and no taking over the paused desk's decisions
+        return done(skipped=paused)
     await _decide_if_desk_is_not(db, now, transport, quotes)
     await events.alert_slots(db, now, events.policy(engine.settings_row(db).state or {}))
     handle = channel_handle(db)
@@ -498,9 +548,27 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         logger.warning("tgnews: can't post: %s", problem)
         return done(skipped=problem)
     out["bot"] = rights["bot"]
-    from app.newsdesk import render_queue
+    from app.newsdesk import render_queue, tgformat
 
-    for ev in due[:3]:
+    market_first = tgformat.mode(settings)
+    news_rules = tgformat.news_rules_live(settings)  # 2026-11-30: the news filter and format, also without the lane live
+    queue = list(due[:3])
+    for ev in queue:
+        if marketlane.mode(settings) == "live":  # markets go on their own lane (only when the lane itself posts; owner 2026-11-29, 12-03)
+            if events.market_post(ev) and not (ev.facts or {}).get("lane"):
+                events.mark(ev, "telegram", "skipped", "market-first: the market lane covers market moves on Telegram")
+                db.commit()
+                continue
+        if news_rules:  # owner, 2026-11-29/30: news has to earn a place on a markets channel
+            if ev.kind in ("news", "update") and (why_not := tgformat.news_problem(db, ev, now)):
+                events.mark(ev, "telegram", "skipped", f"market-first: {why_not}")
+                logger.info("tgnews: event %s not for the markets channel: %s", ev.id, why_not)
+                if why_not.startswith("no market link") and (sub := tgformat.substitute(db, now, {q.id for q in queue})) is not None:
+                    sub.tg_note = f"market-first: takes the place of event {ev.id} (held: no market link)"[:300]
+                    queue.append(sub)  # the best verified financial story the desk is holding, Telegram only
+                    logger.info("tgnews: event %s replaces held event %s on Telegram", sub.id, ev.id)
+                db.commit()
+                continue
         if render_queue.waiting(db, ev, now):  # its background is being painted on the GPU PC: a few minutes at most
             return done(skipped=f"event {ev.id}: waiting for its picture from the GPU PC")
         # owner, 2026-11-20: a market post's price, change, time and headline are re-read right before it is written (app/newsdesk/livedata);
@@ -518,10 +586,24 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
             return done(skipped=f"event {ev.id}: waiting for a fresh live price ({detail})")
         db.commit()
         message, reason = await compose(settings, ev, writer_transport, db=db, s=s, now=now)
+        if message is None and reason.startswith(HOLD):  # owner, 2026-11-23: no picture, no automatic post: waiting in the Terminal
+            events.mark(ev, "telegram", "held", reason[len(HOLD):].strip())
+            db.commit()
+            continue
         if message is None:  # remembered, so it isn't tried again every run
             db.add(NdTelegramPost(story_link=f"event:{ev.id}", title=ev.title[:300], headline=ev.headline[:200], text="", source=((ev.sources or [{}])[0].get("name") or "Price Chat")[:60],
                                   sources=[], fingerprint=checks.fingerprint(ev.headline), status="refused", error=reason[:300], chat=handle, created_at=now, updated_at=now))
             events.mark(ev, "telegram", "skipped", f"failed the checks: {reason}")
+            db.commit()
+            continue
+        v2 = tgformat.compose(message, ev, now)  # the market-first caption (sent live; shown to the owner in preview)
+        if news_rules:  # the branded caption: one headline, no source list (owner-approved format, 2026-11-29)
+            # owner, 2026-12-04: the article's own preview stays when it is the picture. Blanking it here (11-30) is what turned every story
+            # without a library photo into a text-only post (Telegram 253, 258, 259, 276, 277)
+            message["html"], message["plain"] = v2[0], v2[1]
+        if not has_picture(message):  # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION, in every format; the slot takes another story
+            events.mark(ev, "telegram", "held", "no picture: no licensed photo, chart or article preview")
+            logger.info("tgnews: event %s held: no picture (no licensed photo, chart or article preview)", ev.id)
             db.commit()
             continue
         if ev.parent_id:
@@ -532,6 +614,8 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         if post is not None:
             events.mark(ev, "telegram", "delivered", "", post_id=post.id, message_id=post.message_id)
             db.commit()
+            if market_first == "preview" and not news_rules:
+                await _preview_copy(db, client, ev, message, v2, now)
             from app.newsdesk import validation  # observes only: the post is already out
 
             validation.record_image(db, "telegram", str(post.message_id), ev, message.get("card"), (ev.facts or {}).get("visual") or {}, post.url or "")
@@ -542,13 +626,53 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
             await validation.second_look(db, "telegram", str(post.message_id), message.get("card"), ev.headline or ev.title or "",
                                          (ev.facts or {}).get("visual") or {}, settings=settings)  # optional; vision is off: nothing runs
             await validation.tick(db, now, settings=settings)
-            return done(sent=post.message_id, event=ev.id)
+            return done(sent=post.message_id, event=ev.id, telegram_only=ev.status != events.RELEASED)  # a market-first substitute: X isn't asked to follow
         row = db.scalar(select(NdTelegramPost).where(NdTelegramPost.story_link == f"event:{ev.id}"))
+        if row is None and message.get("picture_refused"):
+            # owner, 2026-12-05: Telegram refused this story's picture (send deleted the claim). Hold it with the reason and try the next
+            # eligible story, so one bad image can't block the queue for its whole two-hour window
+            events.mark(ev, "telegram", "held", "Telegram couldn't take the picture; the next story went instead")
+            logger.info("tgnews: event %s held: Telegram refused its picture", ev.id)
+            db.commit()
+            continue
         if row is not None and row.status == "uncertain":
             events.mark(ev, "telegram", "uncertain", row.error or "", post_id=row.id)
             db.commit()
         return done(skipped=(s.state or {}).get("problem") or "Not delivered")
     return done(skipped="No event passed the checks")
+
+
+async def _preview_copy(db: Session, client: Any, ev: NdEvent, message: dict[str, Any], v2: tuple[str, str], now: datetime) -> None:
+    """Market-first preview: the post the channel just got, in the new format, to the owner's chat, with what the new rules would do."""
+    from app import alerts
+    from app.newsdesk import tgformat
+
+    chat = alerts.owner_chat(db)
+    if not chat:
+        return
+    if events.market_post(ev) and not (ev.facts or {}).get("lane"):
+        verdict = "would NOT post: the market lane covers market moves"
+    elif ev.kind in ("news", "update") and (why := tgformat.news_problem(db, ev, now - timedelta(seconds=1))):
+        verdict = f"would NOT post: {why}"
+        if why.startswith("no market link") and (sub := tgformat.substitute(db, now, {ev.id})) is not None:
+            verdict += f". In its place: {sub.headline or sub.title}"
+    else:
+        verdict = "would post"
+    card = message.get("card") if message.get("card") and not message.get("preview") else None
+    head = f"🔎 PREVIEW · channel message {ev.tg_message_id} · new rules: {verdict}" + "\n\n"
+    try:
+        if card:
+            await client.send_photo(chat, card, caption=html_escape_head(head) + v2[0], html=True, silent=True)
+        else:
+            await client.send_message(chat, html_escape_head(head) + v2[0], html=True, silent=True)
+    except Exception as e:  # noqa: BLE001 - a preview never affects the channel
+        logger.info("tgnews: market-first preview copy not sent (%s)", type(e).__name__)
+
+
+def html_escape_head(s: str) -> str:
+    import html as _html
+
+    return _html.escape(s, quote=False)
 
 
 # --- what Admin shows ---------------------------------------------------------------------------------------------

@@ -71,3 +71,5 @@ service-account*.json
 .railway/
 # build stamps written at deploy time
 backend/BUILD_ID
+# out-of-sample replay data (third-party headlines): local only
+ops/radar/data/

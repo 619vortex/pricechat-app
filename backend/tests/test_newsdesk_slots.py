@@ -96,7 +96,7 @@ async def test_a_story_that_clears_the_bar_fills_the_slot_and_nothing_else_goes_
     await decide(db, SLOT + timedelta(minutes=40))
     assert len(released(db)) == 1  # the slot has its post
     waiting = db.scalar(select(NdEvent).where(NdEvent.status == "candidate"))
-    assert waiting is not None and "waiting for the next slot (12:00 Dubai)" in waiting.why
+    assert waiting is not None and "waiting for the 12:00 Dubai slot" in waiting.why
     verified(db, "Zentra exchange says hackers drained $700 million from its hot wallet", now=SLOT + timedelta(hours=3, minutes=55), hours=0)
     await decide(db, SLOT + timedelta(hours=4, minutes=1))
     nxt = released(db)
@@ -157,7 +157,7 @@ async def test_a_small_price_move_never_takes_a_slot(db: Session) -> None:
     db.commit()
     await decide(db, SLOT + timedelta(minutes=1))
     db.refresh(ev)
-    assert ev.status == "candidate" and "a move on its own needs 70" in ev.why
+    assert ev.status == "candidate" and "a routine move for this asset" in ev.why  # the editor's verdict (2026-11-23)
     assert [e.kind for e in released(db)] == ["recap"]
 
 
@@ -172,21 +172,21 @@ async def test_priority_subjects_rank_first_but_never_lower_the_bar(db: Session)
 # --- delivery --------------------------------------------------------------------------------------------------------
 
 
-async def test_telegram_and_x_each_deliver_the_market_check_in_their_own_format(db: Session) -> None:
+@pytest.mark.tg_no_picture  # this test is about the picture rule itself: no stand-in picture
+async def test_a_market_check_without_its_chart_is_held_on_telegram_never_sent_as_words(db: Session) -> None:
+    """Owner, 2026-12-04 (mandatory): no image, no publication. With no prices there is no chart: the market check is held, not sent as text."""
     now = SLOT + timedelta(minutes=1)
     await decide(db, now)
     tg = Tg()
     out = await lane.tick(db, get_settings(), tg, now, quotes={})
-    assert out["sent"] == 144 and tg.sent[0]["card"] is False and tg.sent[0]["text"].startswith("<b>Crypto holds steady")
-    desk = engine.settings_row(db)
-    await engine.deliver_x(db, desk, get_settings(), None, 0, now)
     ev = released(db)[0]
-    assert ev.tg_status == "delivered" and ev.tg_message_id == 144 and ev.x_status == "dry_run"
+    assert not out["sent"] and tg.sent == [], (out, tg.sent)
+    assert ev.tg_status == "held" and "no picture" in (ev.tg_note or ""), (ev.tg_status, ev.tg_note)
     sch = events.schedule(db, now, events.policy({}))
-    assert sch["last_telegram"]["message_id"] == 144 and sch["next_slot_dubai"] == "12:00" and sch["slots"][-1]["state"] == "filled"
+    assert sch["last_telegram"] is None  # nothing reached the channel
 
 
-async def test_the_old_four_a_day_telegram_limit_doesnt_drop_scheduled_slots(db: Session) -> None:
+async def test_the_owners_daily_limit_is_the_ceiling_for_every_kind_of_post(db: Session) -> None:  # owner, 2026-12-05 (was: slots above it)
     s = lane.settings_row(db)
     s.max_per_day = 4
     now = SLOT
@@ -194,7 +194,10 @@ async def test_the_old_four_a_day_telegram_limit_doesnt_drop_scheduled_slots(db:
         db.add(NdTelegramPost(story_link=f"event:old{i}", title="t", headline="h", text="x", source="s", sources=[], fingerprint=f"f{i}", status="delivered", chat="@c",
                               created_at=now - timedelta(hours=4 * (i + 1)), updated_at=now))
     db.commit()
-    assert lane.over_limit(db, s, now, "regular") and lane.over_limit(db, s, now, "slot") is None
+    for kind in ("regular", "slot", "breaking"):
+        assert "daily limit of 4" in (lane.over_limit(db, s, now, kind) or "")
+    s.max_per_day = 5
+    assert lane.over_limit(db, s, now + timedelta(hours=1), "slot") is None
 
 
 # --- never silent ----------------------------------------------------------------------------------------------------
@@ -255,6 +258,7 @@ def test_the_tiered_feeds_are_added_to_the_stored_ones_unless_turned_off(monkeyp
     extra = [{"name": "CoinDesk", "url": "https://coindesk.test/rss", "tier": 2, "category": "crypto"}]
     monkeypatch.setattr(sources, "EXTRA_FEEDS", extra)
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
+    monkeypatch.setattr(sources, "COMPLIANT_FEEDS", [])
     stored = [{"name": "Decrypt", "url": "https://decrypt.test/feed", "tier": 2, "category": "crypto"}]
     assert [f["name"] for f in sources.feeds_for(stored, {})] == ["Decrypt", "CoinDesk"]
     assert [f["name"] for f in sources.feeds_for(stored + extra, {})] == ["Decrypt", "CoinDesk"]

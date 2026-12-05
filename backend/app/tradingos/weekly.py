@@ -8,6 +8,7 @@ Nothing is estimated or filled in: a section without data says so. No news headl
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
@@ -22,6 +23,7 @@ TOP = 30
 FUNDING_COINS = 12
 MIN_VOLUME = 5_000_000  # 24h, so thin coins can't top the movers
 CACHE_S = 600.0
+WORKERS = 4  # Hyperliquid reads in parallel (speed, 2026-12-01: was 40+ calls one after another); its weight limit is per IP, so few
 _cache: dict[str, tuple[float, str]] = {}
 _lock = threading.Lock()
 
@@ -45,13 +47,17 @@ def coingecko_global(http: httpx.Client | None = None) -> dict[str, Any] | None:
 
 def week_moves(md: MarketData, coins: list[str]) -> dict[str, dict[str, float]]:
     """coin -> {chg, hi, lo, vol_usd} over the last 168 hours (1h candles). A coin without enough candles is left out."""
-    out = {}
-    for c in coins:
+    def one(c: str) -> Any:
         try:
-            cs = md.candles(c, "1h", 170)
+            return md.candles(c, "1h", 170)
         except MarketError:
-            continue
-        if len(cs) < 160:
+            return None
+
+    out = {}
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        got = list(pool.map(one, coins))
+    for c, cs in zip(coins, got):  # the same order as before
+        if cs is None or len(cs) < 160:
             continue
         w = cs[-168:]
         start = w[0].o
@@ -62,12 +68,18 @@ def week_moves(md: MarketData, coins: list[str]) -> dict[str, dict[str, float]]:
 
 def funding_weeks(md: MarketData, coins: list[str]) -> dict[str, tuple[float, float]]:
     """coin -> (average hourly funding this week, the week before), from Hyperliquid's funding history."""
+    def one(c: str) -> Any:
+        try:
+            return md.funding_history(c, 336)
+        except MarketError:
+            return None
+
     out = {}
     now_ms = time.time() * 1000
-    for c in coins:
-        try:
-            rows = md.funding_history(c, 336)
-        except MarketError:
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        got = list(pool.map(one, coins))
+    for c, rows in zip(coins, got):
+        if rows is None:
             continue
         this = [r for t, r in rows if t >= now_ms - 168 * 3_600_000]
         prev = [r for t, r in rows if t < now_ms - 168 * 3_600_000]
@@ -89,17 +101,22 @@ def build(md: MarketData, db: Session | None, http: httpx.Client | None = None, 
     for c in ("BTC", "ETH"):
         if c in ms and c not in names:
             names.insert(0, c)
-    moves = week_moves(md, names)
-    lines = [f"<b>📅 Weekly market summary</b>", f"<i>7 days to {now:%a %d %b %H:%M} UTC</i>", ""]
+    from app.tradingos.signalcard import px
+
+    with ThreadPoolExecutor(max_workers=3) as pool:  # candles, funding and CoinGecko at the same time
+        f_moves = pool.submit(week_moves, md, names)
+        f_fund = pool.submit(funding_weeks, md, names[:FUNDING_COINS])
+        f_gecko = pool.submit(coingecko_global, http)
+        moves, fw, g = f_moves.result(), f_fund.result(), f_gecko.result()
+    lines = [f"📅 <b>Weekly market summary</b> · 7 days to {now:%a %d %b %H:%M} UTC", ""]
 
     for c in ("BTC", "ETH"):
         mv = moves.get(c)
         if mv:
-            lines.append(f"<b>{c}</b>  {fmt_price(mv['last'])}  {_arrow(mv['chg'])} 7d · range {fmt_price(mv['lo'])} – {fmt_price(mv['hi'])}")
+            lines.append(f"<b>{c}</b>  {px(mv['last'])}  {_arrow(mv['chg'])} 7d · range {px(mv['lo'])}–{px(mv['hi'])}")
         else:
             lines.append(f"<b>{c}</b>  7-day data unavailable from Hyperliquid right now")
 
-    g = coingecko_global(http)
     if g:
         cap = (g.get("total_market_cap") or {}).get("usd")
         vol = (g.get("total_volume") or {}).get("usd")
@@ -116,9 +133,9 @@ def build(md: MarketData, db: Session | None, http: httpx.Client | None = None, 
         if dom:
             parts.append(f"BTC dominance {dom:.1f}%")
         if parts:
-            lines += ["", "<b>Whole market</b>  " + " · ".join(parts) + f"  <i>(CoinGecko, {at:%H:%M} UTC)</i>"]
+            lines += ["<b>Whole market</b>  " + " · ".join(parts) + f"  <i>(CoinGecko, {at:%H:%M} UTC)</i>"]
     else:
-        lines += ["", "<b>Whole market</b>  CoinGecko didn't answer, so total market cap and volume are left out."]
+        lines += ["<b>Whole market</b>  CoinGecko didn't answer, so total market cap and volume are left out."]
 
     ranked = sorted(((c, mv) for c, mv in moves.items() if c not in ("BTC", "ETH")), key=lambda x: x[1]["chg"])
     up = [x for x in reversed(ranked) if x[1]["chg"] > 0][:4]
@@ -135,16 +152,11 @@ def build(md: MarketData, db: Session | None, http: httpx.Client | None = None, 
         lines.append(f"<b>Hyperliquid 7d volume</b>  {_usd(hl_vol)} across {len(moves)} top perps · most traded "
                      + ", ".join(f"{c} {_usd(mv['vol_usd'])}" for c, mv in top_vol))
 
-    fw = funding_weeks(md, names[:FUNDING_COINS])
-    if fw:
-        lines += ["", "<b>Funding</b> (average per hour, this week vs last)"]
-        for c in ("BTC", "ETH"):
-            if c in fw:
-                a, b = fw[c]
-                lines.append(f"{c} {a * 100:+.4f}% vs {b * 100:+.4f}%" + (" · longs paying" if a > 0 else " · shorts paying" if a < 0 else ""))
-        others = sorted(((c, a, b) for c, (a, b) in fw.items() if c not in ("BTC", "ETH")), key=lambda x: -abs(x[1] - x[2]))[:2]
-        for c, a, b in others:
-            lines.append(f"Biggest shift: {c} {b * 100:+.4f}% → {a * 100:+.4f}%")
+    if fw:  # one line (bot declutter, 2026-12-01): BTC and ETH, then the biggest shift
+        bits = [f"{c} {fw[c][0] * 100:+.4f}% vs {fw[c][1] * 100:+.4f}%" for c in ("BTC", "ETH") if c in fw]
+        others = sorted(((c, a, b) for c, (a, b) in fw.items() if c not in ("BTC", "ETH")), key=lambda x: -abs(x[1] - x[2]))[:1]
+        bits += [f"biggest shift {c} {b * 100:+.4f}% → {a * 100:+.4f}%" for c, a, b in others]
+        lines += ["", "<b>Funding</b> /h, this week vs last: " + " · ".join(bits)]
     else:
         lines += ["", "<b>Funding</b>  Hyperliquid funding history unavailable right now."]
 
@@ -155,11 +167,11 @@ def build(md: MarketData, db: Session | None, http: httpx.Client | None = None, 
             oi_lines.append((c, ch))
     if oi_lines:
         oi_lines.sort(key=lambda x: -abs(x[1][2]))
-        lines += ["", "<b>Open interest 7d</b>  " + " · ".join(f"{c} {_usd(v[1])} ({v[2]:+.1f}%)" for c, v in oi_lines[:4])]
+        lines += ["<b>Open interest 7d</b>  " + " · ".join(f"{c} {_usd(v[1])} ({v[2]:+.1f}%)" for c, v in oi_lines[:4])]
     else:
         btc = ms.get("BTC")
-        lines += ["", "<b>Open interest</b>  " + (f"BTC {_usd(btc.oi_usd)} now. " if btc else "")
-                  + "Weekly change not available yet: Hyperliquid keeps no OI history and Price Chat's own record needs a full week."]
+        lines += ["<b>Open interest</b>  " + (f"BTC {_usd(btc.oi_usd)} now · " if btc else "")
+                  + "Weekly change not available yet (our own record needs a full week)."]
 
     if moves:
         breadth = sum(1 for mv in moves.values() if mv["chg"] > 0)
@@ -170,9 +182,8 @@ def build(md: MarketData, db: Session | None, http: httpx.Client | None = None, 
         if btc is not None and med is not None:
             trend.append("alts beat BTC" if med > btc else "BTC beat the typical alt")
             trend[-1] += f" (median alt {med:+.1f}% vs BTC {btc:+.1f}%)"
-        lines += ["", "<b>Trend</b>  " + " · ".join(trend)]
-    lines += ["", "<i>Prices, volume and funding: Hyperliquid. Headlines aren't included (no verified news feed connected). "
-              "Not financial advice.</i>"]
+        lines += ["<b>Trend</b>  " + " · ".join(trend)]
+    lines += ["", "<i>Data: Hyperliquid and CoinGecko. Headlines aren't included. Not financial advice.</i>"]
     text = "\n".join(lines)
     with _lock:
         _cache["weekly"] = (time.time(), text)

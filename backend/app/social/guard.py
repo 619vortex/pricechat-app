@@ -232,6 +232,14 @@ class SocialActionGuard:
                 return fail("duplicate", f"Duplicate of text already sent in the last {policy.duplicate_window_hours}h")
         ok("duplicate")
 
+        if req.text and req.action in (SocialAction.REPLY, SocialAction.DIRECT_MESSAGE):  # owner, 2026-11-30: no insulting or
+            # confrontational replies from the brand account (app/social/tone); news posts may say "scam" or "fraud" when reporting one
+            from app.social import tone
+
+            if (why := tone.problem(req.text)):
+                return fail("tone", why)
+        ok("tone")
+
         target = req.account or req.target_external_id
         if target and policy.cooldown_minutes:
             recent = self.db.scalar(select(SocialActionLog.id).where(

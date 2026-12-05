@@ -1352,17 +1352,77 @@ async def for_event(ev: Any, *, used: set[str] | None = None, transport: Any = N
                     records: list[Any] | None = None) -> tuple[bytes, dict[str, Any]]:
     """The picture for an event after the Visual Editor's final look (app/newsdesk/editor.review, owner 2026-11-19): every style and every
     lane (Telegram, X, the Admin preview) goes through it, and a refused picture makes the post text only. `platform` "x" draws Price
-    Chat's templates in 16:9, Telegram gets the square format; `records` are the photos already used ([url, at, title, key])."""
+    Chat's templates in 16:9, Telegram gets the square format; `records` are the photos already used ([url, at, title, key]).
+
+    The owner's Terminal choice (Regenerate, 2026-12-01; app/terminal/pictures.regenerate) is honoured here, so every lane publishes it:
+    a post not yet sent carries the pinned picture (re-checked: a library photo must still be in the library with a live licence), or goes
+    text only when the owner was told no other picture passed; the pictures the owner turned down are never chosen again for the story."""
     from app.newsdesk import editor
 
-    image, meta = await _for_event(ev, used=used, transport=transport, market=market, recent=recent, now=now, db=db, style=style,
-                                   platform=platform, records=records)
+    choice = choice_of(ev)
+    rejected = set(choice.get("rejected") or [])
+    if choice.get("pinned") and not (ev.facts or {}).get("visual"):
+        got = await _pinned(ev, dict(choice["pinned"]), rejected, transport=transport, db=db, now=now, platform=platform)
+        if got is not None:
+            return editor.review(ev, *got)
+    image, meta = await _for_event(ev, used=(used or set()) | rejected, transport=transport, market=market, recent=recent, now=now, db=db,
+                                   style=style, platform=platform, records=records, exclude=rejected)
+    if image and rejected and (picture_keys(meta) & rejected):  # a path that drew a turned-down picture anyway: text only, never it
+        return b"", {"style": meta.get("style", ""), "kind": "text", "layout": "text", "why": "the owner turned this picture down in the Terminal"}
     return editor.review(ev, image, meta)
+
+
+PIN_KEY = "picture_choice"  # ev.facts[PIN_KEY] = {"pinned": meta | None, "rejected": [key, ...], "at": iso}: the owner's Regenerate
+
+
+def choice_of(ev: Any) -> dict[str, Any]:
+    c = (getattr(ev, "facts", None) or {}).get(PIN_KEY)
+    return dict(c) if isinstance(c, dict) else {}
+
+
+def picture_keys(meta: dict[str, Any]) -> set[str]:
+    """What identifies a picture for Regenerate: a photograph by its URL and file page (and a side-by-side's second photo), any other
+    picture (a chart, a data template) by its kind and layout."""
+    keys: set[str] = set()
+    if meta.get("url"):
+        keys |= {str(meta["url"]), *([str(meta["page"])] if meta.get("page") else [])}
+        ctx = meta.get("context_photo") or {}
+        keys |= {str(ctx[k]) for k in ("url", "page") if ctx.get(k)}
+    elif meta.get("kind") not in (None, "", "text", "held", "link_preview"):
+        keys.add(f"{meta.get('kind')}:{meta.get('layout') or ''}")
+    return keys
+
+
+async def _pinned(ev: Any, pin: dict[str, Any], rejected: set[str], *, transport: Any, db: Any, now: Any,
+                  platform: str) -> tuple[bytes, dict[str, Any]] | None:
+    """The pinned picture again, or None (then the normal choice, without the turned-down pictures)."""
+    if pin.get("kind") == "text":
+        return b"", {**pin, "kind": "text", "layout": "text", "pinned": True}
+    if picture_keys(pin) & rejected or pin.get("style") != "clean":
+        return None
+    if pin.get("library"):
+        from app.newsdesk import photography
+
+        if not await photography.still_licensed(str(pin["library"]), str(pin.get("url") or ""), transport=transport):
+            logger.info("newsdesk visual: pinned photo for %s no longer passes the library check", getattr(ev, "id", None))
+            return None
+    elif pin.get("url") and not (pin.get("editor") or {}).get("vision"):
+        return None  # a searched photo is published only on a vision check (owner, 2026-11-19): never on a pin alone
+    from app.newsdesk import clean
+
+    try:
+        got = await clean.redraw(ev, pin, transport=transport, db=db, now=now, platform=platform)
+    except Exception as e:  # noqa: BLE001 - the normal choice instead
+        logger.info("newsdesk visual: couldn't draw the pinned picture for %s (%s)", getattr(ev, "id", None), type(e).__name__)
+        return None
+    if got is None or not got[0]:
+        return None
+    return got[0], {**got[1], "pinned": True}
 
 
 async def _for_event(ev: Any, *, used: set[str] | None = None, transport: Any = None, market: Any = None, recent: list[dict[str, Any]] | None = None,
                      now: Any = None, db: Any = None, style: str | None = None, platform: str = "telegram",
-                     records: list[Any] | None = None) -> tuple[bytes, dict[str, Any]]:
+                     records: list[Any] | None = None, exclude: set[str] | None = None) -> tuple[bytes, dict[str, Any]]:
     """The picture for an event, and what it was (stored on the event, so X re-renders exactly what Telegram showed). Owner, 2026-11-11:
     real photos first (licensed, of the actual subject), then the GPU's illustration (labelled), then the desk's own drawn visuals; a
     chart for a measured move stays a chart (accuracy first)."""
@@ -1385,7 +1445,8 @@ async def _for_event(ev: Any, *, used: set[str] | None = None, transport: Any = 
                 again = None
             if again is not None:
                 return again
-        return await clean.picture(ev, used=used, transport=transport, market=market, now=now, db=db, platform=platform, records=records)
+        return await clean.picture(ev, used=used, transport=transport, market=market, now=now, db=db, platform=platform, records=records,
+                                   exclude=exclude)
     special = viral_visual(ev, recent, now, db)  # Viral Engine 2.0: a data post's card, a developing story's timeline
     if special is not None:
         return special

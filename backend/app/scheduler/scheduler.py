@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 # median of its last DURATION_HISTORY successful runs (at least SLOW_MIN_SAMPLES of them, and >= SLOW_MIN_MS so a 20 ms
 # job taking 80 ms is not news), SLOW_RUNS times in a row. In memory only: a restart re-learns the median.
 DURATION_HISTORY, SLOW_MIN_SAMPLES, SLOW_FACTOR, SLOW_RUNS, SLOW_MIN_MS = 20, 5, 3.0, 3, 2000.0
+SLOW_CLEAR_RUNS = 5  # normal runs in a row before a slow job counts as recovered
 LISTENER_WAIT_LOG_S = 30.0  # telegram.ingest waiting longer than this for its turn is logged (the bot is silent meanwhile)
 LANE_IDLE_S, LANE_CRASH_BACKOFF_MAX = 0.2, 60.0  # an own-lane job's loop: shortest sleep, and its longest back-off after a crash
 
@@ -114,9 +115,15 @@ class Scheduler:
             median = statistics.median(hist)
             if duration_ms >= SLOW_MIN_MS and duration_ms > SLOW_FACTOR * median:
                 prev = self.slow.get(name, {}).get("streak", 0)
-                self.slow[name] = {"streak": prev + 1, "last_ms": duration_ms, "median_ms": median}
-            else:
-                self.slow.pop(name, None)
+                self.slow[name] = {"streak": prev + 1, "last_ms": duration_ms, "median_ms": median, "calm": 0}
+            elif name in self.slow:
+                # recovered only after SLOW_CLEAR_RUNS normal runs in a row (2026-11-29: one normal run cleared it, so the owner got
+                # "slow" and "recovered" minutes apart every hour or two)
+                calm = self.slow[name].get("calm", 0) + 1
+                if calm >= SLOW_CLEAR_RUNS or self.slow[name]["streak"] < SLOW_RUNS:
+                    self.slow.pop(name, None)
+                else:
+                    self.slow[name]["calm"] = calm
         hist.append(duration_ms)
 
     def slow_jobs(self) -> dict[str, dict[str, float]]:

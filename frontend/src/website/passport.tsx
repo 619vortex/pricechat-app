@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ConnectButton, PIcon, SitePage, TelegramButton, XPRow, when } from "./community";
 import { EmailLogin } from "./emailLogin";
@@ -7,6 +7,7 @@ import {
   type Passport, type Rank, type Reputation, type XPEvent, type XPRuleInfo,
 } from "./members";
 import { RankKiwi } from "./RankKiwi";
+import { FirstSteps } from "./firstSteps";
 import { ManagerBadge, ManagerTab, WorkerBadge, WorkerTab } from "./workers";
 import { RealmTab } from "./realm";
 import { signWith, walletError } from "./wallet";
@@ -14,18 +15,23 @@ import { BurnerRow } from "./burner";
 import { burst } from "./fx";
 import { reducedMotion } from "./motion";
 import { playSound, warmSounds } from "./sound";
-import { useStored } from "./Website";
+import { useStored } from "./siteChrome";
 import { profileHead } from "./seo";
 import type { HomeData } from "./websiteLogic";
 import { PassportPlay } from "./play";
 import { WatchEarn } from "./watch";
 import { XFeedSection } from "./xfeed";
 import { VipStatus } from "./crew";
-import { VpnStatus } from "./vpn";
+import { PredictionsTab, usePredictions } from "./predictions";
+// Kiwi VPN is one compact line here: its page code (the whole VPN app) loads only for that line, after the Passport shows
+const VpnStatus = lazy(() => import("./vpn").then((m) => ({ default: m.VpnStatus })));
 import { desktopSignInToResume } from "./vpnDesktop";
 import { vpnReturnToResume } from "./vpnConfig";
 import { RankRewards, useRewards } from "./rewards";
+import { GummyWelcomeChip } from "./gummyWelcome";
+import { GummyPassportPanel, GummyProfile, type GummyCharacter, type GummyPublicProfile } from "./gummyPassport";
 import "./rewards.css";
+import { SIGNALS_URL } from "../telegram";
 
 /**
  * Kiwi Passport. The top is a small game (play.tsx): your Kiwi and rank, the XP bar, ONE mission with one big button,
@@ -61,10 +67,11 @@ export function ProfilePage() {
 function Passport() {
   useCanonicalOrigin();
   const [p, setP] = useState<Passport | null>(null);
+  const [predictions, reloadPredictions] = usePredictions();  // false: not available to this member (feature flag / preview list)
   const [tab, setTab] = useState(() => (typeof location !== "undefined" ? location.hash.replace("#", "") : "") || "passport");
   const selectTab = (k: string) => { setTab(k); try { history.replaceState(null, "", k === "passport" ? location.pathname : `#${k}`); } catch { /* sandboxed */ } };
   useEffect(() => {  // a link to /passport#realm from this very page switches the tab too
-    const onHash = () => { const h = location.hash.replace("#", ""); if (h === "realm" || h === "passport") setTab(h); };
+    const onHash = () => { const h = location.hash.replace("#", ""); if (h === "realm" || h === "passport" || h === "predictions") setTab(h); };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -168,7 +175,8 @@ function Passport() {
 
   const { member, rank } = p;
   const roles = p.roles ?? [];
-  const tabs = [["passport", "🥝 Passport"], ["realm", "⚔️ Realm"], ...(roles.includes("WORKER") ? [["worker", "👷 Worker"]] : []),
+  const tabs = [["passport", "🥝 Passport"], ...(predictions ? [["predictions", "🎯 Predictions"]] : []), ["realm", "⚔️ Realm"],
+    ...(roles.includes("WORKER") ? [["worker", "👷 Worker"]] : []),
     ...(roles.includes("MANAGER") ? [["manager", "🧭 Manager"]] : [])] as [string, string][];
   const shownTab = tabs.some(([k]) => k === tab) ? tab : "passport";
   return (
@@ -186,7 +194,7 @@ function Passport() {
           {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={shownTab === k} onClick={() => selectTab(k)}>{l}</button>)}
         </nav>
       )}
-      {shownTab === "realm" ? <RealmTab /> : shownTab === "worker" ? <WorkerTab /> : shownTab === "manager" ? <ManagerTab /> : (
+      {shownTab === "predictions" && predictions ? <PredictionsTab data={predictions} reload={reloadPredictions} /> : shownTab === "realm" ? <RealmTab /> : shownTab === "worker" ? <WorkerTab /> : shownTab === "manager" ? <ManagerTab /> : (
       <div className="pp-flow">
         {roles.length > 0 && <div className="pub-roles">{roles.includes("WORKER") && <WorkerBadge />}{roles.includes("MANAGER") && <ManagerBadge />}</div>}
         {/* 0. Your name: picked right here on day one, then changed from the pencil next to it in the card below */}
@@ -195,15 +203,11 @@ function Passport() {
                       onSaved={async (name) => { await load(); setEditName(false); setNotice(`Saved ✓ You're now ${name}.`); }} />
         )}
 
-        {/* 0b. A Pokémon pack for every level up */}
-        {(p.level_packs ?? 0) > 0 && (
-          <a className="pp-levelpack" href="/giveaway">
-            <span className="pp-levelpack-icon" aria-hidden>🎁</span>
-            <span><b>{p.level_packs} Level-up {p.level_packs === 1 ? "pack" : "packs"} to open!</b>
-              <small>Every Kiwi level up earns a Pokémon pack: holo guaranteed.</small></span>
-            <span className="pp-levelpack-go">Open →</span>
-          </a>
-        )}
+        {/* 0b. Start here: name, Telegram, first message in the chat (gone once all three are done) */}
+        <FirstSteps p={p} rules={rules} />
+
+        {/* 0c. GUMMY Welcome: one line to the 100 GUMMY card on /earn (only while the campaign shows; gone once sent or rejected) */}
+        <GummyWelcomeChip />
 
         {/* 1. The game: who you are, your rank and XP, the bar (labelled), your next mission, "2 / 5 today" */}
         {(() => {
@@ -225,6 +229,10 @@ function Passport() {
 
         {/* 2b. Read & Earn: Price Chat's latest X posts, one at a time (reading here earns; actions on X never do) */}
         <XFeedSection reload={load} rewardFrom={rewardFrom} />
+
+        {/* 2c. GUMMY Life Support: the member's caretaker record, GUMMY badges, today's game XP (hidden unless GUMMY_PASSPORT_MODE shows it) */}
+        <GummyPassportPanel />
+        <GummyPassportPanel who="BAKED" />
 
         {/* 4. Rank rewards: every rank a milestone (the server decides what's unlocked); the plain ladder if that can't load */}
         <section className="pp-section site-reveal pp-ranks" aria-labelledby="ranks-title">
@@ -256,7 +264,7 @@ function Passport() {
         {botOpen && <VipStatus level={rank.current.level} />}
 
         {/* 4a'. Kiwi VPN: the same compact line (hidden until the owner opens it) */}
-        <VpnStatus />
+        <Suspense fallback={null}><VpnStatus /></Suspense>
 
         {/* 4b. Trade on Hyperliquid: sign up with our link, connect the API, link Telegram, then trade in the group */}
         <TradeSetup telegramLinked={!!p.telegram} />
@@ -421,11 +429,14 @@ function TradeSetup({ telegramLinked }: { telegramLinked: boolean }) {
   const connected = c?.authorization.status === "ACTIVE" || !!c?.wallet;
   const tg = telegramLinked || !!b?.telegram?.linked;
   const ready = signedUp && connected && tg;
-  const group = b?.access?.group_url || "https://t.me/botpricechat";
+  const group = b?.access?.group_url || SIGNALS_URL;
   const tick = (ok: boolean) => <span className={`pp-step-tick${ok ? " is-done" : ""}`} aria-hidden>{ok ? "✓" : ""}</span>;
   return (
     <section className="pp-section site-reveal pp-trade" aria-labelledby="trade-title">
       <SectionTitle id="trade-title" title="Trade on Hyperliquid" note="Three steps, then you trade straight from the Price Chat Telegram group." />
+      {/* not started yet: the three steps stay folded, so a new Passport isn't a trading checklist (Earn has the full story) */}
+      <details className="site-details pp-trade-fold" open={signedUp || connected || undefined}>
+      <summary>{signedUp || connected ? "Your setup" : "Show the 3 steps"}</summary>
       {ready ? (
         <div className="pp-trade-ready" role="status">
           <strong>✅ You can trade in the group</strong>
@@ -465,6 +476,7 @@ function TradeSetup({ telegramLinked }: { telegramLinked: boolean }) {
           </div>
         </li>
       </ol>
+      </details>
       {Dialog && <Dialog onClose={() => { setDialog(null); load(); }} onChanged={load} />}
     </section>
   );
@@ -653,6 +665,8 @@ interface PublicProfile {
   joined_at: string;
   rank: Rank;
   badges: { key: string; name: string; description: string }[];
+  official?: boolean;  // GUMMY, the official autonomous character (his page: gummyPassport.tsx)
+  character?: GummyCharacter;
 }
 
 export function PublicProfilePage() {
@@ -686,6 +700,8 @@ export function PublicProfilePage() {
           <p className="site-empty">This member's profile is private, or doesn't exist.</p>
           <a className="site-button" href="/leaderboard">See the leaderboard</a>
         </div>
+      ) : p.official && p.character ? (
+        <GummyProfile p={p as GummyPublicProfile} onShare={() => void share()} shared={shared} />
       ) : (
         <>
           <section className={`site-passport pub-card rkd-tint-${p.rank.key} site-reveal`} aria-label={`${p.username}'s Kiwi Passport`}>

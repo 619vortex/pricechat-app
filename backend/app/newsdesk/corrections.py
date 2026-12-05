@@ -402,3 +402,34 @@ async def execute(db: Session, ev: NdEvent, action: str, text: str | None, token
         logger.exception("newsdesk correction failed")
         raise CorrectionError(why, 502, _audit(db, p, "failed", why, now)) from None
     return _audit(db, p, "done", None, now, result)
+
+
+async def run_approved(db: Session, spec: str, *, settings: Any = None, tg: Any = None, x_runtime: Any = None, agent_id: int | None = None,
+                       now: datetime | None = None) -> dict[str, str]:
+    """Owner-approved retractions (owner, 2026-11-30: "delete the irrelevant post from X and Telegram using authorized controls"), given as
+    ND_APPROVED_RETRACTIONS "<event id>:<action>+<action>;...". The same two steps as Admin (preview -> single-use token -> execute), each
+    attempt audited. Already gone = nothing to do, so it is safe to leave set; something that can't be done is reported, never forced."""
+    out: dict[str, str] = {}
+    for part in filter(None, (x.strip() for x in (spec or "").split(";"))):
+        eid, _, acts = part.partition(":")
+        ev = db.get(NdEvent, int(eid)) if eid.strip().isdigit() else None
+        if ev is None:
+            out[part] = "no such event"
+            continue
+        for action in filter(None, (a.strip() for a in acts.split("+"))):
+            key = f"{ev.id}:{action}"
+            if action not in ("tg_delete", "x_delete"):
+                out[key] = "only deletions can be approved this way"
+                continue
+            prev = await preview(db, ev, action, None, now)
+            if not prev.get("confirm_token"):
+                problems = prev.get("problems") or []
+                out[key] = "already deleted" if any("already deleted" in x for x in problems) else "not possible: " + "; ".join(problems)
+                continue
+            try:
+                res = await execute(db, ev, action, None, prev["confirm_token"], settings=settings, tg=tg, x_runtime=x_runtime, agent_id=agent_id, now=now)
+                out[key] = str(res.get("outcome") or "done")
+            except CorrectionError as e:
+                out[key] = f"refused: {safe(str(e))}"
+            logger.warning("approved retraction %s: %s", key, out[key])
+    return out

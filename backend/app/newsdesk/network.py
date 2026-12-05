@@ -358,9 +358,52 @@ def desk_copy(ev: Any) -> Copy:
     head = visual.display_headline(ev) if raw.isupper() and getattr(ev, "title", "") else headline_case(raw)
     if getattr(ev, "kind", "") in ("market", "data"):  # our own titles ("S&P 500 Falls 3.8% in 24 Hours"); an outlet's keeps its names as written
         head = sentence_case(head, getattr(ev, "summary", "") or "")
+    elif getattr(ev, "kind", "") in ("news", "update") and _title_cased(head) and (said := _clean_summary(getattr(ev, "summary", ""))):
+        # owner, 2026-12-04: with the GPU PC offline, a simple factual headline: the reported headline in sentence case ("Superplanet to
+        # Hit Nasdaq Thursday" -> "Superplanet to hit Nasdaq Thursday"), names kept where the reporting writes them with a capital
+        head = sentence_case(head, said)
     head = shorten(head, HEADLINE_MAX)
     short = shorten(head, SHORT)
     return Copy(headline=head, short=short, context=_desk_context(ev, head), stakes=_desk_stakes(ev), question=question_for(ev, desk_of(ev)))
+
+
+def _title_cased(head: str) -> bool:
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z'’]+", head or "") if len(w) > 3]
+    return len(words) >= 3 and sum(w[0].isupper() for w in words) / len(words) >= 0.6
+
+
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+# replay 2026-12-04: a bare "to" ("no threat to the environment ... occurred on Thursday") lost the Russian nuclear-centre deaths
+_FUTURE = re.compile(r"\b(?:will|set to|due to|starts?|begins?|plans? to|scheduled (?:for|to)|expected to|is to|are to|to (?:start|begin|open|launch|list|debut) on)\b"
+                     r"[^.;]{0,80}?\b(monday|tuesday|"
+                     r"wednesday|thursday|friday|saturday|sunday|tomorrow|next week|next month)\b", re.I)
+_STILL_TO_COME = re.compile(r"\b(?:will|to|set to|due|plans?|scheduled|expected|ahead of|upcoming|monday|tuesday|wednesday|thursday|friday|"
+                            r"saturday|sunday|tomorrow|next)\b", re.I)
+
+
+def future_as_done(headline: str, source: str, when: Any) -> str:
+    """Why the headline reports as done what the reporting says is still to come when the post goes out, or "" (12-04 preview: "Superplanet
+    debuts on Nasdaq", written Wednesday for a listing on Thursday)."""
+    m = _FUTURE.search(source or "")
+    if not m:
+        return ""
+    day = m.group(1).lower()
+    if day in WEEKDAYS and when is not None and WEEKDAYS[when.weekday()] == day:
+        return ""  # that day is today: it may well have happened
+    if _STILL_TO_COME.search(headline or ""):
+        return ""
+    return f"the reporting says this is still to come ({m.group(0)[:60]!r}); the headline writes it as done"
+
+
+def headline_problems(headline: str, ev: Any, rows: list[Any] | None) -> list[str]:
+    """The accuracy rules every news headline meets, whoever wrote it: a figure keeps its limit, and what is still to come stays to come.
+    Resembling an outlet's headline is never a problem (owner, 2026-12-04: "Don't reject accurate wording simply because it resembles
+    another outlet")."""
+    from app.newsdesk import clean
+
+    src = source_text_of(ev, rows)
+    when = getattr(ev, "released_at", None) or getattr(ev, "created_at", None)
+    return [p for p in (clean.dropped_qualifier(headline, src), future_as_done(headline, src, when)) if p]
 
 
 def source_text_of(ev: Any, rows: list[Any] | None = None) -> str:
@@ -410,7 +453,10 @@ def verify_copy(c: Copy, source_text: str) -> list[str]:
 MODEL_PROMPT = (
     "You are the copy editor of Price Chat News, a markets news service on X and Telegram. From the reporting below, write JSON with keys:\n"
     "headline: under 80 characters, sentence case, specific and punchy, leads with the consequence or the contradiction when the reporting "
-    "states one; no emoji, no label words (BREAKING, JUST IN), no clickbait.\n"
+    "states one; no emoji, no label words (BREAKING, JUST IN), no clickbait. Write it in your own words; a plain factual headline is "
+    "fine. Keep every figure's limit (\"nearly 5%\", \"up to $500M\", \"more than 100\"). When a figure covers a period the reporting "
+    "names (a month, a quarter, a year), the headline names it too (\"fell 23% in November\", never \"drops 23%\"). Something the "
+    "reporting says is still to come (\"starts trading Thursday\", \"will vote\") stays to come: never write it as done.\n"
     "short: the same story in at most 60 characters, for the picture.\n"
     "context: one or two sentences (max 230 characters) with the most telling figures and who is involved.\n"
     "stakes: one sentence (max 140 characters) on market consequences, winners or losers, ONLY if the reporting states them; else \"\".\n"
@@ -449,16 +495,30 @@ async def model_copy(settings: Any, ev: Any, rows: list[Any], transport: Any = N
     return c
 
 
+FEED_TAIL = re.compile(r"\s*The post .{0,300}? appeared first on [^.\n]*\.?", re.S)  # a WordPress feed's footer, not reporting
+
+
+def _clean_summary(text: str) -> str:
+    return FEED_TAIL.sub("", text or "").strip()
+
+
 def reporting(ev: Any, rows: list[Any] | None) -> str:
     """The reporting a model writes from: each outlet's headline and summary of THIS report (never another development's), and our price data."""
     from app.newsdesk import viral as _viral
 
     rows = [x for x in rows or [] if _viral.same_article(ev, x)]
-    told ="\n\n".join(f"{getattr(x, 'source', '')}: {getattr(x, 'title', '')}\n{(getattr(x, 'summary', '') or '')[:700]}" for x in (rows or [])[:3]) \
-        or f"{getattr(ev, 'title', '')}\n{getattr(ev, 'summary', '')}"
+    told ="\n\n".join(f"{getattr(x, 'source', '')}: {getattr(x, 'title', '')}\n{_clean_summary(getattr(x, 'summary', ''))[:700]}" for x in (rows or [])[:3]) \
+        or f"{getattr(ev, 'title', '')}\n{_clean_summary(getattr(ev, 'summary', ''))}"
     f = ev.facts or {}
     if f.get("price_tag") or f.get("price_check"):
         told += f"\n\nOur price data: {f.get('price_tag') or ''} {f.get('price_check') or ''}"
+    from datetime import datetime as _dt, timezone as _tz
+
+    when = getattr(ev, "released_at", None) or getattr(ev, "created_at", None) or _dt.now(_tz.utc)
+    # the writer must know when the post goes out: "starts trading Thursday", written on Wednesday, is not "debuts" (12-04 previews)
+    told += f"\n\nThis post goes out on {when:%A %d %B %Y}, {when:%H:%M} UTC: say what has happened by then, and what is still to come as still to come."
+    if f.get("published_at"):
+        told += f" The reporting was published {str(f['published_at'])[:16].replace('T', ' ')} UTC."
     from app.newsdesk import viral
 
     return told + viral.reporting_extra(ev)
@@ -515,9 +575,14 @@ async def _write(settings: Any, ev: Any, rows: list[Any] | None = None, transpor
     rejected: list[str] = []
 
     def check(c: Copy) -> list[str]:
-        return verify_copy(c, src) + viral.draft_problems(ev, c, rows) + (list(extra(c, src)) if extra is not None else [])
+        from app.newsdesk import moves
 
-    named = " ".join([getattr(ev, "summary", "") or "", *[getattr(r, "summary", "") or "" for r in rows or []]])  # sentence-case text: where names show
+        return verify_copy(c, src) + viral.draft_problems(ev, c, rows) + (list(extra(c, src)) if extra is not None else []) \
+            + (headline_problems(c.headline, ev, rows) if getattr(ev, "kind", "") in ("news", "update") else []) \
+            + moves.cross_problems(getattr(ev, "facts", None), {"headline": c.headline, "short": c.short, "context": c.context, "stakes": c.stakes,
+                                                                "question": c.question})
+
+    named = " ".join([_clean_summary(getattr(ev, "summary", "")), *[_clean_summary(getattr(r, "summary", "")) for r in rows or []]])  # sentence-case text: where names show
     drafted = local_copy(ev)
     if drafted is not None:
         drafted.headline = sentence_case(drafted.headline, named)
@@ -555,14 +620,33 @@ async def _write(settings: Any, ev: Any, rows: list[Any] | None = None, transpor
 EMOJI_RX = re.compile("[\U0001F000-\U0001FAFF☀-➿️]")
 
 
+# X auto-links a bare domain ("pricechat.live", "Reuters.com") and counts it as a 23-character link too
+BARE_DOMAIN = re.compile(r"(?<![\w@$/.-])(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|live|news|ai|app|uk|us|eu|de|fr|jp|xyz|info|biz|tv|me|gg|fi)"
+                         r"(?:/[^\s]*)?(?![\w-])", re.I)
+X_LIGHT = ((0, 4351), (8192, 8205), (8208, 8223), (8242, 8247))  # twitter-text v3: these code points weigh 1, every other one 2
+
+
+def _x_char(ch: str) -> int:
+    o = ord(ch)
+    if o in (0xFE0F, 0x200D) or 0x1F3FB <= o <= 0x1F3FF:
+        return 0  # emoji joiners, variation selectors and skin tones belong to the emoji before them
+    if EMOJI_RX.match(ch):
+        return 2
+    return 1 if any(a <= o <= b for a, b in X_LIGHT) else 2
+
+
 def x_length(text: str) -> int:
-    """X's weighted length: a link is 23, an emoji 2, everything else 1 (close enough for Latin text)."""
+    """X's weighted length, by its own rules (twitter-text v3): every link, with or without https:// (a bare "example.com" is linked
+    too), counts 23; an emoji counts 2 (with its joiners and modifiers); Latin, Greek, Cyrillic, Arabic, Hebrew and common punctuation
+    count 1; CJK and other scripts count 2. A $CASHTAG is ordinary text."""
     n = 0
     for part in re.split(r"(https?://\S+)", text):
         if part.startswith(("http://", "https://")):
             n += X_URL_WEIGHT
-        else:
-            n += len(part) + len(EMOJI_RX.findall(part))
+            continue
+        pieces = BARE_DOMAIN.split(part)
+        n += X_URL_WEIGHT * (len(pieces) - 1)
+        n += sum(_x_char(ch) for piece in pieces for ch in piece)
     return n
 
 
@@ -737,8 +821,14 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
         said = " ".join([str(getattr(ev, "summary", "") or ""), *(str(getattr(r, "summary", "") or "") for r in rows or [])])
         chart = clean.is_chart_post(ev)
         note = data_note(ev)
-        x = clean.x_caption(c, links, prefix=pre, with_links=x_links, outlets=outs, case_source=said, chart=chart, data_note=note)
-        html, plain, checked = clean.telegram_caption(c, links, prefix=pre, outlets=outs, case_source=said, chart=chart, data_note=note)
+        if getattr(ev, "kind", "") in ("news", "update") and not chart and not note:
+            # owner, 2026-12-04: the uploaded picture, one short headline, the source named (attribution kept, never a large article
+            # preview: a photo's caption shows none) and @thepricechat. No description, on Telegram and X alike
+            x = clean.headline_x(c, links, prefix=pre, outlets=outs)
+            html, plain, checked = clean.headline_caption(c, links, prefix=pre, outlets=outs)
+        else:
+            x = clean.x_caption(c, links, prefix=pre, with_links=x_links, outlets=outs, case_source=said, chart=chart, data_note=note)
+            html, plain, checked = clean.telegram_caption(c, links, prefix=pre, outlets=outs, case_source=said, chart=chart, data_note=note)
     else:
         note = data_note(ev)
         if note:  # classic: the measured figures' reference and "Market data:" line are the context paragraph
@@ -753,6 +843,13 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
     src = f"{source_text_of(ev, rows)} {line}"
     allowed = [x_.url for x_ in links]
     names = [x_.name for x_ in links if x_.kind != "pricechat"] or outlets_of(ev)[:1]
+    from app.newsdesk import moveline
+
+    if (one := moveline.desk_line(ev, "telegram")):  # owner, 2026-12-03: a price move is one sentence on both platforms, in every style
+        x = moveline.desk_line(ev, "x")
+        html, plain = moveline.telegram(one)
+        checked = one
+        names = []  # the chart names its data source; the sentence carries no source line
     rx = checks.check_post(x, source_text=src, source_names=names, breaking=breaking, links=allowed)
     rt = checks.check_post(checked, source_text=src, source_names=names, breaking=breaking, links=allowed, max_len=TG_CAPTION_LIMIT)  # the story, not the signature
     all_checks = [{**c_, "platform": "x"} for c_ in rx.checks] + [{**c_, "platform": "telegram"} for c_ in rt.checks]
@@ -762,6 +859,11 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
     if empty:
         all_checks.append({"check": "substance", "passed": False, "detail": empty, "platform": "both"})
     worded = True
+    if getattr(ev, "kind", "") in ("news", "update"):  # the headline says no more than the reporting, as of when it posts (owner, 2026-12-04)
+        wrong = headline_problems(c.headline, ev, rows)
+        all_checks.append({"check": "accurate headline", "passed": not wrong, "detail": "; ".join(wrong) or "figures and timing as reported",
+                           "platform": "both"})
+        worded = worded and not wrong
     if style == "wire":  # the wire style's wording rules, on exactly what each platform says
         for platform, text in (("x", x), ("telegram", checked)):
             problems = checks.wording_problems(checks.story_of(text), src) + checks.qualifier_problems(checks.story_of(text), src)

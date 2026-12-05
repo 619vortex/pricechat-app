@@ -225,6 +225,7 @@ async def test_a_routine_move_is_not_news_and_the_slot_stays_empty(db: Session) 
     assert db.scalar(select(NdEvent).where(NdEvent.status == "released")) is None
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo of the exchange: this test is about the words
 async def test_a_verified_story_goes_out_as_picture_headline_and_source_and_nothing_else(db: Session) -> None:
     verified(db, "Bybaz exchange says hackers drained $400 million from its hot wallet", now=SLOT, hours=0.2)
     now = SLOT + timedelta(minutes=2)
@@ -232,12 +233,26 @@ async def test_a_verified_story_goes_out_as_picture_headline_and_source_and_noth
     tg = Tg()
     await lane.tick(db, get_settings(), tg, now, quotes={})
     sent = tg.sent[0]
-    # Price Chat News (2026-11-11): a written caption with context, the byline, the verification line and the outlets' own article links
-    assert sent["card"] is False and sent["text"].startswith("<b>Bybaz exchange says hackers drained $400M from its hot wallet</b>")
+    # Price Chat News (2026-11-11, the classic layout): a written caption with context, the byline, the verification line and the outlets'
+    # own article links, as the uploaded photo's caption (a photo caption never shows a link preview)
+    assert sent["card"] is True and sent["text"].startswith("<b>Bybaz exchange says hackers drained $400M from its hot wallet</b>")
     assert "Price Chat News" in sent["text"] and "Verified across 2 outlets" in sent["text"] and '<a href="https://' in sent["text"]
     assert "PRICE ALERT" not in sent["text"] and "#" not in sent["text"] and "exclusive" not in sent["text"].lower()
     seen = lane.settings_row(db).state["recent_visuals"]
-    assert seen[-1]["kind"] == "text"  # no real photo of the exchange: clean text, not a typographic headline card (owner, 2026-11-19)
+    assert seen[-1]["kind"] == "photo" and "preview_url" not in sent
+
+
+async def test_a_verified_story_with_no_real_photo_is_held_never_sent_with_the_articles_preview(db: Session) -> None:
+    """No real photo of the exchange: never a typographic headline card (owner, 2026-11-19), never bare text (2026-11-23), and never the
+    article's link preview (owner, 2026-12-04: "Article previews are NOT acceptable as images"): the story is held."""
+    verified(db, "Bybaz exchange says hackers drained $400 million from its hot wallet", now=SLOT, hours=0.2)
+    now = SLOT + timedelta(minutes=2)
+    await decide(db, now, QUIET)
+    tg = Tg()
+    out = await lane.tick(db, get_settings(), tg, now, quotes={})
+    assert not out["sent"] and tg.sent == []
+    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
+    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held"
 
 
 async def test_a_company_story_gets_a_real_licensed_photo_of_the_company(monkeypatch: pytest.MonkeyPatch) -> None:

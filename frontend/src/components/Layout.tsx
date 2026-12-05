@@ -167,13 +167,19 @@ export function Layout() {
         <nav aria-label="Admin sections">
           {AREAS.map((a) => {
             const n = waiting(a.todo);
-            return (
-              <NavLink key={a.key} to={a.pages[0].to} end className={() => `nav-link${a.key === area.key ? " active" : ""}`} aria-current={a.key === area.key ? "page" : undefined}>
+            return [
+              <NavLink key={a.key} to={a.pages[0].to} end className={() => `nav-link${a.key === area.key && !page.sidebar ? " active" : ""}`}
+                aria-current={a.key === area.key && !page.sidebar ? "page" : undefined}>
                 <span className="nav-icon"><NavIcon name={a.icon} /></span>
                 <span className="nav-label">{a.label}</span>
                 {n > 0 && <span className="nav-count" aria-label={`${n} waiting`}>{n}</span>}
-              </NavLink>
-            );
+              </NavLink>,
+              ...a.pages.filter((p) => p.sidebar).map((p) => (
+                <NavLink key={p.to} to={p.to} className={() => `nav-link nav-sub${p.to === page.to ? " active" : ""}`} aria-current={p.to === page.to ? "page" : undefined}>
+                  <span className="nav-label">{p.label}</span>
+                </NavLink>
+              )),
+            ];
           })}
         </nav>
         <div className="sidebar-foot">

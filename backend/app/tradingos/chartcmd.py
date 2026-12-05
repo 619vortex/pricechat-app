@@ -224,8 +224,6 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
         extra.append(f"Also trades on: {esc(', '.join(listing.alternatives))}")
     if listing.venue == "dex":
         extra.append(f"Pool {esc(listing.pool_name or '')} · token <code>{esc(listing.token_address or '')}</code> · liquidity {readout.usd_short(listing.liquidity)}")
-    if r.rules == "chart rules" and not brief:
-        extra.append("Chart rules: trend, pullback, RSI, MACD and levels from this market's candles")
     if not extra:
         return png, caption, None
     together = caption + "\n\n" + "\n".join(extra)

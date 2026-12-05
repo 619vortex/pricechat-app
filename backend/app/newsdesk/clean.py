@@ -30,13 +30,15 @@ from html import escape as _html_escape
 from typing import Any
 
 import httpx
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from app.telegram import destinations
 
 logger = logging.getLogger(__name__)
 
 STYLE = "clean"
-HANDLE = "@thepricechat"
-HANDLE_URL = "https://t.me/thepricechat"
+HANDLE = destinations.COMMUNITY
+HANDLE_URL = destinations.link(destinations.COMMUNITY)
 W, H = 1600, 900  # a single picture
 CW, CH = 1600, 1000  # a collage: two 795 x 1000 panels, a 10 px seam
 PANEL = (795, 1000)
@@ -48,6 +50,8 @@ CHART_BARS = 96  # 15-minute candles: the last 24 hours
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 UA = {"User-Agent": "Mozilla/5.0 (PriceChatNewsDesk/1.0; +https://pricechat.live)"}
 MAX_SENTENCES = 2  # the headline and at most one supporting sentence (owner, 2026-11-16: concise in every style)
+SECOND_MAX = 150  # clean-posts-v2: a supporting sentence longer than this is left out, not squeezed in
+X_SAFE = 260  # X allows 280 weighted characters; we stay under 260 so a counting difference can never cut a post
 TG_LIMIT = 1024
 # chart posts (owner, 2026-11-15, after a weekly ranking listed all 13 assets under its own chart): the chart carries the data, so the
 # caption is one strong headline and at most one takeaway, never a list of figures, at most three assets, no cashtags on Telegram, and
@@ -152,6 +156,57 @@ def _esc(text: str, quote: bool = False) -> str:
     return _html_escape(text, quote=quote)
 
 
+def headline_caption(c: Any, links: list[Any] | None = None, *, prefix: str = "", outlets: list[str] | None = None) -> tuple[str, str, str]:
+    """Owner, 2026-12-04 ("Restore the clean Watcher Guru-style presentation"; "Preserve source attribution where required, without
+    displaying large article previews"): the uploaded picture carries the caption: one short headline (with its earned label), then the
+    source and @thepricechat on one line. No description. The source is a link on Telegram, which shows no preview under a photo.
+    (HTML, plain with the signature, plain without it: what the checks read.)"""
+    head = str(getattr(c, "headline", "") or "").strip()
+    story = f"{prefix} {head}" if prefix else head
+    lead = f"<b>{_esc(prefix)}</b> {_esc(head)}" if prefix else _esc(head)
+    src_html, src_plain = _source_links(list(links or [])[:1], (outlets or [])[:1])
+    src_html = src_html.replace("🔗 ", "")
+    sig_html = f'<a href="{HANDLE_URL}">{HANDLE}</a>'
+    footer_html = f"{src_html} · {sig_html}" if src_html else sig_html
+    footer_plain = f"{src_plain} · {HANDLE}" if src_plain else HANDLE
+    checked = f"{story}\n\n{src_plain}" if src_plain else story
+    return f"{lead}\n\n{footer_html}", f"{story}\n\n{footer_plain}", checked
+
+
+def headline_x(c: Any, links: list[Any] | None = None, *, prefix: str = "", outlets: list[str] | None = None) -> str:
+    """The same headline on X, under the same uploaded picture, with the source named but not linked (a link would add the article's
+    card) and no description."""
+    head = str(getattr(c, "headline", "") or "").strip()
+    _, src_plain = _source_links(list(links or [])[:1], (outlets or [])[:1])
+    story = f"{prefix} {head}" if prefix else head
+    return f"{story}\n\n{src_plain}" if src_plain else story
+
+
+_QUAL = r"(?:nearly|almost|up\s+to|as\s+much\s+as|at\s+least|more\s+than|over|under|less\s+than|fewer\s+than|as\s+many\s+as)"
+_FIG = r"\$?\d[\d,]*(?:\.\d+)?\s*(?:%|percent|[kmb]n?\b|million|billion|trillion)?"
+_QUALIFIED = re.compile(rf"\b{_QUAL}\s+({_FIG})", re.I)
+_ANY_FIG = re.compile(_FIG, re.I)
+_HEDGE = re.compile(rf"\b(?:{_QUAL[3:-1]}|could|may|might|seen|estimated|about|around|roughly|some)\b", re.I)
+
+
+def _num(fig: str) -> str:
+    return re.sub(r"[^\d.]", "", fig or "").rstrip(".")
+
+
+def dropped_qualifier(headline: str, source: str) -> str:
+    """Why the headline overstates a figure, or "": the reporting gives it only with a limit ("nearly 5%", "up to $500M", "more than 100")
+    and the headline prints it bare ("up 5%", "costs $500M"). Owner, 2026-11-13: accuracy is a hard gate."""
+    qualified = {_num(m.group(1)) for m in _QUALIFIED.finditer(source or "")}
+    if not qualified:
+        return ""
+    plain = {_num(m.group(0)) for m in _ANY_FIG.finditer(_QUALIFIED.sub(" ", source or ""))}
+    for m in _ANY_FIG.finditer(headline or ""):
+        n = _num(m.group(0))
+        if n and n in qualified and n not in plain and not _HEDGE.search((headline or "")[max(0, m.start() - 40):m.start()]):
+            return f"the reporting says {n} only with a limit (nearly, up to, more than...): the headline prints it bare"
+    return ""
+
+
 def prefix_for(ev: Any) -> str:
     f = getattr(ev, "facts", None) or {}
     kicker = str(f.get("kicker") or "")
@@ -160,6 +215,8 @@ def prefix_for(ev: Any) -> str:
     if kicker.startswith("UPDATE") or getattr(ev, "kind", "") == "update":
         return "UPDATE:"
     label = str(getattr(ev, "label", "") or "")
+    if label in (JUST_IN_LABEL, BREAKING_LABEL) and getattr(ev, "slot", "") == "slot":
+        return ""  # owner, 2026-12-04: BREAKING / JUST IN only for genuinely fresh developments, never on a scheduled slot's post
     if label in (JUST_IN_LABEL, BREAKING_LABEL):  # the desk's own label, still true when it goes out: never "JUST IN" on a story hours old
         from app.newsdesk import wire
 
@@ -229,6 +286,18 @@ def _words(t: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9$%.]+", t.lower()) if len(w) > 2}
 
 
+FILLER = re.compile(r"^(?:(?:some |many )?(?:experts|analysts|observers|commentators|reports?) (?:say|said|note|noted|suggest|suggested) "
+                    r"(?:that )?|according to (?:reports?|sources), |it (?:is|was) (?:reported|understood) that )", re.I)
+
+
+def _trim_attribution(s: str) -> str:
+    """Drop a vague lead-in ("Experts say that ...") that only delays the fact; the reporting outlet is credited in the source line. A
+    named source ("Elliptic said", "Zelensky says") is never touched. The words that remain are the source's own, so every claim keeps
+    its check (network.write and checks.check_post read the finished caption)."""
+    t = FILLER.sub("", s.strip())
+    return t[:1].upper() + t[1:] if t != s.strip() and t else s
+
+
 def sentences_of(c: Any, case_source: str = "", *, chart: bool = False) -> list[str]:
     """The headline as a sentence, then up to two more: the context's sentences that add something (not a re-telling of the headline),
     then what it means for markets. An outlet's Title Case Headline is set in sentence case, a word keeping its capital only where the
@@ -248,9 +317,9 @@ def sentences_of(c: Any, case_source: str = "", *, chart: bool = False) -> list[
         s = unboiled(s)
         if not s:
             continue
-        s = _sentence(s)
+        s = _sentence(_trim_attribution(s))
         w = _words(s)
-        if not w or len(w & seen) / len(w) > 0.6:
+        if not w or len(w & seen) / len(w) > 0.6 or len(s) > SECOND_MAX:
             continue
         if chart and (len(_FIGURE.findall(s)) >= 3 or len(assets | set(_assets(s))) > MAX_ASSETS):
             continue  # a list of figures, or more assets than a chart caption names: the chart has them
@@ -310,9 +379,11 @@ def telegram_caption(c: Any, links: list[Any], *, prefix: str = "", outlets: lis
 
 def x_caption(c: Any, links: list[Any], *, prefix: str = "", with_links: bool = True, outlets: list[str] | None = None, case_source: str = "",
               chart: bool = False, data_note: str = "") -> str:
-    """The same story for X: the hook (prefix + the headline with its cashtag), a second sentence when it fits, one source link. One
-    cashtag at most (X refuses API posts with more). data_note (see telegram_caption): the whole note when it fits, else its last sentence
-    (the "Market data: ..." line, which never gives way)."""
+    """The same story for X: the hook (prefix + the headline with its cashtag) and one source link. One cashtag at most (X refuses API
+    posts with more). data_note (see telegram_caption): the whole note when it fits, else its last sentence (the "Market data: ..." line,
+    which never gives way). clean-posts-v2: a second sentence only when it brings the number the hook lacks, and everything under X_SAFE
+    by X's own counting (network.x_length: links and bare domains 23, emoji and CJK 2). A hook that can't fit is shortened at a word,
+    never mid-word, and the link always survives."""
     from app.newsdesk.network import _sentences, x_length
 
     sents = tagged(sentences_of(c, case_source, chart=chart), 1)
@@ -323,13 +394,23 @@ def x_caption(c: Any, links: list[Any], *, prefix: str = "", with_links: bool = 
         notes = [data_note] + ([_sentences(data_note)[-1]] if len(_sentences(data_note)) > 1 else [])
         for note in notes:
             text = "\n\n".join(p for p in [head, note, link] if p)
-            if x_length(text) <= X_LIMIT:
+            if x_length(text) <= X_SAFE:
                 return text
-    for extra in (sents[1:2], []):
+    digit = re.compile(r"\d")
+    second = sents[1:2]
+    extras = [second, []] if second and not digit.search(head) and digit.search(second[0]) and len(head) + len(second[0]) <= 200 else [[]]
+    for extra in extras:
         text = "\n\n".join(p for p in [" ".join([head, *extra]), link] if p)
-        if x_length(text) <= X_LIMIT:
+        if x_length(text) <= X_SAFE:
             return text
-    return head[:X_LIMIT]
+    budget = X_SAFE - (x_length(link) + 2 if link else 0) - 1
+    cut = ""
+    for w in head.split():
+        if x_length(f"{cut} {w}".strip()) > budget:
+            break
+        cut = f"{cut} {w}".strip()
+    cut = cut.rstrip(",;:—-") + "…"
+    return "\n\n".join(p for p in [cut, link] if p)
 
 
 # --------------------------------------------------------------------------------------------------------------- pictures
@@ -482,6 +563,46 @@ def single_photo(photo: Image.Image, credit: str, platform: str = "x") -> tuple[
     return _png(img), {"layout": "photo", "subject": list(box), "frame": list(img.size)}
 
 
+def portrait_photo(photo: Image.Image, credit: str, platform: str = "x") -> tuple[bytes, dict[str, Any]]:
+    """A tall photo of a person without cutting the face (clean-posts-v2; 2026-11-24 framing check: Warsh's tall official portrait was
+    cropped to his tie on X, Sam Altman at TED to his chair and shoes): the whole photo, full height, centred over a softly blurred and
+    darkened enlargement of itself. No pixel of the photo itself is changed beyond a resize."""
+    from PIL import ImageFilter
+
+    from app.newsdesk import photography
+
+    fw, fh = photography.FRAMES["x" if platform == "x" else "telegram"]
+    photo = photo.convert("RGB")
+    back = ImageOps.fit(photo, (fw, fh), method=Image.LANCZOS).filter(ImageFilter.GaussianBlur(28))
+    back = Image.blend(back, Image.new("RGB", (fw, fh), (0, 0, 0)), 0.45)
+    h = fh
+    w = round(photo.width * h / photo.height)
+    if w > fw * 0.62:  # nearly square: let it be wider, never past 62% of the frame
+        w = round(fw * 0.62)
+        h = round(photo.height * w / photo.width)
+    fg = photo.resize((w, h), Image.LANCZOS)
+    back.paste(fg, ((fw - w) // 2, (fh - h) // 2))
+    _small(back, credit, "left")
+    return _png(back), {"layout": "portrait", "subject": [((fw - w) / 2) / fw, 0.0, ((fw + w) / 2) / fw, 1.0], "frame": [fw, fh]}
+
+
+def duo(person: Image.Image, person_credit: str, context: Image.Image, context_credit: str) -> tuple[bytes, dict[str, Any]]:
+    """Two photos side by side (the collage's 795 x 1000 panels): the person the story is about, and the company it is about
+    (clean-posts-v2). Each passed the Visual Editor on its own and keeps its own credit in its own corner."""
+    left, _ = photo_picture(person, person_credit, PANEL)
+    _small(left, person_credit, "left")
+    right, _ = photo_picture(context, context_credit, PANEL)
+    _small(right, context_credit, "left")
+    canvas = Image.new("RGB", (CW, CH), BG)
+    canvas.paste(left, (0, 0))
+    canvas.paste(right, (PANEL[0] + GAP, 0))
+    return _png(canvas), {"layout": "duo"}
+
+
+def _tall(img: Image.Image) -> bool:
+    return img.width < img.height * 1.25  # cropping this to a wide frame would cut the person's head or body
+
+
 def single_chart(bars: list[list[float]], label: str) -> tuple[bytes, dict[str, Any]]:
     return _png(candles_panel(bars, (W, H), label)), {"layout": "chart"}
 
@@ -503,7 +624,12 @@ def line_bars(points: list[tuple[int, float]]) -> list[list[float]]:
 
 # --------------------------------------------------------------------------------------------------------------- data
 async def fetch_bars(client: httpx.AsyncClient, symbol: str, end: datetime | None = None) -> list[list[float]]:
-    """The last CHART_BARS 15-minute candles [t, open, high, low, close] up to `end` from Yahoo Finance (incomplete bars dropped)."""
+    """The last CHART_BARS 15-minute candles [t, open, high, low, close] up to `end` from Yahoo Finance (incomplete bars dropped).
+    Nothing ([]) while Yahoo data is under the owner's licence pause (TERMINAL_UNCLEARED_MARKET_DATA=paused): no Yahoo chart in any picture."""
+    from app.config.settings import get_settings
+
+    if str(getattr(get_settings(), "terminal_uncleared_market_data", "live")) == "paused":
+        return []
     cut = end or datetime.now(timezone.utc)
     window = {"period1": int((cut - timedelta(days=3)).timestamp()), "period2": int(cut.timestamp()), "interval": "15m", "includePrePost": "true"}
     r = await client.get(YAHOO.format(symbol=symbol), params=window, headers=UA, timeout=15)
@@ -549,6 +675,8 @@ def chart_subject(text: str) -> tuple[str, str, str] | None:
 # and no implication of guilt". A controversy story may show the public figure it is about; never a private person, never on a story of
 # violence or death, and never a photo of an arrest, a courtroom, a police scene or a prison (that photo would imply the guilt).
 # an act of violence in the headline: never a person's portrait for it (the war's diplomacy is fine: "Trump tells Xi ... end Ukraine war")
+ACCUSATION = re.compile(r"\b(charged|charges?|indict\w*|arrest\w*|accus\w*|alleg\w*|convict\w*|sentenc\w*|guilty|fraud|bribe\w*|bugging|spy\w*|"
+                        r"espionage|stole|stolen|theft|smuggl\w*|laundering|sued|sues|lawsuit|probe\w*|investigat\w*)\b", re.I)
 ACT_OF_VIOLENCE = re.compile(r"\b(strikes?|struck|attack\w*|kill\w*|dead|deaths?|dies|died|bomb\w*|shell(?:ed|ing)|missiles?|drones?|explosions?|"
                              r"blasts?|shooting|shot|gunm[ae]n|invad\w*|invasion|intercept\w*|wounded|injur\w*|casualt\w*|massacre\w*|"
                              r"assassinat\w*|hostages?|murder\w*|terror\w*|raids?)\b", re.I)
@@ -585,7 +713,9 @@ def person_subject(ev: Any) -> str | None:
     violence or death."""
     from app.newsdesk import photos
 
-    text = f"{getattr(ev, 'headline', '')} {getattr(ev, 'title', '')}"
+    # " | " between them: a name is never read across the seam (2026-12-01: "...RETURN AS NVIDIA CEO" + "Nasdaq rises 7%..." made
+    # "CEO Nasdaq" a person, and the Nasdaq story searched for a portrait of "Nasdaq")
+    text = f"{getattr(ev, 'headline', '')} | {getattr(ev, 'title', '')}"
     name = _named_person(text)
     if not name:
         return None
@@ -614,36 +744,99 @@ def _expectation(b: Any, term: str, is_person: bool) -> str:
     return f"{term}: its recognisable branding (logo, signage, store, headquarters) or its own product"
 
 
+NATIONALITY = {"iran": "Iranian", "israel": "Israeli", "ukrain": "Ukrainian", "russia": "Russian", "china": "Chinese", "chinese": "Chinese",
+               "taiwan": "Taiwanese", "korea": "Korean", "japan": "Japanese", "india": "Indian", "pakistan": "Pakistani", "turk": "Turkish",
+               "saudi": "Saudi", "syria": "Syrian", "yemen": "Yemeni", "venezuela": "Venezuelan", "american": "American", "u.s.": "American"}
+COUNTRY = {"Iranian": "Iran", "Israeli": "Israel", "Ukrainian": "Ukraine", "Russian": "Russia", "Chinese": "China", "Taiwanese": "Taiwan",
+           "Korean": "Korea", "Japanese": "Japan", "Indian": "India", "Pakistani": "Pakistan", "Turkish": "Turkey", "Saudi": "Saudi Arabia",
+           "Syrian": "Syria", "Yemeni": "Yemen", "Venezuelan": "Venezuela", "American": "United States"}
+WOMEN = re.compile(r"\b(women|woman|female|girls?)\b", re.I)
+MILITARY = re.compile(r"\b(military|army|soldiers?|troops|training camp|conscript\w*|armed forces|recruits?|cadets?|navy|air force)\b", re.I)
+# a company's own product is a better picture than its office (owner, 2026-11-12: "reject generic buildings when better images exist")
+PRODUCTS = [(re.compile(r"\bsamsung\b", re.I), re.compile(r"\b(galaxy|phones?|smartphones?|wallet)\b", re.I), "Samsung Galaxy smartphone", ["Samsung Galaxy"], None),
+            (re.compile(r"\bapple\b", re.I), re.compile(r"\b(iphones?|phones?|wallet|pay)\b", re.I), "Apple iPhone", ["iPhone"], None),
+            (re.compile(r"\bnvidia\b", re.I), re.compile(r"\b(chips?|gpus?|blackwell|h100|h200|semiconductors?|graphics)\b", re.I), "Nvidia GPU",
+             ["Nvidia"], re.compile(r"\b(gpu|chip|graphics card|geforce|h100|h200|dgx|blackwell|rtx|tesla v100)\b", re.I)),
+            (re.compile(r"\btesla\b", re.I), re.compile(r"\b(cars?|vehicles?|ev|evs|model [3sxy]|cybertruck|robotaxi)\b", re.I), "Tesla car",
+             ["Tesla Model", "Cybertruck"], None)]
+
+
+def topic_plans(text: str) -> list[tuple[list[str], list[str], Any]]:
+    """(searches, terms one of which the photo must name, extra patterns the photo's words must also match) for what the story is about
+    when that is more specific than a place: a group of people the story is about (Iranian women soldiers for an all-women training
+    camp), a company's product. Searched before the generic building or skyline; the Visual Editor still judges every result."""
+    out: list[tuple[list[str], list[str], Any]] = []
+    low = text.lower()
+    if WOMEN.search(text) and MILITARY.search(text):
+        adj = next((a for k, a in NATIONALITY.items() if k in low), "")
+        if adj:
+            out.append(([f"{adj} female soldiers", f"{adj} women soldiers", f"{adj} army women"], [adj, COUNTRY.get(adj, adj)],
+                        [WOMEN, MILITARY]))  # both: a protest photo of women in Iran must never illustrate a military story
+    for company, about, q, terms, also in PRODUCTS:
+        if company.search(text) and about.search(text):
+            out.append(([q], terms, [also] if also is not None else None))
+    return out
+
+
+def _url_free(p: Any, used: set[str]) -> bool:
+    from app.newsdesk import photos
+
+    keys = {photos._norm_url(u) for u in used if u}
+    return photos._norm_url(p.url) not in keys and photos._norm_url(p.page) not in keys
+
+
 async def find_photo(ev: Any, *, used: set[str], transport: Any, panel: bool, records: list[Any] | None = None,
-                     settings: Any = None) -> tuple[Image.Image, dict[str, Any]] | None:
+                     settings: Any = None, skip_person: bool = False, only_company: bool = False) -> tuple[Image.Image, dict[str, Any]] | None:
     """A licensed photo whose SUBJECT is the story's subject (app/newsdesk/editor): the person first (when a person is the subject and the
     story isn't sensitive), else the company. Every licence and relevance rule of app/newsdesk/photos applies, then the editor's: what
     the photo depicts (a sign, a headquarters, a product, the person; never a generic scene that merely carries the name), its pixels,
     one photo per story, and the vision check when the model is available. None: the post goes as text, never with a stand-in."""
     from app.newsdesk import editor, photography, photos, visual
 
+    if not editor.can_look(settings):
+        # owner, 2026-11-19: without a visual check a searched photo is never published, so nothing is searched: no Commons or Openverse
+        # requests that can only end in a refusal (2026-11-24: production's two Openverse 504s were such searches for a war story)
+        logger.info("visual editor: no search for event %s: the vision check is off (library photos only)", getattr(ev, "id", None))
+        return None
     b = editor.brief(ev)
     sensitive = visual.is_sensitive(ev)
-    plans: list[tuple[list[str], list[str]]] = []
-    person = person_subject(ev)
+    plans: list[tuple[list[str], list[str], Any]] = []
+    person = None if skip_person else person_subject(ev)
     if person and b.cls not in ("conflict", "disaster"):
-        plans.append(([person, f"{person} portrait"], [person]))  # its own search: the person is the subject (see the neutral filter below)
+        plans.append(([person, f"{person} portrait"], [person], None))  # its own search: the person is the subject (neutral filter below)
+    text = f"{ev.headline} {ev.title}"
+    if not only_company and b.cls not in ("conflict", "disaster"):
+        plans += topic_plans(text)  # a product or the group the story is about, before a building
     # the company or institution the story is about, never a city or country stand-in (2026-11-16 audit: the Kremlin skyline on a
     # satellite story, the Knesset on a Gaza strike)
-    queries = [(q, must) for q, must in visual.subject_queries(f"{ev.headline} {ev.title}") if must not in STAND_INS]
+    queries = [(q, must) for q, must in visual.subject_queries(text) if must not in STAND_INS]
+    if only_company:
+        queries = [(q, must) for q, must in queries if visual.COMPANIES.search(must)]
     if b.cls in ("conflict", "disaster"):
         queries = [(f"{p} {w}", p) for p in b.places[:2] for w in ("attack", "damage", str(b.year or ""))]  # the event, where it happened
     for term in dict.fromkeys(must for _, must in queries):
-        plans.append(([q for q, must in queries if must == term], [term]))
+        plans.append(([q for q, must in queries if must == term], [term], None))
     story = f"{getattr(ev, 'headline', '')}. {getattr(ev, 'title', '')}"
     looks = 0
     async with httpx.AsyncClient(transport=transport) as client:
-        for qs, terms in plans:
+        for qs, terms, also in plans:
             is_person = person is not None and terms == [person]
             try:
-                found = await photos.discover(client, qs, terms, used=used, sensitive=sensitive and not is_person, panel=panel)
+                found = []
+                if is_person:  # Wikidata's own picture of the person first: a recognisable portrait, not a hall that mentions them
+                    try:
+                        found = [p for p in await photos.wikidata_portraits(client, person) if _url_free(p, used)]
+                    except Exception as e:  # noqa: BLE001
+                        logger.info("clean: wikidata portrait failed (%s)", type(e).__name__)
+                found += await photos.discover(client, qs, terms, used=used, sensitive=sensitive and not is_person, panel=panel or is_person,
+                                               person=is_person)
+                if also:  # every extra pattern must match the photo's own words
+                    found = [p for p in found if all(rx.search(f"{p.title} {p.description} {' '.join(p.tags)}") for rx in also)]
                 if is_person and sensitive:  # a controversy: only a neutral photo of them (no arrest, court, police or protest scene)
                     found = [p for p in found if not NOT_NEUTRAL.search(f"{p.title} {p.description} {' '.join(p.tags)}")]
+                if is_person:  # never a wide shot of the person when a close one exists
+                    close = [p for p in found if photos.composition(p, person=True) > -1]
+                    found = close or found
             except Exception as e:  # noqa: BLE001
                 logger.info("clean: photo discovery failed (%s)", type(e).__name__)
                 continue
@@ -657,7 +850,7 @@ async def find_photo(ev: Any, *, used: set[str], transport: Any, panel: bool, re
                 if (why := editor.reuse_problem(p.url, ev, records or [])):
                     logger.info("visual editor: skip %s: %s", p.title[:80], why)
                     continue
-                img = await photos.fetch(client, p, min_width=photos.PANEL_MIN_WIDTH if panel else photos.MIN_WIDTH)
+                img = await photos.fetch(client, p, min_width=500 if is_person else photos.PANEL_MIN_WIDTH if panel else photos.MIN_WIDTH)
                 if img is None:
                     continue
                 if (why := editor.pixel_problem(img)):
@@ -849,7 +1042,8 @@ def text_only(base: dict[str, Any], why: str = "") -> tuple[bytes, dict[str, Any
 
 
 async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = None, market: Any = None, now: datetime | None = None,
-                  db: Any = None, platform: str = "telegram", records: list[Any] | None = None) -> tuple[bytes, dict[str, Any]]:
+                  db: Any = None, platform: str = "telegram", records: list[Any] | None = None,
+                  exclude: set[str] | None = None) -> tuple[bytes, dict[str, Any]]:
     """The clean picture for an event and what it was made of (stored on the event: X redraws the same photograph in its own frame).
 
     Owner, 2026-11-19 (second brief): beautiful, relevant, real photographs by default; the caption carries the news and the numbers.
@@ -859,13 +1053,15 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
     3. A war or a disaster: a dated photograph of the event itself, or text. Never a stand-in.
     4. A person the story is about, then the subject the headline names first: the editor's library photograph, else the most striking
        licensed photo whose record shows the subject (app/newsdesk/editor).
-    5. A live outage with no photograph: the outage card. Otherwise text only."""
-    from app.newsdesk import editor, photography, visual
+    5. A live outage with no photograph: the outage card. Otherwise text only.
+    `exclude`: the photos the owner turned down for this story (Terminal Regenerate): never chosen, from the library or a search."""
+    from app.newsdesk import editor, emblems, photography, visual
 
     now = now or datetime.now(timezone.utc)
     fmt = "x" if platform == "x" else "tg"
     f = ev.facts or {}
-    used = used or set()
+    exclude = set(exclude or ())
+    used = (used or set()) | exclude
     base = {"style": STYLE}
     b = editor.brief(ev)
     kind = getattr(ev, "kind", "")
@@ -900,45 +1096,89 @@ async def picture(ev: Any, *, used: set[str] | None = None, transport: Any = Non
             return text_only(base, "no verified series")
         subject = photography.subject_for_symbol(str(f.get("coin") or (f.get("tickers") or [""])[0] or ""), str(f.get("name") or ev.headline))
     if subject is not None:
-        got = await photography.library_photo(subject, transport=transport, records=records)
+        got = await photography.library_photo(subject, transport=transport, records=records, exclude=exclude)
         if got is not None:
             return _photo_out(got, base, platform)
         return text_only(base, f"no {subject.name} photograph available")
     if kind in ("data", "market", "recap"):
         return text_only(base, "no photograph of this asset")
-    text = f"{ev.headline} {ev.title}"
+    # the source's title first when the headline is set in capitals (photography.story_text: "XI" hid Xi Jinping, 2026-11-24 audit)
+    text = photography.story_text(str(ev.headline or ""), str(ev.title or ""))
     # the people a story is about (owner, 2026-11-19: "Trump/Xi/Zelensky story -> relevant real photograph of the people"), from the
     # editor's people library: before a company or market subject only when named first, and never for an act of violence (a war's diplomacy
-    # is about the leaders; a strike is about the strike: its own photograph or text)
+    # is about the leaders; a strike is about the strike: its own photograph or text). A broad subject (stock markets in general) never
+    # comes before a person the story names.
     who = photography.people_of(text)
     lib_at = photography.subject_of(text)
-    lib_pos = lib_at.rx().search(text).start() if lib_at is not None else len(text)  # type: ignore[union-attr]
+    lib_pos = lib_at.rx().search(text).start() if lib_at is not None and not lib_at.fallback else len(text)  # type: ignore[union-attr]
     if who is not None and who[1] <= lib_pos and not ACT_OF_VIOLENCE.search(text):
-        got = await photography.library_photo(who[0], transport=transport, records=records)
+        got = await photography.library_photo(who[0], transport=transport, records=records, exclude=exclude)
         if got is not None:
             return _photo_out(got, base, platform)
-    if b.cls in ("conflict", "disaster"):  # the event itself, dated, or nothing
+    if b.cls in ("conflict", "disaster"):  # the event itself, dated; else a map of where it happened (owner, 2026-12-04), else nothing
         got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)
-        return _photo_out(got, base, platform) if got is not None else text_only(base, f"no dated photograph of this {b.cls}")
-    text = f"{ev.headline} {ev.title}"
+        if got is not None:
+            return _photo_out(got, base, platform)
+        if (pic := await _emblem(ev, text, b.cls, platform, transport, base)) is not None:
+            return pic
+        return text_only(base, f"no dated photograph or map of this {b.cls}")
     person = person_subject(ev)
     lib = photography.subject_of(text)
-    if person and not (lib and lib.rx().search(text).start() < text.find(person.split()[-1])):
+    if person and not (lib and not lib.fallback and lib.rx().search(text).start() < text.find(person.split()[-1])):
         got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)  # the person first in its plans
         if got is not None:
-            return _photo_out(got, base, platform)
+            return await _person_out(got, ev, text, used, transport, records, base, platform)
+    # owner, 2026-12-04: "Use a relevant company logo when a person's photo is unavailable." The story leads with a person the library knows
+    # but no photograph of them can be used (none in the library, every file failing the live licence or pixel checks, or a death or
+    # violence story, where a face is never shown): their company or institution (emblems.PERSON_ORG) instead of a hold: its photograph from
+    # the library (a company's own sign, a central bank's building; never another portrait), else its logo, seal or flag
+    if who is not None and who[1] <= lib_pos and (org := emblems.PERSON_ORG.get(who[0].key)):
+        org_lib = photography.BY_KEY.get(org)
+        if org_lib is not None and org_lib.key not in photography.PORTRAITS:
+            got = await photography.library_photo(org_lib, transport=transport, records=records, exclude=exclude)
+            if got is not None:
+                return _photo_out(got, base, platform)
+        if (pic := await _emblem(ev, text, b.cls, platform, transport, base, logo_first=org)) is not None:
+            return pic
+    if lib is not None and lib.key in photography.PORTRAITS and (pic := await _emblem(ev, text, b.cls, platform, transport, base, logo_first=lib.key)) is not None:
+        return pic  # owner, 2026-12-04: a company's own logo rather than its chief's portrait (12-02: Binance's hacking story showed CZ)
+    if lib is not None and lib.key in photography.PORTRAITS and (ACT_OF_VIOLENCE.search(text) or ACCUSATION.search(text)):
+        # a company shown by its chief's portrait: never on a story of violence (validation.audit_image's rule, applied before), and never on
+        # a charge, arrest or crime story, where the face reads as the accused's (audit 2026-12-01, TG81: "Saudi national charged in OpenAI
+        # bugging" carried Sam Altman's portrait). The company's own logo instead, when the emblem library has it (owner, 2026-12-04)
+        if (pic := await _emblem(ev, text, b.cls, platform, transport, base, logo_first=lib.key)) is not None:
+            return pic
+        lib = None
+    if lib is not None and not photography.asset_leads(text, lib):
+        lib = None  # owner, 2026-12-04: a stock coin or oil field only for a story about the asset itself (photography.asset_leads)
     if lib is not None:
-        got = await photography.library_photo(lib, transport=transport, records=records)
+        got = await photography.library_photo(lib, transport=transport, records=records, exclude=exclude)
         if got is not None:
             return _photo_out(got, base, platform)
     got = await find_photo(ev, used=used, transport=transport, panel=False, records=records)
     if got is not None:
-        return _photo_out(got, base, platform)
-    if b.cls in ("outage", "cyber") and b.incident is not None:  # no photograph of the service: its name and status, nothing invented
-        got = _template("outage", _outage(ev, b, None), fmt, base)
-        if got:
-            return got
-    return text_only(base, f"no photograph shows this {b.cls} story's subject")
+        return await _person_out(got, ev, text, used, transport, records, base, platform)
+    # owner, 2026-12-04: no photograph, but the story names an agency, a company or a country: its seal, logo or flag from the emblem
+    # library (app/newsdesk/emblems: real, licence-checked files, never a drawn poster)
+    if (pic := await _emblem(ev, text, b.cls, platform, transport, base)) is not None:
+        return pic
+    # owner, 2026-12-01 (URGENT): no relevant, licensed, verified photograph -> no picture; no drawn poster stands in (the outage graphic
+    # was such a stand-in)
+    return text_only(base, f"no photograph or emblem shows this {b.cls} story's subject")
+
+
+async def _emblem(ev: Any, text: str, cls: str, platform: str, transport: Any, base: dict[str, Any], logo_first: str = "") -> tuple[bytes, dict[str, Any]] | None:
+    from app.newsdesk import emblems
+
+    e = emblems.choose(text, str(getattr(ev, "summary", "") or ""), event_class=cls, logo_first=logo_first)
+    if e is None:
+        return None
+    got = await emblems.picture(e, platform, transport=transport)
+    if got is None:
+        return None
+    data, meta = got
+    logger.info("visual editor: event %s gets the %s of %s", getattr(ev, "id", None), e.kind, e.name)
+    return data, {**base, **meta}
 
 
 async def _quote_check(ev: Any, transport: Any, now: datetime | None, db: Any) -> Any:
@@ -965,10 +1205,33 @@ async def _quote_check(ev: Any, transport: Any, now: datetime | None, db: Any) -
     return visual.verify_quote_move(ev, quotes, now)
 
 
+async def _person_out(got: tuple[Image.Image, dict[str, Any]], ev: Any, text: str, used: set[str], transport: Any, records: list[Any] | None,
+                      base: dict[str, Any], platform: str) -> tuple[bytes, dict[str, Any]]:
+    """A searched photo as the post's picture. When it is of the person the story is about and the story names a company, the company's
+    own photo beside it (clean-posts-v2: "the person and their company, side by side"), each found and checked by the Visual Editor on
+    its own; otherwise the photo alone (a tall portrait shown whole)."""
+    from app.newsdesk import visual
+
+    img, pmeta = got
+    if pmeta.get("person") and visual.COMPANIES.search(text):
+        ctx = await find_photo(ev, used=used | {pmeta.get("url", ""), pmeta.get("page", "")}, transport=transport, panel=True,
+                               records=records, skip_person=True, only_company=True)
+        if ctx is not None:
+            cimg, cmeta = ctx
+            credit, ccredit = image_credit(pmeta), image_credit(cmeta)
+            data, meta = duo(img, credit, cimg, ccredit)
+            return data, {**base, **pmeta, **meta, "kind": "photo", "credit_line": credit, "context_credit": ccredit,
+                          "context_photo": {k: cmeta.get(k) for k in ("url", "page", "title", "credit", "licence", "editor")}}
+    return _photo_out(got, base, platform)
+
+
 def _photo_out(got: tuple[Image.Image, dict[str, Any]], base: dict[str, Any], platform: str) -> tuple[bytes, dict[str, Any]]:
     img, pmeta = got
     credit = image_credit(pmeta)
-    data, meta = single_photo(img, credit, platform)
+    if pmeta.get("person") and _tall(img):  # a person's tall photo is shown whole, never cropped to the tie or the shoes
+        data, meta = portrait_photo(img, credit, platform)
+    else:
+        data, meta = single_photo(img, credit, platform)
     return data, {**base, **pmeta, **meta, "kind": "photo", "credit_line": credit}
 
 
@@ -987,17 +1250,22 @@ async def redraw(ev: Any, meta: dict[str, Any], *, transport: Any = None, db: An
     """The same clean picture again from what was stored (X posts what Telegram showed): the same photo, the same template with the same
     verified figures (in X's 16:9 format when it is for X)."""
     layout = meta.get("layout")
-    if layout == "text":
-        return b"", meta  # a text post on Telegram stays a text post on X
+    if layout in ("text", "link_preview"):
+        return b"", meta  # a text post on Telegram stays one on X; the article's preview is Telegram's own and is never redrawn or re-uploaded
     if meta.get("template") and meta.get("template_args"):
         fmt = "x" if platform == "x" else "tg"
         data, tmeta = render(str(meta["template"]), meta["template_args"], fmt)
         return data, {**meta, **tmeta}
-    if layout in ("collage", "photo") and meta.get("url"):
+    if layout in ("collage", "photo", "portrait", "duo") and meta.get("url"):
         img = await download(meta["url"], transport)
         credit = str(meta.get("credit_line") or image_credit(meta))
         if layout == "collage":
             return collage(img, credit, meta.get("bars") or [], str(meta.get("label") or ""))[0], meta
+        if layout == "portrait":
+            return portrait_photo(img, credit, platform)[0], meta
+        if layout == "duo" and (meta.get("context_photo") or {}).get("url"):
+            ctx = await download(meta["context_photo"]["url"], transport)
+            return duo(img, credit, ctx, str(meta.get("context_credit") or ""))[0], meta
         return single_photo(img, credit, platform)[0], meta
     if layout == "chart" and meta.get("bars"):
         return single_chart(meta["bars"], str(meta.get("label") or ""))[0], meta

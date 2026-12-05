@@ -64,9 +64,10 @@ def age_at_release(ev: Any) -> float | None:
     f = getattr(ev, "facts", None) or {}
     released = _utc(getattr(ev, "released_at", None))
     first = None
-    if f.get("published_at"):
+    key = "first_reported_at" if f.get("first_reported_at") else "published_at"  # the first report, not the newest outlet (QA 2026-12-04)
+    if f.get(key):
         try:
-            first = _utc(datetime.fromisoformat(str(f["published_at"])))
+            first = _utc(datetime.fromisoformat(str(f[key])))
         except ValueError:
             first = None
     first = first or _utc(getattr(ev, "first_seen", None))

@@ -3,11 +3,11 @@
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.telegram import destinations
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DATA_DIR = PROJECT_ROOT / "data"
 SEED_DIR = Path(__file__).resolve().parents[2] / "seeds"  # backend/seeds, wherever the backend folder is deployed
@@ -138,21 +138,22 @@ class Settings(BaseSettings):
     # real payment can be verified end to end before anyone else can pay (docs/hardening/FIRST-PAYMENT.md). The owner sets
     # VPN_PAYMENTS_PUBLIC=true on Railway only after that.
     vpn_payments_public: bool = False
+    # Who gets Kiwi VPN free while Admin has both payments and the trial off (app/vpn/community.py). community (the default):
+    # only Passports linked to a Telegram account that is in the community group; everyone: every signed-in Passport.
+    vpn_free_scope: str = Field("community", pattern="^(community|everyone)$")
+    vpn_community_group: str = ""  # the group checked; empty = predictions_group (@thepricechat)
     # The website's chat bubble: a read-only preview of the PUBLIC Telegram group (first names only). Off = no bubble.
     website_chat_enabled: bool = True
-    # Pokémon Portfolio. Photos: a PRIVATE S3-compatible bucket (Railway bucket: endpoint, region, key id, secret, name).
-    # Without a bucket, development stores photos under portfolio_upload_dir; production refuses uploads.
+    # Private S3-compatible bucket (Railway bucket: endpoint, region, key id, secret, name), named after the retired card
+    # Portfolio that introduced it: the nightly database backup (services/db_backup.py) and Brand Manager media use it.
+    # Without a bucket, development stores files under portfolio_upload_dir.
     portfolio_bucket: str | None = None
     portfolio_s3_endpoint: str | None = None
     portfolio_s3_region: str | None = None
     portfolio_s3_key_id: SecretStr | None = None
     portfolio_s3_secret: SecretStr | None = None
     portfolio_upload_dir: Path = DATA_DIR / "uploads"
-    # Card scanner (Scrydex Vision, 5 credits a scan) and the AI condition assistant (Anthropic vision): daily limits
-    portfolio_scans_per_day: int = Field(40, ge=0, le=1000)  # per member
-    portfolio_scans_total_per_day: int = Field(1500, ge=0)  # whole site (credit protection)
     anthropic_api_key: SecretStr | None = None
-    condition_model: str = "claude-sonnet-5-5"
     # Kiwi AI Investment Committee (app/committee). Backend: auto | vortex | router | anthropic | openai | rules. Model names
     # for the paid backends come from here only (none hardcoded); keys from ANTHROPIC_API_KEY / OPENAI_API_KEY or the store.
     committee_backend: str = "auto"
@@ -167,24 +168,6 @@ class Settings(BaseSettings):
     committee_daily_usd: float = Field(2.0, ge=0)
     committee_call_timeout_seconds: float = Field(90.0, ge=5)
     openai_api_key: SecretStr | None = None
-    portfolio_conditions_per_day: int = Field(5, ge=0, le=100)  # per member
-    portfolio_conditions_total_per_day: int = Field(300, ge=0)
-    # Card Marketplace (docs/MARKETPLACE.md). "simulation": sandbox listings + simulated USDT payments only. "live" is refused
-    # by app.market.compliance unless every launch gate is met (explicit approval, payment/vault/KYC partners, PostgreSQL).
-    market_mode: Literal["off", "simulation", "live"] = "simulation"
-    market_live_approved: bool = False
-    market_payment_partner: str | None = None  # a regulated USDT payment / escrow provider (none contracted yet)
-    market_vault_partners: str = ""  # comma-separated approved vault partners (none contracted yet)
-    market_kyc_provider: str | None = None
-    market_seller_fee_bps: int = Field(500, ge=0, le=2000)  # platform fee taken from the seller's proceeds
-    market_buyer_fee_bps: int = Field(0, ge=0, le=1000)
-    market_high_value_cents: int = Field(100_000, ge=0)  # listings at/above this need a level-2 verified seller
-    market_blocked_countries: str = "CU,IR,KP,SY,RU,BY,MM"  # sanctions block-list (ISO-2); legal review must confirm
-    market_order_minutes: int = Field(30, ge=5, le=240)  # time to pay before a reservation expires
-    market_offer_hours: int = Field(48, ge=1, le=336)
-    # TESTNET payments (no value): the owner's receiving TEST wallet (an address only, never a key). Unset = testnet off.
-    market_testnet_receive: str | None = None
-    market_testnet_rpc: str = "https://ethereum-sepolia-rpc.publicnode.com"  # read-only Sepolia JSON-RPC
     email_from: str = "Price Chat <login@pricechat.live>"
     email_code_minutes: int = Field(10, ge=3, le=30)
     # Telegram's Login Widget needs a public domain (BotFather /setdomain); locally members link Telegram by
@@ -205,16 +188,6 @@ class Settings(BaseSettings):
     x_oauth2_revoke_url: str = "https://api.x.com/2/oauth2/revoke"
     # Combot (official API v5, group admin's API key) for legacy Telegram reputation
     combot_api_key: SecretStr | None = None
-    # --- Pokémon Vintage Market Cap providers (all optional) ---
-    # PSA Public API bearer token (cert verification + spec population). .env name PSA_API_KEY (PSA_API_TOKEN also read).
-    psa_api_token: SecretStr | None = Field(None, validation_alias=AliasChoices("psa_api_key", "psa_api_token"))
-    ebay_client_id: SecretStr | None = None
-    ebay_client_secret: SecretStr | None = None
-    ebay_dev_id: SecretStr | None = None  # identifies the developer account; OAuth client credentials don't need it
-    pricecharting_api_key: SecretStr | None = None  # PRICECHARTING_API_KEY; internal use only unless PriceCharting grants a display licence
-    pricecharting_api_base: str = "https://www.pricecharting.com"
-    ebay_api_base: str = "https://api.ebay.com"
-    ebay_marketplace: str = "EBAY_US"
     # --- Brand Manager (docs/BRAND_MANAGER.md): the AI social media manager, TikTok first ---
     # TikTok app (developers.tiktok.com): Client key + Client secret saved on Settings › API keys (or TIKTOK_CLIENT_KEY /
     # TIKTOK_CLIENT_SECRET). Redirect URI to register: {members_public_url}/api/brand-manager/tiktok/callback
@@ -239,46 +212,15 @@ class Settings(BaseSettings):
     bm_tick_seconds: int = Field(60, ge=15, le=3600)
     bm_max_video_mb: int = Field(120, ge=5, le=1024)
     bm_worker_bootstrap_sha256: str | None = None  # sha256 of a worker token kept on the worker machine (see queue.worker_for)
-    # --- Price Chat Vault (docs/VAULT.md): the curated storefront of vintage Japanese cards from approved sellers ---
-    vault_ebay_sellers: str = "mayumicardshop|Mayumi Card Shop"  # username|display name, comma-separated; synced via the Browse API
-    vault_sync_seconds: int = Field(10800, ge=900, le=21600)  # eBay's licence: displayed listings at most 6 h older than eBay's
-    vault_max_age_hours: int = Field(6, ge=1, le=24)  # older than this: price shown as "last checked …", Request to Buy paused
-    vault_ebay_max_pages: int = Field(10, ge=1, le=50)  # 200 listings a page
-    vault_ebay_details_per_sync: int = Field(60, ge=0, le=500)  # getItem calls for new listings' item specifics + photos
-    vault_ebay_daily_calls: int = Field(1500, ge=50, le=5000)  # the Vault's share of eBay's 5,000 calls a day
-    vault_include_graded: bool = False  # the store shows ungraded cards; graded slabs are excluded by the classifier
-    vault_requests_enabled: bool = True  # members can send a Request to Buy (no payment, no reservation)
-    # Paper Exchange (simulated spot + perps trading): retired from the website. Off = member endpoints answer 410 and
-    # its jobs only prune old rows. Data is kept.
-    exchange_enabled: bool = False
-    ebay_cards_per_sync: int = Field(150, ge=1, le=1000)  # scheduled sync: Top 100 + nearest candidates, PSA 10 (1-2 calls each)
-    pokemon_top100_min_history: int = Field(8, ge=2, le=365)  # observations in the last year a Top 100 card needs for a real chart
-    pokemon_top100_max_age_days: int = Field(10, ge=1, le=60)  # a provider valuation older than this is stale
-    pokemon_top100_backfill_requests: int = Field(300, ge=0, le=3000)  # Scrydex credits a Top 100 assessment may spend on history
-    fx_api_base: str = "https://api.frankfurter.dev/v1"  # ECB reference rates (free, no key) for non-USD sales
-    pokemontcg_api_key: SecretStr | None = None  # optional: the Pokémon TCG API works without one at a lower rate limit
-    pokemontcg_api_base: str = "https://api.pokemontcg.io/v2"
-    # Scrydex (paid): graded market prices, PSA population per variant, price history. Headers X-Api-Key + X-Team-ID.
-    scrydex_api_key: SecretStr | None = None
-    scrydex_team_id: SecretStr | None = None
-    scrydex_api_base: str = "https://api.scrydex.com"
-    scrydex_cache_hours: int = Field(12, ge=0)  # responses are cached on disk: re-runs don't spend credits
-    scrydex_cache_dir: Path = DATA_DIR / "cache" / "scrydex"
-    scrydex_max_requests_per_sync: int = Field(150, ge=1, le=5000)  # hard cap per sync run (1 request = 1 credit)
-    tcgdex_api_base: str = "https://api.tcgdex.net/v2"  # TCGdex REST (no key): card catalog + images, English + Japanese
-    tcgdex_cache_dir: Path = DATA_DIR / "cache" / "tcgdex"  # cached API responses (pricing fields stripped)
-    tcgdex_cache_hours: int = Field(7 * 24, ge=0)
-    psa_api_base: str = "https://api.psacard.com/publicapi"
-    gemrate_api_key: SecretStr | None = None  # GemRate API (population + population history), from the GemRate team
-    gemrate_api_base: str = "https://api.gemrate.com/v1"
-    job_pokemon_snapshot_seconds: int = Field(24 * 3600, ge=600)  # once a day: Price Chat's own history
-    job_pokemon_sync_seconds: int = Field(6 * 3600, ge=600)
-    job_pokemon_catalog_seconds: int = Field(3600, ge=600)  # hourly; each set is refreshed once a week
-    pokemon_catalog_sets_per_run: int = Field(40, ge=1, le=500)
-    pokemon_catalog_requests_per_run: int = Field(150, ge=1, le=1000)  # 1 credit each
-    # market refresh-ahead: the PSA 10 rows stay servable while the warm-up rebuilds them (a second ~150-250 MB copy for the
-    # few seconds of the build). False: the old copy goes first (less memory; visitors during that rebuild wait for it)
-    pokemon_market_keep_stale: bool = True
+    # --- Terminal Intelligence Engine channel (app/intel; docs/intelligence/2026-11-25-terminal-intelligence-engine.md §4.1) ---
+    # OFF by default: with intel_enabled False nothing is enqueued, the intel.tick job isn't even registered, no paid call is made.
+    intel_enabled: bool = False
+    intel_daily_usd_cap: float = Field(3.0, ge=0)  # the shared AI ledger's hard daily cap (owner approved $3/day); over it: rules
+    intel_worker_token_sha256: str | None = None  # sha256 of the PC's pci_ token (python -m app.intel.tokens); the token stays on the PC
+    intel_cloud_model: str = "claude-haiku-5-5"  # intel.analyze when the PC can't (offline, timeout, breaking cloud-first)
+    intel_breaking_cloud_first: bool = True  # breaking: cloud answers; the PC (if online) gets a shadow copy for comparison
+    intel_embed_dim: int = Field(768, ge=16, le=4096)  # nomic-embed-text v1.5
+    intel_tick_seconds: int = Field(15, ge=5, le=600)
     combot_api_base: str = "https://api.combot.org/v5"
     job_combot_sync_seconds: int = Field(6 * 3600, ge=900)
     x_access_token: SecretStr | None = None
@@ -287,7 +229,10 @@ class Settings(BaseSettings):
     x_account_username: str = ""
     # X bills per resource read (pay-per-use). Local guard rails on top of the console spending limit.
     # Local estimate per X write request (X does not report per-request charges through the API).
-    x_write_cost_estimate_usd: float = Field(0.015, ge=0)  # X's price for a post with no link; one with a link is $0.20
+    x_write_cost_estimate_usd: float = Field(0.015, ge=0)  # X's price for a post with no link ("Post: Create")
+    # X's price for a post whose text has a link ("Post: Create (with URL)", docs.x.com/x-api/getting-started/pricing, read 2026-12-05).
+    # The client charges this, not the plain estimate, whenever a post's text contains a URL (News Desk posts carry the article link).
+    x_write_url_cost_usd: float = Field(0.200, ge=0)
     # The News Desk (app/newsdesk). The model only rewrites headlines, and only with an Anthropic key; without one, posts are the attributed headline.
     newsdesk_model: str = "claude-haiku-5-5"
     # The Visual Editor's image check (app/newsdesk/editor.vision), owner 2026-11-19: entirely separate from the caption writers above.
@@ -305,20 +250,246 @@ class Settings(BaseSettings):
     newsdesk_chief_model: str = "claude-opus-5-5"
     newsdesk_chief_effort: str = "low"
     newsdesk_chief_daily_usd: float = Field(1.0, ge=0, le=20)
+    # Terminal Intelligence Engine Phase 0 (app/intel/gate): the shared semantic gate in SHADOW. When on, both lanes record what the
+    # semantic gate would decide next to their current newsworthy decision (table intel_shadow); it never changes a publish, hold or
+    # reject. Off: no extra work at all. No model is called by it (the analyser is plugged in separately; none by default).
+    intel_shadow_enabled: bool = False
+    # Growth Engine (app/growth; docs/growth/2026-11-25-original-intelligence-growth-engine.md). Both OFF by default: with them off the
+    # jobs aren't even registered. growth_collect_enabled: G0 Market Memory collectors (public Hyperliquid, Coinbase Exchange, alternative.me
+    # only: sources whose licence isn't cleared never run in production, app/growth/sources.py). growth_enabled: G1 detectors + the Admin
+    # Originals approval queue. Nothing here publishes: an approved draft is only marked approved; the owner posts it by hand.
+    growth_enabled: bool = False
+    growth_collect_enabled: bool = False
+    growth_drafts_per_format: int = Field(5, ge=1, le=10)  # drafts kept per format per generation run
+    growth_max_drafts_per_run: int = Field(15, ge=1, le=50)
+    growth_verify_sources: bool = True  # G2: a finding's stored inputs are re-read from their source before it is drafted (app/growth/verify.py)
+    # Price Chat Predictions (app/predictions): free daily / weekly market calls for XP (never money). The feature flag:
+    # off: nothing runs and every member route answers 404. preview: the full experience, but the group posts go to
+    # predictions_preview_chat (a private test chat) and the Passport tab shows only to predictions_preview_members; live: the community group.
+    predictions_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # Kiwi Reconnect (app/community/reconnect.py): off = the job isn't registered; shadow = picks and drafts, posts nothing; live = tags
+    # one quiet member at a time in the community group, twice a day at most
+    kiwi_reconnect_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    # GUMMY Welcome (app/members/gummy_welcome.py): off = nothing anywhere; preview = only the owner/admins see the card (website with the
+    # admin cookie, Telegram from the owner's linked chat) and group prompts are only logged as shadow; live = prompts and the card for everyone.
+    # Token claims stay closed in every mode until an admin activates distribution (funded treasury, budget, rules).
+    gummy_welcome_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # GUMMY Life Support (app/gummy_game): off = nothing; preview = only in the owner's private chat; live = the community group.
+    gummy_life_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # GUMMY on the Kiwi Passport (app/members/gummy_passport.py): off = nothing (the game runs as before); preview = only the owner/admins
+    # see GUMMY's official profile and the new Passport pieces (game XP, badges, missions only for the owner's linked Telegram); live = everyone.
+    gummy_passport_mode: str = Field("off", pattern="^(off|preview|live)$")
+    gummy_life_chat: str = ""
+    # GUMMY's story (app/gummy_game/story.py): off | shadow (decided + written + logged, nothing posted or changed) | live
+    gummy_story_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    # GUMMY's own wallet + PAPER liquidity (app/gummy_game/wallet.py): off | paper (no transaction can be sent in this mode)
+    gummy_tips_mode: str = Field("off", pattern="^(off|shadow|live)$")  # GUMMY tips top active members real GUMMY (app/gummy_game/tips.py)
+    gummy_wallet_mode: str = Field("off", pattern="^(off|paper)$")  # where the game message lives (e.g. @thegummyonsolana); empty = the Price Chat community group
+    # GUMMY buys and sells announced in a Telegram chat (app/earn/gummy_trades.py): empty = off
+    gummy_trades_chat: str = ""
+    gummy_trades_min_usd: float = 0.0  # owner, 2026-12-02: every buy and sell, whatever the size
+    # BAKED (app/gummy_game/characters.py): the same game as GUMMY with his own settings. life: off | preview | live (live posts nothing until
+    # the launch check passes: token, market, Telegram rights). Rewards: prepared only (shadow: who would have earned them); no send mode exists.
+    baked_life_mode: str = Field("off", pattern="^(off|preview|live)$")
+    baked_life_chat: str = "@bakedonsol"
+    # the deeper Tamagotchi (app/gummy_game/pet.py), each character by himself: off | live
+    gummy_x_mode: str = Field("off", pattern="^(off|shadow|live)$")  # GUMMY's own X account (app/gummy_game/x_life.py), apart from Price Chat's
+    gummy_x_username: str = "gummyonsolana"  # the only account that can be connected there
+    gummy_pet_mode: str = Field("off", pattern="^(off|live)$")
+    # the room they live in: rubbish, a plant, repairs, decorations (app/gummy_game/home.py, part of the pet): off | live
+    gummy_home_mode: str = Field("off", pattern="^(off|live)$")
+    baked_home_mode: str = Field("off", pattern="^(off|live)$")
+    # GUMMY vs BAKED, the daily match (app/gummy_game/versus.py): off | live
+    versus_mode: str = Field("off", pattern="^(off|live)$")
+    # the GUMMY VS BAKED Tamagotchi League (app/gummy_game/league.py); while live it replaces versus and the old weekly match: off | live
+    league_mode: str = Field("off", pattern="^(off|live)$")
+    # the strategic League rules (app/gummy_game/strategy.py), only while league_mode is live: off | preview (counted, shown to the owner only) | live
+    league_strategy: str = Field("off", pattern="^(off|preview|live)$")
+    # GUMMY_ART_STYLE: classic (art.py) or pixel (pixel_art.py, owner-approved 2026-12-04); one variable switches back
+    gummy_art_style: str = Field("classic", pattern="^(classic|pixel)$")
+    # shared bear XP, permanent levels and the care menus (app/gummy_game/levels.py, care.py), both bears: off | live
+    bear_levels_mode: str = Field("off", pattern="^(off|live)$")
+    # the Telegram Ads onboarding funnel (app/gummy_game/ads.py): off | preview (only the owner's Telegram) | live
+    tg_ads_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # daily care goals (app/gummy_game/goals.py): off | prepare (goals, no claims) | live (claims while the treasury is funded and verified)
+    gummy_goals_mode: str = Field("off", pattern="^(off|prepare|live)$")
+    baked_goals_mode: str = Field("off", pattern="^(off|prepare|live)$")
+    baked_pet_mode: str = Field("off", pattern="^(off|live)$")
+    baked_story_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    baked_passport_mode: str = Field("off", pattern="^(off|preview|live)$")
+    baked_trades_chat: str = ""
+    baked_trades_min_usd: float = 0.0
+    baked_tips_mode: str = Field("off", pattern="^(off|shadow)$")
+    # The comedy desk (app/gummy_game/comedy.py), both characters: off | shadow (written and logged, nothing posted) | live
+    comedy_mode: str = Field("off", pattern="^(off|shadow|live)$")
+    gummy_welcome_rpc_url: str = ""  # a Solana RPC for payouts (a paid one is more reliable); empty = the public mainnet-beta endpoint
+    predictions_group: str = destinations.COMMUNITY  # app/telegram/destinations.py; a retired handle falls back to it
+    predictions_preview_chat: str = ""  # chat id of the private test group or the owner's own chat with the bot
+    predictions_preview_members: str = ""  # comma-separated Passport usernames who see the tab in preview
+
+    @field_validator("predictions_group")
+    @classmethod
+    def _not_a_retired_chat(cls, v: str) -> str:
+        # 2026-11-28: PREDICTIONS_GROUP pointed at @cryptopricechat (the community's old name, now someone else's channel) and the
+        # first live call could not be posted. A retired or empty value can never be used: the community group is.
+        return destinations.COMMUNITY if (not (v or "").strip() or destinations.problem(v)) else v.strip()
+    predictions_site_url: str = "https://pricechat.live"
+    # Predictions beyond crypto (app/predictions/markets.py). off: Bitcoin only, exactly as launched. preview: every instrument is
+    # scheduled, but only preview members (and the preview chat, which gets the consolidated daily post) see anything but Bitcoin;
+    # public pages, boards and the group are unchanged. live: everyone, and the group's daily post becomes the consolidated one.
+    predictions_multi_mode: str = Field("off", pattern="^(off|preview|live)$")
+    predictions_multi_assets: str = ""  # comma-separated instrument keys; empty = every "ready" instrument
+    # Native Telegram polls instead of the custom buttons (app/predictions/polls.py). off: buttons. preview: polls go to the preview chat
+    # only. live: the group gets one non-anonymous poll per call (choices visible to the group after the lock; owner, 2026-11-29).
+    predictions_tg_polls: str = Field("off", pattern="^(off|preview|live)$")
+    # lock times in each reader's own time zone (Telegram date-time entities): off until the owner has checked /timecheck on real
+    # Telegram apps (owner, 2026-12-01: "Verify local-time rendering on actual Telegram clients"); off = "20:00 UTC" text
+    predictions_local_times: str = Field("off", pattern="^(off|on)$")
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
+    # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.
+    # off: as before. preview: market alerts and the new-format copy of each channel post go to the owner's chat; the channel is unchanged.
+    # live: the market lane posts to the channel, news needs a market link, one branded format, no link previews, no public source lists.
+    terminal_market_first: str = Field("off", pattern="^(off|preview|live)$")
+    # owner, 2026-12-03 URGENT ("restore news-first; disable MARKET_FIRST; about three routine market alerts a day, correlated moves combined"):
+    # the market lane's own switch, apart from market-first. "" = follow TERMINAL_MARKET_FIRST (as before); off | preview | live.
+    terminal_market_alerts: str = Field("", pattern="^(|off|preview|live)$")
+    # owner, 2026-12-03 URGENT: "Publish significant verified breaking news on both Telegram and X." on: a SIGNIFICANT story confirmed by two
+    # outlets goes at once (at most 4 a day, 2 in six hours) instead of waiting for the next slot. off: only MAJOR events break (11-23 rule).
+    newsdesk_significant_breaking: str = Field("off", pattern="^(off|on)$")
+    # owner, 2026-11-30 (hippo post, Telegram 245): the market-first NEWS rules and format live on the channel on their own, without the market
+    # lane posting (TERMINAL_MARKET_FIRST stays preview for the lane). Telegram only.
+    terminal_tg_news_rules: str = Field("off", pattern="^(off|live)$")
+    # owner, 2026-11-30: the same financial-relevance filter on the News Desk's X posts (not Trending Topics or the X pilot: the growth
+    # experiment is untouched)
+    terminal_x_news_rules: str = Field("off", pattern="^(off|live)$")
+    # owner, 2026-11-30 (approved as an exception to the freeze): Terminal's original findings queue (app/terminal/findings): collect on/off;
+    # publish: off, or telegram (each finding still needs the owner's approval; never X)
+    terminal_findings: str = Field("off", pattern="^(off|on)$")
+    terminal_findings_publish: str = Field("off", pattern="^(off|telegram)$")
+    # owner, 2026-11-30: market posts built on data not cleared for publication (Yahoo prices, exchange liquidation feeds) are held
+    # (paused) on both platforms; the market lane and findings use cleared Hyperliquid data
+    terminal_uncleared_market_data: str = Field("live", pattern="^(live|paused)$")
+    # owner, 2026-12-01 ("if u watch watcherguru u see exactly how they announce price movements"): the market lane's Watcher Guru-style
+    # price-level posts (app/newsdesk/pricelevels): "JUST IN: Bitcoin falls under $60,000". Runs inside the lane, so TERMINAL_MARKET_FIRST must
+    # be preview or live. preview: to the owner's chat. live: to the channel only when TERMINAL_MARKET_FIRST is live too (else still a preview),
+    # and the lane's non-major percent posts on the same markets stop. perps: off = crypto only; on = also metals, oil, S&P 500 and stocks,
+    # always named as Hyperliquid perps ("Gold perp"), never as the official price.
+    terminal_levels_format: str = Field("off", pattern="^(off|preview|live)$")
+    terminal_levels_perps: str = Field("off", pattern="^(off|on)$")
+    # owner, 2026-11-30: X follower-conversion audit (app/social/x_conversion): on = the job logs the report (read only; one ~$0.01 profile read)
+    x_conversion_report: str = Field("off", pattern="^(off|on)$")
+    # X engagement learning (app/social/x_learning.py): on = a daily read-only analysis of every own X post from stored snapshots, logged
+    # as JSON parts, and the AI editor's shadow pattern weights kept in ex_settings "x_learning". Spends nothing.
+    x_learning_report: str = Field("off", pattern="^(off|on)$")
+    # owner, 2026-11-30: Community Radar's embeddings: local (the configured embedding provider) or pc (the owner's PC AI worker over the
+    # intel channel, after every other job: app/community/pc_embedder)
+    community_embedder: str = Field("local", pattern="^(local|pc)$")
+    # 2026-12-03, Telegram's terms (app/community/ai_consent.py): AI reads OTHER people's group messages only with their per-chat
+    # consent, always (no setting turns that gate off). community_ai_consent: on = members can give it (/aiconsent shows the wording and
+    # an Allow button); off = nobody can (/aiwithdraw always works). community_ai_reuse: on = chat-derived AI data may be used OUTSIDE its
+    # chat (memory extraction into the agent's knowledge, content opportunities and their ranking, Telegram x X cross-signals, the
+    # community lines in X opportunities / replies / drafts, preference learning on topics, the Intelligence Radar's community items).
+    # off (default) = none of that. Turn it on only after the consent wording (ai_consent.VERSION) covers that use.
+    community_ai_consent: str = Field("off", pattern="^(off|on)$")
+    community_ai_reuse: str = Field("off", pattern="^(off|on)$")
+    # owner, 2026-12-01: the Intelligence Radar (app/radar): off, or shadow = remember, thread, find narratives and contradictions (job
+    # newsdesk.radar; AI on the owner's PC only, after the AI editor). Internal: nothing it finds is ever published.
+    radar_mode: str = Field("off", pattern="^(off|shadow)$")
+    # owner, 2026-12-01: radar claims and their supporting metadata are kept 5 years, subject to source permissions: "Name:days,..." lists
+    # sources whose terms allow less (their headline and link are removed from a claim after that many days)
+    radar_source_retention: str = ""
+    # owner, 2026-12-01: the Viral Radar (app/radar/viral). Shadow scoring of X posts Terminal already reads costs nothing; discovery reads
+    # (topical searches with author follower counts) stay off until the owner turns them on, inside their own daily cap, the account's X
+    # budget and the posting reserve
+    viral_radar_reads: str = Field("off", pattern="^(off|on)$")
+    viral_radar_daily_usd: float = Field(0.5, ge=0, le=5)
+    # targeted (2026-12-01): search X only for the radar's most valuable subjects, inside the existing $30/month; sectors: the old rotation
+    viral_radar_mode: str = Field("targeted", pattern="^(targeted|sectors)$")
+    viral_radar_monthly_usd: float = Field(8.0, ge=0, le=15)
+    # owner, 2026-11-30: "do not publish market data without confirmed redistribution rights". Only findings whose every source is listed
+    # here can be approved for publication. Hyperliquid's terms don't address it, so it stays out until the owner confirms the rights.
+    confirmed_data_sources: str = "SEC EDGAR,exchange announcements,alternative_me,eia,fred"
+    # owner, 2026-11-30 (app/social/x_engagement): read = replies to our posts and the engagement numbers (read only, on now for a baseline);
+    # test = the next experiment's question variants and drafted replies to genuine comments (approval only), from after December 4
+    x_engagement_read: str = Field("off", pattern="^(off|on)$")
+    x_engagement_test: str = Field("off", pattern="^(off|on)$")
+    # owner-approved retractions run once in production through app/newsdesk/corrections (preview -> token -> execute, audited):
+    # "<event id>:<action>+<action>;..." e.g. "1500:tg_delete+x_delete"
+    nd_approved_retractions: str = ""
+    # Community › Invite Manager (app/invite_manager/relay): SHA-256 of the desktop Invite Manager's panel-link token (the token is only on the PC)
+    invite_manager_pc_token_sha256: str = ""
+    job_market_lane_seconds: int = Field(60, ge=30)
+    # The Terminal benchmark (owner, 2026-11-29; app/terminal/benchmark): reads other desks' PUBLIC Telegram previews (t.me/s, no login,
+    # ~1 request a minute in all) and compares their coverage with ours. Never posts, never reads X. off: nothing runs; on: it measures.
+    terminal_benchmark: str = Field("off", pattern="^(off|on)$")
+    # Reading Telegram's public web previews (t.me/s: the benchmark desks, the OKX and Bybit announcement channels). Owner, 2026-12-03: paused
+    # pending clarification of Telegram's terms ("Telegram additionally prohibits data scraping ..."). off: no t.me/s request is made, and the
+    # AI editor's prompts and lessons carry no benchmark-desk data. on: as before.
+    telegram_preview_reads: str = Field("off", pattern="^(off|on)$")
+    # OKX and Bybit announcement APIs for the Terminal's exchange signals. off (default, 2026-12-03): their API terms are not cleared for
+    # commercial use (app/growth/sources: OKX "personal, non-commercial only", Bybit "not permitted"); the owner decides. on: read them.
+    exchange_notice_apis: str = Field("off", pattern="^(off|on)$")
+    job_benchmark_seconds: int = Field(300, ge=120)
+    # Telegram Pulse (owner, 2026-12-03; app/pulse). PULSE_MODE: off | shadow (records what WOULD be published, never sends) | approval
+    # (drafts wait for the owner; only an explicit approval sends). No automatic mode. PULSE_OWN_METRICS (subscriber and reaction counts
+    # of our channel through the Bot API) and PULSE_OWN_VIEWS (views / forwards of our own posts through the Telethon account): off until
+    # the Telegram terms question is clarified (owner, 2026-12-03). PULSE_TG_SIGNALS: other channels' engagement, not built (placeholder).
+    pulse_mode: str = Field("off", pattern="^(off|shadow|approval)$")
+    pulse_own_metrics: str = Field("off", pattern="^(off|on)$")
+    pulse_own_views: str = Field("off", pattern="^(off|on)$")
+    pulse_tg_signals: str = Field("off", pattern="^(off|on)$")
+    # Pulse drafts by the paid model writer (Anthropic). off (default, owner 2026-12-03 "no additional spending"): the free rules writer.
+    pulse_model_drafts: str = Field("off", pattern="^(off|on)$")
+    job_pulse_seconds: int = Field(300, ge=120)
+    job_pulse_metrics_seconds: int = Field(900, ge=300)
+    # The AI editor (owner, 2026-11-29; app/terminal/editor): the model decides what is worth publishing, deterministic rules verify. off |
+    # shadow (records what it would publish and when; News Desk and Trending publish as before). Publishing authority is not wired yet.
+    terminal_editor: str = Field("off", pattern="^(off|shadow)$")
+    # Reader learning (owner, 2026-12-03; app/newsdesk/readers): lessons from the owner's Telegram Statistics imports. off | shadow (computed,
+    # validated on the older/newer halves and reported; no effect on any decision) | live (kept lessons add a small, bounded preference among
+    # already-eligible slot stories and are shown to the AI editor). Never a filter, never above the accuracy and verification gates.
+    editor_reader_learning: str = Field("shadow", pattern="^(off|shadow|live)$")
+    job_editor_seconds: int = Field(60, ge=30)
+    # The AI editor's publishing pipeline (owner, 2026-11-30: "behind a disabled switch ... No autonomous publishing until approved. Keep X
+    # untouched"; app/terminal/edpublish): off | telegram. Even "telegram" is refused for the first 7 days of shadow. There is no X option.
+    terminal_editor_publish: str = Field("off", pattern="^(off|telegram)$")
+    # The AI editor's own cloud key (env or Admin › Settings › API keys), used ONLY for editor.decide when the PC can't answer; under the
+    # intel ledger's daily cap and the editor's own $1/day. Without it the shared anthropic_api_key is used if present, else stories wait for the PC.
+    terminal_editor_api_key: SecretStr | None = None
+    # Primary intelligence for the editor (app/terminal/signals): SEC 8-Ks, exchange announcements and listings, market signals. Runs with the editor.
+    job_signals_seconds: int = Field(120, ge=60)
+    # 2026-11-29: repetitive owner alerts (slow jobs, feeds, slots, brand, VPN traffic) wait for one daily health digest;
+    # critical ones stay immediate (app/alerts.is_digest). false = every alert immediate, as before
+    owner_alert_digest: bool = True
     # Trending Topics (app/trending): scan + publish tick, and Reddit's app-only OAuth (optional; without it Reddit is off unless the
     # owner opts in to the public JSON endpoints in Admin). The writer uses newsdesk_model.
     job_trending_seconds: int = Field(300, ge=120)
     reddit_client_id: str = ""
     reddit_client_secret: SecretStr | None = None
-    job_pokemon_pulse_seconds: int = Field(900, ge=300)  # Market Pulse X search (only when enabled in the dashboard)
-    x_daily_budget_usd: float = Field(1.0, ge=0)
-    x_monthly_budget_usd: float = Field(20.0, ge=0)
+    # Owner's caps across ALL X activity (2026-11-18, "never raise"): $5 a day, $30 a month. Enforced here too, so an environment edit
+    # can't lift them; lower values are fine.
+    x_daily_budget_usd: float = Field(1.0, ge=0, le=5.0)
+    x_monthly_budget_usd: float = Field(20.0, ge=0, le=30.0)
+    # Admin › Finance (app/finance, owner 2026-12-02): optional READ-ONLY provider tokens for the automatic cost readings. Absent =
+    # that reading says what to connect and the manual cost item counts instead. Never returned by any API.
+    hcloud_token: SecretStr | None = None  # HCLOUD_TOKEN: a Hetzner Cloud project token (a Read-only one is enough)
+    railway_api_token: SecretStr | None = None  # RAILWAY_API_TOKEN: an account or workspace token (railway.com/account/tokens)
+    railway_project_id: str = ""  # RAILWAY_PROJECT_ID: Railway sets it inside its own containers
+    vercel_token: SecretStr | None = None  # VERCEL_TOKEN: a token with access to the team's billing
+    vercel_team_id: str = ""  # VERCEL_TEAM_ID: the team the frontend belongs to (empty = the token's own account)
 
     # More background jobs
     job_x_ingest_seconds: int = Field(900, ge=60)
     job_x_own_seconds: int = Field(900, ge=120)  # Read & Earn: Price Chat's own new X posts
+    # X performance history (app/social/x_history): a metrics curve (~1 h, 6 h, 24 h, 72 h, 7 d after publishing) for every Price Chat X
+    # post, plus an hourly own-account follower snapshot. Read-only owned reads ($0.001 a post, ids batched 100 per request); it never
+    # spends into the posting reserve (terminal/xintel.protect_posting) and has its own daily cap. X_PERF_HISTORY_ENABLED=false turns it off
+    # (the old once-a-day newsdesk.metrics / newsdesk.trending_metrics reads then run again).
+    x_perf_history_enabled: bool = True
+    x_perf_history_daily_usd: float = Field(0.5, ge=0, le=5)
+    job_x_history_seconds: int = Field(600, ge=300)
+    job_x_followers_seconds: int = Field(3600, ge=1800)
     job_x_opportunities_seconds: int = Field(1800, ge=300)
     job_cross_signals_seconds: int = Field(900, ge=120)
     job_topic_merge_seconds: int = Field(3600, ge=300)
@@ -329,8 +500,8 @@ class Settings(BaseSettings):
     # Background jobs that must NOT run here (comma list or JSON list), e.g. "telegram.ingest,x.ingest" on a laptop
     # while production reads Telegram and X. Telegram allows ONE reader per bot token.
     scheduler_disabled_jobs: str = ""
-    # The opposite: when set, ONLY these jobs run here (comma list; an entry ending in "." is a prefix, e.g. "pokemon." on
-    # production, which refreshes the public market while the laptop keeps Telegram / AI work). Combined with the above.
+    # The opposite: when set, ONLY these jobs run here (comma list; an entry ending in "." is a prefix, e.g. "newsdesk." on
+    # production while the laptop keeps Telegram / AI work). Combined with the above.
     scheduler_only_jobs: str = ""
 
     @property

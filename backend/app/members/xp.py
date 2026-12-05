@@ -28,9 +28,8 @@ AUTOMATIC_SOURCES = {"website", "telegram", "x", "google", "youtube", "mission"}
 STAFF_SOURCES = {"moderator", "admin"}
 DAILY_XP_CAP = 60  # overall automatic XP per member per UTC day
 # Event types stored under an automatic source label (for the member's breakdown) whose rule is NOT under the overall cap:
-# they must not count towards it either. Pack Giveaway XP is shown as "website" but has its own 100/day cap ("packs" rule
-# source): counting it let packs use up the 60/day that Read & Earn, Watch, missions and the daily visit share (audit PP-3).
-OUTSIDE_OVERALL_CAP = frozenset({"pack.open"})
+# they must not count towards it either (audit PP-3). None today: the retired virtual-pack XP was the only one.
+OUTSIDE_OVERALL_CAP: frozenset[str] = frozenset()
 # X's developer policy forbids rewards for actions on X (posts, replies, likes, reposts): refused here whatever the
 # rule settings say, and so are missions that are actions on X (see missions.X_ACTION_KINDS).
 X_ENGAGEMENT_EVENTS = frozenset({"x.mention_pricechat", "x.reply_pricechat", "x.like_pricechat", "x.repost_pricechat"})
@@ -284,6 +283,10 @@ def award(
         raise ValueError("only staff rules and missions accept a custom XP amount")
     if member.status != "active":
         return AwardResult(False, 0, "banned")
+    from app.members.gummy_passport import is_official
+
+    if is_official(db, member):  # GUMMY, the official character: no award of any kind (staff ones included); his XP is the game's
+        return AwardResult(False, 0, "official")
     if member.xp_suspended and not staff:
         return AwardResult(False, 0, "suspended")
     if rule.min_member_age_hours and utcnow() - member.created_at < timedelta(hours=rule.min_member_age_hours):

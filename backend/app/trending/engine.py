@@ -14,6 +14,7 @@ import httpx
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from app.db.singleton import get_or_create
 from app.config.settings import Settings
 from app.db.base import utcnow
 from app.models.trending import TtPost, TtSettings, TtSignal, TtTopic
@@ -27,8 +28,13 @@ KEEP_SIGNALS = timedelta(days=3)
 TOPIC_WINDOW = timedelta(hours=24)  # signals seen in the last day make the topics
 PENDING_TTL = timedelta(hours=6)  # a suggestion nobody approved goes stale
 QUEUED_TTL = timedelta(hours=4)
-MAX_NEW_PER_SCAN = 5
+MAX_NEW_PER_SCAN = 2  # owner QA 2026-12-04 (recovery phase 3): was 5; drafts piled up unread
+MAX_OPEN_DRAFTS = 3  # suggestions waiting at once; a fast (incident) topic is never held by it
 ALERT_AFTER = 3  # failed reads in a row before the owner hears about a source
+# reads in a row that brought a problem (any: also those that never alert, such as GDELT's timeouts) before a source rests between reads.
+# 2026-11-24: GDELT timed out on every one of 82 reads in a day, each holding the scan up to 8 s and logging a line.
+REST_AFTER = 3
+REST_MAX = 60  # minutes: an official source (FAA, status pages) that comes back is read again within the hour
 MAX_ATTEMPTS = 3
 OPEN = ("pending", "queued", "publishing")
 SENT = ("published", "publishing", "uncertain", "dry_run")
@@ -43,15 +49,10 @@ def _aware(d: datetime | None) -> datetime | None:
 
 
 def settings_row(db: Session) -> TtSettings:
-    row = db.get(TtSettings, 1)
-    if row is None:
-        # owner, 2026-11-14: automatic on, at most 3 a day, 3 hours apart, posting live only while the News Desk is live
-        row = TtSettings(id=1, enabled=True, mode="automatic", auto_confirmed_at=utcnow(), live=True, kill_switch=False, max_per_day=3, gap_minutes=180,
-                         categories={c: True for c in rank.CATEGORIES},
-                         sources={k: dict(v) for k, v in sources.DEFAULT_SOURCES.items()}, state={})
-        db.add(row)
-        db.flush()
-    return row
+    # owner, 2026-11-14: automatic on, at most 3 a day, 3 hours apart, posting live only while the News Desk is live
+    return get_or_create(db, TtSettings, lambda: TtSettings(id=1, enabled=True, mode="automatic", auto_confirmed_at=utcnow(), live=True, kill_switch=False,
+                                                            max_per_day=3, gap_minutes=180, categories={c: True for c in rank.CATEGORIES},
+                                                            sources={k: dict(v) for k, v in sources.DEFAULT_SOURCES.items()}, state={}))
 
 
 def automatic(s: TtSettings) -> bool:
@@ -70,6 +71,8 @@ def _due(name: str, state: dict[str, Any], now: datetime) -> bool:
     wait = sources.INTERVAL.get(name, 30)
     if h.get("plan"):  # not on this X plan: ask again once a day
         wait = 24 * 60
+    elif wait and int(h.get("misses") or 0) >= REST_AFTER:  # failing read after read: rest, doubling up to REST_MAX (a recovery is seen within it)
+        wait = min(max(wait, REST_MAX), wait * 2 ** (int(h["misses"]) - REST_AFTER + 1))
     try:
         return now - _aware(datetime.fromisoformat(last)) >= timedelta(minutes=wait)  # type: ignore[operator]
     except ValueError:
@@ -139,7 +142,8 @@ async def read_sources(db: Session, s: TtSettings, settings: Settings, runtime: 
             usage["cost_usd"][name] = round(float(usage["cost_usd"].get(name, 0)) + float(meta["cost_usd"]), 4)
         health[name] = {"name": sources.NAMES[name], "last_scan": now.isoformat(), "items": len(items), "stored": stored[name],
                         "status": "unavailable" if unavailable else "error" if failing else "idle" if idle else "ok", "problem": problem, "partial": meta.get("partial") or "",
-                        "fails": int(prev.get("fails") or 0) + 1 if failing else 0, "last_ok": now.isoformat() if not problem else prev.get("last_ok"),
+                        "fails": int(prev.get("fails") or 0) + 1 if failing else 0,
+                        "misses": int(prev.get("misses") or 0) + 1 if problem and not unavailable else 0, "last_ok": now.isoformat() if not problem else prev.get("last_ok"),
                         "plan": bool(meta.get("plan")), "auth": meta.get("auth"), "rate_limits": meta.get("rate_limits") or {}}
     state["health"], state["usage"] = health, usage
     s.state = state
@@ -366,6 +370,13 @@ async def suggest(db: Session, s: TtSettings, settings: Settings, topic: TtTopic
     if conflict:
         held = conflict
     hot, why_not = auto_ok(s, topic, text, b)
+    try:  # Intelligence shadow (app/intel/gate): records what the semantic gate would decide; off by default, never changes this decision
+        from app.intel import gate
+
+        gate.observe(db, "trending", f"topic:{topic.id}", topic.title, b.summary if b is not None else "", b.outlets if b is not None else [],
+                     bool(hot and not held), reason=held or why_not or "", now=now)
+    except Exception:  # noqa: BLE001
+        logger.debug("intel shadow hook failed", exc_info=True)
     status = "held" if held else ("queued" if automatic(s) and hot else "pending")
     if b is not None and b.sensitive and used == "model":
         angle = f"sensitive:{b.sensitive['kind']}"
@@ -444,59 +455,129 @@ def auto_ok(s: TtSettings, topic: TtTopic, text: str, b: writer.Brief | None) ->
     # owner, 2026-11-18: popular is not the same as newsworthy. Nothing goes out on its own without a concrete, source-stated reason to care
     # (app/newsdesk/newsworthy); momentum, outlet counts and dramatic words never stand in for one. Production: trend post 765 "Democrats
     # probe whether Lutnick helped Cantor avoid Nvidia losses" went out on the fast lane with viral 31.
-    from app.newsdesk import newsworthy
+    # owner, 2026-11-23: the same editorial judgement as the News Desk (app/newsdesk/importance), not a second rule: production refused "AI
+    # rally set to add $2 trillion to Nasdaq-100" as "no concrete consequence". Posting on its own needs at least a significant story
+    from app.newsdesk import importance
 
-    nw = newsworthy.qualify(getattr(topic, "title", "") or "", b.summary if b is not None else "", outlets=len(b.outlets) if b is not None else 0)
-    if not nw.ok:
-        return False, f"not newsworthy: {nw.reason}"
+    d = importance.judge(getattr(topic, "title", "") or "", b.summary if b is not None else "", outlets=len(b.outlets) if b is not None else 1)
+    if d.rank < importance.ORDER[importance.SIGNIFICANT]:
+        return False, f"not newsworthy enough to post on its own: {d.reason}"
     return True, None
 
 
 def _has_post(db: Session, topic: TtTopic, s: TtSettings, now: datetime) -> bool:
+    """Does this topic already have its tweet? When it doesn't, the drafts that give way are retired here (see _post_block)."""
+    blocked, retire = _post_block(db, topic, s, now)
+    if not blocked:
+        _retire(retire)
+    return blocked
+
+
+REPLACED = "Replaced: the topic crossed the automatic line, so a fresh tweet was written and checked"
+STALE = "Went stale before it was sent"
+
+
+def _retire(drafts: list[TtPost]) -> None:
+    for p in drafts:
+        if p.status in ("pending", "held"):
+            p.status, p.note = "expired", REPLACED
+
+
+def _post_block(db: Session, topic: TtTopic, s: TtSettings, now: datetime) -> tuple[bool, list[TtPost]]:
+    """(the topic already has its tweet, the unsent drafts that give way to a fresh one). Nothing is changed here: tick retires the drafts
+    only once it actually writes the fresh tweet. 2026-11-25, production 11-23: the Nvidia / Jensen Huang topics (peak 86.4) retired their
+    drafts every scan ("tweet expired (Replaced: ...)") and then wrote nothing, because the same-story check that ran AFTER the retirement
+    found another topic's unsent draft: the topic was left with no tweet at all, scan after scan."""
     since = now - timedelta(hours=s.topic_cooldown_hours)
     earlier = list(db.scalars(select(TtPost).where(TtPost.topic_id == topic.id, TtPost.created_at >= since, TtPost.status != "rejected")))
     if not earlier:
-        return False
+        return False, []
     # production 2026-11-15: the first topic over the line (Iran/Bahrain, 75.8) had only a draft written for approval at 60-something that
     # expired unsent, and that draft blocked it for 24 h. A topic that has since crossed the automatic line gets a fresh tweet, written and
     # checked again (every gate, the sensitive rules, the limits), when all it had were unsent drafts from below the line.
     # 2026-11-16: the same for a draft HELD below the line (a gate said no to an earlier, weaker telling), and for one held only because no
     # reliable outlet had reported it yet, once one has. A draft written or held at the line itself, a sent one, or one the owner decided on
     # still blocks, so a topic gets one fresh attempt at the line, never a new draft every scan.
-    if not automatic(s) or not at_line(s, topic):
-        return True
-    reliable_now = brief_of(topic)[0] is not None
-    desk_clear = coordinate.newsdesk_conflict(db, [topic.title] + [str(x.get("title") or "") for x in (topic.sources or [])[:3] if x.get("reliable")], now,
-                                              topic_id=topic.id) is None
-    if all(_replaceable(p, s, reliable_now, desk_clear) for p in earlier):
-        for p in earlier:
-            if p.status in ("pending", "held"):
-                p.status, p.note = "expired", "Replaced: the topic crossed the automatic line, so a fresh tweet was written and checked"
-        return False
-    return True
+    line = automatic(s) and at_line(s, topic)
+    cache: dict[str, Any] = {}
+
+    def reliable_now() -> bool:
+        if "brief" not in cache:
+            cache["brief"] = brief_of(topic)[0]
+        return cache["brief"] is not None
+
+    def desk_clear() -> bool:
+        if "desk" not in cache:
+            titles = [topic.title] + [str(x.get("title") or "") for x in (topic.sources or [])[:3] if x.get("reliable")]
+            cache["desk"] = coordinate.newsdesk_conflict(db, titles, now, topic_id=topic.id) is None
+        return bool(cache["desk"])
+
+    def auto_now(p: TtPost) -> bool:
+        reliable_now()
+        return auto_ok(s, topic, p.text or "", cache["brief"])[0]
+
+    if all(_replaceable(p, s, reliable_now, desk_clear, at_line=line, auto_now=auto_now) for p in earlier):
+        return False, [p for p in earlier if p.status in ("pending", "held")]
+    return True, []
 
 
 UNSENT = ("pending", "expired", "held")
+OTHER_LANE = ("covered by the News Desk", "same event as", "already told")
 
 
-def _replaceable(p: TtPost, s: TtSettings, reliable_now: bool, desk_clear: bool = False) -> bool:
-    """May this earlier draft give way to a fresh tweet now that its topic is over the automatic line?"""
+def _replaceable(p: TtPost, s: TtSettings, reliable_now: Any, desk_clear: Any = False, *, at_line: bool = True, auto_now: Any = None) -> bool:
+    """May this earlier draft give way to a fresh tweet (written and checked again by every gate)? reliable_now / desk_clear / auto_now may
+    be callables, asked only when a draft needs them. at_line: the topic is over the automatic line, in automatic mode."""
+
+    def ask(v: Any, *a: Any) -> bool:
+        return bool(v(*a) if callable(v) else v)
+
     if p.status not in UNSENT or p.approved_at is not None or p.original_text:
         return False  # sent, sending, approved or edited by the owner: their decision stands
+    if p.status == "expired" and (p.note or "").startswith("Replaced:"):
+        # 2026-11-25: a draft retired for a fresh tweet stands for nothing by itself. When the fresh tweet exists, that one decides; a
+        # retired draft with nothing after it (production 11-23, Nvidia: retired, the fresh tweet never written) never blocks the topic.
+        return True
+    if p.status == "held" and (p.hold_reason or "").startswith(OTHER_LANE):
+        # 2026-11-24: a hold for another lane's story is re-checked against what that lane actually sent, every scan: a candidate it
+        # rejected, or an event it never delivered, no longer holds Trending (production 11-23: "covered by the News Desk (event 1162,
+        # candidate)" outlived the desk's rejection for hours). 2026-11-25: below the automatic line too. Production 11-24 16:56-17:12,
+        # three hours after that fix went live: Microsoft "Code Red" (69.6) still showed "held (covered by the News Desk (event 1209,
+        # candidate))", because a topic under the line was never re-checked (and the owner never got it as a suggestion either).
+        return ask(desk_clear)
+    if not at_line:
+        return False  # below the line, or approval mode: one draft per topic
     if p.status == "held" and (p.hold_reason or "").startswith("No reliable source"):
-        return reliable_now
-    if p.status == "held" and (p.hold_reason or "").startswith("covered by the News Desk (event") and "candidate" in (p.hold_reason or ""):
-        return desk_clear  # the News Desk never took it (coordinate.CANDIDATE_HOLD): Trending may now
+        return ask(reliable_now)
+    if p.status == "expired" and (p.note or "") == STALE:
+        # 2026-11-25: a suggestion nobody approved went stale (PENDING_TTL) while its topic is still over the line (production 11-23,
+        # Anthropic IPO topic 46560: "pending (not newsworthy ...)", then "expired (Went stale before it was sent)", then nothing for the
+        # whole cooldown however the story developed). One fresh attempt per TTL; every gate decides it again. Never a post that was
+        # queued: automatic queueing stamps approved_at, so those stand.
+        return True
+    if p.status == "pending" and auto_now is not None and ask(auto_now, p):
+        # 2026-11-25: a draft left for approval at the line (not newsworthy enough, no measured growth, ...) whose topic now passes the
+        # same automatic rules because the story developed (a new lead, a stated consequence, measured growth): written and checked again.
+        # The fresh one is queued or held, never pending for the same reason, so this cannot repeat every scan.
+        return True
     return (p.score or 0) < s.hot_score and not (p.angle or "").startswith("fast")
 
 
-def _recent_duplicate(db: Session, topic: TtTopic, s: TtSettings, now: datetime) -> bool:
-    """Another topic's post on the same story (a cluster that split and re-formed): one story, one tweet, within the cooldown."""
+def _recent_duplicate(db: Session, topic: TtTopic, s: TtSettings, now: datetime) -> TtPost | None:
+    """Another topic's post on the same story (a cluster that split and re-formed): one story, one tweet, within the cooldown.
+    2026-11-25: for a topic over the automatic line, another topic's unsent draft waiting for approval no longer counts. Production 11-23:
+    a lower Nvidia topic's draft for approval stopped every Nvidia / Jensen Huang topic over the line from getting its tweet. Two tellings
+    never both go out: whichever is sent second is held by the repeat check (coordinate.newsdesk_conflict, newsworthy.told) before X."""
     since = now - timedelta(hours=s.topic_cooldown_hours)
-    for p in db.scalars(select(TtPost).where(TtPost.created_at >= since, TtPost.status.notin_(("rejected", "held", "expired")))):
-        if p.topic_id != topic.id and any(coordinate.same_story(topic.title, str(x.get("title") or "")) for x in p.sources or []):
-            return True
-    return False
+    line = automatic(s) and at_line(s, topic)
+    for p in db.scalars(select(TtPost).where(TtPost.created_at >= since, TtPost.status.notin_(("rejected", "held", "expired"))).order_by(TtPost.id)):
+        if p.topic_id == topic.id:
+            continue
+        if line and p.status == "pending" and p.approved_at is None and not p.original_text:
+            continue
+        if any(coordinate.same_story(topic.title, str(x.get("title") or "")) for x in p.sources or []):
+            return p
+    return None
 
 
 # --- publish ---------------------------------------------------------------------------------------------------------------
@@ -525,12 +606,12 @@ def waiting_reason(db: Session, s: TtSettings, post: TtPost, now: datetime) -> s
     # owner, 2026-11-18/19: a queued post is judged by the LATEST editorial rules first, whatever else it waits for. Before, a post
     # next to a News Desk slot reported only "spacing" (the time-dependent failure of
     # test_a_trend_post_queued_before_the_gate_is_judged_again_before_it_goes near 04:00 UTC) and its editorial verdict waited.
-    from app.newsdesk import newsworthy
+    from app.newsdesk import importance
 
     titles = [str(x.get("title") or "") for x in post.sources or []]
     told = [t for t in (titles[:1] + [(post.text or "").split("\n")[0]]) if t]
-    checked = [newsworthy.qualify(t, post.source_text or "", outlets=len(post.sources or [])) for t in told]
-    if checked and all(a.strength == "none" for a in checked):
+    checked = [importance.judge(t, post.source_text or "", outlets=len(post.sources or []) or 1) for t in told]
+    if checked and all(d.tier == importance.NOISE for d in checked):
         return f"not newsworthy: {checked[0].reason}"
     incident = incident_post(db, post)
     fast = fast_post(db, post)
@@ -634,10 +715,24 @@ async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, 
         post.status, post.note = "queued", f"X guard: {problem}"
         db.commit()
         return "blocked"
+    # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. A tweet carries an uploaded picture from the News Desk's own pipeline
+    # (app/newsdesk/lanepictures: a V4 chart for a move, else the Visual Editor's licensed photograph). A link alone does not count (owner,
+    # 2026-12-04: "A link alone does not qualify"): X's link card is the publisher's, and it may show nothing. Never the words alone.
+    image, meta = await picture_for(db, post, topic, now)
+    if not image:
+        post.status, post.hold_reason = "held", f"{NO_PICTURE}: {meta.get('why') or 'no licensed picture passed the Visual Editor'}"[:500]
+        post.note = "No picture: try the picture again (Regenerate in the Terminal), or skip it"
+        db.commit()
+        logger.info("trending: post %s held: %s", post.id, post.hold_reason)
+        return "held"
     client = make_x_client(db, settings, runtime)
     try:
+        media = None
+        if image:
+            upload_permit = guard.issue_news_permit(req)  # permits are single use: the upload and the post each need one
+            media = [await client.upload_image(image, permit=upload_permit)]
         permit = guard.issue_news_permit(req)
-        data = await client.create_post(post.text, permit=permit)
+        data = await client.create_post(post.text, permit=permit, media_ids=media)
     except XUnavailableError as e:
         post.status = "uncertain" if "in time" in str(e) else ("failed" if post.attempts >= MAX_ATTEMPTS else "queued")
         post.error = f"X unavailable: {str(e)[:200]}"
@@ -682,6 +777,61 @@ async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, 
     db.commit()
     logger.info("trending published %s (post %s)", x_id, post.id)
     return "published"
+
+
+NO_PICTURE = "No picture and no link"  # kept: older held tweets' reasons start with it
+LINK = re.compile(r"https://[^\s/]+\.[^\s/]+")
+
+
+def has_link(text: str) -> bool:
+    """A real https link in the tweet: X then shows the linked page's own card."""
+    return bool(LINK.search(text or ""))
+
+
+async def picture_for(db: Session, post: TtPost, topic: TtTopic | None, now: datetime) -> tuple[bytes, dict[str, Any]]:
+    """The trend's picture from the News Desk's own pipeline (app/newsdesk/lanepictures.for_story: a V4 chart when the trend is a market
+    move, else the Visual Editor's licensed photograph of its subject; every licence checked), for a stand-in event that is never stored.
+    (b"", {"why": ...}) when nothing passes: X needs an uploaded picture."""
+    from app.newsdesk import lanepictures, visual
+
+    head = ((topic.title if topic is not None else "") or (post.text or "").split("\n")[0]).strip()
+    srcs = [x for x in ((topic.sources if topic is not None else None) or post.sources or []) if isinstance(x, dict)]
+    summary = " ".join(str(x.get("title") or "") for x in srcs[1:3] if x.get("reliable", True))[:600]  # other outlets' words help find the subject
+    choice = ((topic.parts or {}).get(visual.PIN_KEY) if topic is not None else None)  # the owner's Regenerate in the Terminal
+    pic = await lanepictures.for_story(head, summary, [{"name": x.get("name") or x.get("outlet") or "", "url": x.get("url") or ""} for x in srcs],
+                                       post.category or "news", platform="x", db=db, now=now, key=f"trending:{post.id}",
+                                       pin=choice if isinstance(choice, dict) else None)
+    if not pic.image:
+        logger.info("trending: no picture for post %s: %s", post.id, pic.why)
+    return pic.image, {**pic.meta, "why": pic.why, "credit": pic.credit}
+
+
+async def link_card_ok(text: str) -> tuple[bool, str]:
+    """Whether the tweet's link shows a real picture on X: its article must pass the same check as Telegram's article preview (a large
+    photo of this story, not a logo or a paywall page). (ok, why not)."""
+    from app.newsdesk import preview
+
+    urls = re.findall(r"https://\S+", text or "")
+    if not urls:
+        return False, "no link"
+    got, looks = await preview.first_working(urls[:2])
+    if got is None:
+        return False, "the link shows no large photo: " + "; ".join(p.why for p in looks)[:200]
+    return True, ""
+
+
+def release_held(db: Session, post: TtPost, action: str) -> TtPost:
+    """The owner's decision on a tweet held for having no picture: "retry" looks for a picture again. It goes back to pending: it still
+    needs the owner's Approve. (Owner, 2026-12-04: no image, no publication: "text", words alone, is gone.)"""
+    if post.status != "held" or not (post.hold_reason or "").startswith(NO_PICTURE):
+        raise ValueError("Only a tweet held for having no picture can be released here.")
+    if action != "retry":
+        raise ValueError("A tweet needs a picture: only 'retry' is possible (owner, 2026-12-04: no image, no publication).")
+    post.text_ok = False
+    post.status, post.hold_reason = "pending", None
+    post.note = "You chose to post it without a picture: approve it to send" if post.text_ok else "It will look for a picture again when approved"
+    db.commit()
+    return post
 
 
 LATENCY_KEEP = 30
@@ -1001,6 +1151,8 @@ def scan_log_lines(db: Session, s: TtSettings, read: dict[str, Any], topics: lis
         else:
             why = p.hold_reason if p.status == "held" else p.note
             tw = f"tweet {p.status}" + (f" ({_safe(why, 70)})" if why else "")
+            if p.status == "expired" and pa.get("skip"):  # 2026-11-25: an expired draft hid why no fresh tweet was written
+                tw += f"; no fresh tweet ({_safe(pa['skip'], 70)})"
         growth = ",".join(g.get("evidence") or []) or ("none, capped" if g.get("capped") else "none")
         notes = f" ({_safe('; '.join(g.get('notes') or []), 60)})" if g.get("notes") else ""
         tl = pa.get("timeline") or {}
@@ -1067,14 +1219,19 @@ async def tick(db: Session, settings: Settings, runtime: Any, agent_id: int, now
     except Exception:  # noqa: BLE001
         logger.exception("trending: x pilot ledger failed")
     made = 0
+    from sqlalchemy import func as _f
+
+    waiting = int(db.scalar(select(_f.count()).select_from(TtPost).where(TtPost.status.in_(OPEN))) or 0)
     for t in sorted(topics, key=lambda t: (not _fast(t), -t.score)):
         if made >= MAX_NEW_PER_SCAN or (t.score < s.suggest_score and not _fast(t)):
             break
-        skip = ("not active" if t.status != "active" else "already has a tweet" if _has_post(db, t, s, now)
-                else "same story as another topic's tweet" if _recent_duplicate(db, t, s, now) else "")
+        if not _fast(t) and waiting + made >= MAX_OPEN_DRAFTS:
+            break
+        skip, retire = next_step(db, s, t, now)
         if skip:
             t.parts = {**(t.parts or {}), "skip": skip}  # the scan log says why a hot topic has no tweet
             continue
+        _retire(retire)  # only now that the fresh tweet is written (2026-11-25)
         p = await suggest(db, s, settings, t, now, writer_transport=writer_transport)
         made += 1
         if _fast(t):
@@ -1113,6 +1270,19 @@ async def tick(db: Session, settings: Settings, runtime: Any, agent_id: int, now
     except Exception:  # noqa: BLE001 - the log line never breaks a scan
         logger.exception("trending: scan log failed")
     return out
+
+
+def next_step(db: Session, s: TtSettings, t: TtTopic, now: datetime) -> tuple[str, list[TtPost]]:
+    """("", drafts to retire) when this topic gets a fresh tweet now, else (why not, []). Changes nothing: the caller retires the drafts
+    when it writes the tweet, so a topic that is skipped keeps the draft it had (2026-11-25)."""
+    if t.status != "active":
+        return "not active", []
+    blocked, retire = _post_block(db, t, s, now)
+    if blocked:
+        return "already has a tweet", []
+    if (dup := _recent_duplicate(db, t, s, now)) is not None:
+        return f"same story as another topic's tweet (post {dup.id}, {dup.status})", []
+    return "", retire
 
 
 def _any_approved(db: Session) -> bool:
@@ -1207,7 +1377,8 @@ def post_out(p: TtPost) -> dict[str, Any]:
     return {"id": p.id, "topic_id": p.topic_id, "category": p.category, "status": p.status, "text": p.text, "edited": bool(p.original_text), "angle": p.angle,
             "writer": p.writer, "score": p.score, "sources": p.sources, "checks": p.checks, "hold_reason": p.hold_reason, "note": p.note, "error": p.error,
             "x_id": p.x_id, "url": f"https://x.com/i/status/{p.x_id}" if p.x_id else None, "metrics": p.metrics, "created_at": _iso(p.created_at),
-            "published_at": _iso(p.published_at), "expires_at": _iso(p.expires_at), "cashtags": gates.cashtags(p.text),
+            "published_at": _iso(p.published_at), "expires_at": _iso(p.expires_at), "cashtags": gates.cashtags(p.text), "text_ok": bool(p.text_ok),
+            "no_picture": p.status == "held" and (p.hold_reason or "").startswith(NO_PICTURE),
             "sensitive": sensitive.classify(p.source_text) if p.source_text else None}
 
 

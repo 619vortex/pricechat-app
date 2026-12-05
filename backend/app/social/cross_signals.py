@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import complete_structured
+from app.community import ai_consent
 from app.community.formatting import strip_citations
 from app.community.vectors import from_blob
 from app.db.base import utcnow
@@ -90,7 +91,7 @@ def _early(tg_first: datetime | None, x_times: list[datetime | None], monitoring
 async def detect_cross_signals(db: Session, router: ModelRouter | None, embedding_model: str | None) -> CrossReport:
     report = CrossReport()
     now = utcnow()
-    if embedding_model is None:
+    if embedding_model is None or not ai_consent.reuse_on():  # Telegram topics x X posts: COMMUNITY_AI_REUSE (app/community/ai_consent.py)
         return report
     rows = db.execute(
         select(SocialPost, SocialPostVector.vector)

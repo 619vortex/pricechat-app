@@ -53,6 +53,23 @@ describe("VPN admin: access, payments, customers and blocking", () => {
     expect(calls.some((c) => c.startsWith("PUT"))).toBe(false);  // declined: nothing sent
   });
 
+  it("says free means community members when the server limits it to them", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal("confirm", (m: string) => { seen.push(m); return false; });
+    const free = { payments_enabled: false, trial_enabled: false, max_devices: 3, monthly_cap_gb: 50, free_scope: "community" as const };
+    serve(() => [200, overview({ billing: CAN_PAY, settings: { enabled: true, ...free } })]);
+    const view = render(<VpnAdminPage />);
+    await flush();
+    expect(view.container.textContent).toMatch(/Community members can sign in at \/vpn and connect\./);
+    view.unmount();
+    serve(() => [200, overview({ billing: CAN_PAY, settings: { enabled: false, ...free } })]);
+    render(<VpnAdminPage />);
+    await flush();
+    fireEvent.click(screen.getByLabelText("VPN open"));
+    await flush();
+    expect(seen[0]).toMatch(/Open Kiwi VPN\? Price Chat community members \(a Passport linked to a Telegram account in the group\) can use it for free/);
+  });
+
   it("turns payments on after warning who loses access, and it applies at once", async () => {
     let s = overview({ billing: CAN_PAY });
     const seen: string[] = [];

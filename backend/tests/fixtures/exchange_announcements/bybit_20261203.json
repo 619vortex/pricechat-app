@@ -1,0 +1,116 @@
+{
+ "retCode": 0,
+ "retMsg": "OK",
+ "result": {
+  "list": [
+   {
+    "title": "Legends Trading Challenge",
+    "description": "Legends Trading Challenge",
+    "type": {
+     "key": "latest_activities",
+     "title": "Latest Campaigns"
+    },
+    "tags": [
+     "Campaign",
+     "Spot",
+     "Derivatives"
+    ],
+    "url": "https://announcements.bybit.com/en-US/article/legends-trading-challenge--artb14828fa743f/",
+    "dateTimestamp": 1796205600000,
+    "startDateTimestamp": 1796205600000,
+    "endDateTimestamp": 1797429600000,
+    "publishTime": 1796302370000
+   },
+   {
+    "title": "Bybit to Support MultiversX (EGLD) v2.1.11 Network Upgrade",
+    "description": "",
+    "type": {
+     "key": "maintenance_updates",
+     "title": "Maintenance Updates"
+    },
+    "tags": [
+     "Upgrades",
+     "Crypto Deposit"
+    ],
+    "url": "https://announcements.bybit.com/en-US/article/bybit-to-support-multiversx-egld-v2-1-11-network-upgrade--arta3448e2e6e1a/",
+    "dateTimestamp": 1796297350000,
+    "startDateTimestamp": 0,
+    "endDateTimestamp": 0,
+    "publishTime": 1796268673000
+   },
+   {
+    "title": "New listing: Listing of YINNUSDT on Bybit TradFi Perpetual on Dec 1, 2026, 10:00AM UTC",
+    "description": "",
+    "type": {
+     "key": "new_crypto",
+     "title": "New Listings"
+    },
+    "tags": [
+     "Derivatives",
+     "Institutions"
+    ],
+    "url": "https://announcements.bybit.com/en-US/article/new-listing-listing-of-yinnusdt-on-bybit-tradfi-perpetual-on-dec-1-2026-10-00am-utc--art829df415a871/",
+    "dateTimestamp": 1796114982000,
+    "startDateTimestamp": 1796114982000,
+    "endDateTimestamp": 1796114982000,
+    "publishTime": 1796115018000
+   },
+   {
+    "title": "New listing: Listing of BILIUSDT on Bybit TradFi Perpetual on Dec 1, 2026, 10:00AM UTC",
+    "description": "",
+    "type": {
+     "key": "new_crypto",
+     "title": "New Listings"
+    },
+    "tags": [
+     "Derivatives",
+     "Institutions"
+    ],
+    "url": "https://announcements.bybit.com/en-US/article/new-listing-listing-of-biliusdt-on-bybit-tradfi-perpetual-on-dec-1-2026-10-00am-utc--artdf6434284048/",
+    "dateTimestamp": 1796114933000,
+    "startDateTimestamp": 1796114933000,
+    "endDateTimestamp": 1796114933000,
+    "publishTime": 1796114996000
+   },
+   {
+    "title": "Bybit to Delist 2 Token(s) on Dec 8, 2026",
+    "description": "Bybit is committed to maintaining a secure and reliable trading environment for our community. ",
+    "type": {
+     "key": "delistings",
+     "title": "Delistings"
+    },
+    "tags": [
+     "Delistings",
+     "Institutions",
+     "VIP"
+    ],
+    "url": "https://announcements.bybit.com/en-US/article/bybit-to-delist-2-token-s-on-dec-8-2026--art7c320dbcaa90/",
+    "dateTimestamp": 1796033907000,
+    "startDateTimestamp": 1796033907000,
+    "endDateTimestamp": 1796033907000,
+    "publishTime": 1796112003000
+   },
+   {
+    "title": "Delisting of STORJUSDT Perpetual Contract",
+    "description": "Bybit will be delisting the STORJUSDT Perpetual Contract at Nov 27, 2026, 9:00AM UTC.",
+    "type": {
+     "key": "delistings",
+     "title": "Delistings"
+    },
+    "tags": [
+     "Derivatives",
+     "Institutions",
+     "Delistings"
+    ],
+    "url": "https://announcements.bybit.com/en-US/article/delisting-of-storjusdt-perpetual-contract--art8f76cda93234/",
+    "dateTimestamp": 1795597364000,
+    "startDateTimestamp": 1795597364000,
+    "endDateTimestamp": 1795597364000,
+    "publishTime": 1795597506000
+   }
+  ],
+  "total": 9240
+ },
+ "retExtInfo": {},
+ "time": 1796309632442
+}

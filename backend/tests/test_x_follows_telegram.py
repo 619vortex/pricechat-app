@@ -20,6 +20,9 @@ def plan(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lane, "FORMAT", "classic")  # no picture fetching in tests
     monkeypatch.setattr(engine, "X_FORMAT", "classic")
     monkeypatch.setattr(recap, "VISUAL", False)
+    from tests.conftest import stub_tg_picture
+
+    stub_tg_picture(monkeypatch)  # owner, 2026-12-04: no image, no publication; this file checks what X follows, not pictures
     assert events.X_FOLLOWS_TELEGRAM is True  # production default
 
 

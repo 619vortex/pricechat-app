@@ -417,7 +417,6 @@ const QUICK: { key: string; icon: string; title: string; rule: string; to: strin
   // no Watch & Earn on the page: every video opened from the website's archive counts the same XP
   { key: "watch", icon: "▶", title: "Watch a short", rule: "website.content_view", to: "we-title", extra: "watch.combo", fallback: "/content" },
   { key: "read", icon: "📖", title: "Read a post", rule: "website.x_post_read", to: "xf-title" },
-  { key: "pack", icon: "🃏", title: "Open a pack", rule: "pack.open", to: "/giveaway" },
 ];
 
 function QuickXP({ p, rules }: { p: Passport; rules: XPRuleInfo[] }) {
@@ -724,7 +723,6 @@ function LevelUp({ from, to, entitlements, onClose }: {
         <p className="lu-badge">Rank {to.level}</p>
         {reward ? <a className="lu-unlocks" href={`/passport#reward-${to.key}`} onClick={onClose}>Unlocked: <b>{reward}</b> →</a>
           : unlocked.length > 0 && <p className="lu-unlocks">Unlocked: {unlocked.map((e) => e.name).join(", ")}</p>}
-        <a className="lu-pack" href="/giveaway">🎁 +1 Level-up pack: holo guaranteed. <b>Open it →</b></a>
         <button className="pp-go lu-next" onClick={onClose} autoFocus>Next mission →</button>
       </div>
     </div>

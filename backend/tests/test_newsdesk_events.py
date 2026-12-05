@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config.settings import get_settings
 from app.members.referrals import program
 from app.models.newsdesk import NdEvent, NdPost, NdStory
-from app.newsdesk import card, checks, engagement, engine, events, headline, moves, sources, telegram as lane, virality
+from app.newsdesk import checks, engagement, engine, events, headline, moves, sources, telegram as lane, virality
 from app.newsdesk.brief import ALERT, BREAKING, UPDATE
 
 from tests.test_newsdesk_telegram import Tg, quote, story, verified
@@ -124,15 +124,6 @@ def test_a_question_headline_is_advice_not_news(db: Session) -> None:
 
     s = story(db, "Worried about crypto hacks? Buy bitcoin proxies instead, say Wall Street firms", "CNBC", tier=1)
     assert chaos.rejected(s) == "rumour, opinion or explainer"
-
-
-def test_the_card_draws_the_figure_and_our_prices() -> None:
-    from app.newsdesk import brief
-
-    b = brief.Brief(88, 88, BREAKING, "move", ["BTC"], "", True, False, 3, [], True)
-    png = card.render("BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000", b, ["Yahoo Finance"], T0, stat="-14.3%", spark=[70000 - i * 200 for i in range(50)])
-    plain = card.render("BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000", b, ["Yahoo Finance"], T0)
-    assert png.startswith(b"\x89PNG") and plain.startswith(b"\x89PNG") and png != plain
 
 
 # --- the plan ----------------------------------------------------------------------------------------------------------

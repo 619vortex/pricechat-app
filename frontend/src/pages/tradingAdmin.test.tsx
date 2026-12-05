@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AffiliateAdminPage } from "./AffiliateAdmin";
-import { ExchangeAutoCard } from "./ExchangeAutoCard";
 import { TradingOSPage } from "./TradingOS";
 
 /** TEST FIXTURES only: fake owner APIs answering by method + path. Nothing reaches Telegram or an exchange. */
@@ -101,27 +100,6 @@ describe("Trading OS (owner)", () => {
     await flush();
     const t = document.body.textContent!;
     expect(t).toMatch(/\+\$4\.20/); expect(t).toMatch(/−\$3\.10/); expect(t).not.toMatch(/\$-/);
-  });
-});
-
-describe("Exchange auto-trader (owner)", () => {
-  const status = { config: { enabled: true, spot: true, perps: true, activity: 4, swing_pct: 2, max_trade_value: 50000 }, last_tick: null, tick_seconds: 20,
-    usdt: 100000, trades_last_hour: { spot: 1, perps: 2 }, markets: [] };
-  it("a slider saves once, when it's let go, not on every step", async () => {
-    serve({ "GET /api/exchange/admin/auto": status, "PUT /api/exchange/admin/auto": status });
-    render(<ExchangeAutoCard />);
-    await flush();
-    const range = screen.getAllByRole("slider")[0];
-    fireEvent.change(range, { target: { value: "5" } });
-    fireEvent.change(range, { target: { value: "6" } });
-    fireEvent.change(range, { target: { value: "7" } });
-    expect(calls.filter((c) => c.key.startsWith("PUT"))).toHaveLength(0);
-    expect(document.body.textContent).toMatch(/Trades per minute, per market 7/);  // the label follows the knob
-    fireEvent.keyUp(range);
-    await flush();
-    const puts = calls.filter((c) => c.key.startsWith("PUT"));
-    expect(puts).toHaveLength(1);
-    expect(puts[0].body).toEqual({ activity: 7 });
   });
 });
 

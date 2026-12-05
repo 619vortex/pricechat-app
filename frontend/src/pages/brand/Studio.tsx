@@ -10,7 +10,7 @@ import { EditorPanel } from "./Editor";
 const FILTERS: [string, string][] = [["", "All"], ["needs_review,ready,approved", "To approve / ready"], ["queued,rendering", "In progress"],
   ["publishing,sent_to_drafts,published", "On TikTok"], ["failed,cancelled", "Failed"]];
 const CATEGORIES: [string, string][] = [["", "Best topic now"], ["crypto_news", "Breaking crypto news"], ["crypto_market", "Crypto market update"], ["crypto_derivatives", "Hyperliquid: moves, funding, open interest"],
-  ["pokemon_market", "Pokémon card market"], ["pokemon_rare", "Rare collectible sale"], ["facts", "Top 5 facts"], ["pricechat_highlights", "Price Chat highlight"]];
+  ["facts", "Top 5 facts"], ["pricechat_highlights", "Price Chat highlight"]];
 
 /** The worker's stages in the order it runs them, weighted by roughly how long each takes (they add up to 100). */
 const STEPS: [string, number, string][] = [["visuals", 35, "Finding real footage"], ["script", 20, "Writing the script"], ["voice", 10, "Recording the voice"],

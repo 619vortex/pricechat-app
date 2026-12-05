@@ -176,8 +176,9 @@ def data_label(m: moves.Move, verified: str) -> str:
     """The source line every market post ends with: "Market data: Yahoo Finance, 20:03 UTC, intraday (US market open)." The time is when
     the printed price was struck (Yahoo's regularMarketTime), and a US stock or index says whether its session is still trading."""
     stamp = f"{_utc(m.as_of):%H:%M} UTC"
-    src = ("Yahoo Finance, matched against Hyperliquid's trade.xyz market" if "trade.xyz" in verified and "apart" in verified
-           else "Yahoo Finance, matched against Hyperliquid" if "Hyperliquid" in verified and "apart" in verified else "Yahoo Finance")
+    # never print the "trade.xyz" market's name: it reads as a web address, so X's link check refused every post that carried it (11-25:
+    # the Nasdaq -4.5% move, event 1322, and silver, 1286, were skipped on X and Telegram's package failed its own-links check)
+    src = "Yahoo Finance, matched against Hyperliquid" if ("trade.xyz" in verified or "Hyperliquid" in verified) and "apart" in verified else "Yahoo Finance"
     when = {"intraday": ", intraday (US market open)", "close": ", at the close"}.get(m.session, "")
     return f"Market data: {src}, {stamp}{when}."
 
@@ -236,6 +237,8 @@ async def _refresh_data(ev: Any, now: datetime, transport: Any) -> tuple[str, st
         return HOLD, f"no fresh daily price for {sym} could be read"
     if last.kind in LIVE_DATA and now - _utc(last.at) > LIVE_PRICE_MAX:
         return HOLD, f"the newest {sym} price is from {_utc(last.at):%H:%M} UTC, {int((now - _utc(last.at)).total_seconds() // 60)} min ago"
+    if why := datapost.reference_problem(sym, series, last):
+        return HOLD, why  # the bars are a session behind: wait for Yahoo to catch up, never print a day-old reference
     post = datapost.anomaly(sym, series, now, last)
     if post is None:
         return FADED, f"{sym} is no longer an unusual one-day move ({last.change:+.1f}% now)"
@@ -299,6 +302,15 @@ async def _refresh_market(ev: Any, now: datetime, transport: Any, watchlist: lis
         return HOLD, disagree
     u = assess(sym, m.change, m.ratio, now) if kind in ("move", "wide") else None
     extra = since_line(m, u) if u is not None else ""
+    if kind in ("milestone", "high", "low") and f.get("milestone"):
+        extra = headline.milestone_line(m, f["milestone"])  # the record line, from the daily closes read minutes ago
+    cross: list[dict[str, Any]] = []
+    if kind in ("move", "wide") and moves.related_items(m):
+        try:  # the related markets re-read too: the same freshness rule as the move itself, or the line is left out
+            cross = moves.cross_asset(m, {**quotes, **await (fetch or _fetch)(moves.related_items(m), transport)}, now)
+        except Exception as e:  # noqa: BLE001 - context never holds the post
+            logger.info("newsdesk livedata: related markets for %s: %s", sym, type(e).__name__)
+    extra = " ".join(x for x in (extra, moves.cross_line(m, cross)) if x)
     head = headline.market(m)
     before = ev.headline or ""
     ev.title = ev.headline = head
@@ -307,6 +319,10 @@ async def _refresh_market(ev: Any, now: datetime, transport: Any, watchlist: lis
           "members": m.members, "spark": m.spark or f.get("spark") or [], "stat": stat_of(m), "told": market_told(m, head, extra), **move_facts(m, str(f.get("verified") or ""), extra)}
     if u is not None:
         nf["urgency"] = u.out()
+    if cross:
+        nf["cross"] = cross
+    else:
+        nf.pop("cross", None)  # never a context line from an earlier read
     ev.facts = nf
     _forget_old_figures(ev, before)
     q = quotes.get(sym) or max(fresh, key=lambda x: x.as_of)
@@ -347,13 +363,15 @@ async def second_market(m: moves.Move, items: list[dict[str, Any]]) -> str:
         if not sources.has_second(it):
             continue
         try:
-            ok, detail = await SECOND(it, float(fig["price"]))
-        except Exception as e:  # noqa: BLE001 - unreadable: no disagreement to report
+            ok, detail = await sources.call_second(SECOND, it, float(fig["price"]), change=float(fig.get("change") or 0))
+        except Exception as e:  # noqa: BLE001 - unreadable: not verified (owner, 2026-11-23: no automatic move without reliable verification)
             logger.info("livedata: second market for %s unreadable (%s)", fig["symbol"], type(e).__name__)
-            continue
+            return f"{fig['name']} couldn't be checked against an independent market right now ({type(e).__name__})"
         if not ok and "apart" in detail:
             safety.note("second_source", str(fig["symbol"]), detail, price=fig["price"])
             return f"{fig['name']} disagrees with an independent market: {detail}"
+        if not ok:
+            return f"{fig['name']} couldn't be checked against an independent market right now: {detail}"
     return ""
 
 

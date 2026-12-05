@@ -40,10 +40,6 @@ def topical(category: str, brief: dict[str, Any]) -> list[str]:
         words = [w for w in re.findall(r"[A-Za-zé]+", str(card["name"])) if w.lower() not in _STOP]
         if words:
             out.append(words[0])  # "Charizard ex" -> #charizard
-    blob = " ".join(str(f.get("text") if isinstance(f, dict) else f) for f in brief.get("facts") or []) + " " + str(brief.get("headline") or "")
-    m = re.search(r"\b(PSA|BGS|CGC)\s?(10|9\.5|9)\b", blob)
-    if m and category.startswith("pokemon"):
-        out.append(m.group(1) + m.group(2).replace(".", ""))
     for t in ((brief.get("trend") or {}).get("terms") or [])[:2]:  # a live trend word: one word or a ticker makes a tag people search
         label = str(t.get("label") or "").split(" (")[0]
         if label and " " not in label:
