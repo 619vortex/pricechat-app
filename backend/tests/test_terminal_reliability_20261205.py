@@ -153,3 +153,41 @@ def test_the_daily_reports_have_their_own_job(client: Any) -> None:
     from app.jobs import build_jobs
 
     assert "newsdesk.daily_report" in {j.name for j in build_jobs(client.app.state.runtime)}
+
+
+# --- the Terminal's status board and hidden experiments ---------------------------------------------------------------------------
+
+
+def test_the_status_board_says_what_each_lane_is_doing(db: Session) -> None:
+    from app.terminal import ops
+
+    tengine.settings_row(db)
+    db.commit()
+    now = utcnow()
+    board = {l["name"]: l for l in ops.lanes(db, now, get_settings())}
+    assert set(board) == {"Telegram news", "X", "Market alerts", "Daily report"}
+    assert board["Telegram news"]["limit"] >= 1 and board["X"]["cap_usd"] <= 5.0
+    pause(db)
+    board = {l["name"]: l for l in ops.lanes(db, now, get_settings())}
+    assert board["Telegram news"]["state"] == "paused" and board["Telegram news"]["why"] == engine.PAUSED
+
+
+def test_flexible_pacing_is_not_shown_as_stopped(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.terminal import ops
+
+    monkeypatch.setattr(events, "FLOW", True)
+    s = engine.settings_row(db)
+    s.automation, s.kill_switch = True, False
+    db.commit()
+    nxt = ops.next_slot(db, utcnow())
+    assert nxt["stopped"] is None and nxt["flow"] is True
+
+
+def test_experiments_with_their_jobs_off_are_reported_as_not_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCHEDULER_DISABLED_JOBS", "newsdesk.editor,newsdesk.findings,newsdesk.radar,intel.tick,intel.shadow")
+    get_settings.cache_clear()
+    try:
+        assert feed.experiments_running() == {"editor": False, "findings": False, "benchmark": True, "radar": False}
+    finally:
+        monkeypatch.delenv("SCHEDULER_DISABLED_JOBS")
+        get_settings.cache_clear()

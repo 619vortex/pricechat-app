@@ -21,7 +21,7 @@ const Markets = lazy(() => import("./MarketsTab").then((m) => ({ default: m.Mark
 const Bench = lazy(() => import("./BenchmarkTab").then((m) => ({ default: m.BenchmarkTab })));
 const Findings = lazy(() => import("./FindingsTab").then((m) => ({ default: m.FindingsTab })));
 import { EditorLive } from "./EditorLive";
-import { OpsStrip } from "./OpsStrip";
+import { LaneBoard, OpsStrip } from "./OpsStrip";
 import { IntelRadar } from "./IntelRadar";
 import { TopStrip } from "./RadarBriefing";
 const Editor = lazy(() => import("./EditorTab").then((m) => ({ default: m.EditorTab })));
@@ -34,13 +34,36 @@ type DeskRow = { id: number; title: string; headline: string; status: string; ca
 type Automation = { status: "running" | "paused" | "attention"; on: boolean; stopped: boolean; paused_at: string | null; attention: string[]; trending_auto: boolean };
 export type T2Overview = { now: string; counts: Record<string, number>; stories: T2Story[]; total: number; desk_only: DeskRow[]; automation: Automation;
   today: { x: number; live: number; telegram: number }; last_scan: string | null;
-  controls: { newsdesk_stop: boolean; trending_stop: boolean; x_live: boolean; newsdesk_mode: string; trending_mode: string } };
+  controls: { newsdesk_stop: boolean; trending_stop: boolean; x_live: boolean; newsdesk_mode: string; trending_mode: string; running?: Partial<Record<Experiment, boolean>> } };
+type Experiment = "editor" | "findings" | "benchmark" | "radar";
+/** An experiment shows only while one of its jobs runs (owner, 2026-12-05: hide disabled experiments). An older backend without the
+ *  flag: everything shows, as before. */
+const runs = (data: T2Overview | null, k: Experiment) => !data?.controls.running || !!data.controls.running[k];
 type Hook = { kind: string; text: string; writer: string; ok: boolean; reason: string };
 type Detail = T2Story & { timeline: { at: string | null; source: string; outlet: string; title: string; url: string; reliable: boolean; official: boolean }[]; hooks: Hook[] };
 
 type Verdict = "verified" | "developing" | "unverified";
 type Item = { key: string; id: number; title: string; category: string; lane: string; at: string | null; verdict: Verdict; level: 1 | 2 | 3; sources: number; x: boolean;
-  priority: boolean; story?: T2Story; desk?: DeskRow };
+  priority: boolean; story?: T2Story; desk?: DeskRow; why?: string };
+
+/** A reason in plain English: no internal class names in brackets, a capital first letter. */
+export function plain(reason: string | null | undefined): string {
+  const t = String(reason ?? "").replace(/\s*\((?:[A-Z][a-z]+){2,}[A-Za-z]*\)/g, "").replace(/_/g, " ").trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : "";
+}
+
+/** Why a story was held or skipped, if it was: the post's own hold reason, the decision's reason, or the desk's note per platform. */
+function whyOf(s?: T2Story, d?: DeskRow): string {
+  if (s) {
+    if (s.post?.hold_reason) return plain(s.post.hold_reason);
+    if (["held", "rejected", "dismissed"].includes(s.decision?.status) && s.decision.reason) return plain(s.decision.reason);
+    return "";
+  }
+  if (!d) return "";
+  const notes = [["Telegram", d.desk.tg_status, d.desk.tg_note], ["X", d.desk.x_status, d.desk.x_note]]
+    .filter(([, st, note]) => ["held", "skipped", "failed"].includes(String(st)) && note).map(([on, , note]) => `${on}: ${plain(note)}`);
+  return notes.join(" · ");
+}
 
 const VERDICT_TEXT: Record<Verdict, string> = { verified: "Verified", developing: "Developing", unverified: "Unverified" };
 const LANE_TEXT: Record<string, string> = { breaking: "Breaking", disruption: "Disruption", emerging: "Emerging", rumor: "Rumor watch", watch: "News", published: "Published", rejected: "Skipped", held: "Held" };
@@ -91,11 +114,12 @@ export function featuredOf(stories: T2Story[], now = Date.now()): T2Story | null
 export function feedOf(data: T2Overview, now = Date.now()): Item[] {
   const items: Item[] = data.stories.map((s) => ({
     key: `t${s.id}`, id: s.id, title: s.title, category: s.category, lane: s.lane, at: timeOf(s), verdict: verdictOf(s), level: levelOf(s), sources: s.sources.length,
-    x: s.sources.some((x) => x.source === "x_accounts"), priority: false, story: s,
+    x: s.sources.some((x) => x.source === "x_accounts"), priority: false, story: s, why: whyOf(s),
   }));
   for (const d of data.desk_only ?? []) {
     items.push({ key: `d${d.id}`, id: d.id, title: d.headline || d.title, category: d.category || "news", lane: d.lane, at: d.released_at || d.first_seen,
-      verdict: d.status === "released" ? "verified" : "developing", level: d.status === "released" ? 2 : 1, sources: d.sources.length, x: false, priority: false, desk: d });
+      verdict: d.status === "released" ? "verified" : "developing", level: d.status === "released" ? 2 : 1, sources: d.sources.length, x: false, priority: false, desk: d,
+      why: whyOf(undefined, d) });
   }
   for (const it of items) {
     const age = (now - ms(it.at)) / 3_600_000;
@@ -112,7 +136,7 @@ const errText = (e: unknown) => String((e as Error)?.message ?? e).replace(/^\d{
 // --- the page --------------------------------------------------------------------------------------------------------------------------
 
 export function TerminalPage() {
-  const { data, error, loading, reload } = useApi(() => request<T2Overview>("/terminal?hours=24"), 20_000);
+  const { data, error, loading, reload } = useApi(() => request<T2Overview>("/terminal?hours=24"), 45_000); // every 45 s (was 20); actions reload at once
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Item | null>(null);
@@ -160,12 +184,12 @@ export function TerminalPage() {
               hint={`${data.today.x} X${data.controls.x_live ? "" : " (dry run)"} · ${data.today.telegram} Telegram`} />
           </div>
           <OpsStrip />
-          <EditorLive onOpen={() => setSettings("editor")} />
+          {runs(data, "editor") && <EditorLive onOpen={() => setSettings("editor")} />}
           {featured ? (
             <Featured s={featured} onOpen={() => setOpen({ ...feedOf({ ...data, stories: [featured], desk_only: [] })[0] })} onPublish={() => setQuick(featured)}
               onSkip={() => void run(() => post(`/terminal/stories/${featured.id}/reject`, { reason: "Skipped from the Terminal" }), "Skipped.")} />
           ) : <div className="t2-featured empty"><span className="t2-dot" /> Quiet right now. New stories appear here the moment they break.</div>}
-          <TopStrip />
+          {runs(data, "radar") && <TopStrip />}
           <section className="t2-feed" aria-label="Live feed">
             <div className="t2-feed-head">
               <h2>Live feed</h2>
@@ -177,7 +201,7 @@ export function TerminalPage() {
               <ul className="t2-list">{shown.map((i, n) => <FeedCard key={i.key} i={i} n={n} onOpen={() => setOpen(i)} />)}</ul>
             )}
           </section>
-          <IntelRadar />
+          {runs(data, "radar") ? <IntelRadar /> : <PausedRadar />}
         </>
       )}
       {open && <StoryPanel item={open} onClose={() => setOpen(null)} onChanged={() => void reload()} />}
@@ -313,9 +337,9 @@ function FeedCard({ i, n, onOpen }: { i: Item; n: number; onOpen: () => void }) 
         <span className="t2-card-title">{i.title}</span>
         <span className="t2-card-foot">
           <span className="t2-meta">{i.sources} source{i.sources === 1 ? "" : "s"}{i.x ? " · on X" : ""}{i.desk ? " · News Desk" : ""}</span>
-          {i.desk && [i.desk.desk.x_status, i.desk.desk.tg_status].includes("held") && <span className="t2-held-chip">Held: needs a picture</span>}
           <span className="t2-open">Open ›</span>
         </span>
+        {i.why && <span className="t2-why-line" title={i.why}>{i.lane === "rejected" ? "Skipped" : "Held"} · {i.why}</span>}
       </button>
       {/* the picture the post carries or will carry, with Regenerate (owner, 2026-12-01) */}
       <PostThumb target={i.story ? { kind: "topic", id: i.id } : { kind: "event", id: i.desk?.id ?? i.id }} />
@@ -535,38 +559,30 @@ function StoryBody({ id, onChanged, onClose }: { id: number; onChanged: () => vo
 
 // --- settings --------------------------------------------------------------------------------------------------------------------------
 
-const TABS = [{ key: "general", label: "General" }, { key: "markets", label: "Markets" }, { key: "editor", label: "AI Editor" }, { key: "findings", label: "Findings" }, { key: "benchmark", label: "Benchmark" }, { key: "newsdesk", label: "News Desk" }, { key: "trending", label: "Trending" },
-  { key: "x", label: "X Intelligence" }, { key: "monitor", label: "World Monitor" }, { key: "validation", label: "Validation" }, { key: "diagnostics", label: "Diagnostics" }] as const;
+// owner, 2026-12-05: the everyday settings first, then the tools; experiments (AI Editor, Findings, Benchmark) only while their job runs
+const TABS = [{ key: "general", label: "Status" }, { key: "newsdesk", label: "News Desk" }, { key: "trending", label: "Trending" }, { key: "markets", label: "Markets" },
+  { key: "x", label: "X Intelligence" }, { key: "monitor", label: "World Monitor" }, { key: "validation", label: "Validation" }, { key: "diagnostics", label: "Diagnostics" },
+  { key: "editor", label: "AI Editor", exp: "editor" }, { key: "findings", label: "Findings", exp: "findings" }, { key: "benchmark", label: "Benchmark", exp: "benchmark" }] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
 function SettingsDrawer({ data, onClose, run, initial = "general" }: { data: T2Overview | null; onClose: () => void; run: (fn: () => Promise<unknown>, ok: string) => Promise<void>;
   initial?: TabKey }) {
+  const tabs = TABS.filter((t) => !("exp" in t) || runs(data, t.exp) || t.key === initial);
   const [tab, setTab] = useState<TabKey>(initial);
   const c = data?.controls;
-  async function stop(which: "newsdesk" | "trending", on: boolean) {
-    const what = which === "newsdesk" ? "the News Desk emergency stop (stops all automatic Telegram and X posting)" : "the Trending stop";
-    if (!window.confirm(`${on ? "Turn on" : "Lift"} ${what}?`)) return;
-    await run(() => post("/terminal/stop", { which, on }), on ? "Stop is on." : "Stop lifted.");
-  }
+  void run;
   return (
     <Panel label="Settings" onClose={onClose} wide>
       <div className="t2-sheet-head"><h3>Settings</h3><button className="t2-icon" aria-label="Close" onClick={onClose}>✕</button></div>
-      <div className="t2-tabs" role="tablist">{TABS.map((t) => (
+      <div className="t2-tabs" role="tablist">{tabs.map((t) => (
         <button key={t.key} role="tab" aria-selected={tab === t.key} className={`t2-chip ${tab === t.key ? "on" : ""}`} onClick={() => setTab(t.key)}>{t.label}</button>))}</div>
       <div className="t2-settings">
         {tab === "general" && c && (
           <div className="t2-body">
-            <Section title="Publishing">
-              <Row label="X posting" value={c.x_live ? "Live" : "Dry run (recorded, not sent)"} />
-              <Row label="News Desk" value={c.newsdesk_stop ? "Emergency stop on" : data?.automation.on ? "Automatic" : "Paused"} />
-              <Row label="Trending" value={c.trending_stop ? "Stopped" : data?.automation.trending_auto ? "Automatic" : "Approval only"} />
-              <p className="t2-fine">Live or dry run is changed only in Settings › News Desk.</p>
-            </Section>
-            <Section title="Emergency stops">
-              <div className="t2-actions">
-                <button className={`t2-btn ${c.newsdesk_stop ? "" : "danger"}`} onClick={() => void stop("newsdesk", !c.newsdesk_stop)}>{c.newsdesk_stop ? "Lift News Desk stop" : "Stop all Telegram and X posting"}</button>
-                <button className={`t2-btn ${c.trending_stop ? "" : "danger"}`} onClick={() => void stop("trending", !c.trending_stop)}>{c.trending_stop ? "Lift Trending stop" : "Stop Trending only"}</button>
-              </div>
+            <Section title="What is running">
+              <LaneBoard />
+              <Row label="Trending" value={c.trending_stop ? "Stopped (its own stop)" : data?.automation.trending_auto ? "Automatic" : "Approval only"} />
+              <p className="t2-fine">Pause and the emergency stop are at the top of the Terminal. Live or dry run for X is changed in News Desk; Trending's own stop is in Trending.</p>
             </Section>
             <Section title="Safeguards (always on)">
               <ul className="t2-plain">
@@ -591,6 +607,17 @@ function SettingsDrawer({ data, onClose, run, initial = "general" }: { data: T2O
         </Suspense>
       </div>
     </Panel>
+  );
+}
+
+function PausedRadar() {
+  const [show, setShow] = useState(false);
+  if (show) return <IntelRadar />;
+  return (
+    <div className="t2-paused-x" role="note">
+      <span><strong>Intelligence radar</strong> · paused: its jobs are turned off, so nothing new arrives.</span>
+      <button className="t2-btn sm ghost" onClick={() => setShow(true)}>Show the last results</button>
+    </div>
   );
 }
 

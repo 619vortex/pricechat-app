@@ -125,7 +125,21 @@ def controls(db: Session, s: TtSettings) -> dict[str, Any]:
     return {"newsdesk_mode": nd.mode if nd else "dry_run", "newsdesk_stop": bool(nd and nd.kill_switch), "newsdesk_automation": bool(nd and nd.automation),
             "trending_mode": s.mode, "trending_live": bool(s.live), "trending_stop": bool(s.kill_switch), "x_live": coordinate.x_live(db, s),
             "blocked": coordinate.desk_blocked(db, utcnow(), s), "fast_lane": {"evidence_min": intel.FAST_EVIDENCE, "max_age_min": intel.FAST_MAX_AGE_MIN,
-            "extra_per_day": coordinate.FAST_EXTRA_PER_DAY, "gap_min": coordinate.FAST_GAP_MINUTES}}
+            "extra_per_day": coordinate.FAST_EXTRA_PER_DAY, "gap_min": coordinate.FAST_GAP_MINUTES}, "running": experiments_running()}
+
+
+EXPERIMENTS = {"editor": ("newsdesk.editor",), "findings": ("newsdesk.findings",), "benchmark": ("newsdesk.benchmark",),
+               "radar": ("newsdesk.radar", "intel.tick", "intel.shadow")}
+
+
+def experiments_running() -> dict[str, bool]:
+    """Which optional experiments have a job running on this server (owner, 2026-12-05: hide disabled experiments). The Terminal shows
+    their tabs and panels only while one of their jobs runs; their data and settings are kept either way."""
+    from app.config.settings import get_settings
+
+    names = [n for jobs in EXPERIMENTS.values() for n in jobs]
+    off = get_settings().jobs_off(names)
+    return {k: any(j not in off for j in jobs) for k, jobs in EXPERIMENTS.items()}
 
 
 def social_status(s: TtSettings) -> list[dict[str, Any]]:

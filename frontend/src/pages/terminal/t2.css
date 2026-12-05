@@ -597,3 +597,27 @@
 .rd-role.r-supports { color: var(--t2-green); }
 .rd-role.r-contradicts { color: var(--t2-red); }
 .rd-rc-more h5 { margin: 8px 0 4px; font-size: 12px; }
+
+/* owner, 2026-12-05: what is running, paused, failing or waiting, lane by lane; the reason a story was held or skipped on its card */
+.t2-lanes { list-style: none; margin: 10px 0 0; padding: 4px 14px; background: var(--t2-card); border: 1px solid var(--t2-line); border-radius: var(--t2-r); }
+.t2-lane-row { display: grid; grid-template-columns: 130px 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 0; font-size: 13px; }
+.t2-lane-row + .t2-lane-row { border-top: 1px solid var(--t2-line); }
+.t2-lane-name { font-weight: 600; }
+.t2-lane-state { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
+.t2-lane-why { color: var(--t2-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t2-lane-num { display: inline-flex; gap: 12px; color: var(--t2-muted); font-size: 12.5px; white-space: nowrap; }
+.t2-lane-wait { color: var(--t2-amber); font-weight: 600; }
+.st-running .t2-lane-state { color: var(--t2-green); }
+.st-failing .t2-lane-state, .st-stopped .t2-lane-state { color: var(--t2-red); }
+.st-failing .t2-lane-why { color: var(--t2-red); }
+.st-paused .t2-lane-state, .st-dry_run .t2-lane-state, .st-preview .t2-lane-state { color: var(--t2-amber); }
+.st-off .t2-lane-state { color: var(--t2-muted); }
+.t2-why-line { display: block; margin-top: 6px; font-size: 12.5px; color: var(--t2-amber); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lane-rejected .t2-why-line { color: var(--t2-muted); }
+.t2-paused-x { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding: 12px 16px; font-size: 13px; color: var(--t2-muted);
+  border: 1px dashed var(--t2-line-2); border-radius: var(--t2-r); }
+.t2-paused-x strong { color: var(--t2-text); }
+@media (max-width: 720px) {
+  .t2-lane-row { grid-template-columns: 1fr auto; gap: 4px 10px; }
+  .t2-lane-why, .t2-lane-num { grid-column: 1 / -1; }
+}

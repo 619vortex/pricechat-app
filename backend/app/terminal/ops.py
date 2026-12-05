@@ -60,12 +60,103 @@ def next_slot(db: Session, now: datetime) -> dict[str, Any]:
     if s is None or s.kill_switch or not s.automation:
         return {"at": None, "dubai": None, "open": None, "stopped": "emergency stop" if s is not None and s.kill_switch else "automation is off"}
     p = events.policy(s.state or {})
-    if events.sched(p) != "slots":
-        return {"at": None, "dubai": None, "open": None, "stopped": "no fixed slots"}
+    if events.sched(p) != "slots":  # owner, 2026-12-05: flexible pacing is the normal state, not a stop
+        return {"at": None, "dubai": None, "open": None, "stopped": None, "flow": True}
     sc = events.schedule(db, now, p)
     open_ = next((x["dubai"] for x in sc["slots"] if x["state"] == "open"), None)
     return {"at": sc["next_slot"], "dubai": sc["next_slot_dubai"], "open": open_, "stopped": None}
 
 
+def _lane(name: str, state: str, why: str, **extra: Any) -> dict[str, Any]:
+    return {"name": name, "state": state, "why": why, **extra}
+
+
+def lanes(db: Session, now: datetime, settings: Any) -> list[dict[str, Any]]:
+    """What is running, paused, failing or waiting for the owner, lane by lane, each with its reason in plain words (owner, 2026-12-05:
+    "Clearly show what is running, paused, failing or awaiting approval"). Read-only; every value comes from the lanes' own records."""
+    from datetime import timedelta
+
+    from sqlalchemy import func, or_
+
+    from app.models.newsdesk import NdEvent, NdTelegramPost
+    from app.newsdesk import engine, marketlane
+    from app.newsdesk import telegram as tgl
+
+    off = settings.jobs_off(["newsdesk.tick", "newsdesk.telegram", "newsdesk.market_lane", "newsdesk.daily_report", "trending.tick"])
+    stop = engine.emergency_stop(db)
+    paused = engine.automation_paused(db)
+    day = now - timedelta(days=1)
+    out: list[dict[str, Any]] = []
+
+    # Telegram news
+    t = tgl.settings_row(db)
+    run = (t.state or {}).get("last_run") or {}
+    news_only = or_(NdTelegramPost.writer.is_(None), NdTelegramPost.writer.notlike("market-lane%"))
+    sent = int(db.scalar(select(func.count()).select_from(NdTelegramPost).where(NdTelegramPost.status.in_(tgl.COUNTED), news_only,
+                                                                               NdTelegramPost.created_at >= day)) or 0)
+    failed = int(db.scalar(select(func.count()).select_from(NdEvent).where(NdEvent.tg_status == "failed", NdEvent.released_at >= day)) or 0)
+    waiting = int(db.scalar(select(func.count()).select_from(NdEvent).where(NdEvent.tg_status.in_(("approval", "held")), NdEvent.created_at >= day)) or 0)
+    cap = max(1, int(t.max_per_day or 0))
+    if "newsdesk.telegram" in off:
+        st, why = "stopped", "Its job is turned off on the server (SCHEDULER_DISABLED_JOBS)"
+    elif stop or paused:
+        st, why = "paused", stop or paused
+    elif not t.enabled:
+        st, why = "paused", "Telegram news is turned off in Settings › News Desk"
+    elif failed:
+        st, why = "failing", f"{failed} post{'s' if failed != 1 else ''} not delivered in the last 24 hours"
+    else:
+        st, why = "running", run.get("skipped") or ("Posted" if run.get("sent") else "Checking for the next story")
+    out.append(_lane("Telegram news", st, why, today=sent, limit=cap, waiting=waiting, last_check=run.get("at")))
+
+    # X
+    from app.trending.coordinate import newsdesk_live
+
+    x_live = newsdesk_live(db)
+    xfail = int(db.scalar(select(func.count()).select_from(NdEvent).where(NdEvent.x_status == "failed", NdEvent.released_at >= day)) or 0)
+    spend = _x_today(db, now)
+    xcap = float(getattr(settings, "x_daily_budget_usd", 0) or 0)
+    if "newsdesk.tick" in off:
+        xs, xwhy = "stopped", "The News Desk job is turned off on the server"
+    elif stop or paused:
+        xs, xwhy = "paused", stop or paused
+    elif xfail:
+        xs, xwhy = "failing", f"{xfail} X post{'s' if xfail != 1 else ''} failed in the last 24 hours"
+    elif not x_live:
+        xs, xwhy = "dry_run", "Dry run: posts are recorded, not sent"
+    else:
+        xs, xwhy = "running", "Live"
+    out.append(_lane("X", xs, xwhy, spent_usd=round(spend, 3), cap_usd=xcap))
+
+    # market alerts
+    m = marketlane.mode(settings)
+    if "newsdesk.market_lane" in off or m == "off":
+        ms, mwhy = "off", "Turned off (TERMINAL_MARKET_ALERTS)"
+    elif stop or paused:
+        ms, mwhy = "paused", stop or paused
+    elif m != "live":
+        ms, mwhy = "preview", "Preview: alerts are written for review, not posted"
+    else:
+        ms, mwhy = "running", "Live: big moves only, with their own small budget"
+    mw = int(db.scalar(select(func.count()).select_from(NdEvent).where(NdEvent.status == "lane_stat", NdEvent.tg_status == "approval", NdEvent.created_at >= day)) or 0)
+    out.append(_lane("Market alerts", ms, mwhy, waiting=mw))
+
+    # daily report
+    out.append(_lane("Daily report", "off" if "newsdesk.daily_report" in off else "running",
+                     "Turned off on the server" if "newsdesk.daily_report" in off else "Sent to the owner at 08:00 UTC"))
+    return out
+
+
+def _x_today(db: Session, now: datetime) -> float:
+    """Today's (UTC) X spend as the connector recorded it before each request."""
+    from app.models.enums import Platform
+    from app.models.social_intel import ConnectorState
+
+    state = db.scalar(select(ConnectorState).where(ConnectorState.platform == Platform.X))
+    usage = (state.usage if state else None) or {}
+    key = now.strftime("%Y-%m-%d")
+    return sum(float((v or {}).get("cost") or 0) for k, v in usage.items() if str(k).startswith(key))
+
+
 def view(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
-    return {"pc": pc(db, now, settings), "last": last_published(db), "next": next_slot(db, now)}
+    return {"pc": pc(db, now, settings), "last": last_published(db), "next": next_slot(db, now), "lanes": lanes(db, now, settings)}
