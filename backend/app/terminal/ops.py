@@ -158,5 +158,49 @@ def _x_today(db: Session, now: datetime) -> float:
     return sum(float((v or {}).get("cost") or 0) for k, v in usage.items() if str(k).startswith(key))
 
 
+def _age_min(v: datetime | None, now: datetime) -> int | None:
+    from app.terminal.editor import _utc
+
+    return None if v is None else max(0, int((now - _utc(v)).total_seconds() // 60))  # type: ignore[operator]
+
+
+def _story(e: Any, now: datetime) -> dict[str, Any]:
+    return {"id": e.id, "headline": (e.headline or e.title or "")[:200], "status": e.status, "score": round(float(e.virality or 0)), "evidence": e.evidence or "",
+            "age_min": _age_min(e.first_seen or e.released_at, now), "tg_status": e.tg_status, "note": (e.tg_note or e.why or "")[:300]}
+
+
+def quiet(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
+    """Why nothing is publishing on Telegram right now, in plain words (owner, 2026-12-05): what the lane last said, the next eligible
+    story with its score and what stands in its way, and the important stories that ended without going out. Read-only: the same query
+    as the lane's queue (events.pending) without its side effects."""
+    from datetime import timedelta
+
+    from app.models.newsdesk import NdEvent
+    from app.newsdesk import events
+    from app.newsdesk import telegram as tgl
+
+    t = tgl.settings_row(db)
+    run = (t.state or {}).get("last_run") or {}
+    last = last_published(db)["telegram"]
+    waiting = list(db.scalars(select(NdEvent).where(NdEvent.status == events.RELEASED, NdEvent.tg_status.in_(("pending", "queued")),
+                                                    NdEvent.released_at >= now - timedelta(hours=12)).order_by(NdEvent.released_at, NdEvent.id).limit(3)))
+    if waiting:
+        nxt = _story(waiting[0], now)
+        blocker = tgl.over_limit(db, t, now, waiting[0].slot, major=bool((waiting[0].facts or {}).get("major"))) or run.get("skipped") or waiting[0].tg_note or ""
+        nxt["blocker"] = blocker or "Nothing: it goes out on the lane's next run"
+    else:
+        cand = db.scalar(select(NdEvent).where(NdEvent.status == "candidate", NdEvent.first_seen >= now - timedelta(hours=6))
+                         .order_by(NdEvent.virality.desc(), NdEvent.id.desc()).limit(1))
+        nxt = _story(cand, now) if cand is not None else None
+        if nxt is not None:
+            nxt["blocker"] = f"Not released by the News Desk yet: {cand.why}" if cand.why else "Not released by the News Desk yet"
+    lost = [_story(e, now) for e in db.scalars(select(NdEvent).where(NdEvent.status.in_(("missed", "rejected")), NdEvent.updated_at >= now - timedelta(hours=24))
+                                                 .order_by(NdEvent.virality.desc()).limit(8)) if (e.facts or {}).get("lost_alerted")]
+    since = _age_min(datetime.fromisoformat(last["at"]), now) if last and last.get("at") else None
+    return {"last_post_min": since, "why": run.get("skipped") or ("Posted on the last run" if run.get("sent") else ""), "checked_at": run.get("at"),
+            "next": nxt, "lost": lost}
+
+
 def view(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
-    return {"pc": pc(db, now, settings), "last": last_published(db), "next": next_slot(db, now), "lanes": lanes(db, now, settings)}
+    return {"pc": pc(db, now, settings), "last": last_published(db), "next": next_slot(db, now), "lanes": lanes(db, now, settings),
+            "quiet": quiet(db, now, settings)}

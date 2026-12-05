@@ -158,6 +158,8 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
         meta["listing"] = listing
     hl = listing.venue == "hyperliquid"
     m = md.market(listing.symbol) if hl else None
+    if hl:  # owner, 2026-12-05 (/chart speed): the independent reads at once, warming the cache the steps below read from
+        _warm(md, listing.symbol, req.tf, brief)
     show = (200 if req.wide else 120) if brief else (TERMINAL_SHOW_WIDE if req.wide else TERMINAL_SHOW)
     warm = 210 if "ma" in req.opts else 60  # extra candles so the indicators (EMA 200 with "ma") are settled at the left edge
     candles = venues.candles(listing, req.tf, show + warm, md, vs)
@@ -249,6 +251,22 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
         kept.append(line)
         size += len(line) + 1
     return png, caption, f"<b>{esc(listing.tag)}</b> {readout.tf_label(req.tf)} · chart details\n" + "\n".join(kept)
+
+
+def _warm(md: MarketData, coin: str, tf: str, brief: bool) -> None:
+    """Fetch the chart's candles, the order book and BTC's candles (the signal rules' market filter) in parallel. A failure here is
+    ignored: the step that needs the data fetches it again and reports its own error."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = [lambda: md.candles(coin, tf, 201), lambda: md.book(coin)]
+    if not brief and coin.upper() != "BTC":
+        jobs.append(lambda: md.candles("BTC", tf, 121))
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        for f in [pool.submit(j) for j in jobs]:
+            try:
+                f.result(timeout=20)
+            except Exception:  # noqa: BLE001 - warming only
+                pass
 
 
 def _terminal_caption(listing: Any, tf: str, r: Any, notes: list[str]) -> str:

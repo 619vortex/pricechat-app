@@ -463,6 +463,52 @@ def confirm(first: list[Move], prices: dict[str, dict[str, float]]) -> tuple[lis
     return ok, problems
 
 
+CARD_REPEAT = timedelta(hours=12)  # owner, 2026-12-05 (editorial review: Telegram 275 and 278 showed the same BTC price six hours apart)
+CARD_FURTHER = 5.0  # % past the last card's price, in the same direction, before another card on the asset within CARD_REPEAT
+CARD_SAME = 1.0  # % : a card within this of the last card's price is never posted again within CARD_REPEAT
+
+
+def asset_of(name: str) -> str:
+    """BTC, BTCUSD, BTCUSDT, BTC-PERP, $BTC, xyz:NVDA -> one key per asset, so both lanes' cards compare."""
+    n = str(name or "").upper().lstrip("$").split(":")[-1]
+    for tail in ("-PERP", "USDT", "USDC", "USD", "-USD", "/USD", "PERP"):
+        if n.endswith(tail) and len(n) > len(tail):
+            n = n[: -len(tail)]
+    return n.strip("-/ ")
+
+
+def channel_cards(db: Session, now: datetime) -> list[tuple[str, float, datetime]]:
+    """Every price card the channel carried in the last CARD_REPEAT, from either lane: (asset, price, when)."""
+    from app.models.newsdesk import NdEvent
+
+    out: list[tuple[str, float, datetime]] = []
+    for e in db.scalars(select(NdEvent).where(NdEvent.tg_status.in_(("delivered", "uncertain", "sending")), NdEvent.released_at >= now - CARD_REPEAT)):
+        f = e.facts or {}
+        at = e.released_at
+        for mv in f.get("moves") or []:
+            if isinstance(mv, dict) and mv.get("price"):
+                out.append((asset_of(mv.get("coin") or mv.get("asset") or ""), float(mv["price"]), at))
+        if f.get("symbol") and f.get("price"):
+            out.append((asset_of(f["symbol"]), float(f["price"]), at))
+    return out
+
+
+def card_repeat(cards: list[tuple[str, float, datetime]], asset: str, price: float, up: bool, *, skip_newer_than: datetime | None = None) -> str:
+    """Why a new price card on `asset` at `price` would repeat one the channel already carried, or "". One card per asset per 12 hours,
+    unless the price has gone CARD_FURTHER % further the same way; never one within CARD_SAME % of the last card's price."""
+    a = asset_of(asset)
+    prev = [(p, at) for k, p, at in cards if k == a and p > 0 and (skip_newer_than is None or at < skip_newer_than)]
+    if not prev or not price:
+        return ""
+    p0, at0 = max(prev, key=lambda x: x[1])
+    leg = (price / p0 - 1) * 100
+    if abs(leg) < CARD_SAME:
+        return f"a repeat: the channel showed {a} at {p0:,.6g} in the last 12 hours ({leg:+.1f}% since)"
+    if (leg > 0) == up and abs(leg) < CARD_FURTHER:
+        return f"a repeat: {a} has moved only {leg:+.1f}% past the last card ({p0:,.6g}) in the last 12 hours; {CARD_FURTHER:.0f}% further is needed"
+    return ""
+
+
 def screen(state: dict[str, Any], moves: list[Move], now: datetime) -> tuple[list[Move], list[tuple[Move, str]]]:
     """Duplicates out: one post per asset per COOLDOWN unless it has grown by half; at most MAX_PER_ASSET_DAY a day."""
     last = state.get("last") or {}
@@ -1020,6 +1066,10 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
         _log(state, now, "held", asset=key, why=why)
     state["hold"] = holds
     moves, dropped = screen(state, first, now)
+    cards = channel_cards(db, now)  # owner, 2026-12-05: the channel's cards from both lanes, so the market lane can't repeat the desk's (or its own)
+    for mv in [x for x in moves if card_repeat(cards, x.inst.coin or x.inst.key, x.price, x.up)]:
+        dropped.append((mv, card_repeat(cards, mv.inst.coin or mv.inst.key, mv.price, mv.up)))
+    moves = [x for x in moves if not card_repeat(cards, x.inst.coin or x.inst.key, x.price, x.up)]
     for mv, why in dropped:
         _log(state, now, "repeat", asset=mv.inst.key, pct=round(mv.pct, 2), why=why)
     if lvm == "live":  # the levels format replaces percent posts on its markets; wild (major) moves keep their percentage

@@ -262,7 +262,7 @@ DIGEST_PREFIX = "digest:"
 DIGEST_LAST_KEY = "digest:last"
 DIGEST_HOUR_UTC = 5  # 09:00 Dubai
 DIGEST_MAX = 40
-DIGEST_KINDS = ("ops:slow_jobs", "ops:newsdesk_feeds", "ops:silence:newsdesk", "ops:silence:telegram", "newsdesk:slot:", "newsdesk:delivery:",
+DIGEST_KINDS = ("ops:slow_jobs", "ops:newsdesk_feeds", "ops:silence:newsdesk", "newsdesk:slot:",
                 "newsdesk:skipped", "newsdesk:lost:", "validation:", "trending:source:", "brand:", "tiktok:", "vpn:traffic:", "job:")
 CRITICAL_JOBS = ("job:system.", "job:predictions.", "job:vpn.", "job:tradingos.", "job:tradingbot.", "job:members.verify", "job:workers.verify",
                  "job:newsdesk.tick",

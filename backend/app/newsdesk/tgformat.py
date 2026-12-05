@@ -175,7 +175,31 @@ def clean_headline(head: str, source_text: str = "") -> tuple[str, str]:
     h = " ".join(w.upper() if re.sub(r"[^A-Za-z&]", "", w).upper() in KEEP_UPPER and re.sub(r"[^A-Za-z&]", "", w).upper() != "US" else w
                  for w in h.split())  # SEC, ETF, CEO stay capitals ("us" the word is left alone)
     h = re.sub(r"\betfs\b", "ETFs", h, flags=re.I)
-    return h.rstrip(" .;:"), outlet
+    return whole(h).rstrip(" .;:"), outlet
+
+
+HEAD_MAX = 120  # owner, 2026-12-05 (editorial review): a headline is shortened only at a clause, never mid-word
+
+
+def whole(h: str) -> str:
+    """A headline made of whole words and closed brackets (Telegram 259 went out as 'Ust-Luga pilot identified "(Russia has not Offi': the
+    source's title was cut inside a parenthesis). An unclosed bracket is dropped from its opening mark, an open quote is closed; a trailing ellipsis goes;
+    over HEAD_MAX characters it is cut at the last clause break (comma, dash, colon, semicolon) or word before the limit."""
+    t = re.sub(r"\s*(?:\.{3}|…)\s*$", "", (h or "").strip())
+    for op, cl in (("(", ")"), ("[", "]")):  # an aside cut short says nothing: drop it
+        if t.count(op) > t.count(cl):
+            t = t[: t.rfind(op)]
+    t = t.rstrip(" ,;:-–—(\"'“")
+    if t.count('"') % 2:  # a quote left open: close it ("Strategy says "no plans to sell" keeps its meaning)
+        t += '"'
+    elif t.count("“") > t.count("”"):
+        t += "”"
+    if len(t) > HEAD_MAX:
+        cut = t[:HEAD_MAX]
+        brk = max(cut.rfind(", "), cut.rfind(" – "), cut.rfind(" — "), cut.rfind(": "), cut.rfind("; "))
+        t = cut[:brk] if brk >= HEAD_MAX // 2 else cut[: cut.rfind(" ")]
+        t = t.rstrip(" ,;:-–—")
+    return t or (h or "").strip()
 
 
 SUMMARY_LINE = False

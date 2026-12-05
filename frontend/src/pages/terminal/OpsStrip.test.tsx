@@ -15,6 +15,22 @@ async function show(d: unknown) {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Terminal operations strip", () => {
+  it("says why nothing is publishing, the next story, its score and what blocks it, and a failing lane at once", async () => {
+    await show(data({
+      lanes: [{ name: "Telegram news", state: "failing", why: "1 post not delivered in the last 24 hours", today: 2, limit: 4 }],
+      quiet: { last_post_min: 545, why: "No released story is waiting: the News Desk hasn't released one for Telegram", checked_at: iso(-1),
+        next: { id: 9, headline: "Exchange halts withdrawals", status: "candidate", score: 71, evidence: "two outlets", age_min: 20, tg_status: "pending", note: "",
+          blocker: "Not released by the News Desk yet: waiting for a second reliable outlet" },
+        lost: [{ id: 3, headline: "Old big story", status: "missed", score: 80, evidence: "", age_min: 300, tg_status: "pending", note: "went stale" }] },
+    }));
+    expect(screen.getByText("Why nothing is publishing on Telegram")).toBeTruthy();
+    expect(screen.getByText(/#9 · Exchange halts withdrawals/)).toBeTruthy();
+    expect(screen.getByText(/score 71/)).toBeTruthy();
+    expect(screen.getByText(/What's stopping it: Not released by the News Desk yet/)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Telegram news: 1 post not delivered");
+    expect(screen.getByText(/1 important story didn't go out/)).toBeTruthy();
+  });
+
   it("shows PC uptime, the model, the last and the next publication", async () => {
     await show(data());
     expect(screen.getByText("Up 2h 5m")).toBeTruthy();

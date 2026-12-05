@@ -43,7 +43,8 @@ MAX_AGE = timedelta(hours=8)  # older than this isn't news on arrival
 MAX_LEN = 900
 SAME_TITLE = 0.34  # engine.corroboration's bar for two headlines being one story
 COUNTED = ("delivered", "publishing", "uncertain")
-_SAID: list[int] = []  # the lane has said why it is quiet since this process started
+_SAID: list[int] = []
+NOTHING_DUE = "No released story is waiting: the News Desk hasn't released one for Telegram"  # the lane has said why it is quiet since this process started
 RIGHTS_WAIT = timedelta(minutes=30)
 SEND_WAIT = timedelta(minutes=15)
 SPAM = re.compile(r"\b(airdrop|giveaway|presale|pre-sale|promo code|sponsored|press release|partner content|memecoin|shitcoin|price target|morning minute|what happened in crypto today|weekly recap|daily recap)\b", re.I)
@@ -536,8 +537,8 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
         return done(skipped="No announcement channel is set")
     due = events.pending(db, "telegram", now)
     out["due"] = len(due)
-    if not due:
-        return done()
+    if not due:  # owner, 2026-12-05: a quiet channel always says why
+        return done(skipped=NOTHING_DUE)
     limit = over_limit(db, s, now, due[0].slot, major=bool((due[0].facts or {}).get("major")))
     if limit:
         return done(skipped=limit)
@@ -569,6 +570,14 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
                     sub.tg_note = f"market-first: takes the place of event {ev.id} (held: no market link)"[:300]
                     queue.append(sub)  # the best verified financial story the desk is holding, Telegram only
                     logger.info("tgnews: event %s replaces held event %s on Telegram", sub.id, ev.id)
+                db.commit()
+                continue
+        f = ev.facts or {}
+        if f.get("symbol") and f.get("price") and not f.get("lane"):  # owner, 2026-12-05: one price card per asset per 12 h across both lanes
+            rep = marketlane.card_repeat(marketlane.channel_cards(db, now), str(f["symbol"]), float(f["price"]), float(f.get("change_pct") or 0) >= 0)
+            if rep:
+                events.mark(ev, "telegram", "skipped", rep)
+                logger.info("tgnews: event %s not posted: %s", ev.id, rep)
                 db.commit()
                 continue
         if render_queue.waiting(db, ev, now):  # its background is being painted on the GPU PC: a few minutes at most
@@ -641,7 +650,8 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
             events.mark(ev, "telegram", "uncertain", row.error or "", post_id=row.id)
             db.commit()
         return done(skipped=(s.state or {}).get("problem") or "Not delivered")
-    return done(skipped="No event passed the checks")
+    tried = "; ".join(f"#{e.id} {(e.tg_note or e.tg_status or '')[:90]}" for e in queue)  # owner, 2026-12-05: which stories, and why each
+    return done(skipped=f"No waiting story passed the checks: {tried}"[:400] if tried else "No event passed the checks")
 
 
 async def _preview_copy(db: Session, client: Any, ev: NdEvent, message: dict[str, Any], v2: tuple[str, str], now: datetime) -> None:

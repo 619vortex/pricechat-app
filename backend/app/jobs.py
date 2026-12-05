@@ -54,6 +54,9 @@ def _active_topic_ids(db) -> set[int]:  # type: ignore[no-untyped-def]
     return set(db.scalars(select(CommunityTopic.id).where(CommunityTopic.status == TopicStatus.ACTIVE)))
 
 
+_STATUS_SAID: list[str] = []  # the last "terminal status" line logged by newsdesk.daily_report
+
+
 def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
     s = runtime.settings
     tuning = CommunityTuning.from_settings(s)
@@ -619,6 +622,20 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         from app.terminal import dailyops
 
         out: dict[str, Any] = {}
+        try:  # owner, 2026-12-05: the Terminal's "why nothing is publishing", in the log too, whenever it changes
+            from app.terminal import ops
+
+            q = ops.quiet(ctx.db, ctx.now, s)
+            nx = q.get("next") or {}
+            line = (f"last Telegram post {q['last_post_min']} min ago; lane: {q['why'] or 'no reason recorded'}; next: "
+                    + (f"#{nx['id']} score {nx['score']} \"{nx['headline'][:90]}\" blocked by: {nx['blocker'][:160]}" if nx else "no story waiting or rated")
+                    + f"; lost 24h: {len(q['lost'])}")
+            if not _STATUS_SAID or _STATUS_SAID[0] != line:
+                _STATUS_SAID[:] = [line]
+                logger.info("terminal status: %s", line)
+        except Exception as e:  # noqa: BLE001 - a status line never stops the reports
+            ctx.db.rollback()
+            logger.warning("terminal status: unavailable (%s)", type(e).__name__)
         try:
             out["ops"] = await dailyops.tick(ctx.db, ctx.now, s)
         except Exception as e:  # noqa: BLE001 - one report never stops the other

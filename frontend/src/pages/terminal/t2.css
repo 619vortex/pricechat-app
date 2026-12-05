@@ -621,3 +621,14 @@
   .t2-lane-row { grid-template-columns: 1fr auto; gap: 4px 10px; }
   .t2-lane-why, .t2-lane-num { grid-column: 1 / -1; }
 }
+
+/* owner, 2026-12-05: why nothing is publishing, the next eligible story and what blocks it */
+.t2-quiet { margin-top: 10px; padding: 12px 16px; background: var(--t2-card); border: 1px solid var(--t2-line); border-radius: var(--t2-r); font-size: 13px; }
+.t2-quiet.warn { border-color: rgba(246, 180, 69, 0.45); background: linear-gradient(180deg, var(--t2-amber-soft), var(--t2-card)); }
+.t2-quiet-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.t2-quiet-why { margin: 6px 0 10px; }
+.t2-quiet-next { display: grid; gap: 3px; padding: 10px 12px; border-radius: 10px; background: var(--t2-card-2); }
+.t2-quiet-title { font-weight: 600; }
+.t2-quiet-block { color: var(--t2-amber); }
+.t2-quiet-lost { margin-top: 8px; }
+.t2-quiet-lost ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }

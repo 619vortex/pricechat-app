@@ -268,6 +268,37 @@ def _plain(anchor: str) -> str:
 
 
 
+FIGURE_HOURS = 6.0  # owner, 2026-12-05 (editorial review): the same distinctive figure told twice within this is one event
+_NUMWORDS = {"two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11",
+             "twelve": "12", "dozen": "12", "twenty": "20", "hundred": "100"}
+
+
+def figures_of(head: str) -> set[str]:
+    """The distinctive numbers in a headline: 6,000 -> 6000, $1.2B -> 1.2, "five" -> 5. Years and 0/1 are not figures."""
+    out = set()
+    for m in re.finditer(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)", head or ""):
+        n = m.group(1).replace(",", "").rstrip(".")
+        if n in ("0", "1") or re.fullmatch(r"(19|20)\d\d", n):
+            continue
+        out.add(n)
+    out |= {v for k, v in _NUMWORDS.items() if re.search(rf"\b{k}\b", head or "", re.I)}
+    return out
+
+
+def same_figure(a: Event, b: Event, hours_apart: float | None = None) -> bool:
+    """One event told twice with other words, recognised by the figure it carries (owner, 2026-12-05; Telegram 280/281 "Emergency at
+    Russian nuclear centre kills 5" / "Five reported dead at Russian nuclear centre", 25 minutes apart; 282/284 the US payrolls -6,000,
+    73 minutes apart): the same distinctive figure, within FIGURE_HOURS, and the same economic indicator or two more words in common."""
+    if hours_apart is not None and hours_apart > FIGURE_HOURS:
+        return False
+    figs = figures_of(a.title or "") & figures_of(b.title or "")
+    if not figs:
+        return False
+    words = {w for w in (a.title_stems & b.title_stems) if not any(c.isdigit() for c in w)}
+    ind = indicator_of(a.title or "")  # the whole headline: "Bitcoin rises after US payrolls fall" names the jobs data after its main clause
+    return bool((ind and ind == indicator_of(b.title or "")) or len(words) >= 2)
+
+
 def same_event(a: Event, b: Event, hours_apart: float | None = None) -> bool:
     """One real-world event, told twice: the same kind of event (a tanker attack and a missile strike are both the war) with the same
     specific actor or place, or the same conflict in the same region. Never just a shared keyword: two Nvidia stories (its CEO's scandal,
@@ -296,6 +327,8 @@ def same_event(a: Event, b: Event, hours_apart: float | None = None) -> bool:
         # The headline-word exceptions (named targets, shared words; 2026-11-24) are gone; only a substantial development (newsworthy.
         # development: deaths at least doubled, a new country struck, a hard outcome) makes a second post within the window
         return fire_a and fire_b
+    if same_figure(a, b, hours_apart):
+        return True
     if a.kin() == b.kin() == "macro":
         return bool(a.places & b.places) and a.indicator == b.indicator  # one country's release of one indicator (UK jobs != UK inflation)
     shared = a.anchors & b.anchors

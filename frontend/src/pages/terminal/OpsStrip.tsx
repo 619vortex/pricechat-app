@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { relativeTime } from "../../components/ui";
@@ -8,7 +9,41 @@ export type OpsData = {
   last: { telegram: { at: string; headline: string; url: string | null } | null; x: { at: string; headline: string } | null };
   next: { at: string | null; dubai: string | null; open: string | null; stopped: string | null; flow?: boolean };
   lanes?: Lane[];
+  quiet?: Quiet;
 };
+type QStory = { id: number; headline: string; status: string; score: number; evidence: string; age_min: number | null; tg_status: string; note: string; blocker?: string };
+/** Why nothing is publishing on Telegram (owner, 2026-12-05): the lane's own words, the next eligible story and what blocks it. */
+export type Quiet = { last_post_min: number | null; why: string; checked_at: string | null; next: QStory | null; lost: QStory[] };
+const mins = (m: number | null) => (m == null ? "never" : m < 60 ? `${m} min` : m < 2880 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} days`);
+
+export function QuietPanel({ q }: { q?: Quiet }) {
+  const [open, setOpen] = useState(false);
+  if (!q) return null;
+  const long = q.last_post_min == null || q.last_post_min >= 120;
+  return (
+    <section className={`t2-quiet ${long ? "warn" : ""}`} aria-label="Telegram right now" data-testid="quiet-panel">
+      <div className="t2-quiet-head">
+        <strong>{long ? "Why nothing is publishing on Telegram" : "Telegram right now"}</strong>
+        <span className="t2-meta">last post {q.last_post_min == null ? "never" : `${mins(q.last_post_min)} ago`}</span>
+      </div>
+      <p className="t2-quiet-why">{q.why || "The lane hasn't reported since the last restart."}</p>
+      {q.next ? (
+        <div className="t2-quiet-next">
+          <span className="ed-k">Next eligible story</span>
+          <span className="t2-quiet-title">#{q.next.id} · {q.next.headline}</span>
+          <span className="t2-meta">score {q.next.score}{q.next.evidence ? ` · ${q.next.evidence}` : ""}{q.next.age_min != null ? ` · first seen ${mins(q.next.age_min)} ago` : ""}</span>
+          <span className="t2-quiet-block">What's stopping it: {q.next.blocker}</span>
+        </div>
+      ) : <p className="t2-meta">No story is waiting or rated in the last 6 hours.</p>}
+      {q.lost.length > 0 && (
+        <div className="t2-quiet-lost">
+          <button className="t2-link" onClick={() => setOpen(!open)} aria-expanded={open}>{q.lost.length} important {q.lost.length === 1 ? "story" : "stories"} didn't go out in the last 24 h {open ? "▴" : "▾"}</button>
+          {open && <ul>{q.lost.map((e) => <li key={e.id}><strong>#{e.id}</strong> {e.headline} <span className="t2-meta">· {e.status}: {e.note}</span></li>)}</ul>}
+        </div>
+      )}
+    </section>
+  );
+}
 /** One publishing lane's state, with its reason in plain words (owner, 2026-12-05). */
 export type Lane = { name: string; state: "running" | "paused" | "failing" | "stopped" | "off" | "dry_run" | "preview"; why: string; today?: number; limit?: number;
   waiting?: number; spent_usd?: number; cap_usd?: number; last_check?: string | null };
@@ -69,7 +104,11 @@ export function OpsStrip() {
         <strong className={next.stopped ? "bad" : ""}>{next.stopped ? `Stopped: ${next.stopped}` : next.flow ? "When a story is ready" : next.at && inMin != null ? `${next.dubai} Dubai, in ${span(inMin * 60)}` : "—"}</strong>
         <span className="t2-meta">{next.open ? `${next.open} slot still open` : next.stopped ? "" : next.flow ? "flexible pacing, within the daily limit" : "scheduled slot; breaking news any time"}</span></div>
     </div>
+    {data.lanes?.some((l) => l.state === "failing") && (
+      <div className="t2-alert bad" role="alert"><strong>Delivery failing</strong><span>{data.lanes.filter((l) => l.state === "failing").map((l) => `${l.name}: ${l.why}`).join(" · ")}</span></div>
+    )}
     <LaneBoard lanes={data.lanes} />
+    <QuietPanel q={data.quiet} />
     </>
   );
 }
