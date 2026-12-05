@@ -43,6 +43,7 @@ MAX_AGE = timedelta(hours=8)  # older than this isn't news on arrival
 MAX_LEN = 900
 SAME_TITLE = 0.34  # engine.corroboration's bar for two headlines being one story
 COUNTED = ("delivered", "publishing", "uncertain")
+_SAID: list[int] = []  # the lane has said why it is quiet since this process started
 RIGHTS_WAIT = timedelta(minutes=30)
 SEND_WAIT = timedelta(minutes=15)
 SPAM = re.compile(r"\b(airdrop|giveaway|presale|pre-sale|promo code|sponsored|press release|partner content|memecoin|shitcoin|price target|morning minute|what happened in crypto today|weekly recap|daily recap)\b", re.I)
@@ -511,7 +512,8 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
     def done(**extra: Any) -> dict[str, Any]:
         out.update(extra)
         before = ((s.state or {}).get("last_run") or {}).get("skipped")
-        if out.get("skipped") and out["skipped"] != before:  # owner, 2026-12-05: why the channel is quiet, in plain words, once per change
+        if out.get("skipped") and (out["skipped"] != before or not _SAID):  # owner, 2026-12-05: why the channel is quiet, in plain words,
+            _SAID.append(1)  # once per change, and once after every restart (the stored reason carries over a deploy)
             logger.info("tgnews: not posting: %s", out["skipped"])
         s.state = {**(s.state or {}), "last_run": out}
         db.commit()
