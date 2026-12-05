@@ -236,7 +236,7 @@ def _evolved(g: dict[str, Any], out: list[str]) -> None:
 
 
 def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, action: str, now: float, announced: list[str],
-              rnd: random.Random, said: str = "") -> dict[str, Any]:
+              rnd: random.Random, said: str = "", option: str = "") -> dict[str, Any]:
     """After engine.act accepted a tap (said: the engine's line for it): needs, taste, cures, the relationship, unlocks and the reaction.
     {"toast": [...], "announce": [...], "line": the one line people see for this tap (popup and ticker) when it isn't the engine's own}."""
     p = g["pet"]
@@ -253,14 +253,25 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
     if action in CARE and not g["dead"]:
         p["care"][action] += 1
         p["since"][action] += 1
-        for k, d in COST.get(action, {}).items():
-            _add(g, k, d, FLOOR[k])
-        hug = action == "slap" and g["stats"]["affection"] < HUG_BELOW and not engine.is_night(now)
-        _add(g, "affection", AFFECTION.get(action, 1))
-        like = W.LIKES[who].get(action)
-        if like:
-            engine._apply(g, {"happy": like})
-        if action == "feed":
+        if option:  # a choice from a care menu (care.py): its own effects were the tap's, its own picture and line
+            from app.gummy_game import care
+
+            care.after(g, option, name, now, out)
+            hug = False
+        else:
+            for k, d in COST.get(action, {}).items():
+                _add(g, k, d, FLOOR[k])
+            hug = action == "slap" and g["stats"]["affection"] < HUG_BELOW and not engine.is_night(now)
+            _add(g, "affection", AFFECTION.get(action, 1))
+            like = W.LIKES[who].get(action)
+            if like:
+                engine._apply(g, {"happy": like})
+        if option:
+            from app.gummy_game import home
+
+            if action == "feed" and home.on(g):
+                home.ate(g)
+        elif action == "feed":
             _feed(g, name, now, out, rnd)
             from app.gummy_game import home
 
@@ -496,7 +507,11 @@ def egg_vote(g: dict[str, Any], uid: str, name: str, now: float) -> tuple[bool, 
     old = stage_name(g)
     p.update(gen=p["gen"] + 1, branch="", blood=blood, votes=[], known={}, since=dict.fromkeys(CARE, 0), ill=None, nap_until=0, dream=None, stage=0,
              bday=None)
-    g.update(stage=0, evo_xp=0, born_at=now)
+    if (g.get("levels") or {}).get("on"):  # the shared levels: his level stays, his forms start again from here (levels.py)
+        g["levels"]["hatch"] = g["evo_xp"]
+        g.update(stage=0, born_at=now)
+    else:
+        g.update(stage=0, evo_xp=0, born_at=now)
     g["stats"].update({**dict(engine.RULES["start"]), **START})
     out: list[str] = []
     line = f"🎉 GENERATION {p['gen']}! {old} retires to the Hall of Fame, and the egg hatches: a new {me}, with the family eyebrows."
@@ -557,12 +572,19 @@ def buttons(g: dict[str, Any], now: float, prefix: str) -> list[list[dict[str, s
     ❓ How to play · ☰ More. The colour shows what he wants most."""
     if g["dead"]:
         return engine.buttons(g, prefix)
+    from app.gummy_game import care, levels
+
+    lv_on = levels.on(g)
+    if lv_on and care.menu_open(g, now):  # a care menu is open on the shared message (care.py)
+        return care.keyboard(g, care.menu_open(g, now), now, prefix)
     want = need(g, now)[0]
     row = [button(g, a, now, prefix, want) for a in BUTTONS]
     from app.gummy_game import home
 
     if home.on(g):
         row.append(home.tidy_button(g, prefix, want == "tidy"))
+    if lv_on:
+        row = care.main_row(row, prefix)
     rows = [row]
     extra = []
     if cure_action(g):
@@ -645,6 +667,10 @@ def caption(g: dict[str, Any], now: float, score: str = "") -> str:
         first = f"💤 <b>{who.name}</b> is asleep" + (f", dreaming of {W.DREAMS[d['key']]['text']}" if d else ". " + W.ASLEEP[who.key].split(". ", 1)[-1])
     else:
         first = f"{who.emoji} <b>{who.name}</b>: “{engine._esc(need(g, now)[1])}”"
+    from app.gummy_game import care, levels
+
+    if levels.on(g) and not g["dead"] and care.menu_open(g, now):
+        first = care.caption_first(g, now)
     return "\n".join(x for x in (first + cake, together(g, now), score or score_line(g, now)) if x)
 
 

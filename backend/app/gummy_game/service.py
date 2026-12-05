@@ -119,7 +119,11 @@ def look(game: dict[str, Any], now: float) -> str:
 
     if pet.on(game):
         lk = pet.look(game, now)
-        return lk + "/n" + needs_code(game) if _pixel() else lk
+        if not _pixel():
+            return lk
+        from app.gummy_game import levels
+
+        return lk + "/n" + needs_code(game) + ("." + levels.code(game, now) if levels.on(game) else "")
     kiwi = "k" if now < float(game.get("kiwi_until") or 0) and not game["dead"] else ""
     costume = str(game.get("costume") or "") if now < float(game.get("costume_until") or 0) else ""
     outfit = (str(game.get("outfit") or "") or costume) if not engine.is_night(now) else ""
@@ -186,13 +190,16 @@ def _needs(code: str) -> dict[str, float]:
 def _gif(lk: str) -> bytes:
     if lk.startswith("p/"):
         parts = lk.split("/")
-        needs = _needs(parts.pop()[1:]) if parts[-1].startswith("n") and len(parts) > 9 else None
+        ncode = parts.pop()[1:] if parts[-1].startswith("n") and len(parts) > 9 else None
+        needs = _needs(ncode.split(".", 1)[0]) if ncode is not None else None
         _, stage, cond, kiwi, outfit, vis, branch, react, marks, *room = parts
         if needs is not None:
-            from app.gummy_game import pixel_art
+            from app.gummy_game import levels, pixel_art
 
+            lv = levels.parse(ncode.split(".", 1)[1]) if "." in ncode else None
             return pixel_art.gif(int(stage), cond, kiwi == "k", outfit, characters.current().key, vis == "v", branch, react, marks,
-                                 room[0] if room else "", needs)
+                                 room[0] if room else "", needs, **({"lv": lv} if lv else {}))
+        react = react.split("+", 1)[0]  # a care menu's sparkle is the pixel picture's only
         from app.gummy_game import art
 
         return art.gif(int(stage), cond, kiwi == "k", outfit, characters.current().key, vis == "v", branch, react, marks, room[0] if room else "")
@@ -301,7 +308,9 @@ async def flush(db: Session, client: Any, force: bool = False) -> bool:
         if not msg or not msg.get("id"):
             return False
         lk = look(v["game"], now)
-    changed = msg.get("dirty") or v["game"]["rev"] != msg.get("rev") or lk != msg.get("look") or now - msg.get("edited", 0) >= REFRESH
+    mk = _menu_key(v["game"], now)
+    changed = (msg.get("dirty") or v["game"]["rev"] != msg.get("rev") or lk != msg.get("look") or now - msg.get("edited", 0) >= REFRESH
+               or mk != msg.get("menu", ""))
     if not changed and not force:
         return False
     if now - msg.get("edited", 0) < EDIT_GAP and not force:
@@ -329,13 +338,25 @@ async def flush(db: Session, client: Any, force: bool = False) -> bool:
             save(db, row, v, rnd)
             db.commit()
             return False
-    msg.update(look=lk, edited=now, rev=v["game"]["rev"], dirty=False)
+    msg.update(look=lk, edited=now, rev=v["game"]["rev"], dirty=False, menu=mk)
     save(db, row, v, rnd)
     db.commit()
     return True
 
 
 # --- Telegram -------------------------------------------------------------------------------------------------------------------
+
+
+def _menu_key(game: dict[str, Any], now: float) -> str:
+    """The open care menu (care.py) and how it looks, so opening, using and closing it edits the buttons."""
+    from app.gummy_game import care, levels
+
+    if not levels.on(game):
+        return ""
+    m = care.menu_open(game, now)
+    if not m:
+        return ""
+    return m + ":" + str(game["rev"]) + ":" + needs_code(game)
 
 
 def is_ours(text: str) -> bool:
@@ -452,7 +473,10 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         _, hv, _ = load(db)
         from app.gummy_game import pet_words
 
-        await client.answer_callback(cq.get("id"), pet_words.HOW_TO[characters.current().key][:POPUP] if pet.on(hv["game"]) else engine.help_text(), alert=True)
+        from app.gummy_game import levels, levels_words
+
+        how = levels_words.HOW_TO if levels.on(hv["game"]) else pet_words.HOW_TO
+        await client.answer_callback(cq.get("id"), how[characters.current().key][:POPUP] if pet.on(hv["game"]) else engine.help_text(), alert=True)
         return
     ps, rows = players(db)
     from app.gummy_game import goals, menu
@@ -488,6 +512,62 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         return
     row, v, rnd = load(db)
     from app.gummy_game import home
+
+    option = ""
+    if action.startswith(("o:", "x:")):  # the care menus (care.py, with the shared levels)
+        from app.gummy_game import care, levels, levels_words
+
+        g0 = v["game"]
+        if not levels.on(g0) or not pet.on(g0) or g0["dead"]:
+            await client.answer_callback(cq.get("id"), "Not yet.")
+            return
+        engine.tick(g0, now, rnd)
+        if action == "o:back":
+            care.close(g0)
+            save(db, row, v, rnd)
+            db.commit()
+            await client.answer_callback(cq.get("id"), "")
+            await flush(db, client, force=True)
+            return
+        if action.startswith("o:"):
+            m = action[2:]
+            if m not in care.MENUS:
+                await client.answer_callback(cq.get("id"), "?")
+                return
+            if m == "feed" and g0["stats"]["food"] >= engine.RULES["actions"]["feed"]["overfed_at"]:
+                action = "feed"  # he's full: the pet says so below, nothing counts
+            else:
+                why = care.closed_reason(g0, m, now)
+                if why:
+                    await client.answer_callback(cq.get("id"), cut(why))
+                    return
+                jobs = home.todo(g0) if m == "tidy" else []
+                if len(jobs) == 1:
+                    action = jobs[0]  # one job in the room: Tidy just does it
+                else:
+                    care.open_menu(g0, m, now)
+                    save(db, row, v, rnd)
+                    db.commit()
+                    await client.answer_callback(cq.get("id"), "")
+                    await flush(db, client, force=True)
+                    return
+        else:
+            key = action[2:]
+            if key not in care.OPTIONS:
+                await client.answer_callback(cq.get("id"), "?")
+                return
+            o = care.OPTIONS[key]
+            if o["lv"] > levels.level(g0):
+                await client.answer_callback(cq.get("id"), levels_words.LOCKED.format(lv=o["lv"]))
+                return
+            if not care.offered(g0, key, now):
+                await client.answer_callback(cq.get("id"), "He doesn't need that right now.")
+                return
+            left = care.rest_left(ps.get(str(uid)) or {}, key, now)
+            if left:
+                await client.answer_callback(cq.get("id"), care.wait_text(key, left))
+                return
+            option, action = key, o["action"]
 
     if action in home.CHORES:
         await _chore(db, client, settings, cq, action, uid, name, ps, rows, (row, v, rnd), now)
@@ -535,8 +615,13 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     before, times = dict(g["stats"]), league.done_today(v, str(uid), action, now) if playing else 0
     seen = (league.look(db, v, before, action, now) if smode != "off" and action in league.CARE and not g["dead"] and not engine.is_night(now)
             else None)
-    out = engine.act(g, ps, str(uid), name, action, now, rnd)
+    from app.gummy_game import care, levels, levels_words
+
+    out = engine.act(g, ps, str(uid), name, action, now, rnd, effects=care.effects(option) if option else None)
     out["announce"] = ticked + out["announce"]
+    if out["ok"] and option:
+        ps[str(uid)].setdefault("last", {})["x:" + option] = now
+        care.close(g)
     note = ""
     if out["ok"] and playing and action in league.CARE and not g["dead"]:
         strat_live = seen is not None and smode == "live"
@@ -562,11 +647,17 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
 
         extra_fun = fun.after_tap(v, str(uid), name, action, ps[str(uid)], now)
         if pet.on(g):
-            more = pet.after_act(g, ps[str(uid)], str(uid), name, action, now, out["announce"], random.Random(), said=out["toast"])
+            more = pet.after_act(g, ps[str(uid)], str(uid), name, action, now, out["announce"], random.Random(), said=out["toast"], option=option)
             extra_fun = {"toast": more["toast"] + extra_fun["toast"], "announce": extra_fun["announce"] + more["announce"]}
             line, cured = more.get("line") or line, more.get("cured") or ""
         if goals.mode(settings) != "off":
             extra_fun["toast"] = goals.after_act(db, g, ps[str(uid)], str(uid), name, action, now) + extra_fun["toast"]
+        xp_line = ""
+        if levels.on(g) and not g["dead"]:  # the shared levels: the need this tap really filled
+            got = levels.add(g, levels.care_xp(before, g["stats"]), extra_fun["announce"], now)
+            xp_line = (levels_words.GAINED.format(x=int(round(got)), me=characters.current().name, lv=levels.level(g)) if got
+                       else levels_words.NO_GAIN)
+        out["xp_line"] = xp_line
         out["announce"] = out["announce"] + extra_fun["announce"]
         activity.record(db, uid, action, _private(cq), now)
     touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)}
@@ -576,7 +667,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             can = engine.ready(ps[str(uid)], list(pet.BUTTONS), now)
             text = fit(text, f"Ready now: {can}" if can else "Others can still help him meanwhile.")
         else:
-            text = fit(text, *_achievement_lines(out["new_achievements"]))
+            text = fit(text, *([out["xp_line"]] if out.get("xp_line") else []), *_achievement_lines(out["new_achievements"]))
     else:
         text = (note + "\n" if note else "") + out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
         if out.get("wait"):
@@ -608,7 +699,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     await client.answer_callback(cq.get("id"), text[:POPUP], alert=bool(out["new_achievements"] or nudge or out.get("wait")))
     if out["ok"]:
         await _to_chat(db, client, [line], out["announce"], settings)
-        await flush(db, client)
+        await flush(db, client, force=bool(option))  # a care menu choice: the main row comes back at once
     await _refresh_panel(db, client, settings, cq, uid, ps, v)
 
 
@@ -645,6 +736,13 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
         return
     done = out.get("chore") or chore
     extra: dict[str, list[str]] = {"toast": [], "announce": []}
+    from app.gummy_game import care, levels, levels_words
+
+    if levels.on(v["game"]):  # the shared levels: a real room job
+        care.close(v["game"])
+        got = levels.add(v["game"], levels.TIDY_XP.get(done, 0), extra["announce"], now)
+        if got:
+            out["toast"] = fit(out["toast"], levels_words.GAINED.format(x=int(got), me=characters.current().name, lv=levels.level(v["game"])))
     pet._bond(v["game"], p, done, now, extra)
     out["announce"] += engine.coop(v["game"], str(uid), done, now)  # tidying counts for today's cooperation mission too
     _count(v, now, str(uid), done, p, out)
@@ -659,7 +757,7 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
         log.warning("ads count skipped (%s)", type(exc).__name__)
     await client.answer_callback(cq.get("id"), cut(out["toast"]))
     await _to_chat(db, client, [out["toast"]], out["announce"] + extra["announce"], settings)
-    await flush(db, client)
+    await flush(db, client, force=levels.on(v["game"]))  # from the Tidy menu: the main row comes back at once
 
 
 async def _not_your_team(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, now: float) -> bool:
@@ -973,6 +1071,9 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     else:
         pet.ensure(v["game"], on, time.time())
     home.ensure(v["game"], on and str(characters.setting(settings, "home_mode", "off")) == "live", time.time())
+    from app.gummy_game import levels
+
+    levels.ensure(v["game"], on and levels.mode(settings) == "live", time.time())  # shared levels + care menus (BEAR_LEVELS_MODE)
     if on:
         mood = None  # the pet is never linked to trading (owner, 2026-12-02)
     from app.gummy_game import strategy

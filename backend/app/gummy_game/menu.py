@@ -89,8 +89,15 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
         won = league.trophies(db, who.key) if league.mode(settings) == "live" else []
         if won:
             lines.append(f"🏆 League titles: {len(won)}")
-        nxt = next((e for e in engine.RULES["evolutions"] if e["xp"] > g["evo_xp"]), None)
-        lines += ["", f"✨ Next form {_bar(g['evo_xp'], nxt['xp'])} {math.floor(g['evo_xp'])}/{nxt['xp']}" if nxt else "✨ Fully grown"]
+        from app.gummy_game import levels
+
+        if levels.on(g):  # the shared levels (levels.py): his level, and what the next one gives
+            lv, into, need = levels.level_of(float(g["evo_xp"]))
+            lines += ["", f"⭐ Level {lv} {_bar(into, need)} {math.floor(into)}/{need} XP", f"Next: {levels.unlock_name(lv + 1)}"]
+            nxt = None if g["stage"] >= 4 else {"stage": g["stage"] + 1}
+        else:
+            nxt = next((e for e in engine.RULES["evolutions"] if e["xp"] > g["evo_xp"]), None)
+            lines += ["", f"✨ Next form {_bar(g['evo_xp'], nxt['xp'])} {math.floor(g['evo_xp'])}/{nxt['xp']}" if nxt else "✨ Fully grown"]
         if nxt and nxt["stage"] >= 2 and any(p["since"].values()):
             lines.append(f"The way you're all treating him, he'll be a {W.BRANCH_WORD[pet.leaning(p)]}.")
         for h in p["hall"][-3:]:

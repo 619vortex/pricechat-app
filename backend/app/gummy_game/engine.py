@@ -146,7 +146,27 @@ def stage_for(xp: float) -> int:
     return max(e["stage"] for e in RULES["evolutions"] if xp >= e["xp"])
 
 
-def _xp(s: dict[str, Any], amount: float, out: list[str]) -> None:
+def _xp(s: dict[str, Any], amount: float, out: list[str], levelled: bool = False) -> None:
+    """The bear's XP. With the shared levels on (levels.py, BEAR_LEVELS_MODE) it is his lifetime XP: his form comes from this generation's part,
+    and a new level announces itself (levelled: the amount already went through levels.add and its daily cap)."""
+    lv = s.get("levels") or {}
+    if lv.get("on"):
+        from app.gummy_game import levels
+
+        if not levelled:
+            levels.counted(s, amount)
+        s["evo_xp"] = round(s["evo_xp"] + amount, 2)
+        stage = levels.stage_for(s)
+        grew = stage > s["stage"]
+        if grew:
+            s["stage"] = stage
+        said = len(out)
+        levels.after_xp(s, out)
+        if grew and not any(x.startswith("🌟") for x in out[said:]):  # a new form without a new level (a later generation growing up)
+            line = RULES["evolve_line"].format(name=RULES["evolutions"][stage]["name"])
+            _say(s, line)
+            out.append(line)
+        return
     s["evo_xp"] += amount
     stage = stage_for(s["evo_xp"])
     if stage > s["stage"]:
@@ -154,6 +174,12 @@ def _xp(s: dict[str, Any], amount: float, out: list[str]) -> None:
         line = RULES["evolve_line"].format(name=RULES["evolutions"][stage]["name"])
         _say(s, line)
         out.append(line)
+
+
+def points_xp(s: dict[str, Any], got: float, out: list[str]) -> None:
+    """Personal points used to be the bear's XP too; with the shared levels on, his XP comes from the need a tap filled instead (levels.py)."""
+    if not (s.get("levels") or {}).get("on"):
+        _xp(s, got * RULES["xp_per_point"], out)
 
 
 def _die(s: dict[str, Any], now: float, cause: str, out: list[str], boss: str = "") -> None:
@@ -280,6 +306,10 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
                 _die(s, t, "boss", out, b["name"])
     _new_day(s, now, rnd)  # today's mission and boss plan exist even before any time has passed
     s["last_tick"] = now
+    if (s.get("levels") or {}).get("on"):  # the shared levels' good day (levels.py)
+        from app.gummy_game import levels
+
+        levels.tick(s, now, out)
     return out
 
 
@@ -363,8 +393,10 @@ def ready(p: dict[str, Any] | None, actions: list[str], now: float) -> str:
     return " · ".join([f"{acts[a]['emoji']} {acts[a]['label']}" for a in actions if not waiting(p, a, now)][:3])
 
 
-def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: str, action: str, now: float, rnd: Rnd) -> dict[str, Any]:
-    """One button press. Returns {ok, toast, points, announce: [..], new_achievements: [..]}. Ticks first."""
+def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: str, action: str, now: float, rnd: Rnd,
+        effects: dict[str, float] | None = None) -> dict[str, Any]:
+    """One button press. Returns {ok, toast, points, announce: [..], new_achievements: [..]}. Ticks first.
+    effects: a care menu choice's own effects (care.py) in place of the action's."""
     announce = tick(s, now, rnd)
     p = players.setdefault(uid, new_player(name))
     p["name"] = name
@@ -405,7 +437,10 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
     else:
         st = s["stats"]
         health_before = st["health"]
-        if action == "feed" and st["food"] >= a["overfed_at"]:
+        if effects is not None:
+            _apply(s, effects)
+            line = rnd.pick(a["night_lines"] if is_night(now) and a.get("night_lines") else a["lines"]).format(name=who)
+        elif action == "feed" and st["food"] >= a["overfed_at"]:
             _apply(s, a["effects"])
             _apply(s, a["overfed_effects"])
             s["stats"]["health"] = max(s["stats"]["health"], min(a["overfed_floor"], health_before))  # bloated, never killed by snacks
@@ -454,7 +489,7 @@ def act(s: dict[str, Any], players: dict[str, dict[str, Any]], uid: str, name: s
         _say(s, line)
         announce.append(line)
     got = _award(p, points, now)
-    _xp(s, got * RULES["xp_per_point"], announce)
+    points_xp(s, got, announce)
     m = s["mission"]
     if m and not m["done"] and m["day"] == day_key(now):
         if m["action"] == "*people":

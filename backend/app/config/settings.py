@@ -304,6 +304,8 @@ class Settings(BaseSettings):
     league_strategy: str = Field("off", pattern="^(off|preview|live)$")
     # GUMMY_ART_STYLE: classic (art.py) or pixel (pixel_art.py, owner-approved 2026-12-04); one variable switches back
     gummy_art_style: str = Field("classic", pattern="^(classic|pixel)$")
+    # shared bear XP, permanent levels and the care menus (app/gummy_game/levels.py, care.py), both bears: off | live
+    bear_levels_mode: str = Field("off", pattern="^(off|live)$")
     # the Telegram Ads onboarding funnel (app/gummy_game/ads.py): off | preview (only the owner's Telegram) | live
     tg_ads_mode: str = Field("off", pattern="^(off|preview|live)$")
     # daily care goals (app/gummy_game/goals.py): off | prepare (goals, no claims) | live (claims while the treasury is funded and verified)

@@ -241,7 +241,7 @@ def act(g: dict[str, Any], p: dict[str, Any], uid: str, name: str, chore: str, n
     if watered:
         p["counts"]["water"] = p["counts"].get("water", 0) + 1
     got = engine._award(p, POINTS[chore], now)
-    engine._xp(g, got * engine.RULES["xp_per_point"], announce)
+    engine.points_xp(g, got, announce)
     if g.get("pet"):
         from app.gummy_game import pet
 

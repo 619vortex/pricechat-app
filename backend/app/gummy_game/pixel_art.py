@@ -28,6 +28,7 @@ from PIL import Image
 from app.gummy_game import pixel_bear as B
 from app.gummy_game import pixel_room as R
 from app.gummy_game.pixel_bear import Pose
+from app.gummy_game import pixel_levels as L
 from app.gummy_game.pixel_kit import (BLUE, BROWN, BROWN_D, GOLD, GOLD_D, GREEN, GREY, GREY_D, INK, ORANGE, PINK, PURPLE, RED, TEAL, WATER, WATER_D,
                                       WHITE, YEL, Col, Pen, dark, mix, new, spr, word)
 
@@ -86,6 +87,8 @@ class Scene:
     kiwi: bool = False
     visitor: bool = False
     needs: dict[str, float] = field(default_factory=lambda: {"food": 80, "happy": 80, "hygiene": 80, "affection": 80})
+    lv: dict[str, Any] | None = None  # the shared level (levels.parse), drawn by pixel_levels
+    opt: str = ""  # the care menu choice of this reaction (care.py): its own sparkle
 
 
 def _loop(n: int, ms: int, fn: Callable[[int], Beat]) -> list[Beat]:
@@ -1061,6 +1064,8 @@ def render_frame(sc: Scene, beat: Beat, f: int) -> Image.Image:
         if cut < spr_.height:
             spr_ = spr_.copy()
             spr_.paste((0, 0, 0, 0), (0, cut, spr_.width, spr_.height))
+    if sc.lv:
+        L.room(p, who, sc.lv["lv"], f)  # what his levels put in the room, behind him
     im.paste(spr_, (ox, oy), spr_)
     if "dirty" in pose.extra:
         _dirty(p, pts, ox, oy, f)
@@ -1078,9 +1083,18 @@ def render_frame(sc: Scene, beat: Beat, f: int) -> Image.Image:
             R.decor(p, who, 1, f, True)
     for fx in beat.fx:
         _fx(p, fx, pts, ox, oy, f, who)
+    if sc.lv and not pose.dead:
+        L.on_bear(p, who, sc.lv["lv"], f, pts, ox, oy)
+    if sc.opt:
+        L.sparkle(p, sc.opt, f, pts, ox, oy)
     if sc.kiwi:
         _kiwi(p)
     hud(im, sc.needs, f)
+    if sc.lv:
+        L.strip(im, sc.lv, f)
+        if sc.lv.get("moment"):
+            kind, n = sc.lv["moment"]
+            L.banner(im, kind, n, f, sc.lv["lv"] >= 18)
     return im.convert("RGB")
 
 
@@ -1117,13 +1131,17 @@ def _kiwi(p: Pen) -> None:
 
 
 def scene_of(stage: int, cond: str, kiwi: bool, outfit: str, who: str, visitor: bool, branch: str, react: str, marks: str, home: str = "",
-             needs: dict[str, float] | None = None) -> Scene:
-    react, _, food = (react or "").partition("-")
+             needs: dict[str, float] | None = None, lv: dict[str, Any] | None = None) -> Scene:
+    react, _, opt = (react or "").partition("+")
+    if lv and lv.get("moment") and not react and cond not in ("dead", "sleeping"):  # a level-up: he celebrates (the victory dance from level 6)
+        react = ("dance" if lv["lv"] >= 6 else "cheer") if who == "gummy" else ("pose" if lv["lv"] >= 6 else "cheer")
+    react, _, food = react.partition("-")
     sc = Scene(who=who if who in ("gummy", "baked") else "gummy", stage=max(0, min(4, int(stage))), cond=cond or "ok",
                outfit=outfit if outfit in B.OUTFITS else "", branch=branch if branch in B.BRANCHES else "", react=react, food=food or "donut",
                marks=marks or "", home=R.parse(home) if home else R.parse("0001000"), kiwi=bool(kiwi), visitor=bool(visitor))
     if needs:
         sc.needs = {k: float(needs.get(k, 100)) for k, _ in NEEDS}
+    sc.lv, sc.opt = lv, opt
     return sc
 
 
@@ -1154,9 +1172,9 @@ def encode(fs: list[tuple[Image.Image, int]], scale: int = SCALE) -> bytes:
 
 
 def gif(stage: int, cond: str, kiwi: bool, outfit: str, who: str, visitor: bool, branch: str, react: str, marks: str, home: str = "",
-        needs: dict[str, float] | None = None) -> bytes:
-    """The same inputs as art.gif, plus the four needs (0-100): food, happy, hygiene, affection."""
-    return encode(frames(scene_of(stage, cond, kiwi, outfit, who, visitor, branch, react, marks, home, needs)))
+        needs: dict[str, float] | None = None, lv: dict[str, Any] | None = None) -> bytes:
+    """The same inputs as art.gif, plus the four needs (0-100): food, happy, hygiene, affection; lv: the shared level (levels.parse)."""
+    return encode(frames(scene_of(stage, cond, kiwi, outfit, who, visitor, branch, react, marks, home, needs, lv)))
 
 
 def from_look(look: str, who: str, needs: dict[str, float] | None = None) -> bytes:
