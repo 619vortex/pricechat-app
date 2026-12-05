@@ -66,10 +66,11 @@ def test_trendings_own_stop_is_not_shown_as_a_full_stop(db: Session) -> None:
 # --- the owner's daily limit, a refused picture ------------------------------------------------------------------------------------
 
 
-async def test_a_picture_telegram_refuses_holds_that_story_with_the_reason(db: Session) -> None:
+async def test_a_picture_telegram_refuses_holds_that_story_with_the_reason(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(events, "FLOW", True)  # production's flexible pacing: the story goes when eligible, whatever the time of day
     verified(db)
     tg = Tg(photo_fail=TelegramRequestError("Telegram rejected sendPhoto: bad image"))
-    await run(db, tg, utcnow())
+    await run(db, tg)  # the shared fixtures' own clock (an open slot), not the time of day the suite runs
     held = [e for e in db.scalars(select(NdEvent)) if e.tg_status == "held"]
     assert tg.sent == [] and rows(db) == [] and held and "picture" in (held[0].tg_note or "")  # not left pending to block the queue for two hours
 

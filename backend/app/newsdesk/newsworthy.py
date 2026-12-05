@@ -285,6 +285,14 @@ def figures_of(head: str) -> set[str]:
     return out
 
 
+MONTHS = re.compile(r"^(?:JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)$")
+
+
+def _named(e: Event) -> set[str]:
+    """The specific subjects a headline names: not an asset, a topic, a country or a month."""
+    return {x for x in e.anchors if not x.startswith(("$", "~")) and not NATIONAL.match(x) and not MONTHS.match(x)}
+
+
 def same_figure(a: Event, b: Event, hours_apart: float | None = None) -> bool:
     """One event told twice with other words, recognised by the figure it carries (owner, 2026-12-05; Telegram 280/281 "Emergency at
     Russian nuclear centre kills 5" / "Five reported dead at Russian nuclear centre", 25 minutes apart; 282/284 the US payrolls -6,000,
@@ -293,6 +301,9 @@ def same_figure(a: Event, b: Event, hours_apart: float | None = None) -> bool:
         return False
     figs = figures_of(a.title or "") & figures_of(b.title or "")
     if not figs:
+        return False
+    named_a, named_b = _named(a), _named(b)
+    if named_a and named_b and not (named_a & named_b):  # two hacks of $300 million at two exchanges are two events
         return False
     words = {w for w in (a.title_stems & b.title_stems) if not any(c.isdigit() for c in w)}
     ind = indicator_of(a.title or "")  # the whole headline: "Bitcoin rises after US payrolls fall" names the jobs data after its main clause

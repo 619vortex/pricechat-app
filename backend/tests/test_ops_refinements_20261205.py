@@ -122,3 +122,8 @@ def test_headlines_are_whole(raw: str, want: str) -> None:
 def test_a_long_headline_is_cut_at_a_clause_never_mid_word() -> None:
     h = tgformat.whole("A fake transcript had Macron and Burnham plotting a coup, and now Russian state TV is threatening France and Britain with retaliation over it")
     assert len(h) <= tgformat.HEAD_MAX and not h.endswith(("Brit", "retal")) and h.split()[-1].isalpha()
+
+
+def test_the_same_amount_at_two_named_companies_is_two_events() -> None:
+    a, b = newsworthy.event_of("Bybaz exchange hacked for $300 million"), newsworthy.event_of("Qorvex exchange hacked for $300 million")
+    assert not newsworthy.same_figure(a, b, 6)
