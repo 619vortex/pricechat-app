@@ -190,6 +190,14 @@ def reset_database() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_chart_buttons() -> None:
+    """/chart remembers each chart's Full Analysis and recent presses (module state, app.tradingos.bot): every test starts clean."""
+    from app.tradingos import bot
+
+    bot.reset_chart_state()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_ollama_backoff() -> Iterator[None]:
     """app.providers.ollama remembers an unreachable server for 10 minutes (module state): every test starts and ends clean."""
     from app.providers import ollama

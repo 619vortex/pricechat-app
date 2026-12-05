@@ -6,11 +6,17 @@ Signal: on a Hyperliquid perpetual it is the published signal rules (signals.ana
 other markets those rules can't run (they need Hyperliquid's book, funding and volume), so the candle-only part of the
 same rules decides and the line says "chart rules". WAIT means no setup passes every rule right now, with the first reason.
 
-Kiwi Take: one observation picked by code from the numbers (no language model), never a recommendation."""
+Kiwi Take: one observation picked by code from the numbers (no language model), never a recommendation.
+
+/chart terminal (owner, 2026-12-05): an ACTIVE signal is the rules' own setup (signals.analyze passed) whose risk/reward,
+recomputed from its reference entry (the middle of the stated entry zone, never the price now) with the same fees and
+spread the rules charge, still meets the minimum. Anything else is WAIT, with at most a WATCH idea (lower conviction, never
+traded or published). The signal rules and thresholds are untouched: this only decides how a result is shown."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -20,6 +26,7 @@ from app.tradingos.signals import closed
 
 MIN_CANDLES = 60  # for EMA 50 + RSI 14
 RULE_CANDLES = 120  # what the signal rules need
+MIN_RR = 1.6  # signals.analyze's default minimum (TsSettings.min_rr when settings are given)
 
 
 @dataclass
@@ -39,6 +46,44 @@ class Readout:
     plan: Any = None  # signals.Watch: the rules' setup (full) or the most promising idea; drawn on the chart and in the caption
     market: list[str] = field(default_factory=list)  # funding / OI / volume, when known
     short: str = ""  # the three indicators on one line (indicators.main_three_short), for the compact caption
+    active: bool = False  # an active signal: the rules' setup, R/R from its reference entry at least min_rr
+    rr: float | None = None  # the plan's risk/reward from its reference entry, after fees and spread (rr_from_entry)
+    min_rr: float = MIN_RR
+    funding: float | None = None  # hourly funding rate (Hyperliquid perps only); None = not known, shown "n/a"
+    oi_usd: float | None = None  # open interest in USD (Hyperliquid perps only)
+    volume_24h: float | None = None
+
+    @property
+    def status(self) -> str:
+        """LONG / SHORT (an active signal), WATCH (no signal, an idea to watch) or WAIT (no signal, no idea)."""
+        if self.active and self.plan is not None:
+            return self.plan.side
+        return "WATCH" if self.plan is not None else "WAIT"
+
+
+def rr_from_entry(plan: Any, spread_bps: float = 0.0) -> float:
+    """Risk/reward measured from the plan's reference entry (the middle of its entry zone), with the costs signals.analyze
+    charges (taker fee both ways + the spread). 0 when the stop or the target is on the wrong side of the entry."""
+    from app.tradingos.signals import TAKER_FEE
+
+    mid = (plan.entry[0] + plan.entry[1]) / 2
+    sign = 1 if plan.side == "LONG" else -1
+    if mid <= 0 or sign * (plan.target - mid) <= 0 or sign * (mid - plan.stop) <= 0:
+        return 0.0
+    cost = mid * (2 * TAKER_FEE) + mid * max(spread_bps, 0.0) / 10_000
+    return (abs(plan.target - mid) - cost) / (abs(mid - plan.stop) + cost)
+
+
+def validate(plan: Any, signal: str, spread_bps: float, min_rr: float) -> tuple[Any, float | None, bool]:
+    """(plan as shown, its R/R from the reference entry, active?). Active only for the rules' own setup (plan.full) on the
+    side the rules decided, with R/R from the reference entry at least min_rr; a full plan that fails is shown as a watch."""
+    if plan is None:
+        return None, None, False
+    rr = rr_from_entry(plan, spread_bps)
+    active = bool(plan.full and signal in ("LONG", "SHORT") and plan.side == signal and rr + 1e-9 >= min_rr)
+    if plan.full and not active:
+        plan = replace(plan, full=False, idea=f"the rules' setup, R/R {rr:.2f} from its entry is below {min_rr:g}")
+    return replace(plan, rr=round(rr, 2)), rr, active
 
 
 def _trend(closes: list[float]) -> tuple[str, list[float], list[float]]:
@@ -125,10 +170,13 @@ def read(listing: Any, candles: list[Candle], tf: str, md: MarketData | None = N
 
     price = listing.price or (candles[-1].c if candles else 0.0)
     market: list[str] = []
+    funding = oi_usd = None
+    volume = listing.volume_24h
     if listing.venue == "hyperliquid" and md is not None:
         try:
             m = md.market(listing.symbol)
             market = [f"funding {m.funding * 100:+.4f}%/h", f"OI {usd_short(m.oi_usd)}", f"24h vol {usd_short(m.day_volume)}"]
+            funding, oi_usd, volume = m.funding, m.oi_usd, m.day_volume
         except MarketError:
             pass
     elif listing.volume_24h:
@@ -138,7 +186,7 @@ def read(listing: Any, candles: list[Candle], tf: str, md: MarketData | None = N
         return Readout(price=price, change_24h=listing.change_24h, trend=trend, rsi=round(rsi, 1) if rsi is not None else None, support=support,
                        resistance=resistance, signal="", signal_note="", rules="", take=take, updated=datetime.now(timezone.utc),
                        indicators=tuple(ind.main_three_lines(ind.main_three(closes))), plan=None, market=market,
-                       short=ind.main_three_short(ind.main_three(closes)))
+                       short=ind.main_three_short(ind.main_three(closes)), funding=funding, oi_usd=oi_usd, volume_24h=volume)
     a = signals.Analysis(coin=listing.tag, decision="NO TRADE")
     if listing.venue == "hyperliquid" and md is not None:
         try:
@@ -155,11 +203,15 @@ def read(listing: Any, candles: list[Candle], tf: str, md: MarketData | None = N
         rules = "chart rules"
     a.indicators = {**signals.chart_indicators(candles, tf), **a.indicators}
     plan = signals.best_plan(a)
+    spread = max(float(a.indicators.get("spread_bps") or 0), float(a.indicators.get("impact_spread_bps") or 0))
+    min_rr = float(getattr(settings, "min_rr", None) or MIN_RR)
+    plan, rr, active = validate(plan, sig, spread, min_rr)
     take = kiwi_take(price, trend, rsi, support, resistance, atr, e20[-1] if e20 else None, listing.change_24h)  # the rules' levels
     return Readout(price=price, change_24h=listing.change_24h, trend=trend, rsi=round(rsi, 1) if rsi is not None else None, support=support,
                    resistance=resistance, signal=sig, signal_note=note, rules=rules, take=take, updated=datetime.now(timezone.utc),
                    indicators=tuple(ind.main_three_lines(ind.main_three(closes))), plan=plan, market=market,
-                   short=ind.main_three_short(ind.main_three(closes)))
+                   short=ind.main_three_short(ind.main_three(closes)), active=active, rr=rr, min_rr=min_rr, funding=funding,
+                   oi_usd=oi_usd, volume_24h=volume)
 
 
 def tf_label(tf: str) -> str:
@@ -200,6 +252,87 @@ def caption(listing: Any, tf: str, r: Readout, brief: bool = False) -> str:
     if brief:  # "fc": the chart read only. No signal, side, entry, stop, target or R/R ever (that's /signal)
         lines.append(f"Trade analysis: /signal {esc(listing.symbol if listing.venue == 'hyperliquid' else listing.tag.lstrip('$'))}")
     return "\n".join(lines)
+
+
+def _funding(r: Readout) -> str:
+    return f"{r.funding * 100:+.4f}%/h" if r.funding is not None else "n/a"
+
+
+def _status_line(r: Readout) -> str:
+    """The answer, one line. Active: LONG / SHORT. Otherwise WAIT and why (the rules' first reason, shortened)."""
+    from app.tradingos.bot import esc
+
+    if r.active and r.plan is not None:
+        return f"{'🟢' if r.plan.side == 'LONG' else '🔴'} <b>{r.plan.side}</b> · active signal"
+    if r.rules == "chart rules" and r.signal in ("LONG", "SHORT"):
+        why = f"chart rules lean {r.signal.lower()} (candle checks only)"
+    elif r.signal in ("LONG", "SHORT"):  # the rules passed but the plan failed the R/R check from its entry
+        why = f"R/R {r.rr:.2f} from entry below {r.min_rr:g}" if r.rr is not None else "no valid plan"
+    else:
+        why = r.signal_note or "no setup"
+    why = why if len(why) <= 70 else why[:67].rstrip(" ,(") + "…"
+    return f"⏸ <b>WAIT</b> · no active signal · {esc(why)}"
+
+
+def compact_caption(listing: Any, tf: str, r: Readout) -> str:
+    """/chart's caption (owner, 2026-12-05): price, 24h change, trend, the signal status, the potential setup, RSI, OI and
+    funding. Short lines for a phone, Telegram HTML, no links (the Trade button carries the sign-up link). The indicator
+    reasoning, levels and notes are behind Full Analysis (full_analysis)."""
+    from app.tradingos.bot import esc
+    from app.tradingos.signalcard import _zone, px
+
+    chg = f" · {r.change_24h:+.1f}% 24h" if r.change_24h is not None else ""
+    lines = [f"📊 <b>{esc(listing.tag)}</b> | {tf_label(tf)} | {esc(listing.label)}",
+             f"<b>{px(r.price)}</b> {esc(listing.quote)}{chg} · {TREND_WORD.get(r.trend, 'sideways')}", _status_line(r)]
+    p = r.plan
+    if p is not None:
+        lo, hi = p.entry
+        # an active signal's R/R is at least the minimum, rounded as on the /signal card; a watch idea's is rounded down, so
+        # one just under the minimum never reads as meeting it
+        shown = (round(r.rr, 1) if r.active else math.floor(r.rr * 10) / 10) if r.rr is not None else None
+        levels = f"Entry {_zone(lo, hi)} · Stop {px(p.stop)} · Target {px(p.target)} · R/R {shown:.1f}" if shown is not None else ""
+        if r.active:
+            lines.append(levels)
+        else:
+            lines += [f"👀 Watch {p.side.lower()}: {esc(p.idea)}", levels]
+    rsi = f"RSI {r.rsi:.0f}" if r.rsi is not None else "RSI n/a"
+    lines.append(f"{rsi} · OI {usd_short(r.oi_usd) if r.oi_usd else 'n/a'} · Funding {_funding(r)}")
+    return "\n".join(x for x in lines if x)
+
+
+def full_analysis(listing: Any, tf: str, r: Readout) -> str:
+    """Full Analysis (the button under /chart): the signal and why, the setup with exact prices and how its R/R is measured,
+    the three main indicators in words, support / resistance, the market numbers, the Kiwi Take and when it was read."""
+    from app.tradingos.bot import esc
+
+    out = [f"📊 <b>{esc(listing.tag)} · {tf_label(tf)} · full analysis</b>", esc(listing.label), ""]
+    if r.active and r.plan is not None:
+        out.append(f"<b>Signal</b> {r.plan.side}: passes every rule ({r.rules})")
+    else:
+        out.append(f"<b>Signal</b> WAIT, no active signal: {esc(r.signal_note or 'no setup')} ({r.rules})")
+        if r.rules == "chart rules":
+            out.append("Chart rules are the candle checks only (trend, pullback, RSI, MACD, room to the next level); "
+                       "the volume, spread, depth, funding and BTC checks of the full rules don't run on this market.")
+    p = r.plan
+    if p is not None:
+        mid = (p.entry[0] + p.entry[1]) / 2
+        out += ["", f"<b>{'Setup' if r.active else 'Watch idea'}</b> {p.side}" + ("" if r.active else f": {esc(p.idea)}"),
+                "<code>"
+                f"Entry  {fmt_price(p.entry[0])}–{fmt_price(p.entry[1])}\n"
+                f"Stop   {fmt_price(p.stop)}\n"
+                f"Target {fmt_price(p.target)}\n"
+                f"R/R    {r.rr:.2f} (min {r.min_rr:g})</code>",
+                f"R/R is measured from the reference entry {fmt_price(mid)} (the middle of the entry zone), after fees and spread, "
+                "not from the price now."]
+        if not r.active:
+            out.append("A watch idea is not a signal: it is never published or traded.")
+    out += ["", "<b>Indicators</b>", *(esc(x) for x in r.indicators)] if r.indicators else []
+    out.append(f"<b>Levels</b> Support {fmt_price(r.support) if r.support else 'n/a'} · "
+               f"Resistance {fmt_price(r.resistance) if r.resistance else 'n/a'} (48-candle swing)")
+    out.append(f"<b>Market</b> funding {_funding(r)} · OI {usd_short(r.oi_usd) if r.oi_usd else 'n/a'} · "
+               f"24h vol {usd_short(r.volume_24h) if r.volume_24h else 'n/a'}")
+    out += [f"🥝 {esc(r.take)}", f"Read {r.updated:%H:%M} UTC on closed {tf_label(tf)} candles", "<i>Not financial advice.</i>"]
+    return "\n".join(out)
 
 
 def usd_short(x: float | None) -> str:

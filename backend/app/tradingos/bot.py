@@ -9,6 +9,7 @@ default; TESTNET / LIVE only after they authorized an API wallet on the website)
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -389,6 +390,157 @@ async def _fc_callback(db: Session, client: Any, cq: dict[str, Any], uid: int, d
         await _answer(client, cq, uid, f"{tf} chart", dm=False)
     finally:
         _FC_BUSY.discard(key)
+
+
+# ---------------------------------------------------------------- /chart: the terminal buttons (owner, 2026-12-05)
+CHART_PREFIX = "ch:"  # ch:t:<tf>:<words> timeframe · ch:f:<tf>:<words> Full Analysis · ch:a:<tf>:<coin> Set Alert (a WAIT)
+# (chat, message) -> (when, timeframe, Full Analysis text): the analysis read with the caption that message shows (a press on a
+# message not remembered here, e.g. after a restart, reads the market again)
+_CHART_ANALYSIS: dict[tuple[Any, Any], tuple[float, str, str]] = {}
+_CHART_ANALYSIS_TTL = 3600.0
+_CHART_SENT: dict[tuple[Any, Any, str], float] = {}  # (chat, message, tf) -> when its Full Analysis went out
+_CHART_BUSY: set[tuple[Any, Any]] = set()
+
+
+def reset_chart_state() -> None:
+    """Forget remembered Full Analysis texts and presses (tests start clean)."""
+    _CHART_ANALYSIS.clear()
+    _CHART_SENT.clear()
+    _CHART_BUSY.clear()
+
+
+def _chart_cb(action: str, tf: str, words: str) -> str | None:
+    data = f"{CHART_PREFIX}{action}:{tf}:{words}"
+    return data if words and len(data.encode()) <= 64 else None
+
+
+def chart_buttons(words: list[str], tf: str, listing: Any, r: Any, trade_url: str | None) -> list[list[dict[str, str]]] | None:
+    """Under a /chart: 15m / 1h / 4h / 1d (the one on show marked; a press redraws this same message), then Full Analysis and
+    Set Alert, then Trade (a URL button: the tracked Hyperliquid sign-up link, never a raw link in the text). Set Alert reuses
+    the alert flows: an active setup's entry-zone alert (alerts.button), else a message when this market turns into a valid
+    LONG or SHORT setup (signalcard.setup_alert, as /signal's Alert Me). Hyperliquid perps only, like every alert; Trade too.
+    Every callback fits Telegram's 64 bytes; a button that wouldn't is left out."""
+    from app.tradingos.chartcmd import CHART_TIMEFRAMES
+
+    words_s = " ".join(words)
+    rows: list[list[dict[str, str]]] = []
+    tfs = [{"text": FC_PICKED.format(t) if t == tf else t, "callback_data": cb} for t in CHART_TIMEFRAMES if (cb := _chart_cb("t", t, words_s))]
+    if len(tfs) == len(CHART_TIMEFRAMES):
+        rows.append(tfs)
+    row2: list[dict[str, str]] = []
+    full = _chart_cb("f", tf, words_s)
+    if full:
+        row2.append({"text": "📊 Full Analysis", "callback_data": full})
+    hl = listing is not None and getattr(listing, "venue", "") == "hyperliquid"
+    if hl and r is not None:
+        alert = None
+        if r.active and r.plan is not None and ":" not in listing.symbol:  # (alerts.parse_button splits on ":")
+            got = alerts.button(listing.symbol, r.plan, tf)
+            alert = got[0][0]["callback_data"] if got else None
+        else:
+            alert = _chart_cb("a", tf, listing.symbol)
+        if alert:
+            row2.append({"text": "🔔 Set Alert", "callback_data": alert})
+    if row2:
+        rows.append(row2)
+    if hl and trade_url:
+        rows.append([{"text": "⚡ Trade on Hyperliquid", "url": trade_url}])
+    return rows or None
+
+
+def _chart_showing(message: dict[str, Any]) -> str | None:
+    for row in ((message.get("reply_markup") or {}).get("inline_keyboard") or []):
+        for b in row:
+            data = str(b.get("callback_data", ""))
+            if str(b.get("text", "")).startswith("•") and data.startswith(CHART_PREFIX + "t:"):
+                return data.split(":")[2]
+    return None
+
+
+def _remember_analysis(chat_id: Any, mid: Any, tf: str, details: str | None) -> None:
+    if not details or chat_id is None or mid is None:
+        return
+    now = time.monotonic()
+    _CHART_ANALYSIS[(str(chat_id), mid)] = (now, tf, details)
+    if len(_CHART_ANALYSIS) > 500:
+        for k in [k for k, (t, _, _) in _CHART_ANALYSIS.items() if now - t > _CHART_ANALYSIS_TTL] or list(_CHART_ANALYSIS)[:250]:
+            _CHART_ANALYSIS.pop(k, None)
+
+
+async def _chart_build(db: Session, md: Any, args: list[str]) -> tuple[Any, bytes, str, str | None, dict[str, Any]]:
+    from app.tradingos import chartcmd
+
+    req = chartcmd.parse(args, set((await _md(md.markets))[1]))
+    meta: dict[str, Any] = {}
+    png, caption, details = await asyncio.to_thread(chartcmd.build_full, db, md, req, venues.client(), signals.settings(db), False, meta)
+    return req, png, caption, details, meta
+
+
+async def _chart_callback(db: Session, client: Any, cq: dict[str, Any], uid: int, data: str) -> None:
+    """A /chart button. Timeframe: the same message is edited in place (picture, caption and buttons: editMessageMedia).
+    Full Analysis: the detailed reasoning as a reply to the chart (a photo caption can't hold it). Set Alert on a WAIT: a
+    message when the market becomes a valid setup (signalcard.setup_alert)."""
+    from app.tradingos import chartcmd
+
+    msg = cq.get("message") or {}
+    chat_id, mid = (msg.get("chat") or {}).get("id"), msg.get("message_id")
+    parts = data.split(":", 3)
+    if len(parts) != 4 or parts[1] not in ("t", "f", "a") or parts[2] not in market.INTERVALS or not parts[3].strip() or chat_id is None or mid is None:
+        await _answer(client, cq, uid, "This chart can't be changed. Type /chart BTC 1h for a new one.", dm=False)
+        return
+    action, tf, words = parts[1], parts[2], parts[3].split()
+    if action == "a":
+        from app.tradingos import signalcard, tickers
+
+        md = market.data()
+        try:
+            listing = await asyncio.to_thread(venues.resolve, tickers.symbol_args(words[:1])[0], md, venues.client())
+        except (market.MarketError, venues.NotFound, venues.Ambiguous, TypeError):
+            await _answer(client, cq, uid, "Couldn't read the market right now. Try again in a moment.", dm=False)
+            return
+        await signalcard.setup_alert(db, client, cq, uid, listing.symbol, listing.tag, tf, float(listing.price or 0))
+        return
+    if action == "f":
+        key = (chat_id, mid, tf)
+        if time.monotonic() - _CHART_SENT.get(key, -1e9) < 60:
+            await _answer(client, cq, uid, "The full analysis is just above.", dm=False)
+            return
+        hit = _CHART_ANALYSIS.get((str(chat_id), mid))
+        details = hit[2] if hit and hit[1] == tf and time.monotonic() - hit[0] <= _CHART_ANALYSIS_TTL else None
+        if details is None:  # not built here recently (a restart): read the market again
+            try:
+                _, _, _, details, _ = await _chart_build(db, market.data(), [*words, tf])
+            except (chartcmd.ChartUsageError, market.MarketError, venues.NotFound, venues.Ambiguous) as e:
+                await _answer(client, cq, uid, f"No analysis right now: {str(e)[:150]}", alert=True, dm=False)
+                return
+            _remember_analysis(chat_id, mid, tf, details)
+        _CHART_SENT[key] = time.monotonic()
+        if len(_CHART_SENT) > 2000:
+            for k in sorted(_CHART_SENT, key=_CHART_SENT.get)[:1000]:  # type: ignore[arg-type]
+                _CHART_SENT.pop(k, None)
+        await client.send_message(chat_id, details or "No analysis available.", reply_to=mid, html=True)
+        await _answer(client, cq, uid, "", dm=False)
+        return
+    if _chart_showing(msg) == tf:
+        await _answer(client, cq, uid, f"Already showing {tf}.", dm=False)
+        return
+    key2 = (chat_id, mid)
+    if key2 in _CHART_BUSY:
+        await _answer(client, cq, uid, "Drawing the chart…", dm=False)
+        return
+    _CHART_BUSY.add(key2)
+    try:
+        try:
+            req, png, caption, details, meta = await _chart_build(db, market.data(), [*words, tf])
+        except (chartcmd.ChartUsageError, market.MarketError, venues.NotFound, venues.Ambiguous) as e:
+            await _answer(client, cq, uid, f"No {tf} chart right now: {str(e)[:150]}", alert=True, dm=False)
+            return
+        buttons = chart_buttons(words, tf, meta.get("listing"), meta.get("readout"), tracked_url(db, "chart"))
+        await client.edit_photo(chat_id, mid, png, caption, buttons, html=True)
+        _remember_analysis(chat_id, mid, tf, details)
+        await _answer(client, cq, uid, f"{tf} chart", dm=False)
+    finally:
+        _CHART_BUSY.discard(key2)
 
 
 def with_referral(db: Session, text: str, placement: str = "footer") -> str:
@@ -1027,17 +1179,22 @@ async def _chart(db: Session, client: Any, chat_id: int | str, md: Any, args: li
         raw = getattr(client, "_c", client)  # not the usual footer: fc has its own (no "Signals" line)
         await raw.send_photo(chat_id, png, caption + fc_footer(db), fc_buttons(chartcmd.fc_words(args), req.tf), reply_to=reply_to, html=True)
         return None
-    build = chartcmd.build_full  # /chart: chart + readout
-    png, caption, details = await asyncio.to_thread(build, db, md, req, venues.client(), signals.settings(db))
-    if note:  # on top of the caption when it fits, else first in the details message
+    # /chart: the compact terminal (owner, 2026-12-05). The caption and the buttons are the whole message: no footer and no
+    # raw referral link (Trade is a URL button); the reasoning is behind Full Analysis (ch:f), a timeframe press edits it.
+    meta: dict[str, Any] = {}
+    png, caption, details = await asyncio.to_thread(chartcmd.build_full, db, md, req, venues.client(), signals.settings(db), False, meta)
+    if note:  # on top of the caption when it fits, else first in Full Analysis
         line = f"ℹ️ {esc(note)}\n"
         if len(line) + len(caption) <= chartcmd.CAPTION_LIMIT:
             caption = line + caption
         else:
             details = line + (f"\n{details}" if details else "")
-    await client.send_photo(chat_id, png, caption, reply_to=reply_to, html=True)
-    if details:
-        await client.send_message(chat_id, details, html=True)
+    words = chartcmd.fc_words(args)
+    raw = getattr(client, "_c", client)
+    buttons = chart_buttons(words, req.tf, meta.get("listing"), meta.get("readout"), tracked_url(db, "chart"))
+    sent = await raw.send_photo(chat_id, png, caption, buttons, reply_to=reply_to, html=True)
+    _remember_analysis((((sent or {}).get("chat") or {}).get("id") if isinstance(sent, dict) else None) or chat_id,
+                       sent.get("message_id") if isinstance(sent, dict) else None, req.tf, details)
     return None
 
 
@@ -1265,6 +1422,9 @@ async def _handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None
         return
     if data.startswith("fc:") and uid:  # a timeframe button under an "fc" chart
         await _fc_callback(db, client, cq, uid, data)
+        return
+    if data.startswith(CHART_PREFIX) and uid:  # a /chart button: timeframe, Full Analysis, Set Alert (a WAIT)
+        await _chart_callback(db, client, cq, uid, data)
         return
     if data.startswith("cm:") and uid:  # the committee's views (committeecmd.py)
         from app.tradingos import committeecmd

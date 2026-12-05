@@ -688,29 +688,39 @@ async def _alert(db: Session, client: Any, cq: dict[str, Any], uid: int, c: TsSi
         if btn:
             await alerts.callback(db, client, cq, uid, btn[0][0]["callback_data"])
             return
+    await setup_alert(db, client, cq, uid, c.coin, c.tag, c.timeframe, c.price, c.id, "Alert Me")
+
+
+async def setup_alert(db: Session, client: Any, cq: dict[str, Any], uid: int, coin: str, tag: str, tf: str, price: float,
+                      card_id: int | None = None, again: str = "Set Alert") -> None:
+    """A message when this market's read on this timeframe becomes a valid LONG or SHORT setup (check_setups, on every closed
+    candle, for 7 days), for whoever pressed: /signal's Alert Me on a WAIT card and /chart's Set Alert on a WAIT (bot)."""
+    from app.tradingos import alerts
+    from app.tradingos.bot import _answer
+
     same = db.scalar(select(TsPriceAlert).where(TsPriceAlert.telegram_user_id == uid, TsPriceAlert.status == "active",
-                                                TsPriceAlert.kind == "setup", TsPriceAlert.coin == c.coin.upper()))
-    if same is not None and (same.plan or {}).get("tf") == c.timeframe:
-        await _answer(client, cq, uid, f"Already watching {c.tag} {c.timeframe} for you (alert #{same.id}).", dm=False)
+                                                TsPriceAlert.kind == "setup", TsPriceAlert.coin == coin.upper()))
+    if same is not None and (same.plan or {}).get("tf") == tf:
+        await _answer(client, cq, uid, f"Already watching {tag} {tf} for you (alert #{same.id}).", dm=False)
         return
     if not alerts._room(db, uid):
         await _answer(client, cq, uid, f"You have {alerts.MAX_ACTIVE} active alerts (the most). Remove one first: /alerts", alert=True)
         return
-    a = alerts.create(db, uid, c.coin.upper(), "setup", c.price, c.price, None, {"tf": c.timeframe, "card": c.id, "tag": c.tag, "checked": 0})
+    a = alerts.create(db, uid, coin.upper(), "setup", price, price, None, {"tf": tf, "card": card_id, "tag": tag, "checked": 0})
     a.expires_at = utcnow() + SETUP_ALERT_TTL
     db.commit()
     try:
-        await client.send_message(uid, f"🔔 Alert #{a.id}: I'll message you when {esc(c.tag)} on {c.timeframe} becomes a valid LONG or SHORT "
-                                       f"setup (checked on every closed {c.timeframe} candle, for 7 days).\n/alerts lists yours.", html=True)
+        await client.send_message(uid, f"🔔 Alert #{a.id}: I'll message you when {esc(tag)} on {tf} becomes a valid LONG or SHORT "
+                                       f"setup (checked on every closed {tf} candle, for 7 days).\n/alerts lists yours.", html=True)
     except Exception:  # noqa: BLE001 - never pressed Start: no private alert possible
         from app.telegram.ingestion import get_bot_state
 
         db.delete(a)
         db.commit()
         name = get_bot_state(db).bot_username or "cryptopricechatbot"
-        await _answer(client, cq, uid, f"Open t.me/{name} and press Start, then tap Alert Me again: alerts come privately.", alert=True, dm=False)
+        await _answer(client, cq, uid, f"Open t.me/{name} and press Start, then tap {again} again: alerts come privately.", alert=True, dm=False)
         return
-    await _answer(client, cq, uid, f"Watching {c.tag} {c.timeframe} for a valid setup. Details sent privately.", dm=False)
+    await _answer(client, cq, uid, f"Watching {tag} {tf} for a valid setup. Details sent privately.", dm=False)
 
 
 def trade_args(c: TsSignalCard, max_loss: float | None = None) -> list[str]:

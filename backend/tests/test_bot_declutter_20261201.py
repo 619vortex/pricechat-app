@@ -112,10 +112,11 @@ def test_the_chart_caption_leads_with_the_answer(db: Session, md: StudyMD, ref: 
     rows = cap.splitlines()
     assert len(rows) <= 8 and len(EMOJI.findall(cap)) <= 2, cap  # was 17 lines with 14 emojis (before the footer)
     assert rows[0].startswith("📊 <b>$BTCUSD</b> | 1H | Hyperliquid Perpetual")
-    assert re.match(r"<b>(WAIT</b> · no trade|LONG</b> · passes|SHORT</b> · passes)", rows[2]), rows[2]  # the answer right under the price
-    for gone in ("Price:", "Trend:", "Updated:", "🧱", "🧭", "💵", "⛽", "🎯", "Kiwi Take:"):
+    # the answer right under the price (the /chart terminal, owner 2026-12-05: WAIT says "no active signal")
+    assert re.match(r"(⏸ <b>WAIT</b> · no active signal|🟢 <b>LONG</b> · active signal|🔴 <b>SHORT</b> · active signal)", rows[2]), rows[2]
+    for gone in ("Price:", "Trend:", "Updated:", "🧱", "🧭", "💵", "⛽", "🎯", "Kiwi Take:", "🥝", "Support ", " UTC"):  # levels, take, time: Full Analysis
         assert gone not in cap, gone
-    assert "🥝 " in cap and "RSI " in cap and "Support " in cap and " UTC" in cap
+    assert "RSI " in cap and " · OI " in cap and " · Funding " in cap
 
 
 def test_markets_and_record_are_a_glance(db: Session, md: StudyMD, ref: None) -> None:

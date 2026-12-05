@@ -975,7 +975,7 @@ class TelegramIngestor:
                     logger.warning("Predictions button not handled (%s: %s)", type(exc).__name__, str(exc)[:200])
                 continue
             try:
-                if str(cq.get("data") or "").startswith("fc:") and await bot.fc_button_throttled(self.client, cq):
+                if str(cq.get("data") or "").startswith(("fc:", bot.CHART_PREFIX)) and await bot.fc_button_throttled(self.client, cq):
                     continue
                 if await bot.trade_button_throttled(self.client, cq):  # trading buttons: per-user limit
                     continue
