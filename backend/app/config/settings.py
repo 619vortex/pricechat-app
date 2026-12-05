@@ -345,6 +345,11 @@ class Settings(BaseSettings):
     # lock times in each reader's own time zone (Telegram date-time entities): off until the owner has checked /timecheck on real
     # Telegram apps (owner, 2026-12-01: "Verify local-time rendering on actual Telegram clients"); off = "20:00 UTC" text
     predictions_local_times: str = Field("off", pattern="^(off|on)$")
+    # Market Battles (app/predictions/battles.py, owner-approved 2026-12-05): one six-market battle a day (NYSE close to next close)
+    # plus preset two-way specials from the admin. off: nothing. preview: runs fully, but posts only to predictions_preview_chat and the
+    # Passport shows it only to predictions_preview_members (the group keeps the old calls). live: the battle post goes where
+    # Predictions posts, and the old higher / lower calls are no longer posted to Telegram (history and tables stay).
+    predictions_battles: str = Field("off", pattern="^(off|preview|live)$")
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.

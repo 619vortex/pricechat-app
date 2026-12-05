@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import html
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -131,7 +131,7 @@ def posts(db: Session, settings: Any, now: datetime) -> list[dict[str, Any]]:
         return []
     out = []
     recent = now.date() - timedelta(days=8)
-    for q in db.scalars(select(PredQuestion).where(PredQuestion.settle_day >= recent)):
+    for q in db.scalars(select(PredQuestion).where(PredQuestion.settle_day >= recent, PredQuestion.qtype != "battle")):  # battles: battle_results
         if q.tg_chat == group and q.tg_message_id:
             out.append({"anchor": q, "items": [q], "chat": group, "message_id": int(q.tg_message_id)})
         dg = dict((q.evidence or {}).get("digest") or {}).get(group)
@@ -407,6 +407,10 @@ async def weekly_board(db: Session, client: Any, settings: Any, now: datetime) -
 
     if now.weekday() != WEEKLY_BOARD_AT[0] or now.hour < WEEKLY_BOARD_AT[1] or tg.mode(settings) != "live":
         return False
+    from app.predictions import battles
+
+    if battles.retires_old(settings):  # owner, 2026-12-05: with battles live, the Sunday board is the battle championship so far
+        return await battle_week_board(db, client, settings, now)
     group = tg.group_chat(settings)
     anchor = db.scalar(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.asset == "BTC",
                                                   PredQuestion.settle_day <= now.date()).order_by(PredQuestion.settle_day.desc()).limit(1))
@@ -440,6 +444,215 @@ async def weekly_board(db: Session, client: Any, settings: Any, now: datetime) -
         lines.append("📈 Climbers: " + " · ".join(f"{e(nm)} #{was} → #{pos}" for _n, nm, pos, was in climbs))
     lines.append(f"{h['players']} on the board · /stats for your week, bests and achievements")
     return bool(await _send(client, group, "\n".join(lines), keep=True))
+
+
+# --- Market Battles: the results message, the weekly champion, the Sunday board ------------------------------------------------------
+
+
+def battle_recognition(db: Session, q: PredQuestion) -> list[str]:
+    """Who called it, named only by their own choice (anonymous players and website votes are counted, never named): the first
+    three to make the winning pick (their final pick's time), then the longest current battle streaks among them (3+)."""
+    from app.predictions import battles
+
+    votes = list(db.scalars(select(PredVote).where(PredVote.question_id == q.id, PredVote.status == "counted")))
+    right = [v for v in votes if service.verdict(v, q)]
+    right.sort(key=lambda v: (service._aware(v.changed_at or v.voted_at), v.id))
+    lines = []
+    names = [n for n in (public_name(db, v.tg_user_id) for v in right if v.tg_user_id) if n]
+    if names:
+        lines.append("🏆 First to call it: " + ", ".join(e(n) for n in names[:3]) + (f" +{len(right) - 3} more" if len(right) > 3 else ""))
+    if q.kind == "battle":
+        streaks = []
+        for v in right:
+            cur, _best = battles.streak(battles.battle_votes(db, v.voter_key))
+            n = public_name(db, v.tg_user_id) if v.tg_user_id else None
+            if cur >= 3 and n:
+                streaks.append((cur, n))
+        if streaks:
+            streaks.sort(key=lambda x: (-x[0], x[1]))
+            lines.append("🔥 " + " · ".join(f"{e(n)} {c}" + (" in a row" if i == 0 else "") for i, (c, n) in enumerate(streaks[:3])))
+    return lines
+
+
+def battle_results_text(db: Session, q: PredQuestion) -> str:
+    """The results message: the winner(s), every market's return, how many called it, the XP, voids, who called it first."""
+    from app.predictions import battles
+    from app.predictions import telegram as tg
+
+    head = f"🏁 <b>Battle results · {tg.cards.day_label(q.ref_day)} → {tg.cards.day_label(q.settle_day)}</b>"
+    if q.status == "void":
+        return "\n".join([head, f"Void: {e(q.void_reason)}", "No XP for this battle; streaks are untouched."])
+    res = (q.evidence or {}).get("battle") or {}
+    rets = res.get("returns") or {}
+    order = (res.get("ranking") or []) + [k for k in (res.get("void") or {})]
+    ranked = " · ".join(f"{battles.emoji_of(q, k)} {e(battles.label_of(q, k))} " + (f"{rets[k]:+.2f}%" if k in rets else "void") for k in order)
+    t = service.tallies(db, q)
+    total = sum(t.values())
+    right = sum(t.get(k, 0) for k in res.get("winners") or [])
+    xp = rules.XP[f"predictions.{q.kind}_play"] + rules.XP[f"predictions.{q.kind}_right"]
+    lines = [head, tg.battle_result_line(db, q), ranked,
+             (f"✅ {right:,} of {total:,} player{'s' if total != 1 else ''} called it ({right / total:.0%}) · +{xp} XP each"
+              + (" (+4 if under 15% picked it)" if q.kind == "battle" else "")) if total else "No picks this time."]
+    for k, why in (res.get("void") or {}).items():
+        lines.append(f"<i>{e(battles.label_of(q, k))} void ({e(why)}): its pickers keep their play XP and streak.</i>")
+    lines += battle_recognition(db, q)
+    if any(o["key"] == "usd" for o in q.options):
+        lines.append("<i>💵 US Dollar = euro + yen basket, not the DXY index.</i>")
+    return "\n".join(lines)
+
+
+def battle_results_card(db: Session, settings: Any, q: PredQuestion) -> bytes | None:
+    from app.predictions import battle_cards as bc
+    from app.predictions import telegram as tg
+
+    if q.status != "settled":
+        return None
+    res = (q.evidence or {}).get("battle") or {}
+    t = service.tallies(db, q)
+    w = (q.evidence or {}).get("window") or {}
+    label = f"{tg.cards.day_label(q.ref_day)} {tg._ny_time(w.get('start'))} New York close → {tg.cards.day_label(q.settle_day)} {tg._ny_time(w.get('end'))} close"
+    return bc.results_card(tg.cards.day_label(q.settle_day), label, res.get("returns") or {}, sum(t.values()),
+                           sum(t.get(k, 0) for k in res.get("winners") or []),
+                           rules.XP[f"predictions.{q.kind}_play"] + rules.XP[f"predictions.{q.kind}_right"], void=res.get("void") or {},
+                           badge=tg.battle_badge(settings), keys=[str(o["key"]) for o in q.options], winners=res.get("winners") or [])
+
+
+async def battle_results(db: Session, client: Any, settings: Any, now: datetime) -> int:
+    """ONE results message per battle, once it has settled (or was voided), in the chat its post went to. Recorded before sending."""
+    from app.predictions import battles
+    from app.tradingos import autodelete
+
+    n = 0
+    target = battles.chat(settings)
+    for q in db.scalars(select(PredQuestion).where(PredQuestion.qtype == "battle", PredQuestion.status.in_(("settled", "void")),
+                                                  PredQuestion.settle_day >= now.date() - timedelta(days=4))):
+        if not q.tg_message_id or q.tg_chat != str(target or ""):
+            continue
+        st = state(q)
+        if st.get("results_sent"):
+            continue
+        st["results_sent"] = now.isoformat()
+        save(db, q, st)
+        text = battle_results_text(db, q)
+        png = battle_results_card(db, settings, q)
+        try:
+            with autodelete.keep():
+                if png is not None:
+                    await client.send_photo(q.tg_chat, png, text, html=True)
+                else:
+                    await client.send_message(q.tg_chat, text, html=True, silent=True)
+            n += 1
+        except Exception as exc:  # noqa: BLE001 - the game goes on without the message
+            log.warning("battles: results message not sent (%s)", type(exc).__name__)
+    return n
+
+
+def champion_names(db: Session, ch: dict[str, Any]) -> list[str]:
+    return [board_name(db, {**r, "name": _member_name(db, r)}) for r in ch["champions"]]
+
+
+def _member_name(db: Session, r: dict[str, Any]) -> str:
+    from app.models.members import Member
+
+    m = db.get(Member, r["member_id"]) if r.get("member_id") else None
+    if m is None or m.status != "active" or m.leaderboard_opt_out:
+        return "Anonymous"
+    return m.username or "Anonymous"
+
+
+def champion_text(db: Session, ch: dict[str, Any]) -> str:
+    monday = date.fromisoformat(ch["week"])
+    names = champion_names(db, ch)
+    shown = [n for n in names if n != "Anonymous"]
+    hidden = len(names) - len(shown)
+    who = ", ".join(e(n) for n in shown) + (f" +{hidden} anonymous" if hidden else "")
+    top = ch["champions"][0] if ch["champions"] else None
+    lines = [f"👑 <b>Week {monday.isocalendar()[1]} champion{'s' if len(names) > 1 else ''}</b>"]
+    if top is None:
+        lines.append("Nobody called a battle right this week: the crown stays on the shelf.")
+    else:
+        lines.append(f"{who} · {top['right']} of {ch['battles']} battles right" + (" · co-champions" if len(names) > 1 else ""))
+    rest = [r for r in ch["rows"] if r not in ch["champions"]][:3]
+    if rest:
+        lines.append("Next: " + " · ".join(f"{e(board_name(db, {**r, 'name': _member_name(db, r)}))} {r['right']}" for r in rest))
+    lines.append("<i>Most right picks over the Mon–Fri battles; ties go to right picks against the crowd, then accuracy.</i>")
+    return "\n".join(lines)
+
+
+async def battle_champion(db: Session, client: Any, settings: Any, now: datetime) -> bool:
+    """Once the week's last battle has settled (Friday's, on Monday): the weekly champion card, once a week, kept in the chat."""
+    from app.predictions import battle_cards as bc
+    from app.predictions import battles, progress
+    from app.predictions import telegram as tg
+    from app.tradingos import autodelete
+
+    target = battles.chat(settings)
+    if not target:
+        return False
+    for back in (0, 7):
+        monday = progress.monday(now.date()) - timedelta(days=back)
+        ch = battles.championship(db, monday)
+        qs = battles.week_battles(db, monday)
+        if not ch["complete"] or not qs:
+            continue
+        anchor = qs[-1]
+        if anchor.settle_day < now.date() - timedelta(days=3):
+            continue  # never an old week right after a deploy
+        st = state(anchor)
+        if st.get("champion_sent"):
+            continue
+        st["champion_sent"] = now.isoformat()
+        save(db, anchor, st)
+        names = champion_names(db, ch)
+        table = [(board_name(db, {**r, "name": _member_name(db, r)}), r["right"], r["played"]) for r in ch["rows"][:5]]
+        top = ch["champions"][0]["right"] if ch["champions"] else 0
+        png = bc.champion_card(f"Week {monday.isocalendar()[1]}", names, top, ch["battles"], table, badge=tg.battle_badge(settings))
+        try:
+            with autodelete.keep():
+                await client.send_photo(target, png, champion_text(db, ch), html=True)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("battles: champion message not sent (%s)", type(exc).__name__)
+    return False
+
+
+async def battle_week_board(db: Session, client: Any, settings: Any, now: datetime) -> bool:
+    """Sunday 12:00 UTC with battles live: the championship so far (Mon-Thu settled, Friday's weekend battle still running), the most
+    accurate ranked player and the longest streaks. Once a week, kept."""
+    from app.predictions import battles, progress
+
+    target = battles.chat(settings)
+    monday = progress.monday(now.date())
+    qs = battles.week_battles(db, monday)
+    if not target or not qs:
+        return False
+    anchor = qs[0]
+    st = state(anchor)
+    if st.get("week_board_sent"):
+        return False
+    st["week_board_sent"] = now.isoformat()
+    save(db, anchor, st)
+    ch = battles.championship(db, monday)
+    if not ch["rows"]:
+        return False
+    medals = ["🥇", "🥈", "🥉", "4.", "5."]
+    lines = [f"🏆 <b>Week {monday.isocalendar()[1]} battle table</b> · Friday's weekend battle settles Monday"]
+    for i, r in enumerate(ch["rows"][:5]):
+        lines.append(f"{medals[i]} {e(board_name(db, {**r, 'name': _member_name(db, r)}))} · {r['right']}/{r['played']} right")
+    best = []
+    for r in ch["rows"]:
+        p = battles.player(db, r["voter_key"])
+        nm = board_name(db, {**r, "name": _member_name(db, r)})
+        if nm != "Anonymous":
+            best.append((p, nm))
+    ranked = sorted((x for x in best if x[0]["ranked"]), key=lambda x: -(x[0]["accuracy"] or 0))
+    if ranked:
+        p, nm = ranked[0]
+        lines.append(f"🎯 Most accurate: {e(nm)} {p['accuracy']:.0%} ({p['right']} of {p['settled']})")
+    streaks = sorted(((p["streak"], nm) for p, nm in best if p["streak"] >= 3), reverse=True)[:3]
+    if streaks:
+        lines.append("🔥 Streaks: " + " · ".join(f"{e(nm)} {c}" for c, nm in streaks))
+    return bool(await _send(client, target, "\n".join(lines), keep=True))
 
 
 async def tick(db: Session, client: Any, settings: Any, now: datetime) -> dict[str, Any]:

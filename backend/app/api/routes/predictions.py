@@ -23,7 +23,7 @@ from app.config.settings import get_settings
 from app.db.base import utcnow
 from app.models.members import Member
 from app.models.predictions import PredQuestion, PredVote
-from app.predictions import cards, markets, rules, service, settle
+from app.predictions import battles, cards, markets, rules, service, settle
 
 router = APIRouter(tags=["predictions"])
 
@@ -110,6 +110,10 @@ def overview(db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
         voter = service.Voter(member=member)
         out["stats"] = service.stats(db, voter, now, assets=keys)
         out["history"] = service.history(db, voter)
+    if battles.visible_to(get_settings(), member):  # Market Battles (PREDICTIONS_BATTLES): live for everyone, preview for preview members
+        voter_b = service.Voter(member=member) if member is not None else None
+        out["battles"] = {"items": [battles.public(db, q, voter_b, now) for q in battles.current(db, now)], "rules": battles.RULES,
+                          "me": battles.player(db, voter_b.key) if voter_b is not None else None, "mode": battles.mode(get_settings())}
     return out
 
 
@@ -121,12 +125,16 @@ class VoteIn(BaseModel):
 def vote(question_id: int, body: VoteIn, db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
     member = _gate(db, pc_session, need=True)
     q = db.get(PredQuestion, question_id)
-    if q is None:
+    if q is None or (q.qtype == "battle" and not battles.visible_to(get_settings(), member)):
         raise HTTPException(404, "No such call.")
     try:
         res = service.vote(db, q, service.Voter(member=member), body.option, "web")
     except service.PredictionError as e:
+        if q.qtype == "battle" and e.status == 409:
+            raise HTTPException(409, "Voting on this battle has closed.") from None
         raise HTTPException(e.status, str(e)) from None
+    if q.qtype == "battle":
+        return {**res, "battle": battles.public(db, q, service.Voter(member=member), utcnow())}
     return {**res, "question": _q_out(db, q, member, utcnow())}
 
 
@@ -290,6 +298,8 @@ def admin_resolve(qid: int, body: ResolveIn, db: DbSession) -> dict[str, Any]:
         raise HTTPException(404, "No such call.")
     if q.status not in ("locked", "held"):
         raise HTTPException(409, "Only a locked or held call can be resolved by hand.")
+    if q.qtype == "battle":
+        raise HTTPException(422, "A battle has no single close: release it from its captured prices, or cancel it.")
     try:
         service.finalize(db, q, body.close, utcnow(), how="owner", who="owner", reason=body.reason)
     except service.PredictionError as e:
@@ -313,6 +323,61 @@ def admin_cancel(qid: int, body: CancelIn, db: DbSession) -> dict[str, Any]:
     return {**_q_out(db, q, None, utcnow()), **out}
 
 
+@admin.get("/battles")
+def admin_battles(db: DbSession, limit: int = Query(12, ge=1, le=60)) -> dict[str, Any]:
+    """Market Battles: the flag, where posts go, today's window, the presets, and the recent battles with their snapshots and holds."""
+    from app.predictions import progress
+
+    s = get_settings()
+    now = utcnow()
+    rows = list(db.scalars(select(PredQuestion).where(PredQuestion.qtype == "battle").order_by(PredQuestion.ref_day.desc(), PredQuestion.id.desc())
+                           .limit(limit)))
+    w = battles.window(now.date())
+    special_today = db.scalar(select(PredQuestion.id).where(PredQuestion.qtype == "battle", PredQuestion.kind == "special",
+                                                            PredQuestion.ref_day == now.date())) is not None
+    out = []
+    for q in rows:
+        ev = q.evidence or {}
+        snaps = {k: {"px": v.get("px"), "missing": v.get("missing"), "oracle": v.get("oracle"), "done": v.get("done")}
+                 for k, v in (ev.get("snaps") or {}).items()}
+        out.append({**battles.public(db, q, None, now), "split": dict(service.tallies(db, q)), "snaps": snaps,
+                    "roll": (ev.get("battle") or {}).get("roll"), "audit": (q.audit or [])[-6:], "tg_chat": q.tg_chat,
+                    "tg_message_id": q.tg_message_id, "preset": ev.get("preset")})
+    return {"mode": battles.mode(s), "chat": battles.chat(s), "battles": out,
+            "today": ({"start": w["start"].isoformat(), "locks_at": w["locks_at"].isoformat(), "end": w["end"].isoformat(),
+                       "weekend": w["weekend"], "roll": w["roll"]} if w else None),
+            "presets": [{"key": k, "title": t} for k, t in battles.SPECIAL_TITLES.items()],
+            "special_available": bool(w) and not special_today and battles.on(s) and now < w["locks_at"] - battles.SPECIAL_MIN_VOTING if w else False,
+            "championship": battles.championship(db, progress.monday(now.date()))["rows"][:10]}
+
+
+class SpecialIn(BaseModel):
+    preset: Literal["btc_gold", "nvda_amd", "oil_gas"]
+
+
+@admin.post("/battles/special")
+def admin_battle_special(body: SpecialIn, db: DbSession) -> dict[str, Any]:
+    """Start today's special two-way battle from a preset (at most one a day; posted by the next tick to where battles post)."""
+    try:
+        q = battles.start_special(db, body.preset, utcnow(), "owner", get_settings())
+    except service.PredictionError as e:
+        raise HTTPException(e.status, str(e)) from None
+    return battles.public(db, q, None, utcnow())
+
+
+@admin.post("/battles/{qid}/release")
+def admin_battle_release(qid: int, body: CancelIn, db: DbSession) -> dict[str, Any]:
+    """Settle a HELD battle from the prices it captured, after checking them by hand (the reason is logged). Unpriced markets stay
+    void. Or cancel it (POST /questions/{id}/cancel)."""
+    q = db.get(PredQuestion, qid)
+    if q is None or q.qtype != "battle":
+        raise HTTPException(404, "No such battle.")
+    if q.status != "held":
+        raise HTTPException(409, "Only a held battle can be released.")
+    state = battles.try_settle(db, q, utcnow(), force=True, who="owner", reason=body.reason)
+    return {**battles.public(db, q, None, utcnow()), "state": state}
+
+
 @admin.get("/questions/{qid}/card.png")
 def admin_card(qid: int, db: DbSession) -> Response:
     """The group post's image for a call (what Telegram shows)."""
@@ -321,6 +386,8 @@ def admin_card(qid: int, db: DbSession) -> Response:
     q = db.get(PredQuestion, qid)
     if q is None:
         raise HTTPException(404, "No such call.")
+    if q.qtype == "battle":
+        return Response(tg.battle_card(db, get_settings(), q), media_type="image/png")
     return Response(tg.card_png(q), media_type="image/png")
 
 

@@ -7,6 +7,11 @@
 4. Settle locked calls from two matching reads of the closed daily candle (settle.py); edit the post with the result.
 5. Write the XP of settled votes that belong to a Passport (service.credit).
 
+Market Battles (PREDICTIONS_BATTLES preview/live, battles.py): battle_tick opens the daily six-market battle at 13:30 UTC on NYSE days,
+posts it (preview: the preview chat only), locks it 30 minutes before the NYSE close, captures the snapshot prices, settles it and
+sends one results message (and the weekly champion). With battles live the old higher / lower calls are no longer posted to Telegram:
+they are still scheduled and settled for the Passport and history, but every Telegram step below gets no client.
+
 Beyond crypto (PREDICTIONS_MULTI_MODE preview/live, markets.py): every active instrument gets its daily call on its own trading days,
 opening at 13:30 UTC with the rest; the oracle of a timed call is recorded at its settlement moment; Telegram carries one consolidated
 daily post (telegram.digest) instead of one post per call. With the expansion off, only Bitcoin is scheduled, exactly as before.
@@ -24,7 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.predictions import PredQuestion
-from app.predictions import markets, rules, service, settle
+from app.predictions import battles, markets, rules, service, settle
 from app.predictions import community
 from app.predictions import telegram as tg
 
@@ -93,8 +98,52 @@ def _schedule_timed(db: Session, inst: markets.Instrument, now: datetime, at_rea
     return q
 
 
+async def battle_tick(db: Session, settings: Any, client: Any | None, now: datetime, minutes: battles.MinuteReader = battles.read_minutes,
+                      oracle: battles.OracleReader = battles.read_oracles) -> dict[str, Any]:
+    """Market Battles, once a minute (PREDICTIONS_BATTLES preview / live): open, post, lock (the split card), capture, settle, results."""
+    out: dict[str, Any] = {"mode": battles.mode(settings)}
+    q = await asyncio.to_thread(battles.schedule, db, now)
+    out["opened"] = q.slot if q is not None else None
+    posted = locked = 0
+    for q in list(db.scalars(select(PredQuestion).where(PredQuestion.qtype == "battle", PredQuestion.status == "open"))):
+        if now >= service._aware(q.locks_at):  # type: ignore[operator]
+            q.status = "locked"
+            service._audit(q, "system", "locked", now, votes=sum(service.tallies(db, q).values()))
+            db.commit()
+            locked += 1
+            if client is not None:
+                await tg.battle_refresh(db, client, settings, q, now, force=True)  # the post becomes the split card
+        elif client is not None:
+            if not q.tg_message_id and await tg.battle_announce(db, client, settings, q, now):
+                posted += 1
+            else:
+                await tg.battle_refresh(db, client, settings, q, now)
+    states = []
+    for q in battles.due(db):
+        try:
+            state = await asyncio.to_thread(battles.try_settle, db, q, now, minutes, oracle)
+        except Exception as exc:  # noqa: BLE001 - one battle's failure never stops the tick
+            db.rollback()
+            log.warning("battles: settlement step for %s failed (%s)", q.slot, str(exc)[:200])
+            continue
+        if state in ("settled", "void", "held"):
+            states.append((q.slot, state))
+            if client is not None:
+                await tg.battle_refresh(db, client, settings, q, now, force=True)
+    out.update(posted=posted, locked=locked, settled=states)
+    if client is not None:
+        try:
+            out["results"] = await community.battle_results(db, client, settings, now)
+            out["champion"] = await community.battle_champion(db, client, settings, now)
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            log.warning("battles: results / champion failed (%s)", type(exc).__name__)
+    return out
+
+
 async def tick(db: Session, settings: Any, client: Any | None, now: datetime, reader: settle.Reader = settle.read_daily,
-               at_reader: settle.AtReader = settle.read_at, oracle: settle.OracleReader = settle.read_oracle) -> dict[str, Any]:
+               at_reader: settle.AtReader = settle.read_at, oracle: settle.OracleReader = settle.read_oracle,
+               minutes: battles.MinuteReader = battles.read_minutes, battle_oracle: battles.OracleReader = battles.read_oracles) -> dict[str, Any]:
     out: dict[str, Any] = {"mode": tg.mode(settings)}
     if out["mode"] == "off":
         return out
@@ -102,6 +151,14 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
     made = await asyncio.to_thread(schedule, db, now, reader, settings, at_reader)
     out["opened"] = [q.slot for q in made]
     out["oracle"] = await asyncio.to_thread(settle.record_oracle, db, now, oracle)
+    if battles.on(settings):
+        try:
+            out["battles"] = await battle_tick(db, settings, client, now, minutes, battle_oracle)
+        except Exception as exc:  # noqa: BLE001 - the old calls go on
+            db.rollback()
+            log.warning("battles: tick failed (%s)", str(exc)[:200])
+    old_client = client
+    client = None if battles.retires_old(settings) else client  # owner, 2026-12-05: battles live = the old calls leave Telegram
     posted = 0
     for q in db.scalars(select(PredQuestion).where(PredQuestion.status == "open", PredQuestion.tg_message_id.is_(None))):
         if client is not None and tg.posts_alone(settings, q) and await tg.announce(db, client, settings, q, now):
@@ -124,7 +181,7 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
     if client is not None:
         out["digest"] = await tg.digest(db, client, settings, now)
     locked = 0
-    for q in list(db.scalars(select(PredQuestion).where(PredQuestion.status == "open"))):
+    for q in list(db.scalars(select(PredQuestion).where(PredQuestion.status == "open", PredQuestion.qtype != "battle"))):
         if now >= service._aware(q.locks_at):  # type: ignore[operator]
             q.status = "locked"
             service._audit(q, "system", "locked", now, votes=sum(service.tallies(db, q).values()))
@@ -163,7 +220,7 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
             db.rollback()
             log.warning("predictions: results announcement failed (%s)", type(exc).__name__)
     out["settled"] = settled
-    if client is not None:
-        out["community"] = await community.tick(db, client, settings, now)  # entries, milestones, the 30-minute reminder, the weekly board
+    if old_client is not None:  # entries / reminder only find old posts in the group; the Sunday board becomes the battle table when live
+        out["community"] = await community.tick(db, old_client, settings, now)  # entries, milestones, the 30-minute reminder, the weekly board
     out["credit"] = await asyncio.to_thread(service.credit, db, now)
     return out

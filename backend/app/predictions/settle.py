@@ -249,4 +249,5 @@ def _matching_pair(reads: list[dict[str, Any]]) -> float | None:
 
 
 def due_to_settle(db: Session) -> list[PredQuestion]:
-    return list(db.scalars(select(PredQuestion).where(PredQuestion.status == "locked").order_by(PredQuestion.settles_at)))
+    """Locked calls to settle here. Market Battles settle in battles.try_settle (engine.battle_tick)."""
+    return list(db.scalars(select(PredQuestion).where(PredQuestion.status == "locked", PredQuestion.qtype != "battle").order_by(PredQuestion.settles_at)))

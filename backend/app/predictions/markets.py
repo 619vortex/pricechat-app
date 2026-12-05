@@ -156,8 +156,10 @@ def active_keys(settings: Any) -> tuple[str, ...]:
 
 
 def public_keys(settings: Any) -> tuple[str, ...]:
-    """What everyone sees: all active instruments once live; Bitcoin only while the expansion is off or in preview."""
-    return active_keys(settings) if mode(settings) == "live" else ("BTC",)
+    """What everyone sees: all active instruments once live; Bitcoin only while the expansion is off or in preview. Market Battles
+    (asset "BATTLE") count on the boards and stats once PREDICTIONS_BATTLES is live."""
+    keys = active_keys(settings) if mode(settings) == "live" else ("BTC",)
+    return (*keys, "BATTLE") if str(getattr(settings, "predictions_battles", "off") or "off") == "live" else keys
 
 
 def by_category(keys: tuple[str, ...] | list[str]) -> dict[str, list[str]]:

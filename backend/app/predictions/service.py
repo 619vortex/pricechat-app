@@ -315,14 +315,30 @@ def _settled_votes(db: Session, voter_key: str) -> list[tuple[PredVote, PredQues
         PredVote.voter_key == voter_key, PredVote.status == "counted", PredQuestion.status == "settled").order_by(PredQuestion.settles_at)))
 
 
+def verdict(v: PredVote, q: PredQuestion) -> bool | None:
+    """Was this settled vote right? None when it pays participation only: a tie on a higher / lower or range call; on a Market Battle
+    (battles.py) a pick on a void market. Every market tied for first wins a battle (its evidence lists the winners)."""
+    if q.status != "settled":
+        return None
+    if q.qtype == "battle":
+        res = (q.evidence or {}).get("battle") or {}
+        if res.get("outcome") == "void" or v.option in (res.get("void") or {}):
+            return None
+        return v.option in (res.get("winners") or [])
+    if q.outcome == "tie":
+        return None
+    return v.option == q.outcome
+
+
 def right_streak(pairs: list[tuple[PredVote, PredQuestion]]) -> tuple[int, int, int | None]:
     """(current streak, best streak, id of the call that started the current one). A tie neither breaks nor extends a streak."""
     cur = best = 0
     start: int | None = None
     for v, q in pairs:
-        if q.outcome == "tie":
+        ok = verdict(v, q)
+        if ok is None:
             continue
-        if v.option == q.outcome:
+        if ok:
             if cur == 0:
                 start = q.id
             cur += 1
@@ -332,10 +348,39 @@ def right_streak(pairs: list[tuple[PredVote, PredQuestion]]) -> tuple[int, int, 
     return cur, best, start
 
 
-def share_for(db: Session, q: PredQuestion) -> float | None:
+def share_for(db: Session, q: PredQuestion, option: str | None = None) -> float | None:
+    """The share of counted votes on `option` (default: the winning option)."""
     t = tallies(db, q)
     total = sum(t.values())
-    return (t.get(str(q.outcome), 0) / total) if total else None
+    return (t.get(str(option if option is not None else q.outcome), 0) / total) if total else None
+
+
+def contrarian(db: Session, v: PredVote, q: PredQuestion, shares: dict[Any, float | None] | None = None) -> bool:
+    """Right against the crowd: a right higher / lower call under 35% agreement; a right main battle pick under 15% (battles only
+    pay it on the main battle, never a special)."""
+    if not verdict(v, q):
+        return False
+    if q.qtype == "battle" and q.kind != "battle":
+        return False
+    key = (q.id, v.option if q.qtype == "battle" else None)
+    if shares is not None and key in shares:
+        s = shares[key]
+    else:
+        s = share_for(db, q, v.option if q.qtype == "battle" else None)
+        if shares is not None:
+            shares[key] = s
+    limit = rules.BATTLE_CONTRARIAN_SHARE if q.qtype == "battle" else rules.CONTRARIAN_SHARE
+    return s is not None and s < limit
+
+
+def points_for(db: Session, v: PredVote, q: PredQuestion, shares: dict[Any, float | None] | None = None) -> int:
+    """Leaderboard points for a settled vote (not XP): daily 10, weekly 38, +5 against the crowd; battle 25, special battle 10."""
+    if not verdict(v, q):
+        return 0
+    if q.qtype == "battle":
+        return rules.POINTS["battle_right"] if q.kind == "battle" else rules.POINTS["special_right"]
+    pts = rules.POINTS["daily_right"] if q.kind == "daily" else rules.POINTS["weekly_right"]
+    return pts + (rules.POINTS["contrarian"] if contrarian(db, v, q, shares) else 0)
 
 
 def events_for(db: Session, v: PredVote, q: PredQuestion, history: list[tuple[PredVote, PredQuestion]]) -> list[tuple[str, str]]:
@@ -343,12 +388,14 @@ def events_for(db: Session, v: PredVote, q: PredQuestion, history: list[tuple[Pr
     out = [(f"predictions.{q.kind}_play", f"pred:{q.id}:play")]
     if len(history) == 1:
         out.append(("predictions.first_call", "pred:first"))
-    if q.outcome == "tie" or v.option != q.outcome:
+    if not verdict(v, q):
         return out
     out.append((f"predictions.{q.kind}_right", f"pred:{q.id}:right"))
-    share = share_for(db, q)
-    if share is not None and share < rules.CONTRARIAN_SHARE:
+    if contrarian(db, v, q):
         out.append(("predictions.contrarian", f"pred:{q.id}:crowd"))
+    if q.qtype == "battle":  # battles pay play / right / crowd only (owner, 2026-12-05); their streak is shown, not paid
+        return out
+    history = [(hv, hq) for hv, hq in history if hq.qtype != "battle"]  # the old streak achievements count the old calls only
     cur, _best, start = right_streak(history)
     for n, ev in rules.STREAKS:
         if cur == n and start is not None:
@@ -418,10 +465,9 @@ def pending_xp(db: Session, voter_key: str) -> int:
         if v.credited_at is not None:
             continue
         total += rules.XP[f"predictions.{q.kind}_play"]
-        if q.outcome != "tie" and v.option == q.outcome:
+        if verdict(v, q):
             total += rules.XP[f"predictions.{q.kind}_right"]
-            share = share_for(db, q)
-            if share is not None and share < rules.CONTRARIAN_SHARE:
+            if contrarian(db, v, q):
                 total += rules.XP["predictions.contrarian"]
     return total
 
@@ -429,8 +475,8 @@ def pending_xp(db: Session, voter_key: str) -> int:
 def stats(db: Session, voter: Voter, now: datetime | None = None, assets: Any = None) -> dict[str, Any]:
     now = now or utcnow()
     pairs = _settled_votes(db, voter.key)
-    decided = [(v, q) for v, q in pairs if q.outcome != "tie"]
-    right = sum(1 for v, q in decided if v.option == q.outcome)
+    decided = [(v, q) for v, q in pairs if verdict(v, q) is not None]
+    right = sum(1 for v, q in decided if verdict(v, q))
     cur, best, _ = right_streak(pairs)
     xp = predictor_xp(db, voter.member) if voter.member is not None else 0
     board = leaderboard(db, "week", now, limit=10_000, assets=assets)
@@ -446,8 +492,9 @@ def history(db: Session, voter: Voter, limit: int = 30) -> list[dict[str, Any]]:
         PredVote.voter_key == voter.key, PredVote.status == "counted").order_by(PredQuestion.settles_at.desc()).limit(limit)))
     out = []
     for v, q in rows:
-        res = None if q.status not in ("settled", "void") else ("void" if q.status == "void" else "tie" if q.outcome == "tie" else
-                                                                ("right" if v.option == q.outcome else "wrong"))
+        ok = verdict(v, q)
+        res = None if q.status not in ("settled", "void") else ("void" if q.status == "void" else "tie" if ok is None else
+                                                                ("right" if ok else "wrong"))
         out.append({"question_id": q.id, "kind": q.kind, "title": q.title, "settle_day": q.settle_day.isoformat(), "call": label_of(q, v.option),
                     "outcome": label_of(q, q.outcome) if q.outcome else None, "result": res, "status": q.status,
                     "settle_price": q.settle_price, "via": v.via})
@@ -479,23 +526,19 @@ def leaderboard(db: Session, period: str, now: datetime | None = None, limit: in
     if assets is not None:
         q_stmt = q_stmt.where(PredQuestion.asset.in_(list(assets)))
     agg: dict[str, dict[str, Any]] = {}
-    shares: dict[int, float | None] = {}
+    shares: dict[Any, float | None] = {}
     for v, q in db.execute(q_stmt):
         a = agg.setdefault(v.voter_key, {"voter_key": v.voter_key, "member_id": v.member_id, "tg_user_id": v.tg_user_id, "calls": 0,
                                          "decided": 0, "right": 0, "points": 0, "first": _aware(v.voted_at)})
         a["calls"] += 1
         a["first"] = min(a["first"], _aware(v.voted_at))
-        if q.outcome == "tie":
+        ok = verdict(v, q)
+        if ok is None:
             continue
         a["decided"] += 1
-        if v.option == q.outcome:
+        if ok:
             a["right"] += 1
-            a["points"] += rules.POINTS["daily_right"] if q.kind == "daily" else rules.POINTS["weekly_right"]
-            if q.id not in shares:
-                shares[q.id] = share_for(db, q)
-            s = shares[q.id]
-            if s is not None and s < rules.CONTRARIAN_SHARE:
-                a["points"] += rules.POINTS["contrarian"]
+            a["points"] += points_for(db, v, q, shares)
     need = rules.MIN_CALLS.get(period, rules.MIN_CALLS["all"])
     members = {m.id: m for m in db.scalars(select(Member).where(Member.id.in_([a["member_id"] for a in agg.values() if a["member_id"]])))}
     from app.members.gummy_passport import official_ids

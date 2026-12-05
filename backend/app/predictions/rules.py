@@ -42,6 +42,11 @@ XP_RULES: list[dict] = [
     dict(event_type="predictions.streak_10", label="10 right in a row", xp=60, daily_cap=60),
     dict(event_type="predictions.perfect_week", label="Perfect week (7 of 7 daily calls right)", xp=40, daily_cap=40),
     dict(event_type="predictions.regular_30", label="Called 30 days running", xp=30, daily_cap=30),
+    # Market Battles (owner, 2026-12-05; battles.py). Caps leave room for a held battle resolved on the day the next one settles.
+    dict(event_type="predictions.battle_play", label="Played the Market Battle", xp=2, daily_cap=4),
+    dict(event_type="predictions.battle_right", label="Market Battle right", xp=20, daily_cap=40),
+    dict(event_type="predictions.special_play", label="Played a special battle", xp=2, daily_cap=2),
+    dict(event_type="predictions.special_right", label="Special battle right", xp=8, daily_cap=8),
 ]
 XP = {r["event_type"]: r["xp"] for r in XP_RULES}
 MIN_MEMBER_AGE_HOURS = 24  # a Passport must be a day old before prediction XP is written (pending until then)
@@ -68,7 +73,9 @@ BADGES: list[dict] = [
 ]
 
 # Leaderboard points (not XP: making calls doesn't outrank making good ones)
-POINTS = {"daily_right": 10, "weekly_right": 38, "contrarian": 5}
+POINTS = {"daily_right": 10, "weekly_right": 38, "contrarian": 5, "battle_right": 25, "special_right": 10}
+BATTLE_CONTRARIAN_SHARE = 0.15  # battles: +4 XP when right and under 15% of players picked that market
+BATTLE_MIN_FOR_ACCURACY = 10  # battle accuracy is shown from the first settled pick, ranked from this many
 MIN_CALLS = {"week": 3, "month": 10, "all": 25}  # settled calls needed to appear on a board
 MIN_FOR_ACCURACY = 10  # accuracy is shown only from this many settled calls
 

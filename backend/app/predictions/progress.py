@@ -57,10 +57,11 @@ def week_of(db: Session, voter_key: str, now: datetime, assets: Any = None) -> d
     start = monday(now.date())
     right = decided = 0
     for v, q in service._settled_votes(db, voter_key):
-        if q.settle_day < start or q.outcome == "tie" or (assets is not None and q.asset not in assets):
+        ok = service.verdict(v, q)
+        if q.settle_day < start or ok is None or (assets is not None and q.asset not in assets):
             continue
         decided += 1
-        right += int(v.option == q.outcome)
+        right += int(ok)
     board = service.leaderboard(db, "week", now, limit=10_000, assets=assets)
     pos = next((r["position"] for r in board["rows"] if r["voter_key"] == voter_key), None)
     return {"right": right, "decided": decided, "accuracy": round(right / decided, 4) if decided else None, "position": pos,
@@ -76,15 +77,13 @@ def personal_bests(db: Session, voter_key: str, now: datetime, assets: Any = Non
         if assets is not None and q.asset not in assets:
             continue
         w = weeks.setdefault(monday(q.settle_day), {"points": 0, "right": 0, "decided": 0})
-        if q.outcome == "tie":
+        ok = service.verdict(v, q)
+        if ok is None:
             continue
         w["decided"] += 1
-        if v.option == q.outcome:  # the same points as the board (service.leaderboard), crowd bonus included
+        if ok:  # the same points as the board (service.leaderboard), crowd bonus included
             w["right"] += 1
-            w["points"] += rules.POINTS["daily_right"] if q.kind == "daily" else rules.POINTS["weekly_right"]
-            share = service.share_for(db, q)
-            if share is not None and share < rules.CONTRARIAN_SHARE:
-                w["points"] += rules.POINTS["contrarian"]
+            w["points"] += service.points_for(db, v, q)
     best_week = None
     if weeks:
         start, w = max(weeks.items(), key=lambda kv: (kv[1]["points"], kv[1]["right"] / max(1, kv[1]["decided"])))

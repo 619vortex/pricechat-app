@@ -49,6 +49,60 @@ function Coverage() {
   );
 }
 
+type AdminBattle = { id: number; kind: string; title: string; status: string; day: string; end_day: string; locks_at: string; end: string;
+  players: number; split: Record<string, number>; options: { key: string; label: string; emoji: string }[]; void_reason: string; preset: string | null;
+  result: { returns: Record<string, number>; void: Record<string, string>; winners: string[] } | null; roll: Record<string, number> | null;
+  snaps: Record<string, { px?: Record<string, number>; missing?: Record<string, string>; done?: boolean }>; tg_message_id: number | null; tg_chat: string;
+  audit: { at: string; who: string; what: string; reason?: string }[] };
+type BattlesStatus = { mode: string; chat: string | null; battles: AdminBattle[]; presets: { key: string; title: string }[]; special_available: boolean;
+  today: { start: string; locks_at: string; end: string; weekend: boolean; roll: boolean } | null;
+  championship: { voter_key: string; right: number; played: number; crowd: number; position: number }[] };
+
+/** Market Battles (PREDICTIONS_BATTLES off | preview | live, a Railway variable): status, today's window, recent battles with their
+ *  snapshots, holds and roll adjustments, and the three preset special-battle buttons (one a day). */
+function Battles() {
+  const { data, reload } = useApi(() => request<BattlesStatus>("/predictions/battles"), 30_000);
+  const [err, setErr] = useState<unknown>(null);
+  const [reason, setReason] = useState("");
+  async function post(path: string, body: unknown) {
+    setErr(null);
+    try { await request(path, { method: "POST", body: JSON.stringify(body) }); await reload(); } catch (e) { setErr(e); }
+  }
+  if (!data) return null;
+  return (
+    <Card title="Market Battles" actions={<Badge tone={data.mode === "live" ? "good" : data.mode === "preview" ? "warn" : "neutral"}>{`battles ${data.mode}`}</Badge>}>
+      <div className="small stack">
+        <div>PREDICTIONS_BATTLES is <b>{data.mode}</b>. Posts go to {data.chat ?? "nowhere (not set)"}. {data.mode === "live" ? "The old higher / lower calls are no longer posted to Telegram." : ""}</div>
+        {data.today ? <div>Today: voting closes {t(data.today.locks_at)} UTC · window {t(data.today.start)} → {t(data.today.end)} UTC{data.today.weekend ? " (weekend battle)" : ""}{data.today.roll ? " · energy roll evening: break left out" : ""}</div>
+          : <div className="muted">No battle today (NYSE closed).</div>}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <span>Start today's special battle:</span>
+          {data.presets.map((p) => <button key={p.key} className="btn" disabled={!data.special_available} onClick={() => post("/predictions/battles/special", { preset: p.key })}>{p.title}</button>)}
+          {!data.special_available && <span className="muted">not available now (one a day, before voting closes, battles on)</span>}
+        </div>
+        <ApiErrorBanner error={err} />
+        <table className="small"><thead><tr><th>Battle</th><th>Status</th><th>Picks</th><th>Result</th><th /></tr></thead><tbody>
+          {data.battles.map((b) => (
+            <tr key={b.id}>
+              <td><b>#{b.id}</b> {b.kind === "special" ? b.title : "Main"}<div className="muted">{b.day} → {b.end_day} · {b.tg_message_id ? `posted ${b.tg_chat}` : "not posted"}</div></td>
+              <td><Badge tone={TONE[b.status] ?? "neutral"}>{b.status}</Badge>{b.status === "held" && <div className="muted">{b.audit.filter((a) => a.what === "held").slice(-1)[0]?.reason}</div>}</td>
+              <td>{b.players}: {b.options.map((o) => `${o.emoji} ${b.split[o.key] ?? 0}`).join(" ")}</td>
+              <td>{b.result ? b.options.map((o) => `${o.emoji} ${o.key in b.result!.void ? "void" : `${b.result!.returns[o.key]?.toFixed(2)}%`}${b.result!.winners.includes(o.key) ? "🏆" : ""}`).join(" ")
+                : b.status === "void" ? b.void_reason : Object.entries(b.snaps).map(([k, s]) => `${k} ${s.done ? "✓" : "…"}`).join(" ")}
+                {b.roll && Object.keys(b.roll).length > 0 && <div className="muted">roll break left out: {Object.entries(b.roll).map(([c, v]) => `${c} ${v}%`).join(", ")}</div>}</td>
+              <td>{b.status === "held" && <>
+                <input aria-label="Reason" placeholder="Checked by hand because…" value={reason} onChange={(e) => setReason(e.target.value)} />
+                <button className="btn" disabled={reason.trim().length < 5} onClick={() => post(`/predictions/battles/${b.id}/release`, { reason })}>Release</button></>}
+                <a href={`/api/predictions/questions/${b.id}/card.png`} target="_blank" rel="noreferrer">card</a></td>
+            </tr>
+          ))}
+        </tbody></table>
+        {data.championship.length > 0 && <div>This week's championship: {data.championship.slice(0, 5).map((r) => `#${r.position} ${r.voter_key} ${r.right}/${r.played}`).join(" · ")}</div>}
+      </div>
+    </Card>
+  );
+}
+
 const TONE: Record<string, Tone> = { open: "good", locked: "info", held: "warn", settled: "neutral", void: "bad", scheduled: "info" };
 const usd = (v: number | null) => (v == null ? "—" : `$${v.toLocaleString("en-US", { maximumFractionDigits: v < 1000 ? 4 : 0 })}`);
 const t = (iso: string) => iso.slice(5, 16).replace("T", " ");
@@ -120,6 +174,7 @@ export function PredictionsAdminPage() {
               <div className="muted">{data.players_week} players on this week's board. The switch is a Railway variable: changing it redeploys.</div>
             </div>
           </Card>
+          <Battles />
           <Coverage />
           <PredictionsAnalytics />
           <Card title="Create a call for a day">

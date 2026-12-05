@@ -192,6 +192,8 @@ def card_png(q: PredQuestion) -> bytes:
 
 def result_line(db: Session, q: PredQuestion) -> str:
     """One line for a settled call: "✅ Thu: Bitcoin closed higher ($62,315 vs $61,840). 7 of 12 players called it (58%)." """
+    if q.qtype == "battle":
+        return battle_result_line(db, q)
     if q.status == "void":
         return f"Cancelled: {e(q.title)} ({e(q.void_reason)}). No XP for it."
     if q.status != "settled":
@@ -910,6 +912,8 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         await client.answer_callback(cq["id"], "Bots can't take part.")
         return True
     chat_id = ((cq.get("message") or {}).get("chat") or {}).get("id")
+    if data.startswith(PREFIX + "b"):  # Market Battles: pd:b:<id>:<key>, pd:bs (my battle stats), pd:br (rules)
+        return await _battle_callback(db, client, settings, cq, now, uid, frm, chat_id)
     if not preview_allows(db, settings, chat_id, uid):
         await client.answer_callback(cq["id"], "Predictions aren't open yet.")
         return True
@@ -1015,7 +1019,20 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
     voter = service.Voter(member=member, tg_user_id=None if member else user_id)
     site = settings.predictions_site_url.rstrip("/")
     buttons: list[list[dict[str, str]]] | None = None
-    if word in ("/predict", "/start"):
+    from app.predictions import battles
+
+    if word in ("/predict", "/start") and battles.retires_old(settings):  # battles live: the old calls are retired from Telegram
+        bq = next((q for q in battles.current(db, now) if q.kind == "battle" and q.status == "open"), None)
+        if bq is None:
+            body = "No Market Battle is open right now. The next one opens at 13:30 UTC on the next NYSE trading day."
+        elif group:
+            body = "Today's Market Battle is the latest battle post in this group: tap a market on it. /stats for your record."
+        else:
+            mine = service.my_vote(db, bq, voter)
+            body = (f"⚔️ <b>{e(bq.title)}</b>\nPick one, change it until 🔒 {when(bq.locks_at)}."
+                    + (f" Yours: {e(battles.emoji_of(bq, mine.option))} {e(battles.label_of(bq, mine.option))}." if mine else ""))
+            buttons = battle_buttons(bq)
+    elif word in ("/predict", "/start"):
         open_qs = service.current(db, now, assets=allowed_assets(db, settings, chat_id, user_id))
         if not open_qs:
             body = "No call is open right now. The daily call opens at 13:30 UTC."
@@ -1153,3 +1170,247 @@ async def _delete(client: Any, chat_id: int, message_id: int) -> None:
         await client.delete_message(chat_id, message_id)
     except Exception:  # noqa: BLE001 - already gone
         pass
+
+
+# --- Market Battles (battles.py, owner-approved 2026-12-05) ------------------------------------------------------------------------
+# One post per battle: the vote card with six buttons (rows of 3) and My stats / Rules. A tap is answered privately. At the lock the
+# same post becomes the split card (editMessageMedia); at settlement its caption says so, and ONE results message carries the results
+# card (community.battle_results). The split is never shown before voting closes.
+
+SHORT = {"metals": "Metals"}
+
+
+def battle_allows(db: Session, settings: Any, chat_id: Any, user_id: int) -> bool:
+    """Who may play a battle from Telegram. Live: whoever may play Predictions. Preview: only the preview chat and the Passports on
+    PREDICTIONS_PREVIEW_MEMBERS (the group never sees a battle in preview)."""
+    from app.predictions import battles
+
+    m = battles.mode(settings)
+    if m == "live":
+        return preview_allows(db, settings, chat_id, user_id)
+    if m != "preview":
+        return False
+    test_chat = str(getattr(settings, "predictions_preview_chat", "") or "").strip()
+    if test_chat and str(chat_id) == test_chat:
+        return True
+    member = service.member_for_tg(db, user_id) if user_id else None
+    return member is not None and (member.username or "").lower() in preview_members(settings)
+
+
+def battle_badge(settings: Any) -> str | None:
+    from app.predictions import battles
+
+    return "PREVIEW" if battles.mode(settings) == "preview" else None
+
+
+def _ny_time(iso: str | None) -> str:
+    if not iso:
+        return ""
+    from app.predictions import battles
+
+    x = datetime.fromisoformat(iso).astimezone(battles.NY)
+    h = x.hour - 12 if x.hour > 12 else x.hour
+    return f"{h}{'' if x.minute == 0 else f':{x.minute:02d}'} {'pm' if x.hour >= 12 else 'am'}"
+
+
+def battle_head(q: PredQuestion) -> str:
+    w = (q.evidence or {}).get("window") or {}
+    if q.kind == "special":
+        return f"⚔️ <b>Special Battle · {cards.day_label(q.ref_day)}</b>"
+    if w.get("weekend"):
+        return f"⚔️ <b>Weekend Battle · {cards.day_label(q.ref_day)} → {cards.day_label(q.settle_day)}</b>"
+    return f"⚔️ <b>Market Battle · {cards.day_label(q.ref_day)}</b>"
+
+
+def battle_window_words(q: PredQuestion) -> str:
+    w = (q.evidence or {}).get("window") or {}
+    return (f"{_ny_time(w.get('start'))} New York close today → {q.settle_day:%A}'s {_ny_time(w.get('end'))} close")
+
+
+def battle_caption(db: Session, q: PredQuestion, now: datetime) -> str:
+    from app.predictions import battles
+
+    t = service.tallies(db, q)
+    total = sum(t.values())
+    head = battle_head(q)
+    has_usd = any(o["key"] == "usd" for o in q.options)
+    if q.status == "open":
+        lines = [head, e(q.title), f"🗳 Pick one · change it until 🔒 {when(q.locks_at)} · the split shows then",
+                 f"⏱ {e(battle_window_words(q))}", f"👥 {total:,} player{'s' if total != 1 else ''} so far" if total else "👥 Be the first to pick.",
+                 "<i>" + ("💵 US Dollar = euro + yen basket, not the DXY index. " if has_usd else "")
+                 + "Hyperliquid prices, raw % return. Free XP game, not advice.</i>"]
+        return "\n".join(lines)
+    if q.status in ("locked", "held"):
+        top = max(t, key=lambda k: t[k]) if total else None
+        lead = f" · most picked: {battles.emoji_of(q, top)} {e(battles.label_of(q, top))} {t[top] / total:.0%}" if top else ""
+        tail = ("Results are being checked by hand (a price failed a check)." if q.status == "held" else
+                f"Measuring now · results after {q.settle_day:%A}'s close ({when(q.settles_at)}).")
+        return "\n".join([head + " · voting closed", f"👥 {total:,} player{'s' if total != 1 else ''}{lead}", tail])
+    return "\n".join([head, battle_result_line(db, q), "<i>Free game for XP. Not financial advice.</i>"])
+
+
+def battle_result_line(db: Session, q: PredQuestion) -> str:
+    from app.predictions import battles
+
+    if q.status == "void":
+        return f"Battle void: {e(q.void_reason)} No XP for it."
+    if q.status != "settled":
+        return ""
+    res = (q.evidence or {}).get("battle") or {}
+    win = res.get("winners") or []
+    r = res.get("returns") or {}
+    names = " + ".join(f"{battles.emoji_of(q, k)} {e(battles.label_of(q, k))}" for k in win)
+    verb = "tie for first" if len(win) > 1 else "wins"
+    return f"🏁 {names} {verb} at {r.get(win[0], 0):+.2f}%." if win else ""
+
+
+def battle_buttons(q: PredQuestion) -> list[list[dict[str, str]]]:
+    opts = [{"text": f"{o.get('emoji', '')} {SHORT.get(o['key'], o['label'])}".strip(), "callback_data": f"{PREFIX}b:{q.id}:{o['key']}"}
+            for o in q.options]
+    rows = [opts[i:i + 3] for i in range(0, len(opts), 3)]
+    return rows + battle_info_buttons()
+
+
+def battle_info_buttons() -> list[list[dict[str, str]]]:
+    return [[{"text": "📊 My stats", "callback_data": f"{PREFIX}bs"}, {"text": "ℹ️ Rules", "callback_data": f"{PREFIX}br"}]]
+
+
+def battle_card(db: Session, settings: Any, q: PredQuestion) -> bytes:
+    """The post's image for the battle's state: the vote (or special) card while open, the split card from the lock."""
+    from app.predictions import battle_cards as bc
+
+    badge = battle_badge(settings)
+    w = (q.evidence or {}).get("window") or {}
+    day = cards.day_label(q.ref_day)
+    keys = [str(o["key"]) for o in q.options]
+    if q.status == "open":
+        if q.kind == "special":
+            return bc.special_card(keys[0], keys[1], day, _time(service._aware(q.locks_at)), badge=badge, weekend=bool(w.get("weekend")))  # type: ignore[arg-type]
+        return bc.vote_card(day, _time(service._aware(q.locks_at)), badge=badge, weekend=bool(w.get("weekend")))  # type: ignore[arg-type]
+    t = service.tallies(db, q)
+    total = sum(t.values())
+    split = {k: (t.get(k, 0) / total if total else 0.0) for k in keys}
+    return bc.split_card(day, split, total, badge=badge, results_label=f"results after {q.settle_day:%A}'s close",
+                         kind="SPECIAL" if q.kind == "special" else ("WEEKEND" if w.get("weekend") else "DAILY"))
+
+
+async def battle_announce(db: Session, client: Any, settings: Any, q: PredQuestion, now: datetime) -> bool:
+    from app.predictions import battles
+
+    target = battles.chat(settings)
+    if not target or q.tg_message_id or q.status != "open":
+        return False
+    from app.tradingos import autodelete  # the main-chat tidy-up must never delete the battle post
+
+    with autodelete.keep():
+        sent = await client.send_photo(target, battle_card(db, settings, q), battle_caption(db, q, now), buttons=battle_buttons(q), html=True)
+    q.tg_chat, q.tg_message_id, q.tg_shown, q.tg_edited_at = str(target), int(sent.get("message_id") or 0) or None, 0, now
+    db.commit()
+    log.info("battles: posted %s to %s as message %s", q.slot, target, q.tg_message_id)
+    return True
+
+
+async def battle_refresh(db: Session, client: Any, settings: Any, q: PredQuestion, now: datetime, force: bool = False) -> bool:
+    """Keep the post current: the player count while open (at most once a minute), the split card once at the lock, the result in
+    the caption at settlement."""
+    if not q.tg_message_id or not q.tg_chat:
+        return False
+    total = sum(service.tallies(db, q).values())
+    post = dict((q.evidence or {}).get("post") or {})
+    try:
+        if q.status == "open":
+            last = service._aware(q.tg_edited_at)
+            age = (now - last).total_seconds() if last is not None else None
+            if not force and age is not None and (age < rules.TALLY_EDIT_SECONDS or (total == q.tg_shown and age < rules.POST_CHECK_SECONDS)):
+                return False
+            await client.edit_caption(q.tg_chat, int(q.tg_message_id), battle_caption(db, q, now), buttons=battle_buttons(q), html=True)
+        elif not post.get("split_at"):
+            await client.edit_photo(q.tg_chat, int(q.tg_message_id), battle_card(db, settings, q), battle_caption(db, q, now),
+                                    buttons=battle_info_buttons(), html=True)
+            post["split_at"] = now.isoformat()
+            post["state"] = q.status
+        elif force or post.get("state") != q.status:
+            await client.edit_caption(q.tg_chat, int(q.tg_message_id), battle_caption(db, q, now), buttons=battle_info_buttons(), html=True)
+            post["state"] = q.status
+        else:
+            return False
+    except Exception as exc:  # noqa: BLE001
+        if _gone(exc) and q.status == "open":
+            log.warning("battles: post %s of %s no longer exists; it will be posted again while open", q.tg_message_id, q.slot)
+            q.tg_message_id, q.tg_edited_at = None, now
+            db.commit()
+            return False
+        if not _unchanged(exc):
+            log.warning("battles: post edit of %s failed: %s", q.slot, str(exc)[:200])
+            q.tg_edited_at = now
+            db.commit()
+            return False
+    q.tg_shown, q.tg_edited_at = total, now
+    q.evidence = {**(q.evidence or {}), "post": post}
+    db.commit()
+    return True
+
+
+def battle_stats_popup(db: Session, voter: service.Voter, now: datetime) -> str:
+    """The battle My stats pop-up (at most 200 characters): record, accuracy, streak, this week's championship place."""
+    from app.predictions import battles, progress
+
+    p = battles.player(db, voter.key)
+    if not p["played"]:
+        return "No battles yet: pick a market on today's battle. Accuracy and your streak show here after the first result."
+    acc = f"{p['accuracy']:.0%}" if p["accuracy"] is not None else "—"
+    ch = battles.championship(db, progress.monday(now.date()))
+    me = next((r for r in ch["rows"] if r["voter_key"] == voter.key), None)
+    week = f" · this week {me['right']}/{me['played']}, #{me['position']} of {len(ch['rows'])}" if me else ""
+    return (f"⚔️ Battles: {p['right']} right of {p['settled']} ({acc}) · streak {p['streak']}, best {p['best_streak']}{week}")[:200]
+
+
+async def _battle_callback(db: Session, client: Any, settings: Any, cq: dict[str, Any], now: datetime, uid: int, frm: dict[str, Any],
+                           chat_id: Any) -> bool:
+    from app.predictions import battles
+
+    data = str(cq.get("data") or "")
+    if not battles.on(settings) or not battle_allows(db, settings, chat_id, uid):
+        await client.answer_callback(cq["id"], "Market Battles aren't open yet.")
+        return True
+    if tapped_too_fast(uid):
+        await client.answer_callback(cq["id"], "One moment: too many taps in a row.")
+        return True
+    private = ((cq.get("message") or {}).get("chat") or {}).get("type") == "private"
+    tu = touch_user(db, frm, private=private)
+    db.commit()
+    member = service.member_for_tg(db, uid)
+    voter = service.Voter(member=member, tg_user_id=None if member else uid)
+    parts = data[len(PREFIX):].split(":")
+    if parts[0] == "b" and len(parts) == 3:
+        q = db.get(PredQuestion, int(parts[1])) if parts[1].isdigit() else None
+        if q is None or q.qtype != "battle":
+            await client.answer_callback(cq["id"], "That battle no longer exists.")
+            return True
+        if battles.mode(settings) == "live" and mode(settings) == "live" and not await _in_group(db, client, settings, tu, now):
+            await client.answer_callback(cq["id"], f"Join {settings.predictions_group} to play.", alert=True)
+            return True
+        if member is not None and member.status != "active":
+            await client.answer_callback(cq["id"], "This account can't take part.")
+            return True
+        if member is not None:
+            voter.tg_user_id = uid
+        try:
+            res = service.vote(db, q, voter, parts[2], "telegram", now)
+        except service.PredictionError as err:
+            msg = "Voting on this battle has closed: your pick stays as it was." if err.status == 409 else str(err)
+            await client.answer_callback(cq["id"], msg)
+            return True
+        verb = "changed to" if res["changed"] else "is"
+        pending = "" if member is not None else " XP waits for a Passport link."
+        await client.answer_callback(cq["id"], (f"Your pick {verb} {battles.emoji_of(q, res['option'])} {res['label']}. Change it until "
+                                                f"{lock_label(q)}. The split shows when voting closes.{pending}")[:200])
+        return True
+    if parts[0] == "bs":
+        await client.answer_callback(cq["id"], battle_stats_popup(db, voter, now), alert=True)
+        return True
+    if parts[0] == "br":
+        await client.answer_callback(cq["id"], battles.TG_RULES[:200], alert=True)
+        return True
+    await client.answer_callback(cq["id"], "That button has expired.")
+    return True

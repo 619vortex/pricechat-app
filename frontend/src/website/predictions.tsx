@@ -28,8 +28,19 @@ export type PredStats = {
 };
 export type PredHistory = { question_id: number; kind: string; title: string; settle_day: string; call: string; outcome: string | null;
   result: "right" | "wrong" | "tie" | "void" | null; status: string; settle_price: number | null; via: string };
+export type BattleOption = { key: string; label: string; emoji: string; note: string };
+export type Battle = {
+  id: number; kind: "battle" | "special"; title: string; status: "open" | "locked" | "held" | "settled" | "void"; day: string; end_day: string;
+  weekend: boolean; opens_at: string; locks_at: string; start: string; end: string; options: BattleOption[]; players: number;
+  split: Record<string, number> | null; my_pick: string | null; void_reason: string; usd_note: string;
+  result: { returns: Record<string, number>; void: Record<string, string>; winners: string[]; ranking: string[] } | null;
+  xp: { play: number; right: number; contrarian: number };
+};
+export type BattlePlayer = { played: number; settled: number; right: number; accuracy: number | null; ranked: boolean; min_for_ranking: number;
+  streak: number; best_streak: number };
+export type PredBattles = { items: Battle[]; rules: Record<string, string>; me: BattlePlayer | null; mode: string };
 export type PredOverview = { open: PredQuestion[]; recent: PredQuestion[]; signed_in: boolean; rules: Record<string, string>;
-  stats?: PredStats; history?: PredHistory[]; categories?: PredCategory[]; markets?: PredMarket[] };
+  stats?: PredStats; history?: PredHistory[]; categories?: PredCategory[]; markets?: PredMarket[]; battles?: PredBattles };
 type Board = { period: string; category?: string; min_calls: number; players: number;
   rows: { position: number; name: string; points: number; right: number; decided: number; calls: number; accuracy: number }[];
   me: { position: number; points: number; right: number; decided: number; accuracy: number } | null };
@@ -95,6 +106,82 @@ function CallCard({ q, signedIn, onVoted }: { q: PredQuestion; signedIn: boolean
         {" "}{q.calls.toLocaleString()} call{q.calls === 1 ? "" : "s"} so far · split shown at the lock</p>
       {err && <p className="site-error" role="alert">{err}</p>}
     </article>
+  );
+}
+
+const signed = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+
+/** Market Battles (PREDICTIONS_BATTLES): six big buttons while voting is open; after it closes, the community split; after the next
+ *  close, every market's return with the winner(s). The split is never sent before voting closes. */
+function BattleCard({ b, signedIn, onVoted }: { b: Battle; signedIn: boolean; onVoted: (b: Battle) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  async function pick(option: string) {
+    setBusy(option); setErr("");
+    try {
+      const r = await memberApi<{ battle: Battle }>(`/members/predictions/${b.id}/vote`, { method: "POST", body: JSON.stringify({ option }) });
+      onVoted(r.battle);
+    } catch (e) { setErr(e instanceof Error ? e.message : "That didn't go through. Try again."); } finally { setBusy(null); }
+  }
+  const open = b.status === "open" && new Date(b.locks_at).getTime() > Date.now();
+  const label = (k: string) => b.options.find((o) => o.key === k);
+  const head = b.kind === "special" ? "Special battle" : b.weekend ? "Weekend battle" : "Market battle";
+  const res = b.result;
+  return (
+    <article className={`pd-card pd-battle${b.my_pick ? " is-called" : ""}`} data-testid={`battle-${b.kind}`}>
+      <div className="pd-eyebrow">{head} · {day(b.day)} → {day(b.end_day)}{open ? <> · voting closes in <Countdown to={b.locks_at} /></> : ""}</div>
+      <h3 className="pd-q">{b.title}</h3>
+      {open && (signedIn ? (
+        <div className={`pd-bt-grid${b.options.length === 2 ? " is-two" : ""}`}>
+          {b.options.map((o) => (
+            <button key={o.key} type="button" className={`pd-bt${b.my_pick === o.key ? " is-mine" : ""}`} disabled={!!busy}
+              aria-pressed={b.my_pick === o.key} onClick={() => pick(o.key)} title={o.note}>
+              <span className="pd-bt-emoji" aria-hidden="true">{o.emoji}</span><span>{o.label}</span>{b.my_pick === o.key && <b> ✓</b>}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="pd-guest">
+          <a className="site-button" href={TELEGRAM_GROUP} target="_blank" rel="noopener noreferrer">Play in Telegram</a>
+          <a className="site-textbutton" href="/join">or sign in to play here</a>
+        </div>
+      ))}
+      {!open && !res && b.status !== "void" && b.split && (
+        <ol className="pd-bt-split" aria-label="The community's picks">
+          {[...b.options].sort((x, y) => (b.split?.[y.key] ?? 0) - (b.split?.[x.key] ?? 0)).map((o) => (
+            <li key={o.key} className={b.my_pick === o.key ? "is-mine" : ""}><span>{o.emoji} {o.label}</span>
+              <i style={{ width: `${Math.round((b.split?.[o.key] ?? 0) * 100)}%` }} /><b>{pct(b.split?.[o.key])}</b></li>
+          ))}
+        </ol>
+      )}
+      {res && (
+        <ol className="pd-bt-split is-result" aria-label="Every market's return">
+          {[...res.ranking, ...Object.keys(res.void)].map((k) => (
+            <li key={k} className={`${res.winners.includes(k) ? "is-win" : ""}${b.my_pick === k ? " is-mine" : ""}`}>
+              <span>{label(k)?.emoji} {label(k)?.label}{res.winners.includes(k) ? " 🏆" : ""}</span>
+              <b className={k in res.void ? "is-void" : res.returns[k] >= 0 ? "is-up" : "is-down"}>{k in res.void ? "void" : signed(res.returns[k])}</b>
+            </li>
+          ))}
+        </ol>
+      )}
+      {b.status === "void" && <p className="pd-note">Battle void: {b.void_reason}</p>}
+      {b.status === "held" && <p className="pd-small">Results are being checked by hand.</p>}
+      <p className="pd-small">{b.my_pick ? `Your pick: ${label(b.my_pick)?.label}. ` : ""}{open ? "Change it until voting closes · the split shows then · " : ""}
+        {b.players.toLocaleString()} player{b.players === 1 ? "" : "s"} · +{b.xp.play} XP to play, +{b.xp.right} if right{b.xp.contrarian ? `, +${b.xp.contrarian} against the crowd` : ""}</p>
+      {b.options.some((o) => o.key === "usd") && <p className="pd-small">💵 {b.usd_note}</p>}
+      {err && <p className="site-error" role="alert">{err}</p>}
+    </article>
+  );
+}
+
+function BattleRecord({ me }: { me: BattlePlayer }) {
+  return (
+    <div className="pd-stats" data-testid="battle-record">
+      <div><b className="is-green">{me.accuracy == null ? "—" : pct(me.accuracy)}</b><span>Battle accuracy{me.ranked ? "" : ` (ranked from ${me.min_for_ranking})`}</span></div>
+      <div><b>{me.streak}</b><span>Win streak · best {me.best_streak}</span></div>
+      <div><b>{me.right}/{me.settled}</b><span>Right picks</span></div>
+    </div>
   );
 }
 
@@ -194,7 +281,10 @@ function Boards({ cats }: { cats?: PredCategory[] }) {
 export function PredictionsTab({ data, reload }: { data: PredOverview; reload: () => Promise<void> }) {
   const [open, setOpen] = useState(data.open);
   const [cat, setCat] = useState<CategoryKey | "all">("all");
+  const [fights, setFights] = useState<Battle[]>(data.battles?.items ?? []);
   useEffect(() => setOpen(data.open), [data.open]);
+  useEffect(() => setFights(data.battles?.items ?? []), [data.battles]);
+  const picked = (nb: Battle) => { setFights((cur) => cur.map((x) => (x.id === nb.id ? nb : x))); void reload(); };
   const cats = data.categories;
   const multi = !!cats && cats.length > 0;
   const voted = (nq: PredQuestion) => { setOpen((cur) => cur.map((x) => (x.id === nq.id ? nq : x))); void reload(); };
@@ -218,6 +308,17 @@ export function PredictionsTab({ data, reload }: { data: PredOverview; reload: (
           <span className="pd-small">{lvl.xp} Predictor XP{lvl.next_at ? ` · ${lvl.next_at - lvl.xp} to ${lvl.next_name}` : " · top level"}</span>
         </div>}
       </header>
+
+      {data.battles && (
+        <section className="pd-section" aria-labelledby="pd-battles">
+          <h3 id="pd-battles">Market Battles{data.battles.mode === "preview" ? " · preview" : ""}</h3>
+          {fights.length === 0 ? <p className="pd-empty">No battle right now. The next one opens at 13:30 UTC on the next NYSE trading day.</p>
+            : fights.map((b) => <BattleCard key={b.id} b={b} signedIn={data.signed_in} onVoted={picked} />)}
+          {data.battles.me && data.battles.me.played > 0 && <BattleRecord me={data.battles.me} />}
+          <details className="pd-rules"><summary>Battle rules</summary>
+            <ul>{Object.entries(data.battles.rules).map(([k, v]) => <li key={k}>{v}</li>)}</ul></details>
+        </section>
+      )}
 
       {multi && <Filters cats={cats} value={cat} onChange={setCat} />}
 

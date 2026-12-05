@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PredictionsTab, type PredOverview, type PredQuestion } from "./predictions";
+import { PredictionsTab, type Battle, type BattlePlayer, type PredOverview, type PredQuestion } from "./predictions";
 
 /** TEST FIXTURES: made-up calls, prices and players. */
 const q = (over: Partial<PredQuestion> = {}): PredQuestion => ({
@@ -124,5 +124,58 @@ describe("Passport › Predictions beyond crypto", () => {
     await settle();
     expect(screen.queryByRole("tablist", { name: "Market category" })).toBeNull();
     expect(calls.some((c) => c.includes("category="))).toBe(false);
+  });
+});
+
+describe("Passport › Market Battles", () => {
+  const opts = [["crypto", "Crypto", "₿"], ["metals", "Precious Metals", "🥇"], ["energy", "Energy", "🛢️"], ["stocks", "S&P 500", "📈"],
+    ["ai", "AI & Tech", "🤖"], ["usd", "US Dollar", "💵"]].map(([key, label, emoji]) => ({ key, label, emoji, note: "" }));
+  const battle = (over: Partial<Battle> = {}): Battle => ({
+    id: 77, kind: "battle", title: "Which market performs best over the next session?", status: "open", day: "2026-12-15", end_day: "2026-12-16",
+    weekend: false, opens_at: "2026-12-15T13:30:00+00:00", locks_at: new Date(Date.now() + 3_600_000).toISOString(), start: "2026-12-15T21:00:00+00:00",
+    end: "2026-12-16T21:00:00+00:00", options: opts, players: 40, split: null, my_pick: null, void_reason: "",
+    usd_note: "Not the DXY index: 50% US dollar vs euro + 50% US dollar vs yen.", result: null, xp: { play: 2, right: 20, contrarian: 4 }, ...over,
+  });
+  const withBattle = (b: Battle, me: BattlePlayer | null = null) => data({ battles: { items: [b], rules: { dollar: "NOT the DXY index" }, me, mode: "preview" } });
+
+  it("six big buttons while voting is open, no split, the DXY disclosure, and a pick goes through the shared vote API", async () => {
+    serve();
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${input}${init?.body ? " " + String(init.body) : ""}`);
+      const body = String(input).includes("/vote") ? { battle: battle({ my_pick: "metals", players: 41 }) } : { period: "week", min_calls: 3, players: 0, rows: [], me: null };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    render(<PredictionsTab data={withBattle(battle())} reload={async () => {}} />);
+    await settle();
+    const card = screen.getByTestId("battle-battle");
+    expect(card.querySelectorAll("button.pd-bt").length).toBe(6);
+    expect(card.querySelector(".pd-bt-split")).toBeNull();  // no split before voting closes
+    expect(card.textContent).toContain("Not the DXY index");
+    fireEvent.click(screen.getByRole("button", { name: /Precious Metals/ }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("POST /api/members/predictions/77/vote") && c.includes('"option":"metals"'))).toBe(true);
+    expect(screen.getByRole("button", { name: /Precious Metals/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("after voting closes: the split, then the results with the winner, a void market and my streak / accuracy", async () => {
+    serve();
+    const closed = battle({ status: "locked", locks_at: "2026-12-15T20:30:00+00:00", my_pick: "ai",
+      split: { crypto: 0.4, metals: 0.2, energy: 0.05, stocks: 0.15, ai: 0.15, usd: 0.05 } });
+    const { unmount } = render(<PredictionsTab data={withBattle(closed)} reload={async () => {}} />);
+    await settle();
+    expect(screen.getByTestId("battle-battle").querySelectorAll("button.pd-bt").length).toBe(0);
+    expect(screen.getByLabelText("The community's picks").textContent).toContain("40%");
+    unmount();
+    const done = battle({ status: "settled", locks_at: "2026-12-15T20:30:00+00:00", my_pick: "metals",
+      result: { returns: { crypto: -1.12, metals: 2.41, stocks: 0.37, ai: 1.08, usd: -0.21 }, void: { energy: "no verified price for xyz:NATGAS" },
+        winners: ["metals"], ranking: ["metals", "ai", "stocks", "usd", "crypto"] } });
+    render(<PredictionsTab data={withBattle(done, { played: 12, settled: 11, right: 7, accuracy: 0.6364, ranked: true, min_for_ranking: 10, streak: 3, best_streak: 5 })} reload={async () => {}} />);
+    await settle();
+    const res = screen.getByLabelText("Every market's return").textContent ?? "";
+    expect(res).toContain("+2.41%");
+    expect(res).toContain("🏆");
+    expect(res).toContain("void");
+    expect(screen.getByTestId("battle-record").textContent).toContain("64%");
+    expect(screen.getByTestId("battle-record").textContent).toContain("Win streak · best 5");
   });
 });

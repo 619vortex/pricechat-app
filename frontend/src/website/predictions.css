@@ -83,3 +83,24 @@
 .pd-closed li { padding: 8px 12px; border-radius: 12px; border: 1px dashed rgba(255, 255, 255, 0.1); }
 .pd-closed b { color: var(--site-soft, #c3c9c5); font-weight: 600; }
 @media (min-width: 720px) { .pd-grid { grid-template-columns: 1fr 1fr; } }
+/* Market Battles: six big buttons (3 x 2 from tablet width, 2 x 3 on phones), the split / results as ranked bars */
+.pd-bt-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.pd-bt-grid.is-two { grid-template-columns: 1fr 1fr; }
+@media (min-width: 560px) { .pd-bt-grid:not(.is-two) { grid-template-columns: repeat(3, 1fr); } }
+.pd-bt { display: grid; justify-items: center; gap: 6px; min-height: 96px; padding: 12px 8px; border-radius: 18px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04); color: var(--site-text, #f4f5f3); font: inherit; font-weight: 900; font-stretch: 82%; text-transform: uppercase;
+  font-size: 1.05rem; cursor: pointer; transition: transform 0.12s ease, background 0.12s ease; }
+.pd-bt:hover:not(:disabled) { transform: translateY(-1px); background: rgba(255, 255, 255, 0.07); }
+.pd-bt:focus-visible { outline: 2px solid var(--site-green, #00e58f); outline-offset: 2px; }
+.pd-bt.is-mine { background: var(--site-green, #00e58f); color: #03120c; border-color: var(--site-green, #00e58f); }
+.pd-bt-emoji { font-size: 1.9rem; line-height: 1; }
+.pd-bt-split { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pd-bt-split li { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04); overflow: hidden; }
+.pd-bt-split li i { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(0, 229, 143, 0.14); z-index: 0; }
+.pd-bt-split li span, .pd-bt-split li b { position: relative; z-index: 1; }
+.pd-bt-split li.is-mine { outline: 1px solid rgba(0, 229, 143, 0.6); }
+.pd-bt-split li.is-win { background: rgba(245, 197, 66, 0.12); }
+.pd-bt-split b.is-up { color: var(--site-green, #00e58f); }
+.pd-bt-split b.is-down { color: #ff5a5f; }
+.pd-bt-split b.is-void { color: var(--site-muted, #858d88); }
