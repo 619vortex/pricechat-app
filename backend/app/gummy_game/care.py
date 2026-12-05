@@ -14,6 +14,7 @@ from app.gummy_game import characters, engine, levels
 from app.gummy_game import levels_words as LW
 
 MENU_SECONDS = 45
+GUARD_SECONDS = 15  # somebody else's menu this new can't be closed or swapped by another person (they'd lose their place)
 MESSY_SECONDS = 2 * 3600  # brushing teeth is offered this long after a treat or feast
 ICON = {"food": "🍔", "happy": "😊", "hygiene": "🧼", "affection": "💗"}
 
@@ -96,8 +97,20 @@ def closed_reason(g: dict[str, Any], menu: str, now: float) -> str | None:
     return None
 
 
-def open_menu(g: dict[str, Any], menu: str, now: float) -> None:
-    g["levels"]["menu"] = {"m": menu, "until": now + MENU_SECONDS}
+def open_menu(g: dict[str, Any], menu: str, now: float, uid: str = "", name: str = "") -> None:
+    g["levels"]["menu"] = {"m": menu, "until": now + MENU_SECONDS, "at": now, "uid": uid, "name": name}
+
+
+def guarded(g: dict[str, Any], uid: str, now: float) -> str | None:
+    """Someone else opened a menu a moment ago: closing it or opening another would pull it away from them. Their name and the seconds left,
+    as a popup; None when this person may change the menu."""
+    m = (g.get("levels") or {}).get("menu")
+    if not m or not menu_open(g, now) or not m.get("uid") or m["uid"] == uid:
+        return None
+    left = GUARD_SECONDS - (now - float(m.get("at") or 0))
+    if left <= 0:
+        return None
+    return LW.GUARD.format(name=m.get("name") or "Someone", what=LW.MENU_WORD[m["m"]], s=max(1, math.ceil(left)))
 
 
 def close(g: dict[str, Any]) -> None:

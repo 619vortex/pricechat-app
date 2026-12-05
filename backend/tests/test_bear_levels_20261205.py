@@ -38,7 +38,8 @@ def bear(at: float = NINE, stage: int = 0, evo: float = 0) -> dict[str, Any]:
 
 def test_the_level_curve_grows_and_matches_the_preview() -> None:
     assert [levels.curve(n) for n in (1, 2, 3)] == [120, 184, 256]
-    assert (levels.total(10), levels.total(15), levels.total(20)) == (4056, 10416, 20976)
+    assert (levels.total(10), levels.total(15), levels.total(20)) == (4056, 10416, 19046)
+    assert max(levels.curve(n) for n in range(1, 40)) - levels.curve(14) == 50 * (39 - 14)  # a gentle tail: never much over a week a level
     assert levels.level_of(0)[0] == 1 and levels.level_of(119.9)[0] == 1 and levels.level_of(120)[0] == 2
     steps = [levels.curve(n) for n in range(1, 30)]
     assert steps == sorted(steps) and len(set(steps)) == len(steps)  # every level costs more than the last
@@ -49,7 +50,8 @@ def test_xp_is_half_the_need_really_filled_and_nothing_when_he_was_full() -> Non
     assert levels.care_xp(before, {**before, "food": 80}) == 15
     assert levels.care_xp(before, {**before, "happy": 100}) == 0  # mood was already full
     assert levels.care_xp({**before, "food": 85}, {**before, "food": 100}) == 8  # only what fit counts (15 → 7.5)
-    assert levels.care_xp(before, {**before, "hygiene": 40}) == 0  # a cost is no XP and no penalty
+    assert levels.care_xp(before, {**before, "hygiene": 40}) == 0  # a cost alone: no XP, never negative
+    assert levels.care_xp(before, {**before, "food": 80, "hygiene": 42}) == 11  # what it really did: +30 food, −8 clean
 
 
 def test_both_bears_have_the_same_numbers_and_their_own_words() -> None:
@@ -226,8 +228,8 @@ def test_open_pick_and_back_to_the_main_row(db: Session, clock: list[float], who
     xp0 = game(db, who)["evo_xp"]
     text = press(db, bot, who, "x:meal", uid)
     g = game(db, who)
-    assert g["stats"]["food"] >= 79 and g["evo_xp"] - xp0 == 15 and not care.menu_open(g, clock[0])
-    assert LW.OPTIONS["meal"][who][3].format(n="Ann")[:20] in text and "+15 shared XP" in text
+    assert g["stats"]["food"] >= 79 and g["evo_xp"] - xp0 == 14 and not care.menu_open(g, clock[0])  # +30 food −3 clean: 13.5 → 14
+    assert LW.OPTIONS["meal"][who][3].format(n="Ann")[:20] in text and "+14 shared XP" in text
     assert g["pet"]["react"]["k"] == LW.OPTIONS["meal"][who][2] + "+meal"
     with characters.use(who):
         p = svc.players(db)[0][str(uid)]
@@ -319,3 +321,52 @@ def test_the_level_code_reaches_the_pixel_picture(monkeypatch: pytest.MonkeyPatc
     with characters.use("gummy"):
         assert svc._gif("p/2/ok////eat-noodles+meal//3001000/n0123.7.3.u7.") == b"PIX"
     assert seen["lv"] == {"lv": 7, "tenth": 3, "moment": ("u", 7), "legend": False}
+
+
+def test_two_players_cannot_pull_a_menu_away_from_each_other(db: Session, clock: list[float]) -> None:
+    bot = Bot()
+    assert press(db, bot, "gummy", "o:feed", uid=5, name="Ann") == ""
+    busy = press(db, bot, "gummy", "o:back", uid=6, name="Ben")
+    assert busy.startswith("Ann is choosing food") and care.menu_open(game(db, "gummy"), clock[0]) == "feed"
+    assert press(db, bot, "gummy", "o:play", uid=6, name="Ben").startswith("Ann is choosing food")  # a stale Play button
+    assert press(db, bot, "gummy", "o:feed", uid=6, name="Ben") == "" and game(db, "gummy")["levels"]["menu"]["uid"] == "5"
+    text = press(db, bot, "gummy", "x:snack", uid=6, name="Ben")  # Ben may pick from Ann's menu: that's cooperation
+    assert "Ben" in text and not care.menu_open(game(db, "gummy"), clock[0])
+    clock[0] += care.GUARD_SECONDS + 1
+    press(db, bot, "gummy", "o:play", uid=5, name="Ann")
+    clock[0] += care.GUARD_SECONDS + 1
+    assert press(db, bot, "gummy", "o:back", uid=6, name="Ben") == ""  # after the guard anyone can close it
+
+
+def test_a_tap_that_would_do_nothing_is_refused_and_costs_nothing(db: Session, clock: list[float]) -> None:
+    bot = Bot()
+    with characters.use("gummy"):
+        row, v, rnd = svc.load(db)
+        v["game"]["stats"].update(happy=95, affection=95)
+        svc.save(db, row, v, rnd)
+        db.commit()
+    xp0 = game(db, "gummy")["evo_xp"]
+    assert press(db, bot, "gummy", "x:cuddle") == LW.USELESS
+    with characters.use("gummy"):
+        p = svc.players(db)[0].get("5") or {}
+    assert game(db, "gummy")["evo_xp"] == xp0 and "cuddle" not in (p.get("last") or {})
+
+
+def test_room_jobs_earn_at_most_sixty_xp_a_day_for_any_crowd() -> None:
+    g = bear()
+    got = [levels.tidy_xp(g, "clean", NINE) for _ in range(12)]
+    assert sum(got) == levels.TIDY_DAY_CAP and got[-1] == 0
+    assert levels.tidy_xp(g, "fix", NINE + e.DAY) == 12
+
+
+@pytest.mark.parametrize("who", BEARS)
+def test_late_levels_put_trinkets_on_his_shelf(who: str) -> None:
+    from PIL import Image
+
+    from app.gummy_game import pixel_kit, pixel_levels
+
+    with characters.use(who):
+        a, b = Image.new("RGBA", (160, 160)), Image.new("RGBA", (160, 160))
+        pixel_levels.trinkets(pixel_kit.Pen(a), who, 20, 0)
+        pixel_levels.trinkets(pixel_kit.Pen(b), who, 24, 0)
+        assert a.getbbox() is None and b.getbbox() is not None

@@ -84,6 +84,7 @@ def room(p: Pen, who: str, lv: int, f: int) -> None:
             p.px(x, y, c)
             if tw == 1:
                 p.px(x - 1, y, c), p.px(x + 1, y, c), p.px(x, y - 1, c), p.px(x, y + 1, c)
+    trinkets(p, who, lv, f)
     if lv >= 17:
         if g:  # an arcade machine
             p.rect(100, 112, 112, 138, (60, 40, 120))
@@ -96,6 +97,35 @@ def room(p: Pen, who: str, lv: int, f: int) -> None:
             for x in (14, 22, 30, 38):
                 p.px(x, 75, (200, 80, 80))
             p.rect(3, 62, 4, 66, (120, 80, 40)), p.rect(46, 64, 47, 68, (120, 80, 40))
+
+
+TRINKETS = (((255, 210, 64), "cup"), ((255, 95, 143), "heart"), ((90, 184, 255), "gem"), ((80, 200, 110), "plant"), ((197, 139, 255), "star"),
+            ((255, 150, 60), "ball"), ((240, 240, 255), "shell"), ((255, 230, 120), "medal"))
+
+
+def trinkets(p: Pen, who: str, lv: int, f: int) -> None:
+    """Levels 21 and on: one more little trinket on his shelf each level (up to TRINKETS, then they glow brighter)."""
+    from app.gummy_game import pixel_room as R
+
+    n = lv - 20
+    if n <= 0:
+        return
+    x0, x1, y = R.LAYOUT[who]["shelf"]
+    for i in range(min(n, len(TRINKETS))):
+        c, kind = TRINKETS[i]
+        x = x0 + 2 + i * ((x1 - x0 - 4) / max(1, len(TRINKETS) - 1))
+        if kind in ("cup", "medal"):
+            p.rect(x - 1, y - 4, x + 1, y - 2, c), p.px(x, y - 1, c)
+        elif kind == "heart":
+            _heart(p, x, y - 3, c)
+        elif kind == "plant":
+            p.rect(x - 1, y - 2, x + 1, y - 1, (180, 100, 60)), p.px(x, y - 3, c), p.px(x - 1, y - 4, c), p.px(x + 1, y - 4, c)
+        elif kind == "star":
+            _star(p, x, y - 3, c)
+        else:
+            p.rect(x - 1, y - 3, x + 1, y - 1, c)
+        if n > len(TRINKETS) and (f + i) % 4 == 0:
+            p.px(x, y - 5, (255, 255, 255))
 
 
 def on_bear(p: Pen, who: str, lv: int, f: int, pts: dict[str, Any], ox: float, oy: float) -> None:

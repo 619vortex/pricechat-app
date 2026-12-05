@@ -573,6 +573,10 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             await client.answer_callback(cq.get("id"), "Not yet.")
             return
         engine.tick(g0, now, rnd)
+        busy = care.guarded(g0, str(uid), now)
+        if busy and (action == "o:back" or (action.startswith("o:") and action[2:] != care.menu_open(g0, now))):
+            await client.answer_callback(cq.get("id"), cut(busy))  # don't pull somebody's menu away from them
+            return
         if action == "o:back":
             care.close(g0)
             save(db, row, v, rnd)
@@ -593,10 +597,13 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
                     await client.answer_callback(cq.get("id"), cut(why))
                     return
                 jobs = home.todo(g0) if m == "tidy" else []
+                if care.menu_open(g0, now) == m:  # it's open already (someone else's): nothing to change
+                    await client.answer_callback(cq.get("id"), "")
+                    return
                 if len(jobs) == 1:
                     action = jobs[0]  # one job in the room: Tidy just does it
                 else:
-                    care.open_menu(g0, m, now)
+                    care.open_menu(g0, m, now, str(uid), name)
                     save(db, row, v, rnd)
                     db.commit()
                     await client.answer_callback(cq.get("id"), "")
@@ -611,8 +618,8 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             if o["lv"] > levels.level(g0):
                 await client.answer_callback(cq.get("id"), levels_words.LOCKED.format(lv=o["lv"]))
                 return
-            if not care.offered(g0, key, now):
-                await client.answer_callback(cq.get("id"), "He doesn't need that right now.")
+            if not care.offered(g0, key, now) or not care.preview(g0, key):  # a stale button, or a tap that would do him no good
+                await client.answer_callback(cq.get("id"), levels_words.USELESS)
                 return
             left = care.rest_left(ps.get(str(uid)) or {}, key, now)
             if left:
@@ -794,7 +801,7 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
 
     if levels.on(v["game"]):  # the shared levels: a real room job
         care.close(v["game"])
-        got = levels.add(v["game"], levels.TIDY_XP.get(done, 0), extra["announce"], now)
+        got = levels.add(v["game"], levels.tidy_xp(v["game"], done, now), extra["announce"], now)
         if got:
             out["toast"] = fit(out["toast"], levels_words.GAINED.format(x=int(got), me=characters.current().name, lv=levels.level(v["game"])))
     pet._bond(v["game"], p, done, now, extra)

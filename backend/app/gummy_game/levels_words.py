@@ -50,6 +50,9 @@ PLAYED_OUT = {"gummy": "GUMMY has had all the fun and love he can take. He's sig
 SPOTLESS = {"gummy": "GUMMY is spotless. He's admiring his reflection. No XP.", "baked": "BAKED is clean enough. His words. No XP."}
 ROOM_CLEAN = "The room is spotless. Nothing to tidy."
 LOCKED = "That unlocks at level {lv}. Keep looking after him!"
+GUARD = "{name} is choosing {what} right now. Pick one of those too, or try again in {s} s."
+MENU_WORD = {"feed": "food", "play": "a game", "wash": "a wash", "tidy": "a job"}
+USELESS = "He doesn't need that right now, so nothing happened (no XP, no wait)."
 RESTING = "{name} rests for you for {m} more min."
 GAINED = "✨ +{x} shared XP for {me} (level {lv})"
 NO_GAIN = "He didn't need that, so no shared XP."
@@ -82,7 +85,7 @@ UNLOCKS: dict[int, tuple[str, str, str]] = {
     19: ("an outfit", "a golden crown", "a golden crown"),
     20: ("his Legendary form", "Legendary GUMMY", "Legendary BAKED"),
 }
-LATER = ("a new room trinket", "a new room trinket")
+LATER = ("a new trinket for his shelf", "a new trinket for his shelf")  # every level from 21 (pixel_levels.room draws them)
 
 HOW_TO = {  # a callback popup: under 200 characters
     "gummy": "🍬 Feed, Play, Wash and Tidy each open a few choices. Each shows what it does and its XP. He only gives XP for what he needs. "

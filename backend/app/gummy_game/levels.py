@@ -20,6 +20,7 @@ NEEDS4 = ("food", "happy", "hygiene", "affection")
 FULL = 90
 XP_RATE = 0.5
 TIDY_XP = {"clean": 6, "water": 8, "fix": 12}
+TIDY_DAY_CAP = 60  # room jobs a day that earn XP: rubbish comes faster for a bigger crowd, the XP it can earn doesn't (equal chances)
 GOOD_DAY_XP, GOOD_DAY_AVG, GOOD_DAY_SAMPLES = 40, 60, 6
 DAY_CAP = 450
 SAMPLE_SECONDS = 600
@@ -43,8 +44,13 @@ def on(g: dict[str, Any]) -> bool:
     return bool((g.get("levels") or {}).get("on"))
 
 
+TAIL_FROM, TAIL_STEP = 14, 50  # from level 14 each level costs only TAIL_STEP more, so a level never takes much over a week (90-day check)
+
+
 def curve(level: int) -> int:
-    """XP from `level` to the next one."""
+    """XP from `level` to the next one: quick at first, growing, then a gentle rise from TAIL_FROM."""
+    if level > TAIL_FROM:
+        return curve(TAIL_FROM) + TAIL_STEP * (level - TAIL_FROM)
     return 120 + 60 * (level - 1) + 4 * (level - 1) ** 2
 
 
@@ -128,9 +134,22 @@ def counted(g: dict[str, Any], amount: float) -> None:
 
 
 def care_xp(before: dict[str, float], after: dict[str, float]) -> float:
-    """Half of the need points a tap really filled; a need already at FULL or more gives nothing."""
+    """What the tap really did for him, not what the button promised: half of the need points it filled (a need already at FULL or more
+    counts for nothing), minus what it cost him (a treat's mess, a game's appetite). Never below 0."""
     filled = sum(max(0.0, float(after.get(k, 0)) - float(before.get(k, 0))) for k in NEEDS4 if float(before.get(k, 100)) < FULL)
-    return round(filled * XP_RATE)
+    cost = sum(max(0.0, float(before.get(k, 0)) - float(after.get(k, 0))) for k in NEEDS4)
+    return max(0, round((filled - cost) * XP_RATE))
+
+
+def tidy_xp(g: dict[str, Any], chore: str, now: float) -> float:
+    """A room job's XP, within today's TIDY_DAY_CAP."""
+    lv = g["levels"]
+    d = engine.day_key(now)
+    if lv.get("tidy_day") != d:
+        lv["tidy_day"], lv["tidy_today"] = d, 0.0
+    got = max(0.0, min(float(TIDY_XP.get(chore, 0)), TIDY_DAY_CAP - float(lv.get("tidy_today") or 0)))
+    lv["tidy_today"] = float(lv.get("tidy_today") or 0) + got
+    return got
 
 
 def after_xp(g: dict[str, Any], out: list[str], now: float | None = None) -> None:
