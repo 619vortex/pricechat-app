@@ -370,3 +370,13 @@ def test_late_levels_put_trinkets_on_his_shelf(who: str) -> None:
         pixel_levels.trinkets(pixel_kit.Pen(a), who, 20, 0)
         pixel_levels.trinkets(pixel_kit.Pen(b), who, 24, 0)
         assert a.getbbox() is None and b.getbbox() is not None
+
+
+def test_with_equal_rules_both_bears_menus_give_the_same_numbers() -> None:
+    nums = {}
+    for who in BEARS:
+        with characters.use(who):
+            g = bear()
+            g["equal"] = True
+            nums[who] = {k: (care.effects(k, g), care.preview(g, k)) for k in care.OPTIONS}
+    assert nums["gummy"] == nums["baked"]

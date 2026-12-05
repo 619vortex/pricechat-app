@@ -47,9 +47,10 @@ def _who() -> str:
     return characters.current().key
 
 
-def effects(key: str) -> dict[str, float]:
+def effects(key: str, g: dict[str, Any] | None = None) -> dict[str, float]:
+    """What the choice does. His like adds to it only without G2's equal rules (g["equal"]): then his taste is the ♥ and the words."""
     e = dict(OPTIONS[key]["e"])
-    like = LIKES[_who()].get(key, 0)
+    like = 0 if g is not None and g.get("equal") else LIKES[_who()].get(key, 0)
     if like:
         e["happy"] = e.get("happy", 0) + like
     return e
@@ -59,7 +60,7 @@ def preview(g: dict[str, Any], key: str) -> float:
     """The shared XP this choice would earn now."""
     st = g["stats"]
     after = dict(st)
-    for k, v in effects(key).items():
+    for k, v in effects(key, g).items():
         if k in after:
             after[k] = max(0.0, min(100.0, float(after[k]) + v))
     return levels.care_xp(st, after)
@@ -151,7 +152,7 @@ def keyboard(g: dict[str, Any], menu: str, now: float, prefix: str) -> list[list
             x = preview(g, k)
             heart = " ♥" if LIKES[who].get(k, 0) > 0 else ""
             tail = f"{int(x)} XP" if x else LW.NOT_NEEDED
-            rows.append([{"text": f"{em} {name}{heart} · {_fx(effects(k))} · {tail}", "callback_data": prefix + "x:" + k,
+            rows.append([{"text": f"{em} {name}{heart} · {_fx(effects(k, g))} · {tail}", "callback_data": prefix + "x:" + k,
                           **({"style": "success"} if x and x == max(preview(g, j) for j in have) else {})}])
         for k in locked[:1]:  # the next thing to look forward to, not a wall of locks
             em, name, _, _ = LW.OPTIONS[k][who]

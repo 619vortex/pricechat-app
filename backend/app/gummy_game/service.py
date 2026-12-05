@@ -675,7 +675,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             else None)
     from app.gummy_game import care, levels, levels_words
 
-    out = engine.act(g, ps, str(uid), name, action, now, rnd, effects=care.effects(option) if option else None)
+    out = engine.act(g, ps, str(uid), name, action, now, rnd, effects=care.effects(option, g) if option else None)
     out["announce"] = ticked + out["announce"]
     if out["ok"] and option:
         ps[str(uid)].setdefault("last", {})["x:" + option] = now
