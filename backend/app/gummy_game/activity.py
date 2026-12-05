@@ -49,6 +49,17 @@ def record(db: Session, uid: int | str, kind: str, private: bool, now: float) ->
                       private=bool(private)))
 
 
+GAME = "game"  # the "who" of a game-level moment (G2: critical, recovered, trophy): no person in it, and never counted as one
+EVENTS = ("critical", "recovered", "trophy")
+
+
+def event(db: Session, kind: str, now: float) -> None:
+    """A moment of the game itself (he became seriously ill, people nursed him back, he won the week's trophy), for the current character."""
+    from app.models.gummy_life import GgActivity
+
+    db.add(GgActivity(at=datetime.fromtimestamp(now, timezone.utc), game=characters.current().key, who=GAME, kind=str(kind)[:16], private=False))
+
+
 def purge(db: Session, now: float) -> int:
     """Delete this character's rows older than RETENTION_DAYS. Returns how many."""
     from app.models.gummy_life import GgActivity
@@ -93,8 +104,10 @@ def report(db: Session, game: str, day: int) -> dict[str, Any]:
     """summary() for one game, read from gg_activity."""
     from app.models.gummy_life import GgActivity
 
-    rows = db.execute(select(GgActivity.who, GgActivity.at).where(GgActivity.game == game)).all()
-    return summary(((w, _ts(at)) for w, at in rows), day)
+    rows = db.execute(select(GgActivity.who, GgActivity.at, GgActivity.kind).where(GgActivity.game == game)).all()
+    out = summary(((w, _ts(at)) for w, at, _ in rows if w != GAME), day)
+    out["events"] = {k: sum(1 for w, at, kind in rows if w == GAME and kind == k and day_of(_ts(at)) == day) for k in EVENTS}
+    return out
 
 
 def _ts(at: datetime) -> float:

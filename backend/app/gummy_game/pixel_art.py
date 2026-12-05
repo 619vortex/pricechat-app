@@ -135,6 +135,8 @@ def _idle(sc: Scene) -> list[Beat]:
         return _nap(sc)
     if c == "sick":
         return _ill(sc)
+    if c == "critical":
+        return _critical(sc)
     if g:
         if c == "happy":
             lifts = [0, 0, 5, 10, 13, 13, 10, 5, 0, 0, 0, 0]
@@ -153,13 +155,7 @@ def _idle(sc: Scene) -> list[Beat]:
             return _loop(8, 100, lambda i: Beat(_gp(eyes="open", mouth="grin" if i % 4 < 2 else "frown", brows="down",
                                                     arms=(130 + (i % 2) * 10, 130 + ((i + 1) % 2) * 10), shake=(-1, 1)[i % 2]),
                                                 fx=[("text", ("head", 22, -20), "!", RED)] if i % 4 < 2 else []))
-        # ok: breathing, a blink, and every loop a little pose for an audience that isn't there
-        def ok(i: int) -> Beat:
-            if 6 <= i <= 10:
-                return Beat(_gp(eyes="sparkle" if i in (7, 8) else "open", mouth="grin", brows="raised", arms=(("hip", 2, 0), 150 + (i % 2) * 14), hx=1),
-                            fx=[("spark", ("head", 20, -10))] if i in (7, 8, 9) else [])
-            return Beat(_gp(eyes="closed" if i == 13 else "open", sy=0.97 if i % 8 >= 4 else 1.0, hy=1 if i % 8 >= 4 else 0))
-        return _loop(16, 110, ok)
+        return _gummy_idle(sc)
     # BAKED
     if c == "happy":
         return _loop(10, 210, lambda i: Beat(_bp(eyes="happy", mouth="smile", brows="", arms=(("belly", -5, -1), 100 + (i % 2) * 20)),
@@ -172,18 +168,137 @@ def _idle(sc: Scene) -> list[Beat]:
                                              fx=[("raincloud", ("top", 0, -14), i)]))
     if c == "boss":
         return _loop(6, 260, lambda i: Beat(_bp(eyes="side" if i < 3 else "roll", mouth="flat", brows="one", arms=(("chest", 6, 2), ("chest", -6, 3)), hx=0, hy=0)))
+    return _baked_idle(sc)
 
-    def bok(i: int) -> Beat:
-        if i in (3, 4):
-            return Beat(_bp(eyes="closed"), ms=320)
-        if i in (5, 6):
-            return Beat(_bp(eyes="side", brows="one"))
-        if i in (7, 8):
-            return Beat(_bp(arms=(("belly", -5, -1), ("belly", 4, -4 if i == 7 else 0))))
-        if i == 9:
-            return Beat(_bp(eyes="closed", mouth="yawn", hy=0), ms=420)
-        return Beat(_bp())
-    return _loop(10, 220, bok)
+
+def idle_variant(sc: Scene) -> int:
+    """Which little routine a contented bear does: it follows the time of day (the light marks) and his mood, so the picture changes as
+    the day goes on. 0 morning, 1 daytime, 2 evening (or a low mood), 3 rain."""
+    if "r" in sc.marks:
+        return 3
+    if float(sc.needs.get("happy", 80)) < 40:
+        return 2 if sc.who == "gummy" else 3
+    return 0 if "m" in sc.marks else 2 if "e" in sc.marks else 1
+
+
+def _gummy_idle(sc: Scene) -> list[Beat]:
+    """GUMMY on his own is still performing: admires himself in a hand mirror (morning), rehearses his acceptance speech (daytime), sighs
+    for an audience and checks whether anybody saw (evening, or when he's low), or checks the League on his phone (rain)."""
+    v = idle_variant(sc)
+    if v == 0:  # the mirror
+        hold = ("head", -27, 4)
+        mirror = ("mirror", ("hand0", 0, -9))
+
+        def m(i: int) -> Beat:
+            if i < 4:
+                return Beat(_gp(look=-1, mouth="smile" if i < 2 else "o", brows="raised", arms=(hold, 14)), fx=[mirror])
+            if i < 8:
+                return Beat(_gp(eyes="sparkle", mouth="grin", brows="raised", blush=2, arms=(hold, ("hip", 2, 0))),
+                            fx=[mirror, ("spark", ("hand0", -7, -20 + (i % 2) * 2))])
+            if i < 10:
+                return Beat(_gp(eyes="closed", mouth="kiss", blush=2, hx=-2, arms=(hold, ("hip", 2, 0))),
+                            fx=[mirror, ("heart", ("hand0", 3, -18 - (i - 8) * 5))])
+            if i < 14:
+                return Beat(_gp(eyes="happy", mouth="grin", blush=2, arms=(hold, 150 + (i % 2) * 14), hx=i % 2),
+                            fx=[mirror, ("text", ("head", 16, -26), "GORGEOUS", YEL)])
+            return Beat(_gp(look=-1, arms=(hold, 14)), fx=[mirror])
+        return _loop(16, 110, m)
+    if v == 1:  # the acceptance speech, with a little golden statue
+        award = ("award", ("hand1", 0, -8))
+
+        def s(i: int) -> Beat:
+            if i < 6:
+                return Beat(_gp(eyes="teary", tears=1, mouth="grin" if i % 2 else "o", brows="up", arms=(("chest", -3, 2), 160)),
+                            fx=[award, ("text", ("head", 4, -30), "THANK YOU", WHITE)])
+            if i < 10:
+                return Beat(_gp(eyes="sparkle", mouth="o" if i % 2 else "grin", brows="raised", arms=(110 + (i % 2) * 40, 160)),
+                            fx=[award, ("text", ("head", 4, -30), "MY FANS", WHITE)])
+            if i < 14:
+                return Beat(_gp(eyes="closed", mouth="smile", hy=3, sy=0.95, blush=2, arms=(60, 120)),
+                            fx=[("award", ("hand1", 0, -8)), ("heart", ("head", -18, -12 - (i - 10) * 3)), ("heart", ("head", 20, -8 - (i - 10) * 3))])
+            return Beat(_gp(eyes="sparkle", mouth="grin", brows="raised", arms=(("chest", -3, 2), 165)), fx=[award, ("spark", ("hand1", 8, -16))])
+        return _loop(16, 115, s)
+    if v == 2:  # the big sigh, and a peek to see who noticed
+        def d(i: int) -> Beat:
+            if i < 3:
+                return Beat(_gp(look=1 if i == 2 else 0))
+            if i < 8:
+                return Beat(_gp(eyes="closed", mouth="o", brows="up", hy=2, sy=0.95, arms=(("head", -3, -13), 40)),
+                            fx=[("sigh", ("mouth", 10, -2), i - 3), ("text", ("head", 16, -26), "SIGH", WHITE)])
+            if i < 12:
+                return Beat(_gp(eyes="side", brows="up", mouth="small", hy=2, sy=0.95, arms=(("head", -3, -13), 40)),
+                            fx=[("text", ("head", 20, -22), "?", WHITE)] if i >= 9 else [])
+            if i < 15:
+                return Beat(_gp(eyes="closed", mouth="wavy", brows="up", tears=1, hy=3, sy=0.94, arms=(("head", -3, -13), 150)),
+                            fx=[("text", ("head", 16, -26), "SIGH", WHITE)])
+            return Beat(_gp())
+        return _loop(16, 125, d)
+
+    def lg(i: int) -> Beat:  # the League on his phone
+        hold = (("chest", -5, -6), ("chest", 5, -6))
+        if i < 6:
+            return Beat(_gp(eyes="open", mouth="small", brows="raised" if i > 3 else "", hy=1, arms=hold), fx=[("phone", ("chest", 0, -9))])
+        if i < 8:
+            return Beat(_gp(eyes="wide", mouth="o", brows="raised", arms=hold), fx=[("phone", ("chest", 0, -9)), ("text", ("head", 18, -24), "!", YEL)])
+        if i < 14:
+            return Beat(_gp(eyes="sparkle", mouth="grin", brows="raised", blush=2, lift=3 if i % 2 else 0, arms=(165 if i % 2 else 125, ("hip", 2, 0))),
+                        fx=[("phone", ("hand1", 0, 4)), ("text", ("head", 6, -30), "GO TEAM", YEL), ("spark", ("hand0", 0, -8))])
+        return Beat(_gp(eyes="happy", mouth="smile", arms=hold), fx=[("phone", ("chest", 0, -9))])
+    return _loop(16, 110, lg)
+
+
+def _baked_idle(sc: Scene) -> list[Beat]:
+    """BAKED on his own does as little as possible, in four ways: a yawn and a stretch of one arm (morning), channel surfing without
+    moving anything but a thumb (daytime), a snack he hid under the cushion (evening), or falling asleep mid-sentence (rain, or low)."""
+    v = idle_variant(sc)
+    if v == 0:  # the morning yawn
+        def y(i: int) -> Beat:
+            if i < 2:
+                return Beat(_bp())
+            if i < 6:
+                return Beat(_bp(eyes="closed", mouth="yawn", arms=(("belly", -5, -1), 160), hy=-2, hx=3, sy=1.04),
+                            fx=[("text", ("head", 14, -22), "YAWN", WHITE)] if i in (3, 4) else [], ms=300 if i == 4 else 240)
+            if i < 8:
+                return Beat(_bp(eyes="half", mouth="smirk", hy=4, sy=0.95))
+            return Beat(_bp(eyes="closed" if i == 8 else "open"))
+        return _loop(10, 240, y)
+    if v == 1:  # channel surfing
+        def t(i: int) -> Beat:
+            ch = min(4, i // 2)
+            fx: list[tuple[Any, ...]] = [("remote", ("hand1", 0, -2)), ("tv", (0, 0), ch, i)]
+            if i % 2 == 0 and i < 8:
+                fx.append(("text", ("hand1", 4, -14), "CLICK", WHITE))
+            if i >= 8:
+                return Beat(_bp(eyes="happy", mouth="smile", brows="", arms=(("belly", -5, -1), 100)), fx=fx)
+            return Beat(_bp(eyes="side", brows="one", arms=(("belly", -5, -1), 100)), fx=fx)
+        return _loop(10, 260, t)
+    if v == 2:  # the snack under the cushion
+        def n(i: int) -> Beat:
+            if i < 2:
+                return Beat(_bp(eyes="side", look=-1, brows="one"))
+            if i < 5:
+                return Beat(_bp(eyes="side", look=-1, brows="one", hx=-1, arms=(24, ("belly", 4, -1))), fx=[("crisp", ("hand0", 0, 2))] if i == 4 else [])
+            if i < 7:
+                return Beat(_bp(eyes="open", mouth="open", arms=(("mouth", -3, 3), ("belly", 4, -1))), fx=[("crisp", ("hand0", 0, -1))])
+            if i < 10:
+                return Beat(_bp(eyes="closed", mouth="chew", arms=(("belly", -5, -1), ("belly", 4, -1))), fx=[("crumbs", ("mouth", 0, 8), i)])
+            return Beat(_bp(eyes="happy", mouth="smirk", brows="", arms=(("belly", -5, -1), ("belly", 4, -1))),
+                        fx=[("text", ("head", 14, -22), "VINTAGE", WHITE)])
+        return _loop(12, 230, n)
+
+    def z(i: int) -> Beat:  # mid-sentence, asleep
+        if i < 4:
+            return Beat(_bp(mouth="open" if i % 2 else "smirk", arms=(("belly", -5, -1), 70 + (i % 2) * 25)),
+                        fx=[("text", ("head", 12, -22), "SO ANYWAY", WHITE)])
+        if i == 4:
+            return Beat(_bp(eyes="half", mouth="open"), fx=[("text", ("head", 12, -22), "SO", WHITE)], ms=360)
+        if i < 10:
+            r = (1, 2, 3, 4, 5)[i - 5]
+            return Beat(_bp(eyes="closed", mouth="drool", hy=3, hx=6), fx=[("nosebubble", ("mouth", 4, -7), r), ("z", ("head", 14, -14 - (i - 5) * 2), 1)])
+        if i == 10:
+            return Beat(_bp(eyes="wide", mouth="o", hy=0), fx=[("bubble", ("mouth", 4, -7), 0), ("text", ("head", 14, -22), "WHAT", WHITE)], ms=420)
+        return Beat(_bp(eyes="half"))
+    return _loop(12, 240, z)
 
 
 def _sleep(sc: Scene) -> list[Beat]:
@@ -196,14 +311,29 @@ def _sleep(sc: Scene) -> list[Beat]:
             return Beat(_gp(eyes="mask", mouth="o" if i % 6 < 3 else "small", arms=(None, None), blush=1), at="bed", blanket=True, fx=fx, night=True)
         return _loop(12, 160, g)
 
-    def b(i: int) -> Beat:  # BAKED: sprawled along the couch, an arm hanging off, a snot bubble, drool
+    night = sc.cond == "sleeping" or sc.react == "sleep"
+    where = sleep_spot(sc)
+
+    def b(i: int) -> Beat:  # BAKED sleeps wherever he lands: along the couch, rolled off onto the rug, or sitting up with the remote
         r = (1, 2, 3, 4, 4, 3, 2, 1)[i % 8]
+        if where == 2:  # sat up, mid-programme, the remote still in his hand
+            fx = [("remote", ("hand1", 0, 2)), ("nosebubble", ("mouth", 4, -7), r), ("z", ("head", 14 + i % 3, -14 - (i % 6) * 2), 2 if i % 6 < 3 else 1)]
+            if dream:
+                fx.append(("dream", ("head", 30, -34), dream))
+            return Beat(_bp(eyes="closed", mouth="drool", arms=(("belly", -5, -1), 34), hx=7, hy=5, tilt=16, ears=(3, 1)), fx=fx, night=night)
         fx = [("nosebubble", ("mouth", 3, -8), r), ("z", ("head", 4 + i % 3, -14 - (i % 6) * 2), 2 if i % 6 < 3 else 1)]
         if dream:
             fx.append(("dream", ("head", 22, -30), dream))
         return Beat(_bp(eyes="closed", mouth="drool", arms=(80, ("belly", 3, 0)), hx=0, hy=0, tilt=0, lie=90, sx=0.9, sy=1.2), at="couch", fx=fx,
-                    night=sc.cond == "sleeping" or sc.react == "sleep")
+                    night=night, dy=26 if where == 1 else 0)
     return _loop(8, 260, b)
+
+
+def sleep_spot(sc: Scene) -> int:
+    """Where BAKED fell asleep tonight: 0 along the couch, 1 rolled off onto the rug, 2 sitting up with the remote. It follows the dream
+    and the room, so it stays put for a while and changes from night to night."""
+    dream = next((m for m in sc.marks if m in "123456"), "0")
+    return (int(dream) + int(sc.home.get("trash") or 0)) % 3
 
 
 def _nap(sc: Scene) -> list[Beat]:
@@ -444,17 +574,160 @@ def _cure(sc: Scene) -> list[Beat]:
     return _loop(9, 240, b)
 
 
-def _recover(sc: Scene) -> list[Beat]:
-    if sc.who == "gummy":  # wrapped in a blanket, an ice pack, soup, a brave little smile, then a sparkle of the old GUMMY
+def _critical(sc: Scene) -> list[Beat]:
+    """Seriously ill (cond 'critical'): clearly worse than an ordinary illness, but sad-cute, never gory. GUMMY is tucked up in his hospital
+    bed, pale, on a drip, a thermometer in his mouth, an ice pack and a hot water bottle, a weak little cough; BAKED lies flat under a
+    patchwork quilt on the couch, pale, a hot water bottle on his belly, the telly off."""
+    if sc.who == "gummy":
         def g(i: int) -> Beat:
-            brave = i >= 8
-            return Beat(_gp(eyes="sparkle" if i in (10, 11) else "half" if not brave else "open", mouth="smile" if brave else "small", brows="up" if not brave else "",
-                            arms=(("chest", -2, 4), ("chest", 3, 4)), extra=("shawl",)),
-                        fx=[("icepack", ("top", 3, 1)), ("mug", ("chest", 0, 3)), ("steam", ("chest", 0, -4), i), ("bandage", ("head", -6, 2))] +
-                        ([("spark", ("head", 18, -10))] if i in (10, 11) else []))
-        return _loop(12, 160, g)
-    return _loop(8, 280, lambda i: Beat(_bp(eyes="closed" if i % 4 else "open", mouth="o" if i % 4 == 2 else "smirk", hx=4, hy=-1),
-                                        fx=[("icepack", ("top", 2, 1)), ("juice", ("mouth", 5, 2)), ("bandage", ("belly", 4, -2))]))
+            cough = i in (6, 7)
+            fx: list[tuple[Any, ...]] = [("ivline", (0, 0)), ("icepack", ("top", 3, 3)), ("hotbottle", (98, 92))]
+            fx.append(("text", ("head", 18, -18), "COUGH", WHITE) if cough else ("thermo", ("mouth", 3, 0)))
+            if i in (9, 10, 11):
+                fx.append(("heart_small", ("head", -20, -8 - (i - 9) * 3)))
+            return Beat(_gp(eyes="closed" if i in (3, 4) or cough else "teary" if i >= 9 else "half", mouth="o" if cough else "wavy", brows="up",
+                            tears=1 if i >= 9 else 0, pale=True, arms=(None, None), hy=-1 if cough else 0, blush=0),
+                        at="bed", blanket=True, fx=fx)
+        return _loop(12, 170, g)
+
+    def b(i: int) -> Beat:
+        cough = i in (5, 6)
+        fx = [("quilt", (0, 0)), ("hotbottle", ("belly", 2, -2)), ("icepack", ("top", 2, 3)), ("tvoff", (0, 0))]
+        fx.append(("text", ("head", 16, -16), "COUGH", WHITE) if cough else ("thermo", ("mouth", 3, 0)))
+        return Beat(_bp(eyes="closed" if cough or i in (2, 3) else "half", mouth="o" if cough else "wavy", brows="up", pale=True, arms=(80, ("belly", 3, 0)),
+                        hx=0, hy=0, tilt=0, lie=90, sx=0.9, sy=1.2), at="couch", fx=fx)
+    return _loop(10, 280, b)
+
+
+def _recover(sc: Scene) -> list[Beat]:
+    """react 'recover': a bear who was critical has been nursed back. GUMMY throws off the covers and gives a triumphant speech in a rain
+    of confetti ("I LIVE!", "THANK YOU"); BAKED sits up, gives a thumbs up and says he was never worried."""
+    if sc.who == "gummy":
+        def g(i: int) -> Beat:
+            if i < 3:
+                return Beat(_gp(eyes="half", mouth="wavy", brows="up", pale=i < 2, arms=(None, None), blush=0), at="bed", blanket=True,
+                            fx=[("icepack", ("top", 3, 3))])
+            if i == 3:
+                return Beat(_gp(eyes="wide", mouth="o", brows="raised", arms=(60, 60)), fx=[("text", ("head", 18, -22), "!", YEL), ("burst", ("head", 0, 0), 5)])
+            talk = "grin" if i % 2 else "big"
+            return Beat(_gp(eyes="sparkle", mouth=talk, brows="raised", blush=2, arms=(("chest", -2, 2), 168), lift=(0, 4, 7, 4)[i % 4] if i < 8 else 0),
+                        fx=[("confetti", (80, 30), i), ("text", ("head", 6, -32), "I LIVE!" if i < 10 else "THANK YOU", YEL),
+                            ("spark", ("hand1", 4, -8))])
+        out = _loop(16, 110, g)
+        out[-1].ms = 500
+        return out
+
+    def b(i: int) -> Beat:
+        if i < 3:
+            return Beat(_bp(eyes="half", mouth="flat", pale=i < 2, arms=(80, ("belly", 3, 0)), hx=0, hy=0, tilt=0, lie=90, sx=0.9, sy=1.2), at="couch",
+                        fx=[("quilt", (0, 0))])
+        return Beat(_bp(eyes="happy" if i % 3 == 0 else "open", mouth="smirk", brows="one" if i % 3 else "", arms=(("belly", -5, -1), 150)),
+                    fx=[("thumb", ("hand1", 0, -2)), ("confetti", (80, 30), i), ("text", ("head", 4, -26), "NEVER WORRIED", WHITE)])
+    out = _loop(10, 250, b)
+    out[-1].ms = 600
+    return out
+
+
+def _trophy_react(sc: Scene) -> list[Beat]:
+    """react 'trophy': this week's trophy is theirs. GUMMY leaps with it over his head and weeps for joy; BAKED balances it on his belly and
+    uses it as a snack bowl."""
+    if sc.who == "gummy":
+        lift = (0, 0, 4, 9, 13, 13, 9, 4, 0, 0, 0, 0, 0, 0, 0, 0)
+
+        def g(i: int) -> Beat:
+            if i < 2:
+                return Beat(_gp(eyes="wide", mouth="o", brows="raised", sx=1.1, sy=0.9, arms=(("chest", -6, -2), ("chest", 6, -2))),
+                            fx=[("trophy", ("chest", 0, 2))])
+            up = i < 10
+            return Beat(_gp(eyes="sparkle" if up else "teary", tears=0 if up else 2, mouth="grin", brows="raised", blush=2, arms=(165, 165), lift=lift[i]),
+                        fx=[("trophy", ("top", 0, -1)), ("confetti", (80, 30), i), ("spark", ("head", -22, -4 - i % 3))] +
+                        ([("text", ("head", 0, -50), "CHAMPION", YEL)] if i >= 8 else []))
+        out = _loop(16, 100, g)
+        out[-1].ms = 500
+        return out
+
+    def b(i: int) -> Beat:
+        cup = ("trophy", ("belly", 0, -2), True)
+        if i < 3:
+            return Beat(_bp(eyes="side", look=-1, brows="one", arms=(("belly", -9, -2), ("belly", 9, -2))), fx=[cup, ("spark", ("belly", 10, -20))])
+        if i < 5:
+            return Beat(_bp(eyes="happy", mouth="smile", brows="", arms=(("belly", -9, -2), ("belly", 9, -2))),
+                        fx=[cup, ("confetti", (80, 30), i), ("text", ("head", 14, -22), "NICE", WHITE)])
+        if i < 7:
+            return Beat(_bp(eyes="open", mouth="open", arms=(("belly", -9, -2), ("mouth", 3, 3))), fx=[cup, ("crisp", ("hand1", 0, -1)), ("confetti", (80, 30), i)])
+        return Beat(_bp(eyes="closed", mouth="chew", arms=(("belly", -9, -2), ("belly", 9, -2))),
+                    fx=[cup, ("crumbs", ("mouth", 0, 8), i), ("confetti", (80, 30), i), ("text", ("head", 14, -22), "SNACK BOWL", WHITE)])
+    out = _loop(10, 240, b)
+    out[-1].ms = 600
+    return out
+
+
+# where whatever broke is, for the 🔧 Fix animation: (x, y) of the thing, and which side GUMMY stands
+FIX_AT = {("gummy", "l"): (26, 72), ("gummy", "w"): (30, 46), ("gummy", "p"): (150, 62), ("baked", "l"): (40, 24), ("baked", "w"): (124, 30),
+          ("baked", "p"): (104, 10)}
+
+
+def _fix(sc: Scene) -> list[Beat]:
+    """🔧 Fix: GUMMY marches over in a hard hat and hammers it like a surgeon; BAKED doesn't get up: he throws a roll of tape at it."""
+    broken = sc.home.get("broken", "-")
+    tx, ty = FIX_AT.get((sc.who, broken), FIX_AT[(sc.who, "l")])
+    if sc.who == "gummy":
+        right = tx > 80
+        stand = tx - 26 if right else tx + 24
+        dxs = [(stand - 80) * k / 4 for k in range(5)]
+        hat = ("hardhat", ("top", 0, 3))
+
+        def g(i: int) -> Beat:
+            if i < 4:
+                return Beat(_gp(eyes="open", mouth="grin", brows="down", legs="stand", hx=(-1, 1)[i % 2], lift=1 if i % 2 else 0, arms=(30, 150)),
+                            at="floor", dx=dxs[i], fx=[hat, ("hammer", ("hand1", 0, -2), 0)])
+            if i < 11:
+                hit = i % 2 == 1
+                arm = (150 if not hit else 110) if right else (150 if not hit else 110)
+                fx = [hat, ("hammer", ("hand1" if right else "hand0", 0, -2), 0)]
+                if hit:
+                    fx += [("text", (tx - 8 if right else tx + 2, ty - 18), "BANG" if i % 4 == 1 else "TAP", YEL), ("spark", (tx, ty))]
+                return Beat(_gp(eyes="strain", mouth="grin", brows="down", legs="stand", sweat=i > 7, arms=(30, arm) if right else (arm, 30)),
+                            at="floor", dx=dxs[4], fx=fx)
+            return Beat(_gp(eyes="sparkle", mouth="grin", brows="raised", legs="stand", blush=2, arms=(("hip", 2, 0), 165)), at="floor", dx=dxs[4],
+                        fx=[hat, ("text", ("head", 4, -30), "PHEW", WHITE), ("spark", (tx, ty))])
+        out = _loop(14, 110, g)
+        out[-1].ms = 500
+        return out
+
+    def b(i: int) -> Beat:  # the tape flies in an arc from his paw to the broken thing
+        sx, sy = 104, 72
+        if i < 2:
+            return Beat(_bp(eyes="side", brows="one", arms=(("belly", -5, -1), ("belly", 6, -2))), fx=[("tape", (sx - 4, sy + 8))])
+        if i < 6:
+            t = (i - 1) / 5
+            x, y = sx + (tx - sx) * t, sy + (ty - sy) * t - 30 * math.sin(math.pi * t)
+            return Beat(_bp(eyes="open", brows="one", arms=(("belly", -5, -1), 150 if i == 2 else 120)), fx=[("tape", (x, y))])
+        if i < 8:
+            return Beat(_bp(eyes="happy", mouth="smirk", arms=(("belly", -5, -1), ("belly", 6, -2))),
+                        fx=[("taped", (tx, ty)), ("text", (tx + 2, ty + 10), "TAPE", WHITE)])
+        return Beat(_bp(eyes="happy", mouth="smirk", brows="", arms=(("belly", -5, -1), 150)),
+                    fx=[("taped", (tx, ty)), ("thumb", ("hand1", 0, -2)), ("text", ("head", 14, -22), "FIXED", WHITE)])
+    out = _loop(10, 230, b)
+    out[-1].ms = 500
+    return out
+
+
+def _water(sc: Scene) -> list[Beat]:
+    """💧 the plant: GUMMY waters it with a watering can and a bow; BAKED squirts it with a water pistol from the couch."""
+    x, y = R.LAYOUT[sc.who]["plant"]
+    if sc.who == "gummy":
+        return _misc(sc, "pour")
+
+    def b(i: int) -> Beat:
+        if i < 2:
+            return Beat(_bp(eyes="side", look=-1, brows="one", arms=(100, ("belly", 4, -1))), fx=[("pistol", ("hand0", -2, 0))])
+        if i < 8:
+            return Beat(_bp(eyes="open", look=-1, mouth="smirk", brows="one", arms=(100, ("belly", 4, -1))),
+                        fx=[("pistol", ("hand0", -2, 0)), ("squirt", ("hand0", -8, -1), (x, y - 16), i)])
+        return Beat(_bp(eyes="happy", mouth="smirk", brows="", arms=(("belly", -5, -1), ("belly", 4, -1))),
+                    fx=[("text", (x + 4, y - 34), "PEW", WHITE), ("spark", (x, y - 20))])
+    return _loop(10, 220, b)
 
 
 def _full(sc: Scene) -> list[Beat]:
@@ -466,7 +739,7 @@ def _full(sc: Scene) -> list[Beat]:
                 return Beat(_gp(eyes="wide", mouth="puff", belly=1.4, sx=1.12, arms=(("belly", -6, 0), ("belly", 6, 0))),
                             fx=[("food", ("head", 24 + off, 4), food, 0)])
             return Beat(_gp(eyes="closed", mouth="puff", brows="down", belly=1.4, sx=1.12, hx=-3, arms=(("belly", -6, 0), 95)),
-                        fx=[("food", ("head", 26, 4), food, 0), ("text", ("head", 6, -24), "NO!", RED), ("sweat", ("head", -14, -6))])
+                        fx=[("food", ("head", 26, 4), food, 0), ("text", ("head", 6, -24), "NO!", WHITE), ("sweat", ("head", -14, -6))])
         return _loop(10, 120, g)
 
     def b(i: int) -> Beat:  # BAKED: belly up, one finger pushes the plate away, a burp
@@ -552,6 +825,12 @@ def script(sc: Scene) -> list[Beat]:
         return _cure(sc)
     if react == "recover":
         return _recover(sc)
+    if react == "trophy":
+        return _trophy_react(sc)
+    if react in ("mend", "fix"):
+        return _fix(sc)
+    if react in ("pour", "water"):
+        return _water(sc)
     if react == "full":
         return _full(sc)
     if react == "nap":
@@ -636,9 +915,18 @@ SPR: dict[str, tuple[list[str], dict[str, Col]]] = {
     "cushion": (["tttttt", "twtttt", "tttttt", "tttttt"], {"t": (72, 190, 188), "w": WHITE}),
     "juice": (["...k", "..k.", ".k..", "oooo", "owwo", "oooo", "oooo"], {"o": (255, 170, 60), "w": WHITE, "k": (240, 240, 240)}),
     "bandage": (["ppppppp", "pwpwpwp", "ppppppp"], {"p": (255, 214, 180), "w": (230, 180, 150)}),
-    "thumb": ([".ww", ".ww", "www", "www"], {"w": WHITE}),
+    "thumb": (["..ww.", "..ww.", "wwwww", "wwwwW", "wwwwW", ".wwW."], {"w": WHITE, "W": (210, 214, 230)}),
     "sponge": (["yyyyyy", "yoyyoy", "yyyyyy", "ggggggg"], {"y": (255, 226, 90), "o": (226, 180, 40), "g": (90, 190, 120)}),
     "sweat": ([".b.", "bbb", "bwb", ".b."], {"b": (150, 210, 255), "w": WHITE}),
+    "mirror": (["..ggggg..", ".gwbbbbg.", "gwbbbbbbg", "gbbbbbbbg", "gbbbbbbwg", "gbbbbbwbg", ".gbbbbbg.", "..ggggg..", "....g....", "....g....",
+                "...ggg..."], {"g": GOLD, "b": (180, 224, 255), "w": WHITE}),
+    "award": (["..y..", ".yyy.", "..y..", "yyyyy", "..y..", ".yyy.", ".y.y.", ".y.y.", "ddddd", "kkkkk"], {"y": YEL, "d": GOLD_D, "k": (70, 44, 30)}),
+    "phone": (["kkkkkkk", "kwwwwwk", "kwpwwwk", "kwpwwwk", "kwpwgwk", "kwpwgwk", "kwpwgwk", "kwwwwwk", "kkkwkkk"],
+              {"k": (40, 36, 56), "w": (210, 240, 255), "p": (255, 86, 120), "g": (104, 200, 92)}),
+    "crisp": (["...yyy...", ".yyYyyyy.", "yyyyyYyyy", "yYyyyyyYy", ".yyyyyyy.", "...yyy..."], {"y": (246, 196, 84), "Y": (255, 236, 160)}),
+    "hardhat": (["...yyyy...", "..yyWyyy..", ".yyyyyyyy.", ".yyyyyyyy.", "yyyyyyyyyy", "dddddddddd"], {"y": YEL, "W": WHITE, "d": GOLD_D}),
+    "pistol": (["obbbbbbb.", "bbbbbbbbb", ".....bbb.", ".....bb..", ".....bb.."], {"b": (80, 200, 255), "o": ORANGE}),
+    "heart_small": ([".x.x.", "xxxxx", ".xxx.", "..x.."], {"x": (255, 120, 160)}),
 }
 
 
@@ -850,6 +1138,101 @@ def _fx(p: Pen, fx: tuple[Any, ...], pts: dict[str, Any], ox: float, oy: float, 
     elif kind == "smoke":
         o = a[0] % 3
         p.ell(x, y - o * 2, 3 + o, 2 + o, (150, 146, 160))
+    elif kind == "trophy":  # (x, y) is where it stands; a: (with crisps in it)
+        trophy(p, x, y, f, bool(a[0]) if a else False)
+    elif kind == "sigh":  # a big puff of breath that grows and drifts
+        k = a[0]
+        for j in range(min(k + 1, 4)):
+            p.ell(x + j * 4, y - j * 2, 2 + j * 0.8, 1.6 + j * 0.6, (236, 240, 250))
+    elif kind == "tv":  # BAKED's telly, flicking through the channels: static, news, football, a romance, then back to the cooking show
+        ch = a[0]
+        if ch >= 4:
+            return
+        if ch == 0:
+            for yy in range(82, 99):
+                for xx in range(134, 155):
+                    v = ((xx * 7 + yy * 13 + a[1] * 31) * 2654435761 >> 7) % 3
+                    p.px(xx, yy, ((60, 60, 70), (170, 170, 180), (236, 236, 240))[v])
+        elif ch == 1:
+            p.rect(134, 82, 154, 98, (40, 70, 150))
+            p.rect(134, 93, 154, 96, RED)
+            p.rect(136, 94, 148, 94, WHITE)
+            p.ell(144, 87, 3, 3, (246, 200, 150))
+            p.rect(140, 90, 148, 93, (70, 70, 90))
+        elif ch == 2:
+            p.rect(134, 82, 154, 98, (70, 170, 80))
+            p.rect(144, 82, 144, 98, WHITE)
+            p.ell(138 + a[1] % 3 * 4, 90, 1.5, 1.5, WHITE)
+        else:
+            p.rect(134, 82, 154, 98, (250, 160, 200))
+            B._heart(p, 144, 89, 5, RED)
+        p.px(134, 82, WHITE)
+    elif kind == "tvoff":
+        p.rect(134, 82, 154, 98, (30, 32, 44))
+        p.px(136, 84, (90, 96, 120))
+    elif kind == "ivline":  # the drip tube, down from the bag to under his blanket
+        p.line([(108, 70), (104, 78), (100, 88)], (210, 226, 246))
+    elif kind == "hotbottle":  # a red rubber hot water bottle
+        p.box(x - 5, y - 4, x + 5, y + 4, (236, 70, 80), (120, 20, 40), (255, 140, 140), (190, 40, 60))
+        p.rect(x - 2, y - 7, x + 2, y - 4, (200, 50, 70))
+        p.rect(x - 2, y - 7, x + 2, y - 7, (120, 20, 40))
+        for k in (-3, 0, 3):
+            p.px(x + k, y, (255, 170, 170))
+    elif kind == "quilt":  # BAKED's patchwork quilt, over everything but his head
+        bx_, by_ = pts["belly"][0] + ox, pts["belly"][1] + oy
+        x0, x1 = bx_ - 12, bx_ + 40
+        y0 = by_ - 2
+        cols = ((255, 186, 90), (120, 200, 230), (255, 140, 170), (170, 220, 130))
+        for k, xx in enumerate(range(int(x0), int(x1), 8)):
+            top = y0 + abs(xx - bx_) * 0.12
+            p.rect(xx, top, min(xx + 7, x1), y0 + 18, cols[k % 4])
+            p.rect(xx, top, min(xx + 7, x1), top, mix(cols[k % 4], WHITE, 0.5))
+            p.px(xx + 3, top + 5, WHITE)
+        p.rect(x0, y0 + 18, x1, y0 + 19, (120, 70, 60))
+        p.line([(x0, y0 + 2), (x0, y0 + 18)], (120, 70, 60))
+    elif kind == "tape":  # a roll of grey tape
+        p.ell(x, y, 4, 4, (70, 70, 84))
+        p.ell(x, y, 3, 3, (180, 180, 196))
+        p.ell(x, y, 1.5, 1.5, (70, 70, 84))
+    elif kind == "taped":  # a big grey X of tape over whatever broke
+        for s in (-1, 1):
+            p.line([(x - 6, y - 6 * s), (x + 6, y + 6 * s)], (70, 70, 84), 3)
+            p.line([(x - 6, y - 6 * s), (x + 6, y + 6 * s)], (190, 190, 206))
+    elif kind == "squirt":  # a jet of water arcing from the pistol to the plant
+        tx, ty = a[0]
+        for k in range(10):
+            t = ((k + a[1]) % 10) / 10
+            px_, py_ = x + (tx - x) * t, y + (ty - y) * t - 14 * math.sin(math.pi * t)
+            p.rect(px_, py_, px_ + 1, py_, WATER)
+            p.px(px_, py_ - 1, (200, 236, 255))
+
+
+def trophy(p: Pen, x: float, y: float, f: int, snacks: bool = False) -> None:
+    """This week's gold trophy (marks 'T'), standing at (x, y): a cup with handles and a star, a rosette with ribbons, a wooden plinth."""
+    p.box(x - 7, y - 4, x + 7, y, (120, 70, 40), (60, 30, 20), (160, 100, 60), (90, 50, 30))
+    p.rect(x - 3, y - 3, x + 3, y - 2, YEL)
+    p.rect(x - 1, y - 9, x + 1, y - 5, GOLD_D)
+    p.rect(x - 4, y - 6, x + 4, y - 5, GOLD)
+    for s in (-1, 1):  # the handles
+        p.line([(x + s * 7, y - 20), (x + s * 11, y - 19), (x + s * 11, y - 15), (x + s * 6, y - 12)], GOLD_D, 2)
+    p.poly([(x - 8, y - 22), (x + 8, y - 22), (x + 6, y - 13), (x + 2, y - 10), (x - 2, y - 10), (x - 6, y - 13)], YEL, (130, 80, 10))
+    p.rect(x - 8, y - 23, x + 8, y - 22, (255, 240, 150))
+    p.line([(x - 5, y - 20), (x - 4, y - 14)], (255, 250, 210))
+    B._star(p, x + 1, y - 17, 3, WHITE, GOLD_D)
+    if snacks:
+        for k in range(-6, 7, 3):
+            p.ell(x + k, y - 24, 2, 1.5, (246, 196, 84))
+            p.px(x + k, y - 25, (255, 236, 160))
+    rx, ry = x + 9, y - 10  # the rosette and its ribbons
+    p.line([(rx - 1, ry), (rx - 3, ry + 9)], RED, 2)
+    p.line([(rx + 1, ry), (rx + 3, ry + 9)], BLUE, 2)
+    p.ell(rx, ry, 4, 4, (150, 20, 40))
+    p.ell(rx, ry, 3, 3, RED)
+    p.ell(rx, ry, 1.5, 1.5, YEL)
+    if f % 6 < 2:
+        p.px(x - 6, y - 25, WHITE)
+        p.px(x - 7, y - 26, (255, 250, 210))
+        p.px(x - 5, y - 26, (255, 250, 210))
 
 
 def _tub(p: Pen, x: float, y: float, front: bool) -> None:
@@ -993,6 +1376,9 @@ def _grade(who: str, mode: str, lamp: bool) -> np.ndarray:
 # ---------------------------------------------------------------------------------------------------------------- frames
 
 
+TROPHY_AT = {"gummy": (27, 128), "baked": (120, 129)}
+
+
 def _anchor(who: str, at: str) -> tuple[float, float]:
     if at == "floor":
         return R.LAYOUT[who]["floor"]
@@ -1072,6 +1458,8 @@ def render_frame(sc: Scene, beat: Beat, f: int) -> Image.Image:
     if who == "gummy" and beat.at in ("seat", "bed"):
         R.bed_front(im, f, beat.blanket)
     R.front(im, who, st, f, beat.trash)
+    if "T" in marks and sc.react != "trophy" and not pose.dead:  # this week's trophy, on show beside him
+        trophy(p, *TROPHY_AT[who], f)
     # light
     mode = "night" if night else "boss" if boss else st["sky"] or ""
     if mode:

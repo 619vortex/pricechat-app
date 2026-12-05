@@ -74,20 +74,22 @@ PLAY_HUG = {"gummy": ["{name} came to play, and GUMMY just hugged them. He neede
                       "{name} played with BAKED. He rested his head on them. 'Good game,' he said.",
                       "{name} came to play. BAKED hugged at twenty percent. Personal best.",
                       "{name} played with BAKED. He fell asleep on their arm. They've lost the arm."]}
-HOW_TO = {"gummy": "GUMMY needs food, fun, baths and a tidy room. 🍕 Feed, 🎾 Play (fun and love), 🧼 Wash, 🧹 Tidy. When he's ill or "
-                   "something breaks, it takes a few of you. He remembers who came.",
-          "baked": "BAKED needs food, fun, baths and a tidy couch. 🍕 Feed, 🎾 Play (fun and love), 🧼 Wash, 🧹 Tidy. When he's ill or "
-                   "something breaks, it takes a few of you. He'll pretend not to notice."}
+HOW_TO = {"gummy": "Look after GUMMY together: tap Feed, Play, Wash or Tidy under the picture. The green button is what he wants now. "
+                   "The bars in the picture are his needs. Care for him and he grows up.",
+          "baked": "Look after BAKED together: tap Feed, Play, Wash or Tidy under the picture. The green button is what he wants now. "
+                   "The bars in the picture are his needs. Care for him and he grows up. Slowly."}
 # what each action does to his mood, on top of the engine: they are not the same bear
 LIKES = {"gummy": {"wash": 4, "cuddle": 6, "rest": -1, "heal": 3, "exercise": -3}, "baked": {"wash": -2, "cuddle": 2, "rest": 6, "heal": 3, "exercise": -4}}
-WANTS = {
-    "gummy": {"feed": "I haven't eaten in minutes. MINUTES.", "wash": "I'm so sticky the bed came with me.", "rest": "My eyelids have resigned.",
-              "cuddle": "Nobody has held me since the last person held me.", "slap": "I'm bored. Clinically.", "heal": "Nurse? NURSE? Anyone in a hat?"},
-    "baked": {"feed": "The snack bowl is making an echo.", "wash": "Something smells. I'm choosing to believe it's the cushion.", "rest": "I was up for an hour. Horrible.",
-              "cuddle": "Not asking for a hug. Just leaving a gap here.", "slap": "Even I'm a bit bored, and I like the ceiling.", "heal": "I feel like a Monday."},
+WANTS = {  # line 1 of the caption: what he wants, starting with the button's own word, in his voice
+    "gummy": {"feed": "Feed me! I haven't eaten in minutes. MINUTES.", "wash": "Wash me! I'm so sticky the bed came with me.",
+              "rest": "My eyelids have resigned.", "cuddle": "Play with me! Nobody has held me in HOURS.", "slap": "Play with me! I'm bored. Clinically.",
+              "heal": "Nurse? NURSE? Anyone in a hat?"},
+    "baked": {"feed": "Feed me. The snack bowl is making an echo.", "wash": "Wash me, I guess. Something smells, and it isn't the cushion.",
+              "rest": "I was up for an hour. Horrible.", "cuddle": "Play with me. Not asking for a hug. Just leaving a gap here.",
+              "slap": "Play with me. Even I'm bored, and I like the ceiling.", "heal": "I feel like a Monday."},
 }
-CONTENT = {"gummy": "I'm fine. FINE. Don't make it weird.", "baked": "All good. Nobody move."}
-WANT_CURE = {"gummy": "I have the {ill}. Tell my story.", "baked": "I've got the {ill}. Not a big deal. Unless you're offering."}
+CONTENT = {"gummy": "I'm fine. FINE. Tap a button anyway, I won't make it weird.", "baked": "All good. Tap something if you must. Gently."}
+WANT_CURE = {"gummy": "I have the {ill}! Cure me together. Tell my story.", "baked": "I've got the {ill}. Cure me, if you're offering."}
 # a 💊 Cure tap that helped but didn't finish the cure ({left}: taps still needed)
 CURE_STEP = {
     "gummy": ["💊 {name} gave GUMMY his medicine. He called it the bravest moment in history. {left} more to go.",

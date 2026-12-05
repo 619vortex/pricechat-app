@@ -131,7 +131,7 @@ def test_feeding_a_full_bear_changes_nothing_and_says_so(db: Session, clock: lis
         g = svc.load(db)[1]["game"]
         assert g["stats"]["happy"] == 40 and g["stats"]["health"] == 60 and g["stats"]["food"] == 95  # no mood, nothing
         p = svc.players(db)[0]["5"]
-        assert p["points"] == 0 and "feed" not in p["counts"] and g["pet"]["react"]["k"] == "faint"
+        assert p["points"] == 0 and "feed" not in p["counts"] and g["pet"]["react"]["k"].startswith("full-")  # the full-belly animation (refinement)
         assert db.scalar(select(GgActivity.kind)) == "full"
         assert "wait" in press(db, bot, "gummy", "feed").lower() or "again" in bot.last("answer_callback")[1][1].lower()  # the usual rest
 

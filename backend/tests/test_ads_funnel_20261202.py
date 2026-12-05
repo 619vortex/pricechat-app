@@ -67,7 +67,7 @@ def test_the_tap_that_chooses_is_the_first_care_and_the_next_one_is_the_group(db
     assert u.who == who and ads.report(db, S)["total"]["first_care_seconds"] is not None
 
 
-def test_save_gummy_still_offers_baked_and_revives_him_when_he_is_dead(db: Session) -> None:
+def test_save_gummy_still_offers_baked_and_a_dead_bear_comes_back_critical(db: Session) -> None:
     put(db)
     with characters.use("gummy"):
         row, v, rnd = svc.load(db)
@@ -75,7 +75,13 @@ def test_save_gummy_still_offers_baked_and_revives_him_when_he_is_dead(db: Sessi
         svc.save(db, row, v, rnd)
         db.commit()
     _, _, kb = ads.first_screen(db, "save", "gummy")
-    assert kb[0][0]["callback_data"] == "tgad:act:gummy:revive" and kb[1][0]["callback_data"] == "tgad:pick:baked"
+    # G2 (owner, 2026-12-05: no permanent death): with the pet on, a bear saved dead loads alive and seriously ill, so the first screen offers
+    # care (which nurses him), not Revive
+    assert kb[0][0]["callback_data"].startswith("tgad:act:gummy:") and "revive" not in kb[0][0]["callback_data"]
+    assert kb[1][0]["callback_data"] == "tgad:pick:baked"
+    with characters.use("gummy"):
+        g = svc.load(db)[1]["game"]
+        assert not g["dead"] and g["pet"]["critical"]
 
 
 def test_the_pictures_are_small_pixel_gifs() -> None:

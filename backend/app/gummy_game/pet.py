@@ -42,6 +42,17 @@ BIRTHDAY_DAYS = 7
 GEN_DAYS, GEN_VOTES, GEN_WINDOW = 14, 7, 48 * 3600
 DRESS_GAP, WORN_SECONDS = 600, 2 * 3600
 IDLE_HOURS = (1.5, 3.0)
+# G2 (owner, 2026-12-05): "Neglected pets can become seriously ill and need community care. Recovery should feel like an achievement. No
+# permanent death or irreversible loss. No punishment for sleeping overnight or being offline." With health at the gentle floor and his food or
+# mood empty for CRITICAL_HOURS awake hours (never the night, never time the server was down), he becomes critical: nothing he has is lost,
+# and at least two (three once three people are around today) different people nurse him back.
+CRITICAL_HOURS = 3.0
+EMPTY = 5  # food or mood at or below this is empty
+OUTAGE = 900  # a pet tick more than this after the last one: the job wasn't running, and that time never counts towards illness
+RECOVER_HEALTH, RECOVER_HAPPY = 60, 50
+MOMENT_SECONDS = 90  # the recovery and trophy moments stay on the picture a little longer than a tap's reaction
+# Equal bears (G2: "Equal underlying rules for both characters"): one drain for both while the pet is on (the strategic League's numbers, and IQ)
+EQUAL_DECAY = {"food": 6.5, "happy": 3.5, "hygiene": 2.25, "energy": 3.5, "affection": 0.9, "iq": 0.55}
 
 
 def on(g: dict[str, Any]) -> bool:
@@ -67,6 +78,7 @@ def ensure(g: dict[str, Any], enabled: bool, now: float, counts: dict[str, int] 
                         "bosses": 0, "react": None, "idle_at": now + 3600, "ill_at": 0, "stage": g["stage"]}
         if g["stage"] >= 2:
             p["branch"] = leaning(p)
+    upgrade(g, now)
     p["on"] = True
     g["gentle"] = True
     for k in NEEDS:
@@ -147,6 +159,7 @@ def tick(g: dict[str, Any], now: float, rnd: random.Random) -> list[str]:
     out: list[str] = []
     p = g["pet"]
     t = float(p.get("t") or now)
+    live = now - t <= OUTAGE  # the job ran a moment ago (not catching up after the server was down)
     if now - t > 3 * engine.DAY:  # after a long pause: pick up from here
         t = now - engine.DAY
     while t < now:
@@ -166,11 +179,12 @@ def tick(g: dict[str, Any], now: float, rnd: random.Random) -> list[str]:
             equal = g.get("equal_decay") or {}  # the strategic League's equal bears (strategy.py)
             for k, d in DECAY[_who()].items():
                 _add(g, k, -equal.get(k, d) * h, FLOOR[k])
+        _neglect(g, mid, h, live, out)
         if p["ill"] and mid >= p["ill"]["until"]:
             engine._say(g, W.SLEPT_OFF[_who()].format(ill=W.ILLNESS[p["ill"]["key"]]["name"]))
             p["ill"] = None
         st = g["stats"]
-        if not p["ill"] and mid - float(p.get("ill_at") or 0) > 10 * engine.HOUR and not napping(g, mid):
+        if not p["ill"] and not p.get("critical") and mid - float(p.get("ill_at") or 0) > 10 * engine.HOUR and not napping(g, mid):
             chance = (0.12 if st["hygiene"] < 25 else 0.012) * h
             if rnd.random() < chance:
                 _fall_ill(g, "sticky" if st["hygiene"] < 25 else rnd.choice(["hiccups", "sniffles", "wobble"]), mid)
@@ -180,7 +194,7 @@ def tick(g: dict[str, Any], now: float, rnd: random.Random) -> list[str]:
             _dream(g, mid, rnd)
         if mid >= float(p.get("idle_at") or 0):
             p["idle_at"] = mid + rnd.uniform(*IDLE_HOURS) * engine.HOUR
-            if not g["boss"] and not p["ill"] and not napping(g, mid):
+            if not g["boss"] and not p["ill"] and not p.get("critical") and not napping(g, mid):
                 kind, line = rnd.choice(W.IDLE[_who()])
                 engine._say(g, line)
                 p["react"] = {"k": kind, "until": now + REACT_SECONDS}
@@ -200,6 +214,101 @@ def tick(g: dict[str, Any], now: float, rnd: random.Random) -> list[str]:
         if n == 1:
             _unlock(g, "wizard", out)
     return out
+
+
+def neglected(st: dict[str, float]) -> bool:
+    return st["health"] <= engine.GENTLE_FLOOR + 0.01 and (st["food"] <= EMPTY or st["happy"] <= EMPTY)
+
+
+def _neglect(g: dict[str, Any], now: float, h: float, live: bool, out: list[str]) -> None:
+    """One awake step: the hours he has been left at the floor grow (only while the job is really running), and reaching CRITICAL_HOURS makes him
+    critical. Any care that lifts him off the floor, or fills his food or mood, starts the count again."""
+    p = g["pet"]
+    if p.get("critical"):
+        return
+    if not neglected(g["stats"]):
+        p["neglect"] = 0.0
+        return
+    if not live:
+        return
+    p["neglect"] = round(float(p.get("neglect") or 0) + h, 4)
+    if p["neglect"] >= CRITICAL_HOURS - 1e-6:
+        critical(g, now, out)
+
+
+def critical(g: dict[str, Any], now: float, out: list[str] | None = None) -> None:
+    """He becomes seriously ill: a small illness gives way to it; his stage, outfits, bonds and XP are untouched."""
+    from app.gummy_game import g2_words as G
+
+    p = g["pet"]
+    p.update(critical={"at": now, "uids": [], "by": []}, neglect=0.0, ill=None, nap_until=0)
+    p["criticals"] = int(p.get("criticals") or 0) + 1
+    line = G.CRITICAL[_who()].format(n=nurses_needed(g, now))
+    engine._say(g, line)
+    if out is not None:
+        out.append(line)
+
+
+def nurses_needed(g: dict[str, Any], now: float) -> int:
+    """Different people it takes to nurse him back: 3, or 2 while fewer than three people have played today (the service keeps g["today_n"])."""
+    t = g.get("today_n") or {}
+    n = int(t.get("n") or 0) if t.get("day") == engine.day_key(now) else 0
+    return max(2, min(3, n))
+
+
+def nursing(g: dict[str, Any], now: float) -> tuple[int, int] | None:
+    """(people nursing him so far, people needed) while he's critical; None otherwise."""
+    c = g["pet"].get("critical")
+    if not c:
+        return None
+    return len(c["uids"]), max(nurses_needed(g, now), len(c["uids"]))
+
+
+def upgrade(g: dict[str, Any], now: float) -> None:
+    """A saved game from before G2 loads as it was (nothing removed); the new keys get their defaults. A bear the old rules left dead (only
+    possible before the pet layer) is no longer dead while the pet is on: he is critical instead, and people nurse him back."""
+    p = g.get("pet")
+    if not p:
+        return
+    p.setdefault("critical", None)
+    p.setdefault("neglect", 0.0)
+    p.setdefault("saved", 0)
+    if p.get("on") and g.get("dead"):
+        g.update(dead=False, died_at=None, cause=None, revive_votes=[])
+        g["stats"]["health"] = max(float(g["stats"].get("health") or 0), engine.GENTLE_FLOOR)
+        if not p["critical"]:
+            p.update(critical={"at": now, "uids": [], "by": []}, ill=None)
+
+
+def _nurse(g: dict[str, Any], uid: str, name: str, now: float, out: dict[str, Any]) -> None:
+    """A care tap while he's critical: every different person counts once; enough of them and he pulls through."""
+    from app.gummy_game import g2_words as G
+
+    c = g["pet"]["critical"]
+    if uid in c["uids"]:
+        k, n = nursing(g, now) or (0, 0)
+        out["nurse"] = G.ALREADY.format(k=k, n=n)
+        return
+    c["uids"].append(uid)
+    c["by"].append(name)
+    k, n = nursing(g, now) or (0, 0)
+    if k < n:
+        out["nurse"] = G.STEP.format(k=k, n=n, more=G.MORE_ONE if n - k == 1 else G.MORE.format(left=n - k))
+        return
+    p = g["pet"]
+    p["critical"] = None
+    p["saved"] = int(p.get("saved") or 0) + 1
+    st = g["stats"]
+    st["health"] = max(st["health"], RECOVER_HEALTH)
+    st["happy"] = max(st["happy"], RECOVER_HAPPY)
+    p["react"] = {"k": "recover", "until": now + MOMENT_SECONDS}
+    names = c["by"][:5]
+    who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    line = G.SAVED[_who()].format(names=who)
+    engine._say(g, line)
+    out["announce"].append(line)
+    out["cured"] = line
+    out["saved_by"] = list(c["uids"])
 
 
 def _dream(g: dict[str, Any], now: float, rnd: random.Random) -> None:
@@ -263,7 +372,7 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
                 _add(g, k, d, FLOOR[k])
             hug = action == "slap" and g["stats"]["affection"] < HUG_BELOW and not engine.is_night(now)
             _add(g, "affection", AFFECTION.get(action, 1))
-            like = W.LIKES[who].get(action)
+            like = 0 if g.get("equal") else W.LIKES[who].get(action)  # G2: the same numbers for both bears (his tastes stay in words)
             if like:
                 engine._apply(g, {"happy": like})
         if option:
@@ -286,6 +395,8 @@ def after_act(g: dict[str, Any], player: dict[str, Any], uid: str, name: str, ac
             p["nap_until"] = 0
             out["toast"].append(W.WOKEN[who])
         _cure(g, name, action, now, out, rnd)
+        if p.get("critical"):
+            _nurse(g, uid, name, now, out)
     _bond(g, player, action, now, out)
     _unlocks(g, out["announce"])
     if birthday(g, now) and player.get("bday_guest") != engine.day_key(now):
@@ -336,7 +447,7 @@ def _feed(g: dict[str, Any], name: str, now: float, out: dict[str, Any], rnd: ra
 def full(g: dict[str, Any], name: str, now: float, rnd: random.Random) -> str:
     """Feeding a bear who is already full (food >= the overfed mark) changes nothing: no mood, no points, no care counted. He says so."""
     p, who = g["pet"], _who()
-    p["react"] = {"k": "faint" if who == "gummy" else "nap", "until": now + REACT_SECONDS}
+    p["react"] = {"k": "full-" + snack(now), "until": now + REACT_SECONDS}  # the full-belly animation, with the food he turns down
     line = f"🙅 {name} offered {characters.current().name} more food. {rnd.choice(W.FULL[who])}"
     engine._say(g, line)
     return line
@@ -351,7 +462,10 @@ def cure_todo(g: dict[str, Any]) -> dict[str, int]:
 
 
 def cure_action(g: dict[str, Any]) -> str | None:
-    """The 💊 Cure button: the kind of care the illness needs that has no button of its own (medicine, rest, a cuddle, a walk)."""
+    """The 💊 Cure button: the kind of care the illness needs that has no button of its own (medicine, rest, a cuddle, a walk); medicine while
+    he's critical."""
+    if g["pet"].get("critical"):
+        return "heal"
     return next((a for a in cure_todo(g) if a not in BUTTONS), None)
 
 
@@ -370,10 +484,11 @@ def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, 
         out["toast"].append(f"🩹 That helps! {left} more to cure the {W.ILLNESS[ill['key']]['name']}.")
         if action not in BUTTONS:  # it came through 💊 Cure: a nursing line, not the old button's (which may call him "perfectly healthy")
             _replace_line(g, out, (rnd or random.Random(now)).choice(W.CURE_STEP[_who()]).format(name=name, left=left))
+            g["pet"]["react"]["k"] = "cure"  # the medicine animation, whatever kind of care the cure needed
         return
     g["pet"]["ill"] = None
     g["pet"]["cures"] += 1
-    g["pet"]["react"] = {"k": "cheer", "until": now + REACT_SECONDS}
+    g["pet"]["react"] = {"k": "cure", "until": now + REACT_SECONDS}  # cured: the medicine and the triumphant finish
     engine._apply(g, {"health": 8, "happy": 8})
     line = W.CURED[_who()].format(names=", ".join(ill["by"][:5]), ill=W.ILLNESS[ill["key"]]["name"])
     engine._say(g, line)
@@ -528,6 +643,11 @@ def need(g: dict[str, Any], now: float) -> tuple[str, str]:
     """(the button for what he wants most: feed | slap | wash | tidy | cure | "", what he's thinking). Four needs: food, fun, clean and love
     (Play fills fun and love); energy and IQ are never a task."""
     p, st, who = g["pet"], g["stats"], _who()
+    if p.get("critical"):
+        from app.gummy_game import g2_words as G
+
+        lines = G.THOUGHT[who]
+        return "cure", lines[int(now // engine.HOUR) % len(lines)]
     if p["ill"]:
         todo = cure_todo(g)
         first = next(iter(todo), "heal")
@@ -632,6 +752,11 @@ def together(g: dict[str, Any], now: float) -> str:
 
     if g["dead"]:
         return ""
+    nurse = nursing(g, now)
+    if nurse:
+        from app.gummy_game import g2_words as G
+
+        return G.TOGETHER.format(k=nurse[0], n=nurse[1])
     todo = cure_todo(g)
     if todo:
         ill = W.ILLNESS[g["pet"]["ill"]["key"]]
@@ -662,6 +787,8 @@ def caption(g: dict[str, Any], now: float, score: str = "") -> str:
     if g["dead"]:
         r = engine.RULES["revive"]["needed"]
         first = f"{engine.text('dead', '💀 <b>DEAD</b>')}: {engine._esc(g['cause'] or '')}. {engine.a_revive()} {len(g['revive_votes'])}/{r}"
+    elif p.get("critical"):  # seriously ill: day and night, until people nurse him back
+        first = f"🏥 <b>{who.name}</b>: “{engine._esc(need(g, now)[1])}”"
     elif engine.is_night(now) or napping(g, now):
         d = p.get("dream")
         first = f"💤 <b>{who.name}</b> is asleep" + (f", dreaming of {W.DREAMS[d['key']]['text']}" if d else ". " + W.ASLEEP[who.key].split(". ", 1)[-1])
@@ -675,11 +802,23 @@ def caption(g: dict[str, Any], now: float, score: str = "") -> str:
 
 
 def score_line(g: dict[str, Any], now: float) -> str:
-    """Today's care score of both bears: the League's day score, which league.tick keeps in the game while the League is on (until G2)."""
+    """Today's care score of both bears (one number each, 0 to 100), which league.tick keeps in the game while the League is on, and this week's
+    days won once a day of the season has been decided."""
+    from app.gummy_game import g2_words as G
+
     x = g.get("league_today") or {}
     if x.get("day") != engine.day_key(now) or not (x.get("gummy") or x.get("baked")):
         return ""
-    return f"⚔️ Today's care score: 🍬 GUMMY {x['gummy']:g} · BAKED 💚 {x['baked']:g}"
+    line = G.SCORE_LINE.format(gummy=f"{x['gummy']:g}", baked=f"{x['baked']:g}")
+    w = x.get("week") or {}
+    if w.get("gummy") or w.get("baked"):
+        line += G.WEEK_TAIL.format(gummy=w.get("gummy", 0), baked=w.get("baked", 0))
+    return line
+
+
+def has_trophy(g: dict[str, Any], now: float) -> bool:
+    """He holds this week's trophy (won last week, or shared it)."""
+    return now < float((g.get("trophy") or {}).get("until") or 0)
 
 
 def look(g: dict[str, Any], now: float) -> str:
@@ -691,6 +830,8 @@ def look(g: dict[str, Any], now: float) -> str:
         r = p.get("react")
         if r and now < float(r["until"]):
             react = r["k"]
+        elif p.get("critical"):
+            cond = "critical"  # seriously ill, day and night (G2)
         elif p["ill"] and cond != "sleeping":
             cond = "sick"
         elif napping(g, now) and cond not in ("boss", "sleeping"):
@@ -708,6 +849,8 @@ def look(g: dict[str, Any], now: float) -> str:
             marks += "c"
         if now < float(g.get("league_crown") or 0):
             marks += "K"  # won yesterday's League day
+        if has_trophy(g, now):
+            marks += "T"  # holds this week's trophy (G2)
         if p.get("dream") and (night or napping(g, now)) and not react:
             marks += W.DREAMS[p["dream"]["key"]]["mark"]
     if not night:
@@ -731,6 +874,7 @@ def public(g: dict[str, Any], now: float) -> dict[str, Any]:
     return {"home": home.public(g) if home.on(g) else None, "stage_name": stage_name(g), "branch": p["branch"] or None, "generation": p["gen"], "age": age_years(g, now), "birthday": birthday(g, now),
             "personality": personality(p), "needs": {k: round(g["stats"][k]) for k in NEEDS}, "napping": napping(g, now),
             "dream": W.DREAMS[p["dream"]["key"]]["text"] if p.get("dream") else None, "ill": W.ILLNESS[p["ill"]["key"]]["name"] if p["ill"] else None,
+            "critical": bool(p.get("critical")), "trophy": has_trophy(g, now),
             "loves": [W.FOODS[f][1] for f, x in p["known"].items() if x["feel"] == "love"],
             "hates": [W.FOODS[f][1] for f, x in p["known"].items() if x["feel"] == "yuck"],
             "wardrobe": [W.OUTFITS[k]["name"] for k in p["wardrobe"]], "wardrobe_total": len(W.OUTFITS), "wearing": W.OUTFITS[p["worn"]]["name"] if p["worn"] else None,

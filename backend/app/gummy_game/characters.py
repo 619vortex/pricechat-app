@@ -93,7 +93,12 @@ def use(key: str | Character) -> Iterator[Character]:
 
 @lru_cache(maxsize=None)
 def _rules(file: str) -> dict[str, Any]:
-    return json.loads((HERE / file).read_text(encoding="utf-8"))
+    r = json.loads((HERE / file).read_text(encoding="utf-8"))
+    from app.gummy_game import g2_words  # G2's achievements (the rules file's own, if it ever has them, win)
+
+    for k, a in g2_words.ACHIEVEMENTS.get(file, {}).items():
+        r.setdefault("achievements", {}).setdefault(k, a)
+    return r
 
 
 def rules() -> dict[str, Any]:

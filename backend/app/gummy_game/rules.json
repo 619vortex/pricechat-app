@@ -92,7 +92,10 @@
         "{name} had a pillow fight with GUMMY. He crowned himself champion of the ward.",
         "{name} played catch with GUMMY. He's now training for the Olympics. Of catch.",
         "{name} tickled GUMMY. He laughed so hard the heart monitor applauded.",
-        "{name} play-wrestled GUMMY. He tapped out, then told everyone he won."
+        "{name} play-wrestled GUMMY. He tapped out, then told everyone he won.",
+        "{name} threw GUMMY a ball. He leapt, caught it and took a bow nobody asked for.",
+        "{name} played catch with GUMMY. He caught it, gasped, and thanked the academy.",
+        "{name} played with GUMMY. He did a victory jump. The confetti was his own idea."
       ],
       "night_lines": [
         "{name} tickled sleeping GUMMY. He mumbled 'I demand a rematch' and rolled over.",
@@ -203,7 +206,10 @@
         "{name} washed behind GUMMY's ears. He screamed like it was surgery. It was soap.",
         "{name} gave GUMMY a bubble bath. He made a bubble crown and won't take it off.",
         "{name} rinsed GUMMY. He asked for a towel, a robe and a press conference.",
-        "{name} scrubbed GUMMY till he shone. He's calling it his comeback."
+        "{name} scrubbed GUMMY till he shone. He's calling it his comeback.",
+        "{name} ran GUMMY a bubble bath. He sang the whole time. The rubber duck left.",
+        "{name} washed GUMMY. He scrubbed his own back and called it a solo.",
+        "{name} gave GUMMY a bath with the clawfoot tub. He requested rose petals. He got a duck."
       ],
       "night_lines": [
         "{name} sponged sleeping GUMMY. He dreamt he was a dish.",

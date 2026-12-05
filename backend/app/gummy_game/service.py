@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import random
@@ -57,9 +58,30 @@ def load(db: Session) -> tuple[Any, dict[str, Any], engine.Rnd]:
     row = _row(db)
     v = copy.deepcopy(dict(row.value or {}))  # a deep copy: editing the stored dict in place would make the save look like no change
     if v.get("game"):
-        v["game"]["crowd"] = crowd(v, time.time())
-        v["game"]["no_bosses"] = not engine.BOSSES  # boss battles paused (engine.BOSSES)
+        now = time.time()
+        g = v["game"]
+        g["crowd"] = crowd(v, now)
+        g["no_bosses"] = not engine.BOSSES  # boss battles paused (engine.BOSSES)
+        from app.gummy_game import pet
+
+        pet.upgrade(g, now)  # G2: a game saved before it loads without loss (new keys get defaults)
+        g["today_n"] = {"day": engine.day_key(now), "n": len(((v.get("daily") or {}).get(str(engine.day_key(now))) or {}).get("players") or [])}
+        equal_rules(g)
     return row, v, engine.Rnd(int(v.get("rng") or 1))
+
+
+def equal_rules(g: dict[str, Any], strategic: bool = False) -> None:
+    """G2 (owner, 2026-12-05: "Equal underlying rules for both characters"): while the pet is on, both bears drain at the same speed, their
+    random events are words only and their likes don't change numbers (engine.tick, pet.tick, pet.after_act read these). Off: as before
+    (the strategic League's equal drain while LEAGUE_STRATEGY is live)."""
+    from app.gummy_game import pet, strategy
+
+    if pet.on(g):
+        g["equal"] = True
+        g["equal_decay"] = dict(pet.EQUAL_DECAY)
+        return
+    g.pop("equal", None)
+    strategy.equalize(g, strategic)
 
 
 def crowd(v: dict[str, Any], now: float) -> float | None:
@@ -193,6 +215,8 @@ def _gif(lk: str) -> bytes:
         ncode = parts.pop()[1:] if parts[-1].startswith("n") and len(parts) > 9 else None
         needs = _needs(ncode.split(".", 1)[0]) if ncode is not None else None
         _, stage, cond, kiwi, outfit, vis, branch, react, marks, *room = parts
+        if cond == "critical" and not _draws("pixel_art" if needs is not None else "art", "critical"):
+            cond = "sick"  # G2's seriously ill bear, until his own picture is drawn
         if needs is not None:
             from app.gummy_game import levels, pixel_art
 
@@ -206,6 +230,17 @@ def _gif(lk: str) -> bytes:
     parts = lk.split(":")
     return sprite.gif(int(parts[0]), parts[1], len(parts) > 2 and parts[2] == "k", parts[3] if len(parts) > 3 else "",
                       characters.current().key, len(parts) > 4)
+
+
+@functools.lru_cache(maxsize=None)
+def _draws(module: str, cond: str) -> bool:
+    """Does this renderer draw the condition (its source names it)? A new one degrades to an old one until it does."""
+    from pathlib import Path
+
+    try:
+        return f'"{cond}"' in (Path(__file__).parent / f"{module}.py").read_text(encoding="utf-8")
+    except OSError:
+        return False
 
 
 async def gif(lk: str) -> bytes:
@@ -448,6 +483,22 @@ def fit(first: str, *more: str, limit: int = POPUP) -> str:
     return out
 
 
+def _saved(ps: dict[str, dict[str, Any]], uids: list[str], me: str, out: dict[str, Any]) -> list[str]:
+    """Everyone who nursed him back counts one more save (the "saved" achievement, G2); the tapper's new achievements go in their popup."""
+    done = []
+    for h in uids:
+        p = ps.get(h)
+        if p is None:
+            continue
+        p["counts"]["saved"] = int(p["counts"].get("saved") or 0) + 1
+        new = engine.achievements_due(p)
+        p["achievements"] += new
+        if h == me:
+            out["new_achievements"] = out["new_achievements"] + [k for k in new if k not in out["new_achievements"]]
+        done.append(h)
+    return done
+
+
 def _achievement_lines(keys: list[str]) -> list[str]:
     return [f"🏅 {engine.RULES['achievements'][k]['name']}!" for k in keys]
 
@@ -596,7 +647,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     playing = league.mode(settings) == "live"
     smode = strategy.mode(settings) if playing else "off"  # the strategic League (LEAGUE_STRATEGY): preview counts beside the game, live is the game
     if playing:
-        strategy.equalize(v["game"], smode == "live")
+        equal_rules(v["game"], smode == "live")
     ticked = engine.tick(v["game"], now, rnd)  # first, so only what the tap itself gives is softened (act would tick first anyway)
     g = v["game"]
     if (pet.on(g) and action == "feed" and not g["dead"] and g["stats"]["food"] >= engine.RULES["actions"]["feed"]["overfed_at"]
@@ -636,7 +687,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             r = v["league"][str(engine.day_key(now))]
             note = ("" if smode == "live" else "🧪 ") + strategy.feedback(r, before, g["stats"], action, seen, now)
     line = out["toast"]
-    cured = ""
+    cured, nurse, saved_by = "", "", []
     extra_fun: dict[str, list[str]] = {"toast": [], "announce": []}
     if out["ok"]:
         out["announce"] += engine.coop(g, str(uid), action, now)  # today's cooperation mission
@@ -649,7 +700,10 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         if pet.on(g):
             more = pet.after_act(g, ps[str(uid)], str(uid), name, action, now, out["announce"], random.Random(), said=out["toast"], option=option)
             extra_fun = {"toast": more["toast"] + extra_fun["toast"], "announce": extra_fun["announce"] + more["announce"]}
-            line, cured = more.get("line") or line, more.get("cured") or ""
+            line, cured, nurse = more.get("line") or line, more.get("cured") or "", more.get("nurse") or ""
+            if more.get("saved_by"):  # he pulled through: everyone who nursed him gets the achievement (G2)
+                saved_by = _saved(ps, more["saved_by"], str(uid), out)
+                activity.event(db, "recovered", now)
         if goals.mode(settings) != "off":
             extra_fun["toast"] = goals.after_act(db, g, ps[str(uid)], str(uid), name, action, now) + extra_fun["toast"]
         xp_line = ""
@@ -660,14 +714,14 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         out["xp_line"] = xp_line
         out["announce"] = out["announce"] + extra_fun["announce"]
         activity.record(db, uid, action, _private(cq), now)
-    touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)}
+    touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)} | set(saved_by)
     if pet.on(g):
         text = (note + "\n" if note else "") + (cured or line)
         if out.get("wait"):  # says what they can do meanwhile, and stays until they close it
             can = engine.ready(ps[str(uid)], list(pet.BUTTONS), now)
             text = fit(text, f"Ready now: {can}" if can else "Others can still help him meanwhile.")
         else:
-            text = fit(text, *([out["xp_line"]] if out.get("xp_line") else []), *_achievement_lines(out["new_achievements"]))
+            text = fit(text, nurse, *([out["xp_line"]] if out.get("xp_line") else []), *_achievement_lines(out["new_achievements"]))
     else:
         text = (note + "\n" if note else "") + out["toast"] + ("".join(" " + x for x in extra_fun["toast"]) if out["ok"] else "")
         if out.get("wait"):
@@ -882,6 +936,8 @@ def _count(v: dict[str, Any], now: float, uid: str, action: str, p: dict[str, An
         d["players"].append(uid)
         if len(p.get("days") or []) <= 1:
             d["new"] += 1
+    if v.get("game"):  # people who played today (pet.nurses_needed)
+        v["game"]["today_n"] = {"day": int(day), "n": len(d["players"])}
     if p.get("member") and uid not in d["members"]:
         d["members"].append(uid)
     tie = p.get("tie") or {}
@@ -1078,11 +1134,14 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         mood = None  # the pet is never linked to trading (owner, 2026-12-02)
     from app.gummy_game import strategy
 
-    strategy.equalize(v["game"], strategy.mode(settings) == "live")  # equal bears while the strategic League is live; off: their own drain
+    equal_rules(v["game"], strategy.mode(settings) == "live")  # equal bears: always with the pet on (G2); else while the strategic League is live
     said = engine.tick(v["game"], time.time(), rnd, mood) + ([crowned] if crowned else [])
     if on:
         try:
+            was_critical = bool(v["game"]["pet"].get("critical"))
             pet_said = pet.tick(v["game"], time.time(), random.Random())
+            if v["game"]["pet"].get("critical") and not was_critical:
+                _event(db, "critical")
             if home.on(v["game"]):
                 pet_said += home.tick(v["game"], time.time(), random.Random())
             said += pet_said
@@ -1111,7 +1170,10 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         from app.gummy_game import league
 
         # GUMMY vs BAKED: the League (LEAGUE_MODE), else the simple daily match (VERSUS_MODE)
+        held = (v["game"].get("trophy") or {}).get("week")
         derby = league.tick(db, settings, v) if league.mode(settings) == "live" else versus.tick(db, settings, v)
+        if (v["game"].get("trophy") or {}).get("week") != held:
+            _event(db, "trophy")
         for line in derby["feed"]:
             engine._say(v["game"], line)
         story_out["feed"] += derby["feed"]
@@ -1234,6 +1296,17 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         db.rollback()
         log.warning("comedy pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])
     return {"said": len(said), "edited": edited}
+
+
+def _event(db: Session, kind: str) -> None:
+    """A game-level moment in the activity log (no person in it). Never stops the game."""
+    from app.gummy_game import activity
+
+    try:
+        with db.begin_nested():
+            activity.event(db, kind, time.time())
+    except Exception as exc:  # noqa: BLE001
+        log.info("activity event %s not logged (%s)", kind, type(exc).__name__)
 
 
 def _passport_account(db: Session, settings: Any) -> None:

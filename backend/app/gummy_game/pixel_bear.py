@@ -72,6 +72,7 @@ class Pose:
     tint: Col | None = None
     tilt: float = 0  # the body leans (degrees, + to his left as seen: a slump)
     shake: float = 0
+    pale: bool = False  # seriously ill: washed out, but still himself
 
 
 def ramp(who: str, stage: int, branch: str, dead: bool) -> dict[str, Col]:
@@ -325,6 +326,8 @@ def draw(who: str, stage: int, branch: str, pose: Pose, f: int, outfit: str = ""
     if orbit:
         _orbit(p, who, bx, by, brx, bry, hx, hy, hrx, hry, f, back=True)
     _outfit(p, outfit, "back", hx, hy, hrx, hry, bx, by, brx, bry, f)
+    if who == "gummy" and stage == 3 and not pose.dead and OUTFIT_LAYER.get(outfit) != "back":  # grown up: a star's cape, gold edged
+        _cape(p, bx, by, brx, bry, f)
     shoulders = [(bx - brx * 0.78, by - bry * 0.5), (bx + brx * 0.78, by - bry * 0.5)]
     # the body
     p.blob(bx, by, brx, bry, r["base"], r["shade"], r["light"], r["line"], ang=pose.tilt)
@@ -425,6 +428,8 @@ def draw(who: str, stage: int, branch: str, pose: Pose, f: int, outfit: str = ""
     for lay in (body, head, arms):
         if pose.tint:
             _tint(lay, pose.tint)
+        if pose.pale:
+            _pale(lay)
     if pose.lie and who == "baked":
         out = _lie_baked(head, pts, r, pose, stage, f, hx, hy, hrx, hry)
     elif pose.lie:
@@ -462,6 +467,18 @@ def _tint(im: Image.Image, c: Col) -> None:
     from PIL import ImageChops
 
     mixed = Image.blend(rgb, ImageChops.multiply(rgb, solid), 0.6)
+    mixed.putalpha(a)
+    im.paste(mixed, (0, 0))
+
+
+def _pale(im: Image.Image) -> None:
+    """Seriously ill: the colour drains towards a soft grey-lilac; the outlines and the face stay readable."""
+    from PIL import ImageOps
+
+    a = im.split()[3]
+    rgb = im.convert("RGB")
+    soft = Image.blend(ImageOps.grayscale(rgb).convert("RGB"), Image.new("RGB", im.size, (236, 230, 244)), 0.3)
+    mixed = Image.blend(rgb, soft, 0.55)
     mixed.putalpha(a)
     im.paste(mixed, (0, 0))
 
@@ -567,6 +584,8 @@ def _lie_baked(head: Image.Image, pts: dict[str, Any], r: dict[str, Col], pose: 
     _limb(p, (bx - ln * 0.3, by + th * 0.1), hand[0], aw, r)
     if pose.tint:
         _tint(out, pose.tint)
+    if pose.pale:
+        _pale(out)
     for k in ("head", "mouth", "eye", "top"):
         if k in pts:
             pts[k] = (pts[k][0] + dx, pts[k][1] + dy)
@@ -641,6 +660,16 @@ def _stage_body(p: Pen, who: str, stage: int, bx: float, by: float, brx: float, 
                 p.px(bx + dx * brx, by + dy * bry, WHITE if (f + i) % 3 else (200, 180, 255))
 
 
+def _cape(p: Pen, bx: float, by: float, brx: float, bry: float, f: int) -> None:
+    """Stage 3 GUMMY: a short royal-purple cape with a gold edge, flaring out either side of him."""
+    sw = (0, 1, 1, 0)[(f // 2) % 4]
+    neck = by - bry * 0.8
+    for s in (-1, 1):
+        pts = [(bx + s * brx * 0.3, neck), (bx + s * brx * 0.95, neck + 1), (bx + s * (brx * 1.45 + sw), by + bry + 1), (bx + s * brx * 0.5, by + bry)]
+        p.poly(pts, (126, 60, 200), (60, 20, 110))
+        p.line([pts[1], pts[2]], GOLD)
+
+
 def _stage_head(p: Pen, who: str, stage: int, hx: float, hy: float, hrx: float, hry: float, f: int, r: dict[str, Col], pose: Pose) -> None:
     if pose.dead:
         return
@@ -650,14 +679,23 @@ def _stage_head(p: Pen, who: str, stage: int, hx: float, hy: float, hrx: float, 
             p.line([(hx, top + 1), (hx, top - 2), (hx + 2, top - 3), (hx + 3, top - 1), (hx + 1, top)], r["line"])
             p.px(hx + 1, top - 2, r["light"])
             p.px(hx + 2, top - 2, r["base"])
-        elif stage == 1:  # a tuft
-            for dx in (-2, 0, 2):
-                p.line([(hx + dx, top + 1), (hx + dx + (dx // 2), top - 2)], r["line"])
-                p.px(hx + dx, top, r["base"])
+        elif stage == 1:  # a toddler's tuft, three jelly spikes, and a plaster from walking into things
+            for i, dx in enumerate((-3, 0, 3)):
+                h = 6 if i == 1 else 4
+                p.poly([(hx + dx - 2, top + 2), (hx + dx + (i - 1), top - h), (hx + dx + 2, top + 2)], r["base"], r["line"])
+                p.px(hx + dx, top - h + 2, r["light"])
+            x, y = hx + hrx * 0.55, top + hry * 0.45
+            p.rect(x - 3, y - 1, x + 3, y + 1, (255, 214, 170))
+            p.rect(x - 1, y - 1, x + 1, y + 1, (236, 180, 140))
+            p.px(x - 3, y - 1, (200, 150, 120))
         elif stage == 4:  # stars in the head too
             for i, (dx, dy) in enumerate(((-0.55, -0.3), (0.6, -0.5), (0.2, -0.75))):
                 p.px(hx + dx * hrx, hy + dy * hry, WHITE if (f + i) % 3 else YEL)
     else:
+        if stage == 1 and not pose.lie:  # half-baked: still warm from the oven, steam curling off his head (not lying down: it would rise sideways)
+            for k, dx in enumerate((-4, 3)):
+                o = (f + k * 2) % 4
+                p.line([(hx + dx, top - 2 - o), (hx + dx + 1, top - 4 - o), (hx + dx, top - 6 - o), (hx + dx + 1, top - 8 - o)], (250, 246, 236))
         if stage == 4:
             for i, (dx, dy) in enumerate(((-0.6, -0.4), (0.55, -0.55))):
                 p.px(hx + dx * hrx, hy + dy * hry, WHITE if (f + i) % 3 else (200, 180, 255))

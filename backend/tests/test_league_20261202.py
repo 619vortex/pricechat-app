@@ -168,7 +168,8 @@ def results(db: Session, now: float) -> dict[str, list[str]]:
     return out
 
 
-def test_a_season_days_crown_champion_outfit_and_permanent_records(db: Session) -> None:
+def test_a_season_days_crown_champion_outfit_and_permanent_records(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(league, "SIMPLE", False)  # the six-round League, kept in the code (G2's own season test: test_gummy_g2_20261205)
     db.merge(ExSetting(key=league.KEY, value={"first_week": league.week_of(MONDAY)}, updated_at=utcnow()))
     for i in range(7):
         play_day(db, MONDAY + i, "baked" if i < 5 else "gummy")
@@ -258,8 +259,9 @@ def test_the_scoreboard_is_in_both_groups_and_the_private_bot_without_flooding(d
     assert len(bot.calls) == 2  # every five minutes at most, and only in the bears' groups
     run(league.command(db, bot, S, 9, False))
     kb = bot.calls[-1][1][2]
-    assert [b["callback_data"] for r in kb for b in r if "callback_data" in b] == ["lg:join:gummy", "lg:join:baked", *[f"lg:{k}" for k in league.TABS]]
-    for k in league.TABS:
+    assert [b["callback_data"] for r in kb for b in r if "callback_data" in b] == ["lg:join:gummy", "lg:join:baked", *[f"lg:{k}" for k in league.tabs()]]
+    assert "plan" not in league.tabs()  # G2: no weekday challenges with the one care score
+    for k in league.tabs():
         run(league.handle_callback(db, bot, S, {"id": "1", "data": f"lg:{k}", "message": {"message_id": 3, "chat": {"id": 9}}}))
         text = bot.last("edit_message_text")[1][2]
         assert 20 < len(re.sub("<[^>]+>", "", text)) < 4000
@@ -268,7 +270,8 @@ def test_the_scoreboard_is_in_both_groups_and_the_private_bot_without_flooding(d
     assert run(league.command(db, bot, off, 9, False)) is False and len(bot.calls) == n
 
 
-def test_the_rules_people_read_are_the_rules_that_are_used() -> None:
+def test_the_rules_people_read_are_the_rules_that_are_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(league, "SIMPLE", False)  # the six-round League's rules (G2's: test_gummy_g2_20261205)
     t = league.rules_text()
     for w, icon, _ in league.ROUNDS.values():
         assert f"{icon} {w}" in t
@@ -277,7 +280,8 @@ def test_the_rules_people_read_are_the_rules_that_are_used() -> None:
     assert not re.search(r"\b(buy|sell|price|bet|wager)\b", s, re.I)
 
 
-def test_advice_comes_from_the_real_numbers(db: Session) -> None:
+def test_advice_comes_from_the_real_numbers(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(league, "SIMPLE", False)  # the six-round League's advice (G2's: test_gummy_g2_20261205)
     put(db, gummy={str(MONDAY): rec(30, 95, moments=0)}, baked={str(MONDAY): rec(0, 95)})
     x = league.live(db, NINE)
     assert league.advice("gummy", x)[0] == "team" and "8 team moments left" in league.advice("gummy", x)[1]

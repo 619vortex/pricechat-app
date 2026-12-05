@@ -304,7 +304,8 @@ def test_a_tap_live_freshness_energy_and_the_private_answer(db: Session, monkeyp
     assert toast.startswith("🙅 He's had enough snacks this hour.") and len(toast) <= 200
     _, v, _ = svc.load(db)
     r = v["league"][str(MONDAY)]
-    assert r["useful"] == {"feed": 4} and r["taps"] == 5 and v["game"]["equal_decay"] == strategy.EQUAL_DECAY
+    # G2: with the pet on both bears always drain alike (strategy's numbers, plus IQ)
+    assert r["useful"] == {"feed": 4} and r["taps"] == 5 and v["game"]["equal_decay"] == {**strategy.EQUAL_DECAY, "iq": pet.EQUAL_DECAY["iq"]}
     assert v["game"]["stats"]["energy"] == 60 - 2 * 5  # every snack costs 2 energy
     run(svc.handle_callback(db, bot, LIVE, cq("wash", 6)))
     assert bot.last("answer_callback")[1][1].startswith("✅ Useful: cleanliness")
@@ -332,7 +333,7 @@ def test_preview_changes_nothing_and_only_the_owner_hears_it(db: Session, monkey
     assert bot.last("answer_callback")[1][1].startswith("🧪 🙅 He's had enough snacks")
     _, v, _ = svc.load(db)
     assert v["game"]["stats"]["food"] == 100  # full effect every time: nothing was softened by the strategy
-    assert v["game"]["stats"]["energy"] == 60 and "equal_decay" not in v["game"]
+    assert v["game"]["stats"]["energy"] == 60 and v["game"]["equal_decay"] == pet.EQUAL_DECAY  # G2's equal bears, not the strategy's
     assert v["league"][str(MONDAY)]["taps"] == 5  # but it was counted for the preview
     put(db)
     plain = league.board(db, NINE + 3600, PREVIEW)

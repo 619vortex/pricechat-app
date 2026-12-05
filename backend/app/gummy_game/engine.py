@@ -203,12 +203,16 @@ def scaled(full: int, kind: str, crowd: float | None) -> int:
 
 
 MISSION_SCALE = {"*people": "people", "*pairs": "pairs", "*trio": None}  # *trio is always 3 people: never scaled
+# G2 (owner, 2026-12-05: "equal underlying rules for both characters"): with s["equal"] set (the pet layer is on) both bears' missions have
+# the same full goals; their rules files differ (GUMMY 6 and 4, BAKED 5 and 3).
+EQUAL_MISSION_GOALS = {"carers": 5, "pairs": 3}
 
 
-def _mission_for(day: int, crowd: float | None = None) -> dict[str, Any]:
+def _mission_for(day: int, crowd: float | None = None, equal: bool = False) -> dict[str, Any]:
     m = RULES["missions"]["list"][day % len(RULES["missions"]["list"])]
     kind = MISSION_SCALE.get(m["action"], "care")
-    goal = scaled(m["goal"], kind, crowd) if kind else m["goal"]
+    full = EQUAL_MISSION_GOALS.get(m["key"], m["goal"]) if equal else m["goal"]
+    goal = scaled(full, kind, crowd) if kind else full
     return {"day": day, "key": m["key"], "action": m["action"], "goal": goal, "text": m["text"].format(goal=goal),
             "progress": 0, "people": [], "done": False}
 
@@ -216,7 +220,7 @@ def _mission_for(day: int, crowd: float | None = None) -> dict[str, Any]:
 def _new_day(s: dict[str, Any], now: float, rnd: Rnd) -> None:
     d = day_key(now)
     if not s["mission"] or s["mission"]["day"] != d:
-        s["mission"] = _mission_for(d, s.get("crowd"))
+        s["mission"] = _mission_for(d, s.get("crowd"), bool(s.get("equal")))
     if not s["boss_plan"] or s["boss_plan"]["day"] != d:
         lo, hi = RULES["boss"]["spawn_hour"]
         b = rnd.pick(RULES["boss"]["list"])
@@ -270,7 +274,8 @@ def tick(s: dict[str, Any], now: float, rnd: Rnd, market: str | None = None) -> 
         if s["next_event_at"] is not None and t >= s["next_event_at"]:
             ev = RULES["events"]["market_" + market] if market in ("partying", "asleep") and rnd.next() < 0.5 else rnd.pick(RULES["events"]["list"])
             before = s["stats"]["health"]
-            _apply(s, ev["effects"])
+            if not s.get("equal"):  # G2: the bears' events differ in numbers, so with equal rules they are words only
+                _apply(s, ev["effects"])
             if s.get("gentle"):
                 s["stats"]["health"] = max(s["stats"]["health"], min(before, GENTLE_FLOOR))
             _say(s, "📰 " + ev["text"])

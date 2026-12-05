@@ -26,7 +26,7 @@ TICKER_LINES = 5
 TICKER_LIFE = 30  # minutes before a ticker deletes itself
 EDIT_GAP = 4.0
 BIG_PER_HOUR = 6
-BIG = ("💀", "⚡", "BOSS", "🏆", "😵", "✨", "🎯", "🤗", "👑", "🎉")
+BIG = ("💀", "⚡", "BOSS", "🏆", "😵", "✨", "🎯", "🤗", "👑", "🎉", "🏥")  # 🏥 he's seriously ill (G2)
 
 
 def is_big(line: str) -> bool:
