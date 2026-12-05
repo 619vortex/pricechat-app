@@ -618,7 +618,7 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             if o["lv"] > levels.level(g0):
                 await client.answer_callback(cq.get("id"), levels_words.LOCKED.format(lv=o["lv"]))
                 return
-            if not care.offered(g0, key, now) or not care.preview(g0, key):  # a stale button, or a tap that would do him no good
+            if not care.offered(g0, key, now) or not care.helps(g0, key):  # a stale button, or a tap that would do him no good
                 await client.answer_callback(cq.get("id"), levels_words.USELESS)
                 return
             left = care.rest_left(ps.get(str(uid)) or {}, key, now)

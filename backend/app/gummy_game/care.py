@@ -56,14 +56,22 @@ def effects(key: str, g: dict[str, Any] | None = None) -> dict[str, float]:
     return e
 
 
-def preview(g: dict[str, Any], key: str) -> float:
-    """The shared XP this choice would earn now."""
-    st = g["stats"]
-    after = dict(st)
+def _after(g: dict[str, Any], key: str) -> dict[str, float]:
+    after = dict(g["stats"])
     for k, v in effects(key, g).items():
         if k in after:
             after[k] = max(0.0, min(100.0, float(after[k]) + v))
-    return levels.care_xp(st, after)
+    return after
+
+
+def preview(g: dict[str, Any], key: str) -> float:
+    """The shared XP this choice would earn now."""
+    return levels.care_xp(g["stats"], _after(g, key))
+
+
+def helps(g: dict[str, Any], key: str) -> bool:
+    """Would this choice give him anything he needs right now? (Its XP can still be 0 if it costs as much as it gives.)"""
+    return levels.helps(g["stats"], _after(g, key))
 
 
 def offered(g: dict[str, Any], key: str, now: float) -> bool:
@@ -151,7 +159,7 @@ def keyboard(g: dict[str, Any], menu: str, now: float, prefix: str) -> list[list
             em, name, _, _ = LW.OPTIONS[k][who]
             x = preview(g, k)
             heart = " ♥" if LIKES[who].get(k, 0) > 0 else ""
-            tail = f"{int(x)} XP" if x else LW.NOT_NEEDED
+            tail = f"{int(x)} XP" if helps(g, k) else LW.NOT_NEEDED
             rows.append([{"text": f"{em} {name}{heart} · {_fx(effects(k, g))} · {tail}", "callback_data": prefix + "x:" + k,
                           **({"style": "success"} if x and x == max(preview(g, j) for j in have) else {})}])
         for k in locked[:1]:  # the next thing to look forward to, not a wall of locks

@@ -17,6 +17,7 @@ from app.gummy_game import characters, engine
 from app.gummy_game import levels_words as LW
 
 NEEDS4 = ("food", "happy", "hygiene", "affection")
+GAINS = NEEDS4 + ("health",)  # what a tap can really give him (health too: broccoli, a dance); costs are counted on the four needs
 FULL = 90
 XP_RATE = 0.5
 TIDY_XP = {"clean": 6, "water": 8, "fix": 12}
@@ -136,9 +137,14 @@ def counted(g: dict[str, Any], amount: float) -> None:
 def care_xp(before: dict[str, float], after: dict[str, float]) -> float:
     """What the tap really did for him, not what the button promised: half of the need points it filled (a need already at FULL or more
     counts for nothing), minus what it cost him (a treat's mess, a game's appetite). Never below 0."""
-    filled = sum(max(0.0, float(after.get(k, 0)) - float(before.get(k, 0))) for k in NEEDS4 if float(before.get(k, 100)) < FULL)
+    filled = sum(max(0.0, float(after.get(k, 0)) - float(before.get(k, 0))) for k in GAINS if float(before.get(k, 100)) < FULL)
     cost = sum(max(0.0, float(before.get(k, 0)) - float(after.get(k, 0))) for k in NEEDS4)
     return max(0, round((filled - cost) * XP_RATE))
+
+
+def helps(before: dict[str, float], after: dict[str, float]) -> bool:
+    """Does the tap give him anything he needs (a need below FULL goes up)? A tap that doesn't is refused (no XP, no wait)."""
+    return any(float(after.get(k, 0)) > float(before.get(k, 0)) for k in GAINS if float(before.get(k, 100)) < FULL)
 
 
 def tidy_xp(g: dict[str, Any], chore: str, now: float) -> float:
