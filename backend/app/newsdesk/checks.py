@@ -5,6 +5,7 @@ on every post: a link may appear only when it is one of the event's own verified
 Numbers must be ones a source gave: a model can't invent a figure and have it published (digits inside an allowed link don't count).
 """
 
+import functools
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -87,19 +88,40 @@ def numbers(text: str) -> set[str]:
     return out
 
 
+# Headline features are pure functions of the text, asked for again and again when stories are compared pairwise (the Terminal's
+# merge_desk compared ~67,000 pairs per page load: a median 5 s, production audit 2026-12-01). Each is computed once per text (an
+# immutable value in a bounded cache) and every caller still gets its own mutable copy.
+_MEMO = 20_000
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _tokens(text: str) -> frozenset[str]:
+    words = re.findall(r"[a-z0-9$%]+", text.lower())
+    return frozenset(w for w in words if len(w) > 2 and w not in STOP)
+
+
 def tokens(text: str) -> set[str]:
-    words = re.findall(r"[a-z0-9$%]+", (text or "").lower())
-    return {w for w in words if len(w) > 2 and w not in STOP}
+    return set(_tokens(text or ""))
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _fingerprint(text: str) -> str:
+    return " ".join(sorted(_tokens(text)))
 
 
 def fingerprint(text: str) -> str:
-    return " ".join(sorted(tokens(text)))
+    return _fingerprint(text or "")
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _names(title: str) -> frozenset[str]:
+    words = re.findall(r"[A-Z][A-Za-z0-9']{3,}", title)
+    return frozenset(w.lower() for w in words if w.lower() not in COMMON_NAMES and w.lower() not in STOP)
 
 
 def names(title: str) -> set[str]:
     """The names a headline is about (Binance, Nvidia), for telling that two different headlines are one story."""
-    words = re.findall(r"[A-Z][A-Za-z0-9']{3,}", title or "")
-    return {w.lower() for w in words if w.lower() not in COMMON_NAMES and w.lower() not in STOP}
+    return set(_names(title or ""))
 
 
 def is_explainer(title: str) -> bool:
@@ -145,7 +167,40 @@ def check_post(text: str, *, source_text: str, source_names: list[str], breaking
         add("figure_units", not wrong, f"Figures the sources give with another unit, scale or sign: {', '.join(wrong)}")
     unsupported = unsupported_tickers(t, source_text)
     add("tickers", not unsupported, f"Tickers the sources don't establish: {', '.join(unsupported)} (a company's name never brings its token or stock)")
+    cut = dangling(t)
+    add("complete", not cut, f"A sentence ends mid-thought: “…{cut}.” (a shortened headline lost its last word)")
+    open_ = unclosed(t)
+    add("cut_off", not open_, f"The text was cut off by its source: {open_}")
     return Result(all(c["passed"] for c in checks), checks)
+
+
+def unclosed(text: str) -> str:
+    """Why the story reads as cut off by its source, or "" (QA 2026-12-03, Telegram 259: a feed's 140-character title ended
+    "...outside ST. Petersburg. (Russia has not Offi" and went out as it was): a bracket or a curly quote opened and never closed."""
+    story = story_of(text or "")
+    for a, b in (("(", ")"), ("[", "]"), ("“", "”")):
+        if story.count(a) > story.count(b):
+            tail = story[story.rfind(a):].strip()
+            return f"“{tail[:60]}” is never closed"
+    return ""
+
+
+# a sentence can't end on a negation, an article, a conjunction or a linking word (production audit 2026-12-01, TG88: "...an attack both U.S.
+# intelligence and Trump say did not." where the source said "did not happen"). Kept narrow: "Powell said." or "investors cash in." are fine
+DANGLING = re.compile(r"(?:^|\s)((?:\S+\s+){0,2}(?:not|\S*n't|the|a|an|and|or|but|of|to|from|than|with|by|is|are|was|were))$", re.I)
+
+
+def dangling(text: str) -> str:
+    """The last words of the first story sentence that ends mid-thought, or "" (never the sources line or signature)."""
+    for para in re.split(r"\n\s*\n", story_of(text or "")):
+        for sent in re.split(r"(?<=[.!?])\s+", para.strip()):
+            sent = re.sub(r"[\s\"”’')\]]+$", "", sent.strip())
+            if not sent.endswith((".", "!", "?")) or len(sent.split()) < 4:
+                continue
+            m = DANGLING.search(sent.rstrip(".!?").rstrip())
+            if m:
+                return m.group(1).strip()
+    return ""
 
 
 CASHTAG = re.compile(r"(?<![\w$])\$([A-Z]{2,6})\b")
@@ -354,6 +409,15 @@ def _qualifier(before: str) -> str:
 
 def _figures(text: str) -> list[tuple[str, str, str | None, int, int]]:
     """(key, qualifier or "", counted noun, start, end) for every figure in the text."""
+    return list(_figures_memo(text or ""))
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _figures_memo(text: str) -> tuple[tuple[str, str, str | None, int, int], ...]:
+    return tuple(_figures_uncached(text))
+
+
+def _figures_uncached(text: str) -> list[tuple[str, str, str | None, int, int]]:
     out = []
     t = text or ""
     for m in _FIGURE.finditer(t):
@@ -439,17 +503,27 @@ years below above under sets new lows highs low high selloff sell-off slides tum
 def distinctive_names(title: str) -> set[str]:
     """The names that say who or what a headline is about (Bybaz, Nasser, Aramco, Abdel-Malek): no places, no adjectives of nationality, no
     ordinary words a Title Case Headline capitalises, none of the desk's common names."""
+    return set(_distinctive_names(title or ""))
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _distinctive_names(title: str) -> frozenset[str]:
     out = set()
-    for n in names(title):
+    for n in _names(title):
         n = re.sub(r"'s$", "", n)
         if n in COMMON_NAMES or n in PLACES or n in DEMONYMS or n in ORDINARY or n in STOP or len(n) < 4:
             continue
         out.add(n)
-    return out
+    return frozenset(out)
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _places_in(title: str) -> frozenset[str]:
+    return frozenset(w for w in re.findall(r"[a-z]+", title.lower()) if w in PLACES)
 
 
 def places_in(title: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z]+", (title or "").lower()) if w in PLACES}
+    return set(_places_in(title or ""))
 
 
 LEVEL_ASSETS = {"bitcoin", "btc", "ether", "ethereum", "eth", "solana", "xrp", "gold", "silver", "oil", "brent", "crude", "nasdaq", "dow"}
@@ -459,8 +533,13 @@ _LEVEL_SIDE = {"below": "down", "under": "down", "beneath": "down", "to": "to"}
 
 def price_levels(title: str) -> set[tuple[str, str]]:
     """(side, level) for each price level a headline says an asset went through: ("down", "$69000")."""
-    return {(_LEVEL_SIDE.get(m.group(1).lower(), "up"), _figure_key(m.group(2).replace(" ", ""))) for m in _LEVEL.finditer(title or "")
-            if m.group(1).lower() != "to"}
+    return set(_price_levels(title or ""))
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _price_levels(title: str) -> frozenset[tuple[str, str]]:
+    return frozenset((_LEVEL_SIDE.get(m.group(1).lower(), "up"), _figure_key(m.group(2).replace(" ", ""))) for m in _LEVEL.finditer(title)
+                     if m.group(1).lower() != "to")
 
 
 def same_event(a: str, b: str) -> bool:

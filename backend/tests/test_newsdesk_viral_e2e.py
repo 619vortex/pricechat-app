@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -49,6 +50,7 @@ async def _decide(db: Session, at: Any, quotes: dict[str, Any] | None = None, da
                         daily=daily_data if daily_data is not None else {})
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about the hook
 async def test_a_story_goes_out_with_its_strongest_factual_hook_on_both_platforms(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     first = AT - timedelta(minutes=30)
     quotes = {"BZ=F": _quote("BZ=F", 80.0, 83.2, first, AT), "GC=F": _quote("GC=F", 4000.0, 4080.0, first, AT)}
@@ -124,6 +126,7 @@ async def test_a_live_blog_is_never_posted(client: Any, db: Session, live: dict[
     assert live["tg"].sent == [] and live["x"].posts == []
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about follow-ups
 async def test_a_story_is_followed_for_days_and_only_new_facts_post(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     _report(live, AT)
     await _decide(db, AT)

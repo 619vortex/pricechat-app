@@ -3,7 +3,7 @@ the latency ledger, source health) and the owner's one-click actions, which all 
 
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -23,6 +23,44 @@ WINDOW = timedelta(hours=24)
 LANES = ("breaking", "emerging", "disruption", "rumor", "watch", "published", "rejected")
 ALERT_VIRAL = 75.0  # a rumour this viral is worth a person's look now
 X_ALERT_ACCOUNTS = 3  # a narrative three or more watched X accounts are posting about: a rapidly emerging event
+# 2026-11-29 (owner: "Filter irrelevant Emerging on X alerts"): the count was over the whole day and checked nothing else, so a
+# Black Hawk landing alerted 16 h after the first post. Now the accounts must post within X_ALERT_WINDOW of each other, the story must
+# be young, and it must have a concrete consequence (newsdesk.newsworthy) unless X itself is loud enough to be breaking news.
+X_ALERT_WINDOW = timedelta(minutes=90)
+X_ALERT_MAX_AGE = timedelta(hours=3)
+X_ALERT_LOUD_ACCOUNTS, X_ALERT_LOUD_WINDOW = 5, timedelta(minutes=30)
+
+
+def _at(x: dict[str, Any]) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(x.get("at")))
+    except (TypeError, ValueError):
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def x_accounts_within(xs: list[dict[str, Any]], window: timedelta, now: datetime) -> int:
+    """Distinct watched X accounts that posted in the last `window`."""
+    return len({str(x.get("outlet") or "").lower() for x in xs if (d := _at(x)) is not None and now - d <= window})
+
+
+def x_alert_ok(t: TtTopic, xs: list[dict[str, Any]], term: dict[str, Any], now: datetime) -> bool:
+    """Is this X narrative worth the owner's phone right now?"""
+    first = t.first_seen if t.first_seen is None or t.first_seen.tzinfo else t.first_seen.replace(tzinfo=timezone.utc)
+    if first is not None and now - first > X_ALERT_MAX_AGE:
+        return False
+    if x_accounts_within(xs, X_ALERT_WINDOW, now) < X_ALERT_ACCOUNTS:
+        return False
+    viral = float((term.get("viral") or {}).get("score") or 0)
+    if viral >= ALERT_VIRAL or x_accounts_within(xs, X_ALERT_LOUD_WINDOW, now) >= X_ALERT_LOUD_ACCOUNTS:
+        return True  # loud enough on X to be breaking news before anyone has written up the consequence
+    from app.newsdesk import newsworthy
+
+    summary = next((str(x.get("summary") or "") for x in xs if x.get("summary")), "")
+    try:
+        return bool(newsworthy.assess(t.title or "", summary).ok)
+    except Exception:  # noqa: BLE001 - a broken check never pages the owner
+        return False
 
 
 def _iso(d: datetime | None) -> str | None:
@@ -87,7 +125,21 @@ def controls(db: Session, s: TtSettings) -> dict[str, Any]:
     return {"newsdesk_mode": nd.mode if nd else "dry_run", "newsdesk_stop": bool(nd and nd.kill_switch), "newsdesk_automation": bool(nd and nd.automation),
             "trending_mode": s.mode, "trending_live": bool(s.live), "trending_stop": bool(s.kill_switch), "x_live": coordinate.x_live(db, s),
             "blocked": coordinate.desk_blocked(db, utcnow(), s), "fast_lane": {"evidence_min": intel.FAST_EVIDENCE, "max_age_min": intel.FAST_MAX_AGE_MIN,
-            "extra_per_day": coordinate.FAST_EXTRA_PER_DAY, "gap_min": coordinate.FAST_GAP_MINUTES}}
+            "extra_per_day": coordinate.FAST_EXTRA_PER_DAY, "gap_min": coordinate.FAST_GAP_MINUTES}, "running": experiments_running()}
+
+
+EXPERIMENTS = {"editor": ("newsdesk.editor",), "findings": ("newsdesk.findings",), "benchmark": ("newsdesk.benchmark",),
+               "radar": ("newsdesk.radar", "intel.tick", "intel.shadow")}
+
+
+def experiments_running() -> dict[str, bool]:
+    """Which optional experiments have a job running on this server (owner, 2026-12-05: hide disabled experiments). The Terminal shows
+    their tabs and panels only while one of their jobs runs; their data and settings are kept either way."""
+    from app.config.settings import get_settings
+
+    names = [n for jobs in EXPERIMENTS.values() for n in jobs]
+    off = get_settings().jobs_off(names)
+    return {k: any(j not in off for j in jobs) for k, jobs in EXPERIMENTS.items()}
 
 
 def social_status(s: TtSettings) -> list[dict[str, Any]]:
@@ -263,6 +315,8 @@ async def publish_now(db: Session, settings: Settings, runtime: Any, agent_id: i
     rule, the facts gate and the editorial bar still apply. In dry run it is recorded, not sent."""
     s = engine.settings_row(db)
     now = utcnow()
+    if _term(t).get("rumor"):  # owner, 2026-12-05: checked on the server too, not only by the greyed-out button
+        raise ValueError("Not published: this story is unverified. Wait for a reliable outlet or an official source.")
     if (why := coordinate.desk_blocked(db, now, s)) is not None:
         raise ValueError(f"Not published: {why}.")
     post = await draft(db, settings, t, text)
@@ -313,7 +367,7 @@ async def alerts(db: Session, settings: Settings, topics: list[TtTopic], now: da
         xs = [x for x in (t.sources or []) if x.get("source") == "x_accounts"]
         x_indep = len({str(x.get("outlet") or "").lower() for x in xs})
         kind = ("fast" if term.get("fast") else "rumor" if term.get("rumor") and float((term.get("viral") or {}).get("score") or 0) >= ALERT_VIRAL
-                else "x" if x_indep >= X_ALERT_ACCOUNTS else None)
+                else "x" if x_indep >= X_ALERT_ACCOUNTS and x_alert_ok(t, xs, term, now) else None)
         if kind is None or (t.id, kind) in done:
             continue
         ev, vi = term.get("evidence") or {}, term.get("viral") or {}
@@ -490,7 +544,8 @@ def merge_desk(db: Session, rows: list[dict[str, Any]], now: datetime) -> list[d
             r.setdefault("desk", info)
         if hits:
             continue
-        out.append({**desk_event_out(e), "lane": DESK_LANE.get(e.status, "watch"), "desk": info})
+        lane = "held" if "held" in (e.tg_status, e.x_status) else DESK_LANE.get(e.status, "watch")  # waiting for the owner: no picture
+        out.append({**desk_event_out(e), "lane": lane, "desk": info})
     return out
 
 
@@ -510,10 +565,16 @@ def automation_state(db: Session, s: TtSettings, now: datetime) -> dict[str, Any
     Trending's approval mode; the emergency stops are separate and stronger."""
     nd = db.get(NdSettings, 1)
     paused = (s.state or {}).get("terminal_paused")
-    stop = "News Desk emergency stop is on" if nd is not None and nd.kill_switch else "Trending stop is on" if s.kill_switch else None
+    # owner, 2026-12-05: only the emergency stop is a full stop. Trending's own stop holds Trending alone, so it is shown as that (before, it
+    # was shown as "stopped" while the News Desk and Telegram kept posting)
+    from app.newsdesk.engine import emergency_stop as engine_stop
+
+    stop = ("News Desk emergency stop is on" if nd is not None and nd.kill_switch else engine_stop(db)) or None
     attention: list[str] = []
     if stop:
         attention.append(stop)
+    elif s.kill_switch:
+        attention.append("Trending's own stop is on: trend posts are held; the News Desk and Telegram still post")
     if (why := coordinate.desk_blocked(db, now, s)) and why not in attention and not stop:
         attention.append(why[0].upper() + why[1:])
     health = (s.state or {}).get("health") or {}
@@ -570,7 +631,8 @@ def _tg_text(text: str, sources: list[dict[str, Any]]) -> str:
     return body + (f"\n\n<a href=\"{html.escape(url, quote=True)}\">Source</a>" if url else "")
 
 
-async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: str | None, *, client: Any = None) -> dict[str, Any]:
+async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: str | None, *, client: Any = None, text_ok: bool = False,
+                           transport: Any = None) -> dict[str, Any]:
     """The owner's one-click Telegram send of a Terminal story, through the channel lane's own sender: never a rumour, never with an emergency
     stop on or the lane paused, the same words checks as X, one send per story (its unique link), and not when the News Desk already has it."""
     from app.members.telegram_missions import channel_handle
@@ -617,6 +679,19 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
     srcs = [{"name": str(x.get("name") or x.get("outlet") or ""), "url": str(x.get("url") or "")} for x in (post.sources or [])][:4]
     message = {"link": link, "title": t.title, "headline": post.text.split("\n")[0][:200], "plain": post.text, "source": (srcs[0]["name"] if srcs else "Price Chat") or "Price Chat",
                "sources": srcs, "fingerprint": checks.fingerprint(t.title), "writer": "owner", "html": _tg_text(post.text, srcs)}
+    # owner, 2026-11-23: the Terminal's button carries a picture like every desk post: a licensed picture through the Visual Editor, else the
+    # source article's own preview; with neither it is not sent unless the owner chose to send the words alone (text_ok)
+    from app.newsdesk import clean
+    from app.terminal import pictures
+
+    image, pmeta = await pictures.for_topic(db, t, now, transport=transport)
+    if image and pmeta.get("style") == "clean":
+        message["html"], message["plain"] = clean.with_credit(message["html"], message["plain"], pmeta)
+    preview_url = ""  # owner, 2026-12-04 (URGENT): an article's link preview is not a picture
+    if not image:  # owner, 2026-12-04 (mandatory): no image, no publication; the Terminal's button included
+        raise ValueError("Not sent: no licensed photo or chart passed the Visual Editor. Every post needs an uploaded picture (owner, "
+                         "2026-12-04; article previews don't count): try Regenerate in the picture panel, or choose another story.")
+    message.update({"card": image, "preview": ""})
     own = client is None
     if own:
         from app.telegram.service import make_client
@@ -632,10 +707,49 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
             await client.aclose()
     if sent is None:
         raise ValueError(f"Not sent: {(tg.state or {}).get('problem') or 'Telegram did not confirm the message'}.")
-    t.parts = {**(t.parts or {}), "telegram": {"at": now.isoformat(), "message_id": sent.message_id, "post_id": sent.id, "chat": handle}}
+    picture = {"kind": "photo" if image else "link_preview" if preview_url else "text", "page": pmeta.get("page") or "", "licence": pmeta.get("licence") or "",
+               "source": pictures.source_label(pmeta) if (image or preview_url) else "none (the owner sent the words alone)",
+               "credit": pmeta.get("credit_line") or pmeta.get("credit") or ""}
+    if image and pmeta.get("kind") == "photo" and pmeta.get("url"):  # one photograph, one story (app/newsdesk/editor.reuse_problem)
+        used = [*list((tg.state or {}).get("used_photos") or []), [pmeta["url"], now.isoformat(), t.title[:200], f"terminal:{t.id}"]][-600:]
+        tg.state = {**(tg.state or {}), "used_photos": used}
+    t.parts = {**(t.parts or {}), "telegram": {"at": now.isoformat(), "message_id": sent.message_id, "post_id": sent.id, "chat": handle, "picture": picture}}
     from app.newsdesk import memory  # the story's memory across every lane
 
     memory.remember(db, "telegram", str(sent.message_id), t.title, "", now)
     db.commit()
-    logger.info("terminal telegram: topic %s -> message %s in %s (owner)", t.id, sent.message_id, handle)
-    return {"ok": True, "message_id": sent.message_id, "chat": handle}
+    logger.info("terminal telegram: topic %s -> message %s in %s (owner, picture: %s)", t.id, sent.message_id, handle, picture["kind"])
+    return {"ok": True, "message_id": sent.message_id, "chat": handle, "picture": picture}
+
+
+def release_held(db: Session, event_id: int, action: str, now: datetime) -> dict[str, Any]:
+    """The owner's decision on a News Desk post held for want of a picture (owner, 2026-11-23): "retry" looks for a picture again (the
+    library may have grown, the article's preview may work now), "text" sends the words alone because the owner chose to, "skip" drops it.
+    Both platforms that held it are released together."""
+    from app.models.newsdesk import NdPost
+    from app.newsdesk import events as nd_events
+
+    ev = db.get(NdEvent, event_id)
+    if ev is None:
+        raise ValueError("No such event.")
+    held = [p for p in ("telegram", "x") if (ev.tg_status if p == "telegram" else ev.x_status) == "held"]
+    if not held:
+        raise ValueError("This post is not held.")
+    if action not in ("retry", "skip"):  # owner, 2026-12-04: no image, no publication: "text" (words alone) is gone
+        raise ValueError("Choose retry or skip: every post needs a picture.")
+    if action == "retry":
+        ev.facts = {k: v for k, v in (ev.facts or {}).items() if k != "visual"}
+    for platform in held:
+        if action == "skip":
+            nd_events.mark(ev, platform, "skipped", "the owner skipped it (no picture)")
+        else:
+            # "queued", not "pending": the owner's release is not missed for being past the 2-hour delivery window (pending() still only
+            # looks 12 hours back, and a market figure is still re-read live before it goes)
+            nd_events.mark(ev, platform, "queued", "released by the owner: looking for a picture again")
+        if platform == "x" and ev.x_post_id:
+            post = db.get(NdPost, ev.x_post_id)
+            if post is not None and post.status == "held":
+                post.status = "skipped" if action == "skip" else "queued"
+    db.commit()
+    logger.info("terminal: held event %s -> %s (%s, owner)", ev.id, action, ", ".join(held))
+    return {"ok": True, "event": ev.id, "action": action, "platforms": held}

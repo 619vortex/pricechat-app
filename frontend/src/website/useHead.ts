@@ -7,10 +7,10 @@ export interface HeadInfo {
   siteUrl: string | null; // public origin from the dashboard; null = not decided yet (no canonical/og:url)
   image?: string | null; // absolute URL, or a path that is made absolute with siteUrl
   noindex?: boolean; // private / owner-only page: <meta name="robots" content="noindex">
-  jsonLd?: Record<string, unknown>[] | null; // structured data with site paths ("/pokemon/…"), made absolute with siteUrl
+  jsonLd?: Record<string, unknown>[] | null; // structured data with site paths ("/u/…"), made absolute with siteUrl
 }
 
-/** JSON-LD is built with site paths ("/pokemon/…"); the origin is added once it is known. */
+/** JSON-LD is built with site paths ("/u/…"); the origin is added once it is known. */
 export function absolutize<T>(v: T, origin: string): T {
   if (typeof v === "string") return (v.startsWith("/") ? `${origin.replace(/\/$/, "")}${v}` : v) as T;
   if (Array.isArray(v)) return v.map((x) => absolutize(x, origin)) as T;

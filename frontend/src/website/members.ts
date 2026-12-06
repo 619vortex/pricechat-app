@@ -160,7 +160,6 @@ export interface Passport {
   recent: XPEvent[];
   missions?: MissionView[];
   streak?: import("./streak").StreakView;
-  level_packs?: number;
   roles?: string[];  // Worker System: WORKER / MANAGER (next to the rank)
   today?: MissionView[]; // at most 3: what to do now
   more_missions?: MissionView[];

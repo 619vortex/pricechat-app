@@ -64,7 +64,7 @@ def test_redirect_follows_the_current_referral_link(client: TestClient, db: Sess
 
 def test_bot_surfaces_use_tracked_urls(db: Session) -> None:
     assert bot.referral_url(db) == "https://app.hyperliquid.xyz/join/BANTER"  # the raw link stays available
-    assert bot.footer(db).endswith(f"🎁 4% off Hyperliquid fees: {R}footer?src=tg")
+    assert bot.footer(db).endswith(f"@botpricechat · 4% off Hyperliquid fees: {R}footer?src=tg")  # one line (2026-12-01)
     assert bot.signup_block(db, "help").endswith(f"{R}help?src=tg\n\n")
     tg = TG()
     asyncio.run(bot.handle_command(db, tg, 1, 9, "/start"))  # private /start: pitch + its own button

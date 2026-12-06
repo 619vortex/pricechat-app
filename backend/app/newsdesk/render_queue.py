@@ -95,9 +95,52 @@ def enabled(state: dict[str, Any] | None) -> bool:
     return (state or {}).get("gpu_render") is not False
 
 
+# The Brand Manager, Short Market and News Desk workers on the PC share one worker token (one BmWorker row), and the other two
+# replace BmWorker.info on every claim: until 2026-12-04 that wiped the "newsdesk" key minutes after each News Desk claim, so the GPU
+# monitor said "no News Desk GPU worker has checked in" while claims arrived every few seconds. The News Desk's own check-in time is kept
+# in info[SEEN_KEY] (last_seen_at moves with ANY of the three workers), and the other claim paths keep these keys (NEWSDESK_KEYS).
+SEEN_KEY = "newsdesk_seen_at"
+NEWSDESK_KEYS = ("newsdesk", SEEN_KEY)
+
+
+def keep_newsdesk(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any]:
+    """Another worker's new info, keeping the News Desk worker's own keys from the old one."""
+    old = old or {}
+    return {**new, **{k: old[k] for k in NEWSDESK_KEYS if k in old}}
+
+
+def _touch(worker: BmWorker, now: datetime, info: dict[str, Any] | None = None) -> None:
+    cur = dict(worker.info or {})
+    if info:
+        cur["newsdesk"] = info
+    else:
+        cur.setdefault("newsdesk", {})
+    cur[SEEN_KEY] = _aware(now).isoformat()
+    worker.info = cur
+
+
+def is_newsdesk(w: BmWorker) -> bool:
+    i = w.info or {}
+    return "newsdesk" in i or SEEN_KEY in i
+
+
+def seen_at(w: BmWorker) -> datetime | None:
+    """The last News Desk claim/result/fail by this worker (older rows without the key: last_seen_at)."""
+    v = (w.info or {}).get(SEEN_KEY)
+    if v:
+        try:
+            return _aware(datetime.fromisoformat(str(v)))
+        except ValueError:
+            pass
+    return _aware(w.last_seen_at) if w.last_seen_at and "newsdesk" in (w.info or {}) else None
+
+
+def newsdesk_workers(db: Session) -> list[BmWorker]:
+    return [w for w in db.scalars(select(BmWorker).where(BmWorker.enabled.is_(True))) if is_newsdesk(w)]
+
+
 def online(db: Session, now: datetime) -> bool:
-    return any(w.last_seen_at and now - _aware(w.last_seen_at) < ONLINE and (w.info or {}).get("newsdesk")
-               for w in db.scalars(select(BmWorker).where(BmWorker.enabled.is_(True))))
+    return any((t := seen_at(w)) is not None and _aware(now) - t < ONLINE for w in newsdesk_workers(db))
 
 
 def _aware(t: datetime) -> datetime:
@@ -253,8 +296,7 @@ def expire(db: Session, now: datetime) -> int:
 def claim(db: Session, worker: BmWorker, info: dict[str, Any] | None, now: datetime | None = None) -> dict[str, Any] | None:
     now = now or utcnow()
     worker.last_seen_at = now
-    if info:
-        worker.info = {**(worker.info or {}), "newsdesk": info}
+    _touch(worker, now, info)
     expire(db, now)
     db.flush()
     for job in db.scalars(select(NdRenderJob).where(NdRenderJob.status == "queued", NdRenderJob.run_after <= now)
@@ -336,6 +378,7 @@ def complete(db: Session, job_id: int, worker: BmWorker, data: bytes, result: di
     now = now or utcnow()
     job = _own(db, job_id, worker)
     worker.last_seen_at = now
+    _touch(worker, now)
     try:
         img = Image.open(io.BytesIO(data))
         img.load()
@@ -370,6 +413,7 @@ def fail(db: Session, job_id: int, worker: BmWorker, error: str, now: datetime |
     now = now or utcnow()
     job = _own(db, job_id, worker)
     worker.last_seen_at = now
+    _touch(worker, now)
     job.error = (error or "unknown")[:500]
     if job.attempts >= job.max_attempts:
         job.status, job.finished_at = "failed", now
@@ -391,7 +435,7 @@ def background_for(db: Session, event_id: int) -> tuple[Image.Image, dict[str, A
 def health(db: Session, now: datetime | None = None) -> dict[str, Any]:
     """Admin: is the GPU PC online, what's queued, how renders went in the last 24 hours."""
     now = now or utcnow()
-    workers = [w for w in db.scalars(select(BmWorker).where(BmWorker.enabled.is_(True))) if (w.info or {}).get("newsdesk")]
+    workers = newsdesk_workers(db)
     day = list(db.scalars(select(NdRenderJob).where(NdRenderJob.created_at >= now - timedelta(hours=24))))
     done = [j for j in day if j.status == "done"]
     secs = sorted(float((j.result or {}).get("seconds") or 0) for j in done)
@@ -399,9 +443,9 @@ def health(db: Session, now: datetime | None = None) -> dict[str, Any]:
     for j in day:
         counts[j.status] = counts.get(j.status, 0) + 1
     return {
-        "workers": [{"id": w.id, "name": w.name, "online": bool(w.last_seen_at and now - w.last_seen_at < ONLINE),
-                     "last_seen_at": w.last_seen_at.isoformat() if w.last_seen_at else None, "info": (w.info or {}).get("newsdesk") or {}} for w in workers],
-        "online": any(w.last_seen_at and now - w.last_seen_at < ONLINE for w in workers),
+        "workers": [{"id": w.id, "name": w.name, "online": bool((t := seen_at(w)) and _aware(now) - t < ONLINE),
+                     "last_seen_at": t.isoformat() if (t := seen_at(w)) else None, "info": (w.info or {}).get("newsdesk") or {}} for w in workers],
+        "online": online(db, now),
         "queued": sum(1 for j in db.scalars(select(NdRenderJob).where(NdRenderJob.status.in_(("queued", "claimed"))))),
         "last_24h": counts,
         "success_rate": round(len(done) / max(1, sum(1 for j in day if j.status in ("done", "failed"))), 3),

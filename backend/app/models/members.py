@@ -13,6 +13,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, Float, ForeignKey, Index, Inte
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
+from app.telegram import destinations
 
 
 class Member(IdMixin, TimestampMixin, Base):
@@ -506,7 +507,7 @@ class ProgramSettings(IdMixin, TimestampMixin, Base):
     __tablename__ = "member_program_settings"
 
     # Invite your crew (Telegram): the community a friend must join, how long they must stay, the bonus threshold
-    crew_chat: Mapped[str] = mapped_column(String(64), default="@thepricechat", server_default="@thepricechat", nullable=False)
+    crew_chat: Mapped[str] = mapped_column(String(64), default=destinations.COMMUNITY, server_default=destinations.COMMUNITY, nullable=False)
     crew_hold_hours: Mapped[int] = mapped_column(Integer, default=24, server_default="24", nullable=False)
     crew_bonus_at: Mapped[int] = mapped_column(Integer, default=5, server_default="5", nullable=False)
 

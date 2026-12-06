@@ -55,6 +55,27 @@ _LINK = re.compile(r"(?i)(?:https?://|www\.)\S+|\b(?:t\.me|telegram\.me|telegram
 _ALLOWED = ("pricechat.live", "t.me/pricechatupdates", "t.me/botpricechat")
 
 
+# Banned words (owner, 2026-12-01: "make the telegram bot automatically delete/censor the word brather"). Telegram bots can't edit other
+# people's messages, so a message containing one is deleted (and a warning recorded, never a mute). Spelling tricks are caught too:
+# any case, a plural, letters split by spaces, dots, dashes, underscores or asterisks, and look-alike characters (@ or 4 for a, 3 for e).
+BANNED_WORDS = ("brather",)
+_LOOKALIKE = {"a": "[a@4]", "e": "[e3]", "i": "[i1!]", "o": "[o0]", "s": "[s$5]", "t": "[t7]"}
+_SEP = r"[\s._*\-]*"
+
+
+def _word_pattern(word: str) -> str:
+    return _SEP.join(f"(?:{_LOOKALIKE.get(ch, re.escape(ch))})+" for ch in word.lower()) + r"(?:s|z|es)?"
+
+
+_BANNED = re.compile(r"(?<![a-z0-9])(?:" + "|".join(_word_pattern(w) for w in BANNED_WORDS) + r")(?![a-z0-9])", re.I)
+
+
+def banned_in(text: str | None) -> str | None:
+    """The banned word in a message, as written ("" never), or None."""
+    m = _BANNED.search(text or "")
+    return m.group(0) if m else None
+
+
 def esc(s: Any) -> str:
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -258,6 +279,25 @@ async def command(db: Session, client: Any, chat_id: int, issuer_id: int, anonym
         except Exception:  # noqa: BLE001
             pass
     return text
+
+
+async def check_words(db: Session, client: Any, chat_id: int, user_id: int, name: str | None, message_id: int, text: str) -> str | None:
+    """A banned word from a non-admin: the message is deleted and a warning recorded (never a mute), like a link."""
+    found = banned_in(text)
+    if not found:
+        return None
+    try:
+        if await is_admin(client, chat_id, user_id):
+            return None
+    except Exception:  # noqa: BLE001 - Telegram didn't answer: never act on a guess
+        return None
+    text = await punish(db, client, chat_id, user_id, name, None, f"banned word: {found[:60]}", "auto", message_id)
+    if text == NEEDS_RIGHTS:
+        if chat_id not in _no_rights_logged:
+            _no_rights_logged.add(chat_id)
+            logger.warning("rules: no rights to delete a banned word in %s; give the bot Delete messages", chat_id)
+        return None
+    return text or None
 
 
 async def check_links(db: Session, client: Any, chat_id: int, user_id: int, name: str | None, message_id: int, text: str,

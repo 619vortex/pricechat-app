@@ -36,7 +36,7 @@ def test_chat_bubble_shows_the_public_group_only_first_names_no_bots(client: Tes
     _msg(db, public, 6, "btc looking strong", "Dana", reply_to_message_id=2)
     db.add(GrowthSnapshot(kind="telegram_chat", subject="-100222", label="Price Chat", taken_at=utcnow(), members=119, source="bot_api"))
     db.commit()
-    from app.pokemon import history
+    from app.services import cache as history
 
     history.invalidate()
     chat = client.get("/api/website/chat").json()  # public: no admin login needed

@@ -3,7 +3,6 @@
 - Hyperliquid (app/tradingos/market.py): the biggest 24h moves among liquid perpetuals, extreme funding, and 7-day open
   interest swings from Price Chat's own recorder (app/tradingos/oi.py), each with a real 48-hour price chart.
 - CoinGecko's trending list (/search/trending: the most searched coins on CoinGecko in the last 24 hours).
-- The Pokémon Top 100 (app/pokemon/top100.py): a card entering the ranking.
 - The Price Chat community: this week's totals only (new members, verified missions). Never an individual member.
 
 Every number in a brief comes straight from the source; a brief also carries `stat` (the one number its "big number"
@@ -122,7 +121,11 @@ def hyperliquid(db: Session, md: Any, now: datetime) -> list[Any]:
                              "stat": {"value": abs(round(pct, 1)), "prefix": "+" if pct > 0 else "-", "suffix": "%", "decimals": 1,
                                       "kicker": "OPEN INTEREST · 7D"},
                              "chart": _chart(md, m.coin), "market_visual_hint": "oi", "images": [], "sources": [HL_SOURCE]}))
-    out += liquidation_topics(db, now, {m.coin for m in top})
+    # liquidations are stored under the venues' coin (PEPE), the market list uses Hyperliquid's (kPEPE): compare like with like
+    # (2026-11-29: every flush on a 1000-multiplier coin was dropped here)
+    from app.tradingos.structure import liq_coin
+
+    out += liquidation_topics(db, now, {liq_coin(m.coin) for m in top} | {m.coin for m in top})
     return out
 
 
@@ -134,8 +137,54 @@ LIQ_REVIEW_USD = 500_000_000  # kept for reference: the ceilings and the history
 LIQ_COIN = re.compile(r"[A-Z0-9]{2,15}")  # a coin symbol; "BTCUSD_PERP" is a contract and means the record was mis-keyed
 
 
+_HOUR_MARKET: dict[tuple[str, int], dict[str, float] | None] = {}  # (coin, hour) -> the hour's market on Hyperliquid (one read per coin-hour)
+
+
+def hour_market(coin: str, since_ms: int, fetch: Any = None) -> dict[str, float] | None:
+    """The hour of a liquidation flush on Hyperliquid against the coin's own week (owner, 2026-11-23: a liquidation figure is judged
+    against that hour's market): {range_ratio, volume_ratio, volume_usd}. The last two hourly candles (the flush's 60 minutes span two)
+    against every two-candle window of the week before, by median. None when Hyperliquid can't be read or doesn't list the coin."""
+    import statistics
+
+    key = (coin, since_ms // 3_600_000)
+    if key in _HOUR_MARKET:
+        return _HOUR_MARKET[key]
+    try:
+        if fetch is None:
+            def fetch(req: dict[str, Any]) -> Any:
+                with httpx.Client(timeout=6) as c:
+                    r = c.post("https://api.hyperliquid.xyz/info", json=req)
+                    r.raise_for_status()
+                    return r.json()
+        start = since_ms - 7 * 24 * 3_600_000
+        rows = fetch({"type": "candleSnapshot", "req": {"coin": coin, "interval": "1h", "startTime": start, "endTime": since_ms + 2 * 3_600_000}}) or []
+        if len(rows) < 26 and not coin.startswith("k"):  # a 1000-multiplier coin is kPEPE on Hyperliquid, PEPE in the liquidation record
+            rows = fetch({"type": "candleSnapshot", "req": {"coin": "k" + coin, "interval": "1h", "startTime": start,
+                                                            "endTime": since_ms + 2 * 3_600_000}}) or rows
+        bars = [(int(b["t"]), float(b["h"]), float(b["l"]), float(b["o"]), float(b["c"]), float(b["v"])) for b in rows]
+        bars.sort()
+        if len(bars) < 26:
+            out = None
+        else:
+            def window(a: tuple, b: tuple) -> tuple[float, float]:
+                hi, lo, op = max(a[1], b[1]), min(a[2], b[2]), a[3]
+                return ((hi - lo) / op if op > 0 else 0.0), a[5] * a[4] + b[5] * b[4]
+            now_rng, now_vol = window(bars[-2], bars[-1])
+            past = [window(bars[i], bars[i + 1]) for i in range(len(bars) - 3)]
+            mr, mv = statistics.median(r for r, _ in past), statistics.median(v for _, v in past)
+            out = {"range_ratio": now_rng / mr if mr > 0 else 0.0, "volume_ratio": now_vol / mv if mv > 0 else 0.0, "volume_usd": now_vol}
+    except Exception as e:  # noqa: BLE001 - unreadable: the rule without the market's context (it holds)
+        logger.info("liquidations: Hyperliquid candles for %s unreadable (%s)", coin, type(e).__name__)
+        out = None
+    _HOUR_MARKET[key] = out
+    while len(_HOUR_MARKET) > 500:
+        _HOUR_MARKET.pop(next(iter(_HOUR_MARKET)))
+    return out
+
+
 def _liq_implausible(db: Session, coin: str, total: float, since_ms: int) -> str:
-    """app/newsdesk/safety.liquidation_problem against the coin's recorded hours of the last week (before this hour)."""
+    """app/newsdesk/safety.liquidation_problem against the coin's recorded hours of the last week (before this hour) and, when that alone
+    would hold it, against the same hour's market on Hyperliquid (a real squeeze is believed; a figure larger than the hour's trading is not)."""
     from app.models.tradingos import TsLiquidation
     from app.newsdesk import safety
 
@@ -144,7 +193,67 @@ def _liq_implausible(db: Session, coin: str, total: float, since_ms: int) -> str
     for t, usd in db.execute(select(TsLiquidation.t, TsLiquidation.usd).where(TsLiquidation.coin == coin, TsLiquidation.t >= week,
                                                                              TsLiquidation.t < since_ms)).all():
         hours[int(t) // 3_600_000] = hours.get(int(t) // 3_600_000, 0.0) + float(usd or 0)
-    return safety.liquidation_problem(coin, total, [v for v in hours.values() if v > 0])
+    history = [v for v in hours.values() if v > 0]
+    why = safety.liquidation_problem(coin, total, history)
+    if "ceiling" in why:
+        return why  # above the absolute ceiling: no market context changes that
+    # 2026-11-24: always against the same contract's hour on a recorded venue (one read per coin-hour, cached), so a unit error is caught
+    # even for a coin with a short history, and a thin coin's real flush isn't held for being "N times its typical hour"
+    market = venue_hour_market(coin, since_ms) or hour_market(coin, since_ms)
+    return safety.liquidation_problem(coin, total, history, market) if market else why
+
+
+_VENUE_MARKET: dict[tuple[str, int], dict[str, Any] | None] = {}  # (coin, hour) -> the same contract's hour on OKX
+
+
+def venue_hour_market(coin: str, since_ms: int, fetch: Any = None) -> dict[str, Any] | None:
+    """The hour of a liquidation flush on the SAME contract at a venue whose liquidations we record: OKX's {coin}-USDT-SWAP (it lists the
+    crypto, stock and metal perpetuals Binance and Bybit liquidate: NVDA, XAG, XAU, SOXS, SNDK...; production on Railway can read OKX,
+    not Binance). {range_ratio, volume_ratio, volume_usd, venue}: the two hourly candles the 60 minutes span, against every two-candle
+    window of the week before, by median; volume_usd is the quote (USDT) value traded. None when OKX can't be read or doesn't list it."""
+    import statistics
+
+    key = (coin, since_ms // 3_600_000)
+    if key in _VENUE_MARKET:
+        return _VENUE_MARKET[key]
+    out: dict[str, Any] | None = None
+    try:
+        if fetch is None:
+            def fetch(inst: str, after_ms: int) -> list[list[str]]:
+                with httpx.Client(timeout=6, headers={"User-Agent": "PriceChat/1.0 (+https://pricechat.live)"}) as c:
+                    r = c.get("https://www.okx.com/api/v5/market/history-candles",
+                              params={"instId": inst, "bar": "1H", "after": str(after_ms), "limit": "100"})
+                    r.raise_for_status()
+                    body = r.json()
+                    return list(body.get("data") or []) if str(body.get("code")) == "0" else []
+        inst, end = f"{coin}-USDT-SWAP", since_ms + 2 * 3_600_000 + 1
+        rows: list[list[str]] = []
+        after = end
+        for _ in range(2):  # 200 hours: the week before plus the flush
+            page = fetch(inst, after)
+            if not page:
+                break
+            rows += page
+            after = int(page[-1][0])
+        # OKX candle: [ts, open, high, low, close, vol, volCcy, volCcyQuote, confirm], newest first
+        bars = sorted({int(b[0]): (int(b[0]), float(b[2]), float(b[3]), float(b[1]), float(b[4]), float(b[7])) for b in rows
+                       if int(b[0]) <= since_ms + 3_600_000}.values())
+        if len(bars) >= 26:
+            def window(a: tuple, b: tuple) -> tuple[float, float]:
+                hi, lo, op = max(a[1], b[1]), min(a[2], b[2]), a[3]
+                return ((hi - lo) / op if op > 0 else 0.0), a[5] + b[5]
+            now_rng, now_vol = window(bars[-2], bars[-1])
+            past = [window(bars[i], bars[i + 1]) for i in range(max(0, len(bars) - 170), len(bars) - 3)]
+            mr, mv = statistics.median(r for r, _ in past), statistics.median(v for _, v in past)
+            out = {"range_ratio": now_rng / mr if mr > 0 else 0.0, "volume_ratio": now_vol / mv if mv > 0 else 0.0, "volume_usd": now_vol,
+                   "venue": "OKX"}
+    except Exception as e:  # noqa: BLE001 - unreadable: Hyperliquid, then the history rule alone
+        logger.info("liquidations: OKX candles for %s unreadable (%s)", coin, type(e).__name__)
+        out = None
+    _VENUE_MARKET[key] = out
+    while len(_VENUE_MARKET) > 500:
+        _VENUE_MARKET.pop(next(iter(_VENUE_MARKET)))
+    return out
 
 
 def liquidation_topics(db: Session, now: datetime, listed: set[str] | None = None) -> list[Any]:
@@ -233,35 +342,6 @@ async def coingecko_trending(client: httpx.AsyncClient, now: datetime) -> list[A
     return out
 
 
-def top100_entries(db: Session, now: datetime) -> list[Any]:
-    from app.brand_manager.discovery import Topic
-    from app.models.pokemon import PokemonCard, PokemonTop100Event
-    from app.pokemon.service import card_out
-
-    out = []
-    rows = db.scalars(select(PokemonTop100Event).where(PokemonTop100Event.kind == "entered", PokemonTop100Event.at >= now - timedelta(days=7),
-                                                       PokemonTop100Event.rank.is_not(None)).order_by(PokemonTop100Event.rank).limit(3))
-    for e in rows:
-        card = db.get(PokemonCard, e.card_id)
-        if card is None:
-            continue
-        c = card_out(card, light=True)
-        name = f"{c['name']} ({c['set_name']}, {c['year']})"
-        out.append(Topic("pokemon_market", f"{c['name']} just entered the Price Chat Pokémon Top 100 at #{e.rank}", _key("pktop", c["id"], e.rank),
-                         0.95 + (100 - int(e.rank)) / 400, {
-                             "headline": f"{c['name']} enters the Pokémon Top 100 at #{e.rank}", "card": c,
-                             "facts": [{"text": f"{name} entered the Price Chat Pokémon Top 100 at rank #{e.rank} on {e.at:%B %d, %Y}.",
-                                        "source": "Price Chat Pokémon Top 100"},
-                                       {"text": "The Top 100 ranks vintage (1996-2003) PSA 10 cards by estimated market cap: PSA 10 market "
-                                                "price times PSA 10 population.", "source": "Price Chat Pokémon Top 100"},
-                                       {"text": "PSA 10 is PSA's highest grade, called Gem Mint.", "source": "PSA grading standards"}],
-                             "numbers": {"rank": int(e.rank), "year": c.get("year")},
-                             "stat": {"value": int(e.rank), "prefix": "#", "suffix": "", "decimals": 0, "kicker": "POKÉMON TOP 100"},
-                             "images": [{"url": c["image_url"], "credit": "Card image"}] if c.get("image_url") else [],
-                             "sources": [{"name": "Price Chat Pokémon Top 100", "url": "https://pricechat.live/pokemon"}]}))
-    return out
-
-
 def community_week(db: Session, now: datetime) -> list[Any]:
     """This week's community totals (aggregates only: no names, no individual accounts)."""
     from app.brand_manager.discovery import Topic
@@ -269,8 +349,10 @@ def community_week(db: Session, now: datetime) -> list[Any]:
 
     since = now - timedelta(days=7)
     try:
-        new = int(db.scalar(select(func.count()).select_from(Member).where(Member.created_at >= since)) or 0)
-        total = int(db.scalar(select(func.count()).select_from(Member)) or 0)
+        from app.members.gummy_passport import human  # people only: GUMMY's official account isn't a member who joined
+
+        new = int(db.scalar(select(func.count()).select_from(Member).where(Member.created_at >= since, human(db))) or 0)
+        total = int(db.scalar(select(func.count()).select_from(Member).where(human(db))) or 0)
         actions = int(db.scalar(select(func.count()).select_from(ReputationEvent).where(ReputationEvent.created_at >= since)) or 0)
     except Exception:  # noqa: BLE001
         return []

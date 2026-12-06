@@ -93,7 +93,7 @@ describe("Read & Earn", () => {
   it("keeps everything in ONE card: account, today's XP, the post with its context and media, actions and Up next", async () => {
     serve({ "/api/members/me/x-feed": feed([
       item({ media: [{ type: "photo", url: "https://pbs.twimg.com/media/a.jpg", width: 1200, height: 675, alt: "A chart" }] }),
-      item({ id: "2", kind: "post", parent: null, replying_to: null, text: "Pokémon cards are outperforming your portfolio. 😭" }),
+      item({ id: "2", kind: "post", parent: null, replying_to: null, text: "Gold is outperforming your portfolio. 😭" }),
     ], { remaining: 2, today: { earned: 3, cap: 10, read: 3, per_post: 1 } }) });
     const { container } = await mount();
     const box = container.querySelector(".xf-box")!;
@@ -107,7 +107,7 @@ describe("Read & Earn", () => {
     expect(box.querySelector(".xf-metrics")!.textContent).toContain("Read the replies on X");
     expect(box.querySelector(".xf-read-label")!.textContent).toBe("Reading · +1 XP");
     expect(box.querySelector(".xf-next")).toBeTruthy(); // Up next lives INSIDE the card
-    expect([...box.querySelectorAll(".xf-next-text")].map((e) => e.textContent)).toEqual(["Pokémon cards are outperforming your portfolio. 😭"]);
+    expect([...box.querySelectorAll(".xf-next-text")].map((e) => e.textContent)).toEqual(["Gold is outperforming your portfolio. 😭"]);
     expect(box.querySelector(".xf-foot")!.textContent).toContain("support only");
   });
 

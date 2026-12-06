@@ -23,6 +23,7 @@ from app.db.base import utcnow
 from app.members import referrals
 from app.members import xp as ledger
 from app.models.members import CrewReferral, LinkedIdentity, Member, ReputationEvent
+from app.telegram import destinations
 
 START_PREFIX = "crew_"
 REWARD_RULE = "referral.telegram"
@@ -41,8 +42,8 @@ def share_url(link: str) -> str:
 
 
 def community_url(db: Session) -> str:
-    chat = referrals.program(db).crew_chat or "@thepricechat"
-    return f"https://t.me/{chat.lstrip('@')}" if chat.startswith("@") else "https://t.me/thepricechat"
+    chat = referrals.program(db).crew_chat or destinations.COMMUNITY
+    return destinations.link(chat) if chat.startswith("@") else destinations.link(destinations.COMMUNITY)
 
 
 def _in(info: dict[str, Any]) -> bool:

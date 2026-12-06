@@ -257,9 +257,9 @@ def test_x_own_text_after_a_re_read_keeps_the_reference_and_market_data_line(mon
     ev.virality = 74.0
     b = events.brief_of(ev, T203)
     text, _, told, _ = engine.x_words(ev, b, [], ["Yahoo Finance"], package=False)  # the package was dropped: the figures changed
-    assert "22,824.39" in text and "Market data: Yahoo Finance, 20:00 UTC, intraday (US market open)." in text
+    assert text == "Nasdaq falls more than 4%."  # owner, 2026-12-03: one sentence, from the fresh figures
     assert network.x_length(text) <= network.X_LIMIT
-    assert checks.check_post(text, source_text=told, source_names=["Yahoo Finance"]).ok
+    assert checks.check_post(text, source_text=told, source_names=[]).ok
 
 
 async def test_a_silver_move_gets_its_bullion_photograph_after_the_yahoo_check(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:

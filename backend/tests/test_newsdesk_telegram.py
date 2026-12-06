@@ -327,11 +327,12 @@ def crash(now: datetime, *, minutes_ago: int = 0) -> dict[str, sources.Quote]:
     return {"BTC-USD": quote("BTC-USD", 70000, 60000, now - timedelta(minutes=minutes_ago), hours=1)}
 
 
-async def test_a_live_crash_goes_out_with_the_same_headline_on_both_platforms_as_a_card(db: Session) -> None:
+async def test_a_live_crash_goes_out_with_the_same_headline_on_both_platforms_under_its_picture(db: Session) -> None:
     now = utcnow()
     tg = Tg()
     await run(db, tg, now, quotes=crash(now))
     sent = tg.sent[0]
+    # owner, 2026-12-04: no image, no publication (never text only): the words go as the uploaded picture's caption
     assert sent["card"] is True and "🚨 BREAKING: BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" in sent["text"] and "matched against Hyperliquid" in sent["text"]
     ev = db.scalars(select(NdEvent)).one()
     assert rows(db)[0].story_link == f"event:{ev.id}" and rows(db)[0].writer == "market"
@@ -385,11 +386,13 @@ async def test_routine_pr_stays_out_even_when_it_mentions_a_chaos_word(db: Sessi
     assert tg.sent == []
 
 
-async def test_a_refused_card_still_goes_out_as_text_once(db: Session) -> None:
+async def test_a_crash_whose_picture_telegram_refuses_is_never_sent_as_text(db: Session) -> None:
+    """Owner, 2026-12-04 (replaces 2026-12-01 text only): no picture, no publication. Telegram refusing the picture means nothing goes
+    out: never the words alone, never an article preview, never a drawn card."""
     now = utcnow()
     tg = Tg(photo_fail=TelegramRequestError("Telegram rejected sendPhoto: bad image"))
     await run(db, tg, now, quotes=crash(now))
-    assert len(tg.sent) == 1 and tg.sent[0]["card"] is False and rows(db)[0].status == "delivered"
+    assert tg.sent == [] and rows(db) == []
 
 
 # --- rights, failures, limits ---------------------------------------------------------------------------------------

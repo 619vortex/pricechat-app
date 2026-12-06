@@ -77,7 +77,7 @@ def listing(db: Session, uid: int) -> str:
     if not rows:
         return "No active alerts. " + USAGE
     return (f"<b>Your alerts</b> ({len(rows)}/{MAX_ACTIVE})\n" + "\n".join(f"#{a.id} {_describe(a)}" for a in rows)
-            + "\n\nRemove: /alert off 3 · /alert off all")
+            + f"\nRemove: /alert off {rows[0].id} · /alert off all")
 
 
 def remove(db: Session, uid: int, words: list[str]) -> str:

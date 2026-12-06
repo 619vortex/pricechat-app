@@ -213,9 +213,14 @@ async def test_post_203_as_telegram_and_x_send_it_now(db: Session, wall_street: 
 
     desk_running(db, T203, {})
     quotes = quotes_at(T203)
+
+    async def agrees(item: dict[str, Any], price: float, *a: Any, **kw: Any) -> tuple[bool, str]:
+        return True, f"second market {price:,.2f} vs Yahoo {price:,.2f}: 0.00% apart"
+
     await events.decide(db, T203, quotes=quotes, watchlist=INDICES, categories={}, desk_state=engine.settings_row(db).state, liquidations=False,
-                        second_opinion=None, daily={})
+                        second_opinion=agrees, daily={})
     [ev] = list(db.scalars(select(NdEvent).where(NdEvent.kind == "market")))
+    assert ev.facts["two_sources"] is True
     if ev.status != "released":  # the slot plan is not what is under test: release it as the 00:00 Dubai slot did
         ev.status, ev.released_at, ev.slot = "released", T203, "slot"
         db.commit()
@@ -232,19 +237,19 @@ async def test_post_203_as_telegram_and_x_send_it_now(db: Session, wall_street: 
     assert out["sent"], out
     assert tg.sent[0]["card"] and Image.open(io.BytesIO(tg.sent[0]["image"])).size  # the picture went with the post
     text = tg.sent[0]["text"]
-    for figure in ("22,824.39", "6,966.75", "23,879.20", "7,175.83", "4.4%", "2.9%", "Market data: Yahoo Finance"):
-        assert figure in text, (figure, text)
+    assert "Nasdaq drops more than 4%." in text, text  # owner, 2026-12-03: one sentence, the lead market
     assert "24 hours" not in text.lower() and "Price from Yahoo Finance" not in text
     assert ev.facts["visual"]["kind"] == "photo" and ev.facts["visual"]["library"] == "stocks" and wall_street
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, T203 + timedelta(seconds=60))
     db.refresh(ev)
     x_text = db.get(NdPost, ev.x_post_id).text
-    assert ev.x_status == "dry_run" and "22,824.39" in x_text and "4.4%" in x_text  # X prints Telegram's figures, read a moment before
+    assert ev.x_status == "dry_run" and "more than 4%" in x_text and "22,824.39" not in x_text  # owner, 2026-12-06: X says the same rounded move
 
 
 @pytest.mark.parametrize("style", ["clean", "wire", "classic"])
 async def test_every_post_style_prints_the_levels_the_reference_and_the_market_data_line(db: Session, wall_street: list[str],
-                                                                                         monkeypatch: pytest.MonkeyPatch, style: str) -> None:
+                                                                                         monkeypatch: pytest.MonkeyPatch, style: str,
+                                                                                         stand_in_photo: None) -> None:
     from app.newsdesk import network
     from app.newsdesk import telegram as lane
 
@@ -259,9 +264,8 @@ async def test_every_post_style_prints_the_levels_the_reference_and_the_market_d
     assert msg is not None, why
     x = ev.facts["package"]["x_text"]
     for text in (msg["html"].replace("&amp;", "&"), x):
-        for figure in ("22,824.39", "6,966.75", "4.4%", "2.9%", "Market data: Yahoo Finance, 20:00 UTC, intraday (US market open)."):
-            assert figure in text, (style, figure, text)
-    assert "Change from Thursday's close: Nasdaq 23,879.20, S&P 500 7,175.83." in msg["html"].replace("&amp;", "&")
+        assert "Nasdaq drops more than 4%." in text, (style, text)  # owner, 2026-12-03: one sentence in every style
+        assert "Market data" not in text and "Change from" not in text
 
 
 # --- pictures for Yahoo-measured stock and index posts --------------------------------------------------------------------------
@@ -377,7 +381,7 @@ async def test_x_never_publishes_a_queued_post_built_from_the_2047_price(db: Ses
     assert result == engine.STALE and post.status == "expired" and "20:47 UTC" in post.error
 
 
-async def test_the_urgency_line_survives_beside_the_market_data_line(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_urgency_line_survives_beside_the_market_data_line(db: Session, monkeypatch: pytest.MonkeyPatch, stand_in_photo: None) -> None:
     """2026-11-20's silver crash (tests/test_market_urgency_20261120.py): the clean caption keeps "no one-day drop this large ... since
     June 2026" and now also says what the change is measured from and where the price came from."""
     import time

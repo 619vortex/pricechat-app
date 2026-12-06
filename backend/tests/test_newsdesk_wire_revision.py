@@ -65,26 +65,39 @@ def test_clean_is_the_default_and_wire_is_opt_in(db: Session, monkeypatch: pytes
     assert events.policy(engine.settings_row(db).state).wire
 
 
+def _news_shape(telegram_plain: str, x_text: str) -> None:
+    """The owner's news format (2026-12-04): one short headline, a blank line, the source and @thepricechat on one line (Telegram); the
+    headline and at most a "Source:" line (X). No description or context sentence, no link on X."""
+    parts = telegram_plain.split("\n\n")
+    assert len(parts) == 2 and parts[1].endswith("@thepricechat") and "\n" not in parts[1], telegram_plain
+    xparts = x_text.split("\n\n")
+    assert 1 <= len(xparts) <= 2 and all(x.startswith("Source") for x in xparts[1:]) and "http" not in x_text, x_text
+
+
 @pytest.mark.parametrize("case", cases.CASES, ids=[c["name"] for c in cases.CASES])
-async def test_clean_output_is_byte_for_byte_what_production_writes(case: dict[str, Any]) -> None:
-    # written by 1374981's code, regenerated 2026-11-15 for the owner's caption rules (sources and @thepricechat on one last line, each
-    # cashtag once and one at most): every difference against the 1374981 golden was read; the words and the checks' verdicts are unchanged
-    # 2026-11-16: custody and saudi re-cased by the shared name-safe casing ("riyadh" -> "Riyadh", "pre-War" -> "pre-war", "Bank says" -> "bank says")
-    golden = json.loads((HERE / "newsdesk_clean_golden_20261115.json").read_text(encoding="utf-8"))[case["name"]]
+async def test_clean_news_output_follows_the_owners_news_format(case: dict[str, Any]) -> None:
+    # Was: byte-for-byte the 2026-11-15 golden (newsdesk_clean_golden_20261115.json: headline, context sentence, clickable sources). Owner,
+    # 2026-12-04: a news post is the picture, one short headline, its source and @thepricechat; no description, no context sentence, no
+    # article link on X, and no JUST IN / BREAKING on a scheduled slot's post. The desk's own factual headline publishes (GPU writer offline).
     ev, rows = cases.build(case, NdEvent)
     pkg = await network.package(ev, settings=None, rows=rows, x_links=True, style="clean")
-    assert {"telegram_html": pkg.telegram_html, "telegram_plain": pkg.telegram_plain, "x_text": pkg.x_text, "ok": pkg.ok} == golden
+    assert pkg.ok, [c for c in pkg.checks if not c["passed"]]
+    _news_shape(pkg.telegram_plain, pkg.x_text)
+    assert "JUST IN" not in pkg.telegram_plain and "JUST IN" not in pkg.x_text  # every case is a slot post
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the style
 async def test_with_no_style_chosen_the_lane_posts_clean(client: Any, db: Session, live: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     monkeypatch.setattr(network, "DEFAULT_STYLE", _real_default())
     _released(db, "c1", "Deutsche Bank's Bitcoin and Ether Custody Is Open to Clients, Bank Says", cases.CASES[0]["rows"][0][3],
               [("Unchained", cases.CASES[0]["rows"][0][1])], label="")
     tg = TextTg()
     await lane.tick(db, get_settings(), tg, NOW)
-    assert tg.sent[0]["caption"].endswith(' · <a href="https://t.me/thepricechat">@thepricechat</a>')  # clean's shape: sources · @thepricechat, one line
-    # no photo of the bank itself here and no stand-in: a clean text post (2026-11-16), still the clean style
-    assert tg.sent[0]["image"] is None and db.scalars(select(NdEvent)).one().facts["visual"] == {"style": "clean", "kind": "text", "layout": "text"}
+    cap = tg.sent[0]["caption"]
+    assert re.sub(r"<[^>]+>", "", cap.split("\n\n")[-1]).endswith("@thepricechat") and len(cap.split("\n\n")) == 2  # clean's news shape: headline, then source · @thepricechat
+    # under an uploaded picture (a stand-in here), still the clean style; never the article's link preview (owner, 2026-12-04)
+    assert tg.sent[0]["image"] is not None and "preview_url" not in tg.sent[0]
+    assert db.scalars(select(NdEvent)).one().facts["visual"]["style"] == "clean"
 
 
 # ================================================================ 1. casing and qualifiers
@@ -263,6 +276,7 @@ def wired(db: Session, live: dict[str, Any]) -> dict[str, Any]:  # noqa: F811
     return live
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a picture, so the story reaches the editor's final check
 async def test_talks_ahead_of_a_meeting_never_go_out(client: Any, db: Session, wired: dict[str, Any]) -> None:
     # News Desk post 116 (X 2121519072441467219, 2026-11-14): "JUST IN: China, US discuss tariffs, farm trade ahead of Xi-Trump meeting"
     # was talks before a meeting, no outcome. The final editorial check holds it on both platforms (owner, 2026-11-16).
@@ -272,21 +286,24 @@ async def test_talks_ahead_of_a_meeting_never_go_out(client: Any, db: Session, w
     await lane.tick(db, get_settings(), tg, NOW)
     assert tg.sent == []
     note = db.scalars(select(NdEvent)).one().tg_note or ""
-    assert "routine statement or talks with no outcome" in note or "not newsworthy" in note  # 2026-11-18: the newsworthiness gate says so first
+    assert "not worth a post: nothing happened" in note  # 2026-11-23: the editor's verdict (importance), the same as at release
 
 
-async def test_just_in_goes_out_as_one_short_text_post(client: Any, db: Session, wired: dict[str, Any]) -> None:
+@pytest.mark.usefixtures("stand_in_photo")  # owner, 2026-12-04: no image, no publication (never a text-only post)
+async def test_just_in_goes_out_as_one_short_post_under_its_picture(client: Any, db: Session, wired: dict[str, Any]) -> None:
     rows = cases.CASES[2]["rows"][0]
-    _released(db, "j1", rows[2], rows[3], [(rows[0], rows[1])], label=brief.JUST_IN, age=6, evidence="attributed")
+    # a fresh development between slots: JUST IN is never a scheduled slot's label (owner, 2026-12-04)
+    _released(db, "j1", rows[2], rows[3], [(rows[0], rows[1])], label=brief.JUST_IN, age=6, evidence="attributed", slot="breaking")
     tg = TextTg()
     sent = await lane.tick(db, get_settings(), tg, NOW)
-    assert sent["sent"] == 501 and tg.sent[0]["image"] is None
+    assert sent["sent"] == 501 and tg.sent[0]["image"] is not None and "preview_url" not in tg.sent[0]
     assert tg.sent[0]["caption"] == (
         "<b>JUST IN:</b> Bitcoin $BTC breaks below $70,000 as liquidations sweep through leveraged longs. More than $1 billion in crypto "
         "positions were forced shut in 12 hours as bitcoin broke below $70,000.\n\n"
         '🔗 <a href="https://unchainedcrypto.com/bitcoin-breaks-below-70000-as-liquidations-sweep-through-leveraged-longs/">Unchained</a> · <a href="https://t.me/thepricechat">@thepricechat</a>')
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about threading
 async def test_an_update_replies_to_the_original_telegram_message(client: Any, db: Session, wired: dict[str, Any]) -> None:
     parent = _released(db, "p1", "Bybaz exchange hacked for $40 million", "Bybaz said hackers drained $40 million from a hot wallet.",
                        [("CoinDesk", "https://www.coindesk.com/business/2026/11/14/bybaz-hacked")], topic="hack")
@@ -301,14 +318,14 @@ async def test_an_update_replies_to_the_original_telegram_message(client: Any, d
     assert tg.sent[0]["caption"].startswith("<b>UPDATE:</b> Bybaz halts all withdrawals after $40M hack.")
 
 
-async def test_a_story_with_no_real_picture_goes_text_only(client: Any, db: Session, wired: dict[str, Any]) -> None:
+async def test_a_story_with_no_real_picture_is_held(client: Any, db: Session, wired: dict[str, Any]) -> None:
+    """Owner, 2026-12-04: no image, no publication, and an article's link preview is not a picture: the story is held, nothing is sent."""
     r = cases.CASES[0]["rows"]
-    _released(db, "t1", r[0][2], " ".join(x[3] for x in r), [(x[0], x[1]) for x in r], age=480)
+    _released(db, "t1", r[0][2], " ".join(x[3] for x in r), [(x[0], x[1]) for x in r], age=60)  # fresh: an old one is dropped first (12-04)
     tg = TextTg()
     await lane.tick(db, get_settings(), tg, NOW)
-    cap = tg.sent[0]["caption"]
-    assert tg.sent[0]["image"] is None and cap.startswith("Deutsche Bank's Bitcoin $BTC and Ether $ETH custody is open to clients, bank says.\n\n🔗 ")
-    assert db.scalars(select(NdEvent)).one().facts["visual"] == {"style": "wire", "kind": "text", "layout": "text"}
+    ev = db.scalars(select(NdEvent)).one()
+    assert tg.sent == [] and ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held"
 
 
 def _points(start: float, end: float, n: int = 97) -> list[list[float]]:
@@ -369,7 +386,8 @@ async def test_no_chart_when_the_candles_dont_show_what_the_headline_says(client
     _released(db, "c2", BTC70[2], BTC70[3], [(BTC70[0], BTC70[1])], label=brief.JUST_IN, age=37, evidence="attributed")
     tg = TextTg()
     await lane.tick(db, get_settings(), tg, NOW, writer_transport=_yahoo(71_800.0, 72_600.0))  # never below $70,000 in these candles
-    assert tg.sent[0]["image"] is None and db.scalars(select(NdEvent)).one().facts["visual"]["layout"] == "text"
+    # no chart that agrees and no photo: held (owner, 2026-12-04: never the article's link preview, never text only)
+    assert tg.sent == [] and db.scalars(select(NdEvent)).one().facts["visual"]["kind"] == "held"
 
 
 @pytest.mark.parametrize("text,start,end,ok", [

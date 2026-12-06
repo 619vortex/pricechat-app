@@ -35,7 +35,9 @@ http_logger = logging.getLogger("pricechat.http")
 
 SLOW_REQUEST_MS = 1000.0
 # answers that wait on purpose (long-polls): never "slow"
-LONG_POLL_ROUTES = frozenset({"/api/vortex/claim"})
+# routes that wait on purpose (long polls): never "SLOW". The desktop Invite Manager's /pc/next holds ~25 s by design; it was 520 of the
+# 582 SLOW lines in 90 minutes of production logs (audit 2026-12-01), burying the real ones
+LONG_POLL_ROUTES = frozenset({"/api/vortex/claim", "/api/invite-manager/pc/next"})
 # not counted towards the error rate: the public uptime check answers 503 on purpose when something else is down
 UNCOUNTED_ROUTES = frozenset({"/api/health/public", "/api/health/live"})
 _RID = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
@@ -71,7 +73,7 @@ def request_id(scope: dict[str, Any]) -> str:
 
 
 def route_of(scope: dict[str, Any]) -> str:
-    """The matched route's template (/api/pokemon/cards/{card_id}); never the raw path (ids, tokens, names)."""
+    """The matched route's template (/api/members/predictions/{question_id}/vote); never the raw path (ids, tokens, names)."""
     route = scope.get("route")
     path = getattr(route, "path", None)
     return path if isinstance(path, str) and path else "unmatched"
@@ -222,13 +224,16 @@ def _ago(now: datetime, then: datetime | None) -> str:
 # /api/health, the Admin "Background jobs" card (GET /api/jobs/monitors) and the startup log show the same states, so they
 # are useful even before the owner alert chat is set.
 STORIES_QUIET = timedelta(hours=3)  # the News Desk stored no new story
-TG_QUIET = timedelta(hours=12)  # the News Desk's Telegram lane delivered nothing to the channel
-TG_HOURS = range(9, 23)  # UTC hours the Telegram silence is judged in (stories are mostly written by day)
+# the News Desk's Telegram lane delivered nothing to the channel for this long, counted within the UTC day hours only (2026-12-04, owner:
+# 12 h was far too slow; a quiet night never pages at 06:00, the first possible alert is 11:00 UTC). Held while publishing is off,
+# paused or under the emergency stop.
+TG_QUIET = timedelta(hours=5)
+TG_HOURS = range(6, 22)  # UTC hours the Telegram silence is judged in
 BACKUP_MAX_AGE = timedelta(hours=26)  # the nightly backup runs every 24 h
 FAILING_RUNS = 3  # an enabled job failing this many runs in a row (its own alert comes from app/alerts.job_outcome)
 KEY_SILENCE = "ops:silence:"
 KEY_FEEDS = "ops:newsdesk_feeds"
-DEAD_FEED_AFTER = timedelta(hours=24)
+DEAD_FEED_AFTER = timedelta(hours=6)  # was 24 h (2026-11-24): a dead feed costs a day of stories before the owner hears
 
 
 def dead_feeds(db: Session, now: datetime) -> list[str]:
@@ -244,13 +249,13 @@ def dead_feeds(db: Session, now: datetime) -> list[str]:
     for url, h in feeds.items():
         if not h.get("problem"):
             continue
-        last = h.get("last_ok")
+        last = h.get("last_ok") or h.get("failing_since")  # never read well (a new feed): since its first failure (resting feeds fail slowly)
         since = datetime.fromisoformat(last) if last else None
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=timezone.utc)
         if (since is None and int(h.get("fails") or 0) >= 288) or (since is not None and now - since >= DEAD_FEED_AFTER):
             tier = " (official source)" if h.get("tier") == 0 else ""
-            out.append(f"{h.get('name') or url}{tier}: {str(h.get('problem'))[:80]}" + (f", last good read {since:%d %b %H:%M} UTC" if since else ""))
+            out.append(f"{h.get('name') or url}{tier}: {str(h.get('problem'))[:80]}" + (f", last good read {since:%d %b %H:%M} UTC" if h.get("last_ok") else f", failing since {since:%d %b %H:%M} UTC" if since else ""))
     return sorted(out)
 
 
@@ -284,7 +289,7 @@ def _m(key: str, label: str, status: str, detail: str, alert: str | None = None,
 
 
 def silence_monitors(db: Session, sched: Any, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The four silence monitors' states (read-only; never raises: a monitor that can't be read says so)."""
+    """The silence monitors' states (read-only; never raises: a monitor that can't be read says so)."""
     from sqlalchemy import func
 
     from app.models.routing import ScheduledJob
@@ -309,22 +314,31 @@ def silence_monitors(db: Session, sched: Any, now: datetime | None = None) -> li
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         out.append(_m("newsdesk_stories", "News Desk: new stories", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
-    try:  # 2) the Telegram lane: nothing delivered to the channel for 12 h (judged by day only)
+    try:  # 2) the Telegram lane: nothing delivered to the channel for TG_QUIET of daytime (TG_HOURS UTC) while publishing is on
         from app.members.telegram_missions import channel_handle
         from app.models.newsdesk import NdTelegramPost, NdTelegramSettings
+        from app.newsdesk import engine as nd_engine
 
         t = db.get(NdTelegramSettings, 1)
         if not _runs_here(db, sched, "newsdesk.telegram"):
             out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", "off", "the Telegram lane doesn't run on this server"))
         elif (t is not None and not t.enabled) or not channel_handle(db):
             out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", "off", "the Telegram lane is off or has no channel"))
+        elif stop := nd_engine.emergency_stop(db):
+            out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", "off", f"publishing is held ({stop})"))
         else:
             last = _aware(db.scalar(select(func.max(NdTelegramPost.delivered_at)).where(NdTelegramPost.status == "delivered")))
-            quiet = now - (last or up_since) > TG_QUIET
-            status = "hold" if now.hour not in TG_HOURS else "alert" if quiet else "ok"
+            until = _iso((t.state or {}).get("paused_until")) if t is not None else None
+            day = now.replace(hour=TG_HOURS.start, minute=0, second=0, microsecond=0)
+            quiet = now - max(last or up_since, day) > TG_QUIET  # daytime silence only: a quiet night doesn't count
+            if now.hour not in TG_HOURS or (until is not None and until > now):
+                status = "hold"  # night, or the lane paused itself after a send problem (its own state says why)
+            else:
+                status = "alert" if quiet else "ok"
             out.append(_m("newsdesk_telegram", "News Desk: Telegram posts", status, f"last post delivered {_ago(now, last)}",
                           f"Price Chat alert: the News Desk has posted nothing to the Telegram channel for over "
-                          f"{TG_QUIET.total_seconds() / 3600:.0f} h (last: {_ago(now, last)}).\nCheck Admin > X > News Desk > Telegram.\n"
+                          f"{TG_QUIET.total_seconds() / 3600:.0f} h of daytime (last: {_ago(now, last)}; judged "
+                          f"{TG_HOURS.start:02d}:00-{TG_HOURS.stop:02d}:00 UTC).\nCheck Admin > X > News Desk > Telegram.\n"
                           f"Time: {_when(now)}"))
         db.rollback()  # channel_handle may have added a settings row: a monitor writes nothing
     except Exception as exc:  # noqa: BLE001
@@ -362,6 +376,108 @@ def silence_monitors(db: Session, sched: Any, now: datetime | None = None) -> li
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         out.append(_m("failing_jobs", "Background jobs failing", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
+    out += pc_monitors(db, now)
+    return out
+
+
+# --- the owner's PC (2026-11-22): the World Monitor bridge pushed "signals: 0" for hours (an orphaned sidecar answered every feed
+# with 401) and nobody was told, because the pushes themselves stayed fresh. The PC is off at night: report silence is judged in
+# Dubai daytime only, counted from the start of the day, so a PC switched on in the morning never pages the owner.
+DUBAI = timezone(timedelta(hours=4))  # no daylight saving
+PC_DAY_HOURS = range(8, 23)  # Dubai local hours the PC is expected on
+WM_QUIET = timedelta(minutes=30)  # no World Monitor push for this long (it pushes every 5 min)
+WM_BROKEN = timedelta(minutes=30)  # every feed failing / zero signals for this long
+GPU_OFFLINE = timedelta(hours=2)  # the News Desk GPU worker hasn't checked in for this long
+
+
+def _pc_day_start(now: datetime) -> datetime | None:
+    """The start of today's Dubai daytime (UTC), or None outside it."""
+    local = now.astimezone(DUBAI)
+    if local.hour not in PC_DAY_HOURS:
+        return None
+    return local.replace(hour=PC_DAY_HOURS.start, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def _iso(v: Any) -> datetime | None:
+    try:
+        return _aware(datetime.fromisoformat(str(v)))
+    except (TypeError, ValueError):
+        return None
+
+
+def pc_monitors(db: Session, now: datetime) -> list[dict[str, Any]]:
+    """World Monitor reports / World Monitor feeds / News Desk GPU worker (never raises)."""
+    out: list[dict[str, Any]] = []
+    day = _pc_day_start(now)
+    hours = f"{PC_DAY_HOURS.start:02d}:00-{PC_DAY_HOURS.stop:02d}:00 Dubai"
+    try:
+        from app.models.exchange import ExSetting
+        from app.newsdesk import wm_app
+
+        row = db.get(ExSetting, wm_app.KEY)
+        v = dict(row.value or {}) if row is not None else {}
+        if not v:
+            out.append(_m("wm_reports", "World Monitor bridge: reports", "off", "the PC bridge has never reported"))
+            out.append(_m("wm_feeds", "World Monitor bridge: feeds", "off", "the PC bridge has never reported"))
+        else:
+            last = _iso(v.get("received_at"))
+            quiet_for = now - max(last, day) if last is not None and day is not None else now - last if last is not None else None
+            if last is not None and now - last <= WM_QUIET:
+                st = "ok"
+            elif day is None:
+                st = "hold"  # the PC is allowed to be off at night
+            else:
+                st = "alert" if quiet_for is None or quiet_for > WM_QUIET else "hold"
+            out.append(_m("wm_reports", "World Monitor bridge: reports", st, f"last report {_ago(now, last)}",
+                          f"Price Chat alert: the World Monitor bridge on the PC has sent no report for over "
+                          f"{WM_QUIET.total_seconds() / 60:.0f} min (last: {_ago(now, last)}).\nThe PC is off, or the 'Price Chat World Monitor' "
+                          f"task stopped: restart it on the PC.\nJudged {hours} only.\nTime: {_when(now)}"))
+            fresh = last is not None and now - last <= timedelta(seconds=wm_app.STALE_S)
+            since = _iso(v.get("bad_since"))
+            counts = f"{v.get('feeds_ok', '?')} feeds answering, {v.get('feeds_failed', '?')} failing, {len(v.get('signals') or [])} signals"
+            if not fresh:
+                st = "hold"  # no recent snapshot to judge (the reports monitor covers it)
+            elif not v.get("bad"):
+                st = "ok"
+            else:
+                st = "alert" if since is None or now - since > WM_BROKEN else "hold"
+            note = f"\nFirst problem: {v['bad_note']}" if v.get("bad_note") else ""
+            out.append(_m("wm_feeds", "World Monitor bridge: feeds", st, counts + (f", broken since {_ago(now, since)}" if v.get("bad") else ""),
+                          f"Price Chat alert: the World Monitor bridge has reported no working feed / zero signals for over "
+                          f"{WM_BROKEN.total_seconds() / 60:.0f} min (since {_ago(now, since)}; {counts}).{note}\n"
+                          f"On the PC: restart the 'Price Chat World Monitor' task (worldmonitor.out.log says why).\nTime: {_when(now)}"))
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        out.append(_m("wm_reports", "World Monitor bridge: reports", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
+        out.append(_m("wm_feeds", "World Monitor bridge: feeds", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
+    try:
+        from app.models.newsdesk import NdSettings
+        from app.newsdesk import render_queue
+
+        # judged on the News Desk worker's own check-ins (render_queue.SEEN_KEY): the shared token's other workers used to wipe it
+        workers = render_queue.newsdesk_workers(db)
+        s = db.get(NdSettings, 1)
+        label = "News Desk GPU worker (PC)"
+        if not workers:
+            out.append(_m("gpu_worker", label, "off", "no News Desk GPU worker has checked in"))
+        elif s is not None and not render_queue.enabled(s.state or {}):
+            out.append(_m("gpu_worker", label, "off", "GPU pictures are switched off"))
+        else:
+            last = max((t for w in workers if (t := render_queue.seen_at(w)) is not None), default=None)
+            if render_queue.online(db, now):
+                st = "ok"
+            elif day is None:
+                st = "hold"
+            else:
+                st = "alert" if last is None or now - max(last, day) > GPU_OFFLINE else "hold"
+            out.append(_m("gpu_worker", label, st, f"last seen {_ago(now, last)}",
+                          f"Price Chat alert: the News Desk GPU worker on the PC has been offline for over "
+                          f"{GPU_OFFLINE.total_seconds() / 3600:.0f} h (last seen: {_ago(now, last)}).\nNews Desk posts go out without painted "
+                          f"pictures until it is back. Check the PC is on and the 'Price Chat News Desk GPU' task is running.\n"
+                          f"Judged {hours} only.\nTime: {_when(now)}"))
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        out.append(_m("gpu_worker", "News Desk GPU worker (PC)", "warn", f"couldn't read ({type(exc).__name__})", notify=False))
     return out
 
 
@@ -445,6 +561,7 @@ class Watchdog:
             if slow:
                 lines = "\n".join(f"- {sched.specs[n].label} ({n}): {_secs(v['last_ms'] / 1000)}, usually {_secs(v['median_ms'] / 1000)}"
                                   f" ({int(v['streak'])} runs in a row)" for n, v in sorted(slow.items()) if n in sched.specs)
+                logger.info("ops watchdog: slow jobs: %s", lines.replace("\n", " | "))
                 out["alerts"] += await self._problem(db, KEY_SLOW, f"Price Chat alert: background jobs running slow\n{lines}\n"
                                                                     f"Time: {_when(now)}")
             else:
@@ -484,7 +601,7 @@ class Watchdog:
             # 6) news feeds failing for a day (the Federal Reserve's feed answered 404 for days, unnoticed)
             dead = dead_feeds(db, now)
             if dead:
-                out["alerts"] += await self._problem(db, KEY_FEEDS, "Price Chat alert: News Desk feeds not working for 24 h or more\n"
+                out["alerts"] += await self._problem(db, KEY_FEEDS, "Price Chat alert: News Desk feeds not working for 6 h or more\n"
                                                      + "\n".join(f"- {d}" for d in dead[:12]) + f"\nAdmin > X > News Desk > Feeds.\nTime: {_when(now)}")
             else:
                 out["recovered"] += await self._fixed(db, KEY_FEEDS, f"Price Chat: recovered\nEvery News Desk feed is answering again.\nTime: {_when(now)}")

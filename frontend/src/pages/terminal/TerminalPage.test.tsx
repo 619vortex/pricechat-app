@@ -172,9 +172,26 @@ describe("Terminal 2.0", () => {
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const drawer = screen.getByRole("dialog", { name: "Settings" });
-    expect(within(drawer).getAllByRole("tab").map((t) => t.textContent)).toEqual(["General", "News Desk", "Trending", "X Intelligence", "World Monitor", "Validation", "Diagnostics"]);
-    expect(within(drawer).getByText("Live")).toBeTruthy();
-    expect(within(drawer).getByRole("button", { name: "Stop all Telegram and X posting" })).toBeTruthy();
+    // an older backend that doesn't say which experiments run: every tab, the everyday ones first
+    expect(within(drawer).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Status", "News Desk", "Trending", "Markets", "X Intelligence", "World Monitor", "Validation", "Diagnostics", "AI Editor", "Findings", "Benchmark"]);
+    // owner, 2026-12-05: one place for pause and the emergency stop (the top bar), not repeated in the drawer
+    expect(within(drawer).queryByRole("button", { name: "Stop all Telegram and X posting" })).toBeNull();
+  });
+
+  it("hides experiments whose jobs are off, and shows why a story was held in plain words", async () => {
+    overview = { ...OVERVIEW, controls: { ...OVERVIEW.controls, running: { editor: false, findings: false, benchmark: true, radar: false } },
+      desk_only: [{ ...OVERVIEW.desk_only[0], desk: { ...OVERVIEW.desk_only[0].desk, tg_status: "skipped", tg_note: "failed the checks: no picture could be made (NumbersRefused)" } }] };
+    serve();
+    render(<TerminalPage />);
+    await settle();
+    expect(screen.getByText(/Telegram: Failed the checks: no picture could be made$/)).toBeTruthy();
+    expect(screen.getByText(/Intelligence radar/)).toBeTruthy();
+    expect(calls.some((c) => c.includes("/terminal/radar"))).toBe(false); // a paused radar isn't polled
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const tabs = within(screen.getByRole("dialog", { name: "Settings" })).getAllByRole("tab").map((t) => t.textContent);
+    expect(tabs).toContain("Benchmark");
+    expect(tabs).not.toContain("AI Editor");
+    expect(tabs).not.toContain("Findings");
   });
 
   it("filters the feed with one tap", async () => {

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
 from app.models.tradingos import TsSignal, TsSignalCard, TsSignalIdea
-from app.tradingos import bot, market, record, signals, weekly
+from app.tradingos import bot, market, record, signalcard, signals, weekly
 from app.tradingos.market import Candle
 
 from tests.test_bot_commands import StudyMD
@@ -193,7 +193,8 @@ def test_signal_reply_carries_the_record_line(db: Session, md: StudyMD) -> None:
     graded(db, "full", 7, 3)  # plans no card showed: not in the card record
     tg = FakeTG()
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/signal SOL", group=True))
-    assert "📊 Setup record: none graded yet (1 being followed)" in tg.sent[-1][2]
+    card = db.scalar(select(TsSignalCard))
+    assert "📊 Setup record: none graded yet (1 being followed)" in signalcard.details(card, db)  # moved to Full analysis (2026-12-01)
     x = db.get(TsSignalIdea, db.scalar(select(TsSignalCard.idea_id)))
     x.status, x.filled_at, x.r = "STOP", utcnow(), -1.0  # a loss counts like any other result
     db.commit()
@@ -201,13 +202,14 @@ def test_signal_reply_carries_the_record_line(db: Session, md: StudyMD) -> None:
         c.created_at = utcnow() - timedelta(hours=2)
     db.commit()
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/signal SOL", group=True))
-    assert "📊 Setup record: 1 graded · 0 TP1 · 1 SL · 0 never filled · avg −1.00R".replace("−", "-") in tg.sent[-1][2]
+    card = db.scalars(select(TsSignalCard).order_by(TsSignalCard.id.desc())).first()
+    assert "📊 Setup record: 1 graded · 0 TP1 · 1 SL · 0 never filled · avg −1.00R".replace("−", "-") in signalcard.details(card, db)
 
 
 def test_record_command(db: Session, md: StudyMD) -> None:
     tg = FakeTG()
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/record", group=True))
-    assert "every card, nothing removed" in tg.sent[-1][2] and "None graded yet" in tg.sent[-1][2] and "/record ideas" in tg.sent[-1][2]
+    assert "every card, nothing removed" in tg.sent[-1][2] and "none graded yet" in tg.sent[-1][2] and "/record ideas" in tg.sent[-1][2]
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/record ideas", group=True))
     assert "Nothing graded yet" in tg.sent[-1][2]
     graded(db, "pullback", 3, 1)

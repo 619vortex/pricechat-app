@@ -31,6 +31,7 @@ from app.models.members import (
 from app.models.social import SocialPost
 from app.models.social_intel import SocialProfile
 from app.models.telegram import TelegramMessage, TelegramSource
+from tests.clock import at_clock
 from tests.conftest import FakeEmbedder, FakeProvider
 from tests.fakes import BOT, TOKEN, FakeTelegram
 
@@ -361,7 +362,8 @@ def test_xp_award_dedupe_caps_and_cooldown(db: Session) -> None:
     assert ledger.award(db, m, "website.content_view", "content:x", occurred_at=t0 + timedelta(minutes=30)).refused == "daily_cap"
 
 
-def test_overall_daily_cap_limits_automatic_xp_but_not_staff_awards(db: Session) -> None:
+def test_overall_daily_cap_limits_automatic_xp_but_not_staff_awards(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    at_clock(monkeypatch)  # time-independent (failed at 23:58 UTC: its awards crossed into the next day's cap)
     m = new_member(db)
     for i in range(20):
         ledger.award(db, m, "telegram.discussion", f"d{i}", occurred_at=utcnow())  # same day: rule cap 5
@@ -495,7 +497,13 @@ def test_burst_of_refused_attempts_raises_one_flag(db: Session) -> None:
 def test_badges_auto_and_manual(mc: TestClient, db: Session) -> None:
     google_sign_in(mc)
     pid = me(mc)["member"]["id"]
-    assert {b["key"] for b in me(mc)["badges"]} == {"early_kiwi", "first_100"}
+    # date-independent: "Early Kiwi" goes to members who joined before its cutoff (1 Jan 2027); after that date a new member doesn't get it
+    from datetime import datetime
+
+    from app.members.catalog import BADGES
+
+    cutoff = datetime.fromisoformat(next(b for b in BADGES if b["key"] == "early_kiwi")["criteria"]["joined_before"])
+    assert {b["key"] for b in me(mc)["badges"]} == ({"early_kiwi", "first_100"} if utcnow() < cutoff else {"first_100"})
     assert mc.post(f"/api/members-admin/members/{pid}/badges", json={"badge": "og", "reason": "Day-one supporter"}).status_code == 200
     assert mc.post(f"/api/members-admin/members/{pid}/badges", json={"badge": "og", "reason": "again"}).status_code == 400
     assert mc.post(f"/api/members-admin/members/{pid}/badges", json={"badge": "partner", "reason": "not yet"}).status_code == 400
@@ -629,7 +637,8 @@ def _tg_msg(db: Session, source: TelegramSource, user: int, text: str, ago: time
                            sent_at=utcnow() - ago, text=text, **kw))
 
 
-def test_telegram_participation_counts_meaningful_messages_only(db: Session) -> None:
+def test_telegram_participation_counts_meaningful_messages_only(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    at_clock(monkeypatch)  # time-independent (failed 00:00-01:00 UTC: its messages of the last 5 hours fell on two days)
     m = new_member(db, "tguser")
     _link(db, m, "telegram", "555", ago=timedelta(hours=3))
     src = TelegramSource(chat_id=-100111, display_name="Price Chat Community", enabled=True)
@@ -663,6 +672,8 @@ def test_telegram_participation_counts_meaningful_messages_only(db: Session) -> 
 
 
 def test_repeated_telegram_messages_are_flagged_not_rewarded(db: Session) -> None:
+    # 2026-12-01: this failed at 00:31 UTC when repeats were counted per UTC day (the six messages split 3 + 3 across midnight). Repeats
+    # are now counted over a rolling 24 hours, so it holds at any time of day (test_repeated_messages_flag_holds_at_any_time_of_day).
     m = new_member(db, "spammer")
     _link(db, m, "telegram", "777", ago=timedelta(hours=3))
     src = TelegramSource(chat_id=-100111, display_name="Price Chat Community", enabled=True)
@@ -676,6 +687,48 @@ def test_repeated_telegram_messages_are_flagged_not_rewarded(db: Session) -> Non
     assert out["awarded"] == 0 and out["flags"] == 1  # a spamming day earns nothing at all
     flag = db.scalar(select(ModerationFlag).where(ModerationFlag.member_id == m.id))
     assert flag is not None and flag.kind == "repeated_messages"
+
+
+@pytest.mark.parametrize("clock", ["00:31", "12:00"])
+def test_repeated_messages_flag_holds_at_any_time_of_day(db: Session, monkeypatch: pytest.MonkeyPatch, clock: str) -> None:
+    """The failure of 2026-12-01 00:31 UTC, replayed at a fixed clock (and at midday)."""
+    at_clock(monkeypatch, clock)
+    test_repeated_telegram_messages_are_flagged_not_rewarded(db)
+
+
+def _at_clock(monkeypatch: pytest.MonkeyPatch, clock: str) -> None:
+    at_clock(monkeypatch, clock)
+
+
+def test_repeats_split_across_midnight_no_longer_escape(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The loophole (owner, 2026-12-01): 3 copies before midnight and 3 after. A rolling 24 hours catches the burst, and neither day pays."""
+    _at_clock(monkeypatch, "06:00")
+    m = new_member(db, "splitter")
+    _link(db, m, "telegram", "778", ago=timedelta(days=2))
+    src = TelegramSource(chat_id=-100111, display_name="Price Chat Community", enabled=True)
+    db.add(src)
+    db.flush()
+    for i, mins in enumerate((375, 370, 365, 355, 350, 345)):  # 23:45 .. 00:15 UTC
+        _tg_msg(db, src, 778, "join my channel for free signals now", timedelta(minutes=mins), 300 + i)
+    _tg_msg(db, src, 778, "a genuinely different thought before midnight", timedelta(minutes=380), 310)
+    _tg_msg(db, src, 778, "and another real message after midnight here", timedelta(minutes=340), 311)
+    db.commit()
+    out = verified.telegram_participation(db)
+    assert out["awarded"] == 0 and out["flags"] == 1
+    flag = db.scalar(select(ModerationFlag).where(ModerationFlag.member_id == m.id))
+    assert flag.kind == "repeated_messages" and "within 24 hours" in flag.reason and flag.details["window_hours"] == 24
+    assert verified.telegram_message_xp(db)["awarded"] == 0
+
+
+def test_the_same_words_spread_over_more_than_a_day_are_not_spam(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Five copies, but never five inside 24 hours: no flag (a member saying "gm, good luck today everyone" each morning is fine)."""
+    _at_clock(monkeypatch, "12:00")
+    times = (timedelta(hours=h) for h in (60, 50, 40, 30, 20))
+    assert verified.spam_days([TelegramMessage(source_id=1, chat_id=1, message_id=n, author_id=1, author_name="U", text="gm good luck today everyone",
+                                               sent_at=verified.utcnow() - t) for n, t in enumerate(times)]) == {}
+    burst = [TelegramMessage(source_id=1, chat_id=1, message_id=n, author_id=1, author_name="U", text="same", sent_at=verified.utcnow() - timedelta(hours=h))
+             for n, h in enumerate((23, 18, 12, 6, 1))]
+    assert set(verified.spam_days(burst).values()) == {5}
 
 
 def test_x_activity_never_earns_xp_x_developer_policy(db: Session) -> None:

@@ -96,9 +96,13 @@ class TelegramIngestor:
         self._wk_updates: list[dict] = []  # Worker System: community join updates seen in this batch
         self._wk_starts: list[tuple[int, int, str, str | None, bool]] = []  # Worker System: (chat, user, code, username, is_bot)
         self._welcome: dict[int, list[str]] = {}  # signal group chat id -> names of people who just joined it
+        self._pin_lines: list[tuple[int, int, str, int]] = []  # Predictions: "bot pinned a message" lines (chat, line id, @name, pinned id)
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
+        self._comedy_replies: list[tuple[int, int, int]] = []  # (group, user, replied-to message)
+        self._gw_starts: list[tuple] = []  # (private chat, user[, ggfriend|ggforget])  # GUMMY Welcome: (private chat, user) who opened t.me/<bot>?start=gw
+        self._gw_msgs: list[tuple[int, int, int, str]] = []  # GUMMY Welcome: (group chat, user, message id, text) stored this batch
         self.runtime = runtime
 
     async def verify(self) -> TelegramBotState:
@@ -170,7 +174,13 @@ class TelegramIngestor:
             await self._link_owner()
             await self._workers()
             await self._welcomes()
-            await self._private_group([u for u in access_updates if "callback_query" not in u])
+            await self._gummy_welcome()
+            await self._predictions_pin_lines()
+            await self._poll_answers([u["poll_answer"] for u in access_updates if "poll_answer" in u])
+            await self._gummy_reactions([u["message_reaction"] for u in access_updates if "message_reaction" in u])
+            await self._pulse_reaction_counts([u["message_reaction_count"] for u in access_updates if "message_reaction_count" in u])
+            await self._private_group([u for u in access_updates if "callback_query" not in u and "poll_answer" not in u
+                                       and "message_reaction" not in u and "message_reaction_count" not in u])
             from app.members.auth import TELEGRAM_CONFIRM_PREFIX
 
             cbs = [u["callback_query"] for u in access_updates if "callback_query" in u]
@@ -215,6 +225,18 @@ class TelegramIngestor:
                     access_updates.append(update)  # Trading OS signal buttons (handled after the commit)
                     report.ignored_other += 1
                     continue
+                if isinstance(update, dict) and "message_reaction" in update:
+                    access_updates.append(update)  # GUMMY Life: a reaction on the game message (handled after the commit); never stored
+                    report.ignored_other += 1
+                    continue
+                if isinstance(update, dict) and "message_reaction_count" in update:
+                    access_updates.append(update)  # Telegram Pulse: reaction totals on our channel's posts (after the commit); never stored
+                    report.ignored_other += 1
+                    continue
+                if isinstance(update, dict) and "poll_answer" in update:
+                    access_updates.append(update)  # Predictions' native polls (handled after the commit); never stored as content
+                    report.ignored_other += 1
+                    continue
                 if isinstance(update, dict) and ("chat_join_request" in update or "chat_member" in update):
                     access_updates.append(update)  # never stored as community content
                     if "chat_member" in update:
@@ -240,6 +262,13 @@ class TelegramIngestor:
         return access_updates
 
     def _handle(self, update: object, sources: dict[int, TelegramSource], report: SyncReport) -> None:
+        if isinstance(update, dict) and (update.get("message") or {}).get("pinned_message") and ((update.get("message") or {}).get("from") or {}).get("is_bot"):
+            m = update["message"]  # a bot pinned something: if it's our daily call, its service line is removed after the commit
+            try:
+                self._pin_lines.append((int(m["chat"]["id"]), int(m["message_id"]), str(m["chat"].get("username") or ""),
+                                        int(m["pinned_message"].get("message_id") or 0)))
+            except (KeyError, TypeError, ValueError):
+                pass
         if isinstance(update, dict) and (update.get("message") or {}).get("new_chat_members"):
             self._wk_updates.append(update)  # Worker System: who joined the community (after the commit)
         joined = new_members_in_signal_group(update, self._signal_group())
@@ -280,6 +309,13 @@ class TelegramIngestor:
             from app.tradingos.bot import fc_command
 
             fc = fc_command(parsed.text)  # "fc gold": a plain-text price request, as another price bot takes them
+        if (person and not fc and parsed.chat.chat_type == "private" and not parsed.edited and parsed.text.strip()
+                and not parsed.text.strip().startswith("/") and self._pulse_awaiting(parsed.author_id)):
+            # Telegram Pulse: the owner sent a bare /pulse, so this next private message is the headline or link (answered after the commit)
+            self._commands.append((parsed.chat.chat_id, parsed.author_id, "/pulse " + parsed.text.strip()[:400], False,
+                                   getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))
+            report.ignored_other += 1
+            return
         if person and (fc or parsed.text.strip().startswith("/")):
             from app.tradingos.bot import PUBLIC, is_ours
 
@@ -300,7 +336,7 @@ class TelegramIngestor:
             # groups: only the allow-listed ones and the bot's own (signal group, VIP group); anywhere else the message is
             # discarded below like any other from a chat that isn't on the allow-list (TG-6)
             if ((fc or not group or is_ours(parsed.text, get_bot_state(self.db).bot_username)) and (not anonymous or word in PUBLIC)
-                    and (not group or self._answers_in(parsed.chat, sources))):
+                    and (not group or self._answers_in(parsed.chat, sources) or (word in ("/baked", "/league") and self._bakeds_group(parsed.chat)))):
                 logger.info("Bot command received: %s in %s chat %s%s (update %s)", "fc" if fc else word, "a group" if group else "a private",
                             parsed.chat.chat_id if group else "-", " from an anonymous admin / the group" if anonymous else "", parsed.update_id)
                 said = (fc or parsed.text.strip())[:400]
@@ -321,6 +357,9 @@ class TelegramIngestor:
             if assist.is_reply_to_check(self.db, parsed.chat.chat_id, parsed.reply_to_message_id):  # a follow-up to a trade check
                 self._followups.append((parsed.chat.chat_id, parsed.author_id, parsed.text.strip()[:assist.MAX_QUESTION],
                                         parsed.message_id, parsed.reply_to_message_id))  # answered after the commit
+            elif parsed.chat.chat_type != "private":
+                # counted after the commit if it answers the comedy desk (app/gummy_game/comedy.py); the text isn't kept
+                self._comedy_replies.append((parsed.chat.chat_id, parsed.author_id, parsed.reply_to_message_id))
 
         source = sources.get(parsed.chat.chat_id)
         if isinstance(parsed, MembershipChange):
@@ -348,11 +387,30 @@ class TelegramIngestor:
                     self._moderation.append(("link", parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, parsed.text))
                 report.ignored_other += 1
                 return
+            # banned words (owner, 2026-12-01): the message is deleted and never stored, like a link (admins are checked after the commit)
+            if moderation.banned_in(parsed.text):
+                if parsed.as_channel:
+                    self._moderation.append(("delete", parsed.chat.chat_id, parsed.message_id))
+                else:
+                    self._moderation.append(("word", parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, parsed.text))
+                report.ignored_other += 1
+                return
         if not (source.enabled and source.ingestion_enabled):
             report.ignored_disabled += 1
             return
 
         self._store(source, parsed, report)
+        if (isinstance(parsed, ParsedMessage) and parsed.chat.chat_type in ("group", "supergroup") and parsed.author_id and not parsed.author_is_bot
+                and not parsed.automatic_forward and not parsed.channel_post and not parsed.as_group and not parsed.as_channel and not parsed.edited):
+            self._gw_msgs.append((parsed.chat.chat_id, parsed.author_id, parsed.message_id, parsed.text))  # GUMMY Welcome (after the commit)
+
+    def _pulse_awaiting(self, user_id: int) -> bool:
+        try:
+            from app.pulse import command as pulse_command
+
+            return pulse_command.awaiting(self.db, int(user_id), utcnow())
+        except Exception:  # noqa: BLE001 - never stops a message from being handled
+            return False
 
     def _member_sign_in(self, parsed: object) -> bool:
         """'/start pc_<code>' sent privately to the bot from a Price Chat website sign-in link. Only who pressed Start
@@ -378,6 +436,19 @@ class TelegramIngestor:
         if len(parts) == 2 and parts[0] == "/start" and parts[1].startswith(WK_PREFIX):
             self._wk_starts.append((parsed.chat.chat_id, parsed.author_id, parts[1][len(WK_PREFIX):][:24], parsed.chat.username, parsed.author_is_bot))
             return True  # a Worker's invite link (answered after the commit); never stored as a message
+        from app.members.gummy_welcome import START as GW_START
+
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] == GW_START:
+            self._gw_starts.append((parsed.chat.chat_id, parsed.author_id))
+            return True
+        from app.gummy_game import ads
+
+        if len(parts) == 2 and parts[0] == "/start" and ads.START.match(parts[1]) and ads.mode() != "off":
+            self._gw_starts.append((parsed.chat.chat_id, parsed.author_id, parts[1]))
+            return True  # a Telegram Ads campaign link (answered after the commit); never stored as a message
+        if len(parts) == 2 and parts[0] == "/start" and parts[1] in ("ggfriend", "ggforget", "bkfriend", "bkforget", "gggoals", "bkgoals", "ggmenu", "bkmenu", "league"):
+            self._gw_starts.append((parsed.chat.chat_id, -parsed.author_id if parts[1].endswith("forget") else parsed.author_id, parts[1]))
+            return True  # the GUMMY welcome card (answered after the commit); never stored as a message
         if len(parts) != 2 or parts[0] != "/start" or not parts[1].startswith(TELEGRAM_CODE_PREFIX):
             return False
         question = telegram_seen_start(self.db, parts[1][len(TELEGRAM_CODE_PREFIX):], parsed.author_id, parsed.chat.username, parsed.author_name)
@@ -430,6 +501,9 @@ class TelegramIngestor:
                 if item[0] == "cmd":
                     _, chat, uid, anon, cmd, words, r_uid, r_name, r_mid, mid = item
                     reply = await moderation.command(self.db, self.client, chat, uid, anon, cmd, words, r_uid, r_name, r_mid, mid, state.bot_id)
+                elif item[0] == "word":
+                    _, chat, uid, name, mid, text = item
+                    reply = await moderation.check_words(self.db, self.client, chat, uid, name, mid, text)
                 else:
                     _, chat, uid, name, mid, text = item
                     reply = await moderation.check_links(self.db, self.client, chat, uid, name, mid, text, state.bot_username)
@@ -500,6 +574,13 @@ class TelegramIngestor:
         except Exception:  # noqa: BLE001 - unknown means no
             return False
 
+    def _bakeds_group(self, chat: object) -> bool:
+        """/baked is answered in BAKED's own group even though it isn't on the allow-list (nothing else there is read or stored)."""
+        from app.models.exchange import ExSetting
+
+        row = self.db.get(ExSetting, "baked_life")
+        return row is not None and ((row.value or {}).get("msg") or {}).get("chat") == getattr(chat, "chat_id", None)
+
     def _signal_group(self) -> str:
         from app.tradingos.signals import settings as ts_settings
 
@@ -509,6 +590,47 @@ class TelegramIngestor:
             except Exception:  # noqa: BLE001
                 self._group_name = ""
         return self._group_name
+
+    async def _poll_answers(self, answers: list[dict]) -> None:
+        """Predictions' native polls: each vote, change or retraction (app/predictions/polls.handle_answer). Never breaks the sync."""
+        if not answers:
+            return
+        from app.config.settings import get_settings
+        from app.predictions import polls
+
+        settings = get_settings()
+        from app.gummy_game import comedy
+
+        for pa in answers:
+            try:
+                if comedy.mode(settings) != "off" and comedy.on_vote(self.db, pa):  # one of the comedy desk's polls
+                    continue
+                await polls.handle_answer(self.db, self.client, settings, pa)
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Predictions poll answer not handled (%s)", type(exc).__name__)
+
+    async def _predictions_pin_lines(self) -> None:
+        """Delete Telegram's "pinned a message" line when the pin is our open daily Prediction (2026-11-29: pinned silently, no extra
+        line in the chat). Only those lines; any other pin's line stays. Never breaks the sync."""
+        pending, self._pin_lines = self._pin_lines, []
+        if not pending:
+            return
+        from app.predictions import telegram as predictions
+
+        try:
+            ours = predictions.pinned_message_ids(self.db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Predictions pin lines not checked (%s)", type(exc).__name__)
+            return
+        ours_by_id = {(c.lstrip("@").lower(), mid) for c, mid in ours} | {(c, mid) for c, mid in ours}
+        for chat_id, line_id, username, pinned_id in pending:
+            if (username.lower(), pinned_id) not in ours_by_id and (str(chat_id), pinned_id) not in ours_by_id:
+                continue
+            try:
+                await self.client.delete_message(chat_id, line_id)
+            except Exception as exc:  # noqa: BLE001 - e.g. no delete right: the line simply stays
+                logger.info("Predictions pin line not deleted (%s)", type(exc).__name__)
 
     async def _welcomes(self) -> None:
         """New people in the signal group: one short welcome with a Start button (the private setup comes after Start)."""
@@ -567,6 +689,108 @@ class TelegramIngestor:
                 self.db.rollback()
                 logger.warning("Owner alert link not handled (%s)", type(exc).__name__)
 
+    async def _gummy_reactions(self, reactions: list[dict]) -> None:
+        """GUMMY Life: emoji reactions on the game message are taps (app/gummy_game/service.on_reaction). Never raises."""
+        if not reactions:
+            return
+        from app.config.settings import get_settings
+        from app.gummy_game import characters
+        from app.gummy_game import service as gummy_life
+
+        settings = get_settings()
+        for r in reactions:
+            for c in characters.ALL.values():  # whose game message was it? (each checks its own)
+                try:
+                    with characters.use(c):
+                        if await gummy_life.on_reaction(self.db, self.client, settings, r):
+                            break
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("%s reaction not handled (%s)", c.name, type(exc).__name__)
+
+    async def _pulse_reaction_counts(self, counts: list[dict]) -> None:
+        """Telegram Pulse (app/pulse/metrics): anonymous reaction totals on our announcement channel's posts, only while PULSE_OWN_METRICS
+        is on. Never raises; the GUMMY game's message_reaction updates are a different type and never come here."""
+        if not counts:
+            return
+        from app.config.settings import get_settings
+        from app.pulse import modes
+
+        if not modes.own_metrics(get_settings()):
+            return
+        from app.members.telegram_missions import channel_handle
+        from app.pulse import metrics as pulse_metrics
+
+        try:
+            handle = channel_handle(self.db)
+        except Exception:  # noqa: BLE001
+            self.db.rollback()
+            handle = None
+        for c in counts:
+            try:
+                pulse_metrics.on_reaction_count(self.db, c, handle, utcnow())
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Pulse reaction count not stored (%s)", type(exc).__name__)
+
+    async def _gummy_welcome(self) -> None:
+        """GUMMY Welcome (app/members/gummy_welcome.py): the card for t.me/<bot>?start=gw, and the chance of an invite after a
+        meaningful group message (every limit is checked there). Inert while GUMMY_WELCOME_MODE is off."""
+        from app.config.settings import get_settings
+        from app.members import gummy_welcome
+
+        starts, self._gw_starts = self._gw_starts, []
+        replies, self._comedy_replies = self._comedy_replies, []
+        if replies:
+            from app.gummy_game import comedy
+
+            try:
+                if comedy.mode() != "off":
+                    for chat_id, user_id, reply_to in replies:
+                        comedy.on_reply(self.db, chat_id, user_id, reply_to)
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Comedy reply not counted (%s)", type(exc).__name__)
+        msgs, self._gw_msgs = self._gw_msgs, []
+        settings = get_settings()
+        for item in starts:
+            chat_id, user_id = item[0], item[1]
+            try:
+                if len(item) > 2 and item[2].startswith("ad_"):
+                    from app.gummy_game import ads
+
+                    await ads.start(self.db, self.client, settings, chat_id, user_id, item[2])
+                    continue
+                if len(item) > 2 and item[2] == "league":  # the GUMMY VS BAKED scoreboard
+                    from app.gummy_game import league
+
+                    await league.command(self.db, self.client, settings, chat_id, False)
+                    continue
+                if len(item) > 2:  # GUMMY's friendship: t.me/<bot>?start=ggfriend / ggforget
+                    from app.gummy_game import characters, story
+
+                    with characters.use("baked" if item[2].startswith("bk") else "gummy"):
+                        if item[2].endswith("goals"):  # the player's own daily goals
+                            from app.gummy_game import goals
+
+                            await goals.open_panel(self.db, self.client, settings, chat_id, user_id)
+                            continue
+                        if item[2].endswith("menu"):
+                            from app.gummy_game import menu
+
+                            await menu.open_menu(self.db, self.client, settings, chat_id, user_id)
+                            continue
+                        await story.friend_start(self.db, self.client, chat_id, abs(user_id), forget=item[2].endswith("forget"))
+                    continue
+                await gummy_welcome.send_kiwi(self.db, self.client, settings, chat_id, user_id, "start")
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("GUMMY welcome card not sent (%s)", type(exc).__name__)
+        if gummy_welcome.mode(settings) == "off":
+            return
+        for chat_id, user_id, message_id, text in msgs:
+            await gummy_welcome.on_group_message(self.db, self.client, settings, chat_id, user_id, message_id, text)
+
     async def _crew_starts(self) -> None:
         """Invite your crew: record who invited this Telegram account and answer privately with the community link (only
         to the person who just pressed Start). A failure never affects the rest of the sync."""
@@ -586,7 +810,84 @@ class TelegramIngestor:
         from app.tradingos import bot
 
         pending, self._commands = self._commands, []
+        from app.config.settings import get_settings
+        from app.predictions import telegram as predictions
+
+        psettings = get_settings()
+        from app.community import reconnect
+
         for chat_id, user_id, text, group, msg_id, chat_username, author in pending:
+            from app.pulse import command as pulse_command
+
+            if not group and pulse_command.is_ours(text):  # Telegram Pulse: the owner's /pulse (anyone else: the bot's usual answer)
+                try:
+                    if await pulse_command.handle(self.db, self.client, psettings, chat_id, user_id, text, group, utcnow()):
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Pulse command not answered (%s)", type(exc).__name__)
+                    continue
+            from app.gummy_game import characters
+            from app.gummy_game import service as gummy_life
+
+            who = characters.BAKED if text.strip().split()[:1] and text.strip().split()[0].split("@")[0].lower() == "/baked" else characters.GUMMY
+            with characters.use(who):
+                ours = gummy_life.is_ours(text)
+            if ours:  # GUMMY Life Support: /gummy, /baked (inert while that game's mode is off)
+                try:
+                    with characters.use(who):
+                        answered = await gummy_life.handle_command(self.db, self.client, psettings, chat_id, user_id, group, msg_id)
+                    if answered:
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY Life command not answered (%s)", type(exc).__name__)
+                    continue
+            from app.gummy_game import league
+
+            from app.gummy_game import x_life
+
+            if x_life.is_ours(text) and not group and x_life.mode(psettings) != "off":  # /tweet: a line for GUMMY's X, in the private chat
+                try:
+                    said = x_life.submit(self.db, psettings, user_id, author or "", text.strip()[len(text.strip().split()[0]):], utcnow().timestamp())
+                    if said:
+                        await self.client.send_message(chat_id, said)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY's X line not taken (%s)", type(exc).__name__)
+                continue
+            if league.is_ours(text):  # the GUMMY VS BAKED League: /league (inert while LEAGUE_MODE is off)
+                try:
+                    if await league.command(self.db, self.client, psettings, chat_id, group, msg_id):
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("League command not answered (%s)", type(exc).__name__)
+                    continue
+            from app.community import ai_consent
+
+            if ai_consent.is_ours(text, psettings):  # Community AI consent: /aiconsent (COMMUNITY_AI_CONSENT=on), /aiwithdraw (always answered)
+                try:
+                    await ai_consent.handle_command(self.db, self.client, psettings, chat_id, user_id, text, group, msg_id, author)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("AI consent command not answered (%s)", type(exc).__name__)
+                continue
+            if reconnect.is_ours(text):  # Kiwi Reconnect: /reconnect_off, /reconnect_on (always answered: opting out never depends on a mode)
+                try:
+                    await reconnect.handle_command(self.db, self.client, chat_id, user_id, text, group, msg_id, author)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Reconnect command not answered (%s)", type(exc).__name__)
+                continue
+            try:  # Price Chat Predictions: /predict /rank /stats /leaderboard /remind (inert while PREDICTIONS_MODE is off)
+                if predictions.mode(psettings) != "off" and predictions.is_ours(text):
+                    if await predictions.handle_command(self.db, self.client, psettings, chat_id, user_id, text, group, msg_id, author):
+                        continue
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Predictions command not answered (%s)", type(exc).__name__)
+                continue
             try:
                 await bot.handle_command(self.db, self.client, chat_id, user_id, text, group=group, reply_to=msg_id,
                                          chat_username=chat_username, author=author, throttle=True)  # heavy ones: per-user limit (TG-3)
@@ -595,6 +896,11 @@ class TelegramIngestor:
                 # TelegramError messages are written by our client and never carry the token (see client._call)
                 logger.warning("Bot command not answered in chat %s (%s%s)", chat_id if group else "-", type(exc).__name__,
                                f": {str(exc)[:200]}" if isinstance(exc, TelegramError) else "")
+                continue
+            from app.members import gummy_welcome
+
+            # after a command they sent: the only moment a GUMMY welcome invite may follow (strict limits; never raises)
+            await gummy_welcome.after_command(self.db, self.client, psettings, chat_id, user_id, group, msg_id, text.split()[0].split("@")[0].lower())
         followups, self._followups = self._followups, []
         if followups:
             from app.tradingos import assist
@@ -606,8 +912,70 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("Trade check follow-up not handled (%s)", type(exc).__name__)
         for cq in callbacks:
+            from app.members import gummy_welcome
+
+            from app.gummy_game import characters
+            from app.gummy_game import service as gummy_life
+
+            who = next((c for c in characters.ALL.values() if str(cq.get("data") or "").startswith(c.prefix)), None)
+            if who is not None:  # GUMMY Life Support buttons (gg:), BAKED's (bk:)
+                try:
+                    with characters.use(who):
+                        await gummy_life.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY Life button not handled (%s)", type(exc).__name__)
+                continue
+            from app.gummy_game import ads
+
+            if str(cq.get("data") or "").startswith(ads.PREFIX):  # the Telegram Ads onboarding
+                try:
+                    await ads.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Ads onboarding button not handled (%s: %s)", type(exc).__name__, str(exc)[:160])
+                continue
+            from app.gummy_game import league
+
+            if str(cq.get("data") or "").startswith(league.PREFIX):  # the GUMMY VS BAKED League scoreboard
+                try:
+                    await league.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("League button not handled (%s)", type(exc).__name__)
+                continue
+            if str(cq.get("data") or "").startswith(gummy_welcome.CALLBACK):  # GUMMY Welcome: "Not interested"
+                try:
+                    await gummy_welcome.handle_callback(self.db, self.client, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("GUMMY welcome button not handled (%s)", type(exc).__name__)
+                continue
+            from app.community import ai_consent
+
+            if str(cq.get("data") or "").startswith(ai_consent.PREFIX):  # Community AI consent: Allow / No thanks (only the asker)
+                try:
+                    await ai_consent.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("AI consent button not handled (%s)", type(exc).__name__)
+                continue
+            if str(cq.get("data") or "").startswith(reconnect.PREFIX):  # Kiwi Reconnect: "Don't tag me"
+                try:
+                    await reconnect.handle_callback(self.db, self.client, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Reconnect button not handled (%s)", type(exc).__name__)
+                continue
+            if str(cq.get("data") or "").startswith(predictions.PREFIX):  # Price Chat Predictions buttons
+                try:
+                    await predictions.handle_callback(self.db, self.client, psettings, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Predictions button not handled (%s: %s)", type(exc).__name__, str(exc)[:200])
+                continue
             try:
-                if str(cq.get("data") or "").startswith("fc:") and await bot.fc_button_throttled(self.client, cq):
+                if str(cq.get("data") or "").startswith(("fc:", bot.CHART_PREFIX)) and await bot.fc_button_throttled(self.client, cq):
                     continue
                 if await bot.trade_button_throttled(self.client, cq):  # trading buttons: per-user limit
                     continue
@@ -621,6 +989,18 @@ class TelegramIngestor:
         failure here never loses messages). Updates for any other chat are ignored."""
         from app.tradingbot.service import on_update
 
+        if any("chat_member" in u for u in updates):  # Kiwi Reconnect: who left, was removed or became an admin in the community group
+            try:
+                from app.community import reconnect
+
+                _, ids = reconnect.community_ids(self.db)
+                for u in updates:
+                    if "chat_member" in u:
+                        reconnect.on_member_update(self.db, u, ids, utcnow())
+                self.db.commit()
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Reconnect membership update not stored (%s)", type(exc).__name__)
         for update in updates:
             try:
                 await on_update(self.db, self.client, update)
