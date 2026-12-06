@@ -458,8 +458,41 @@ def test_battles_live_retire_the_old_calls_from_telegram(db: Session, prev: Any,
     assert old.tg_message_id is None
     asyncio.run(engine.tick(db, prev, bot, service._aware(old.locks_at), reader, minutes=lambda c, a: [], battle_oracle=lambda c: {}))
     assert len(bot.to("@testgroup")) == 1 and all("Battle" in x for x in bot.edits)  # no lock edit, no reminder for the old call
-    assert not bot.pins
+    battle = db.scalar(select(PredQuestion).where(PredQuestion.qtype == "battle"))
+    assert bot.pins == [("@testgroup", battle.tg_message_id, True)]  # the battle holds the pin now, silently
+    asyncio.run(engine.tick(db, prev, bot, service._aware(battle.locks_at), reader, minutes=lambda c, a: [], battle_oracle=lambda c: {}))
+    assert bot.unpins == [("@testgroup", battle.tg_message_id)]  # unpinned when voting closes, like the daily call
     assert "BATTLE" in markets.public_keys(prev)
+
+
+def test_switching_live_mid_day_finishes_the_old_post_and_the_first_battle_takes_the_pin(db: Session, prev: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner, 2026-12-06: battles live, the old calls stop; the old post already in the group still locks, unpins and settles; the
+    first battle's post replaces any old pin left."""
+    bot = Bot()
+    reader = _reader({DAY - timedelta(days=1): 60000.0, DAY: 61000.0, DAY + timedelta(days=1): 61500.0})
+    none: dict[str, Any] = {"minutes": lambda c, a: [], "battle_oracle": lambda c: {}}
+    t0 = datetime(2026, 12, 15, 13, 30, tzinfo=UTC)
+    asyncio.run(engine.tick(db, prev, bot, t0, reader, **none))
+    group = len(bot.to("@testgroup"))
+    assert group >= 1 and bot.pins and bot.pins[-1][0] == "@testgroup"  # battles in preview: the old call is in the group, pinned
+    old_pin = bot.pins[-1][:2]
+    monkeypatch.setattr(prev, "predictions_battles", "live")
+    asyncio.run(engine.tick(db, prev, bot, t0 + timedelta(hours=1), reader, **none))
+    assert len(bot.to("@testgroup")) == group and bot.unpins == []  # nothing new for the old game; its post stays pinned while open
+    last_lock = max(service._aware(q.locks_at) for q in db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily")))
+    out = asyncio.run(engine.tick(db, prev, bot, last_lock, reader, **none))
+    assert out["locked"] >= 1 and old_pin in bot.unpins  # locked and unpinned as before
+    assert len(bot.to("@testgroup")) == group  # no lock notice, no reminder, no results message for the old game
+    old = db.scalar(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.asset == "BTC"))
+    old.evidence = {**(old.evidence or {}), "pin": {"chat": "@testgroup", "message_id": 999, "pinned_at": t0.isoformat()}}  # a pin left over
+    db.commit()
+    t1 = datetime(2026, 12, 16, 13, 30, tzinfo=UTC)
+    out = asyncio.run(engine.tick(db, prev, bot, t1, reader, **none))
+    assert out["posted"] == 0 and out["battles"]["posted"] == 1
+    battle = db.scalar(select(PredQuestion).where(PredQuestion.slot == "battle:main:2026-12-16"))
+    assert battle.tg_chat == "@testgroup" and bot.pins[-1] == ("@testgroup", battle.tg_message_id, True)
+    assert ("@testgroup", 999) in bot.unpins  # the old pin is replaced by the battle
+    assert len(bot.to("@testgroup")) == group + 1  # the battle only
 
 
 def test_battles_off_means_nothing_and_rules_fit_the_popup(db: Session, prev: Any, monkeypatch: pytest.MonkeyPatch) -> None:

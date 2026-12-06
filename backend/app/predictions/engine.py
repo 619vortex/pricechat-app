@@ -113,11 +113,13 @@ async def battle_tick(db: Session, settings: Any, client: Any | None, now: datet
             locked += 1
             if client is not None:
                 await tg.battle_refresh(db, client, settings, q, now, force=True)  # the post becomes the split card
+                await tg.unpin(db, client, q, now)  # pinned while voting is open, like the daily call was (that message only)
         elif client is not None:
             if not q.tg_message_id and await tg.battle_announce(db, client, settings, q, now):
                 posted += 1
             else:
                 await tg.battle_refresh(db, client, settings, q, now)
+            await tg.battle_pin(db, client, settings, q, now)  # live, the group's main battle: replaces the old pinned post
     states = []
     for q in battles.due(db):
         try:
@@ -157,13 +159,15 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
         except Exception as exc:  # noqa: BLE001 - the old calls go on
             db.rollback()
             log.warning("battles: tick failed (%s)", str(exc)[:200])
-    old_client = client
-    client = None if battles.retires_old(settings) else client  # owner, 2026-12-05: battles live = the old calls leave Telegram
+    # owner, 2026-12-05/06: battles live = the old calls leave Telegram. Nothing new is posted, pinned or reminded for them; posts
+    # already in the group still lock, unpin and show their results (a post left half-way is worse than one more edit).
+    retired = battles.retires_old(settings)
+    posting = None if retired else client
     posted = 0
     for q in db.scalars(select(PredQuestion).where(PredQuestion.status == "open", PredQuestion.tg_message_id.is_(None))):
-        if client is not None and tg.posts_alone(settings, q) and await tg.announce(db, client, settings, q, now):
+        if posting is not None and tg.posts_alone(settings, q) and await tg.announce(db, posting, settings, q, now):
             posted += 1
-    if client is not None:
+    if posting is not None:
         from app.predictions import polls
 
         try:
@@ -179,7 +183,7 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
             log.warning("predictions: poll posting failed (%s)", str(exc)[:200])
     out["posted"] = posted
     if client is not None:
-        out["digest"] = await tg.digest(db, client, settings, now)
+        out["digest"] = await tg.digest(db, client, settings, now, new=not retired)
     locked = 0
     for q in list(db.scalars(select(PredQuestion).where(PredQuestion.status == "open", PredQuestion.qtype != "battle"))):
         if now >= service._aware(q.locks_at):  # type: ignore[operator]
@@ -196,12 +200,14 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
                 # owner, 2026-12-01: no separate lock notice; the pinned post itself shows the split at the lock
         elif client is not None:
             await tg.refresh(db, client, q, now)
+            if retired:
+                continue
             await tg.pin(db, client, q, now)  # the open daily call with its own post (2026-11-29)
             if q.asset == "BTC":  # reminders stay one a call a day: the Bitcoin call (its post carries the featured markets too)
                 await tg.remind(db, client, q, now)
     out["locked"] = locked
     if client is not None:  # a pin left over (an unpin that failed, or a lock while the bot was down): unpin it now
-        for q in list(db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.status != "open",
+        for q in list(db.scalars(select(PredQuestion).where(PredQuestion.kind.in_(["daily", "battle"]), PredQuestion.status != "open",
                                                            PredQuestion.settle_day >= now.date() - timedelta(days=7)))):
             await tg.unpin(db, client, q, now)
     settled = []
@@ -213,14 +219,14 @@ async def tick(db: Session, settings: Any, client: Any | None, now: datetime, re
                 await tg.refresh(db, client, q, now, force=True)
                 if state == "settled":
                     await tg.personal_results(db, client, q)
-    if client is not None:  # owner, 2026-12-01: ONE results message a day, once every call on the post has settled
+    if posting is not None:  # owner, 2026-12-01: ONE results message a day, once every call on the post has settled
         try:
             out["results"] = await community.announce_results(db, client, settings, now)
         except Exception as exc:  # noqa: BLE001
             db.rollback()
             log.warning("predictions: results announcement failed (%s)", type(exc).__name__)
     out["settled"] = settled
-    if old_client is not None:  # entries / reminder only find old posts in the group; the Sunday board becomes the battle table when live
-        out["community"] = await community.tick(db, old_client, settings, now)  # entries, milestones, the 30-minute reminder, the weekly board
+    if client is not None:  # entries / reminder only find old posts in the group; the Sunday board becomes the battle table when live
+        out["community"] = await community.tick(db, client, settings, now)  # entries, milestones, the 30-minute reminder, the weekly board
     out["credit"] = await asyncio.to_thread(service.credit, db, now)
     return out

@@ -657,8 +657,13 @@ async def battle_week_board(db: Session, client: Any, settings: Any, now: dateti
 
 async def tick(db: Session, client: Any, settings: Any, now: datetime) -> dict[str, Any]:
     """The community messages, once a minute (engine.tick). Each part is independent and never raises."""
+    from app.predictions import battles
+
     out: dict[str, Any] = {}
-    for name, fn in (("entries", announce_entries), ("reminder", remind_group), ("weekly_board", weekly_board)):
+    parts = (("entries", announce_entries), ("reminder", remind_group), ("weekly_board", weekly_board))
+    if battles.retires_old(settings):  # owner, 2026-12-06: battles live = no more entry lines or reminders for the old calls
+        parts = (("weekly_board", weekly_board),)
+    for name, fn in parts:
         try:
             out[name] = await fn(db, client, settings, now)
         except Exception as exc:  # noqa: BLE001

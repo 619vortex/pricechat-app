@@ -333,7 +333,7 @@ def _set_pin(db: Session, q: PredQuestion, pin: dict[str, Any]) -> None:
 def pinned_message_ids(db: Session) -> set[tuple[str, int]]:
     """(chat, message id) of every call the bot pinned and hasn't unpinned: telegram/ingestion deletes their "pinned" service lines."""
     out: set[tuple[str, int]] = set()
-    for q in db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.tg_message_id.is_not(None))):
+    for q in db.scalars(select(PredQuestion).where(PredQuestion.kind.in_(["daily", "battle"]), PredQuestion.tg_message_id.is_not(None))):
         p = _pin(q)
         if p.get("message_id") and not p.get("unpinned_at"):
             out.add((str(p.get("chat")), int(p["message_id"])))
@@ -384,6 +384,65 @@ async def unpin(db: Session, client: Any, q: PredQuestion, now: datetime) -> boo
     _set_pin(db, q, p)
     log.info("predictions: unpinned %s (message %s)", q.slot, p.get("message_id"))
     return True
+
+
+async def battle_pin(db: Session, client: Any, settings: Any, q: PredQuestion, now: datetime) -> bool:
+    """Battles live (owner, 2026-12-06: "replace the old pinned prediction message when the first Market Battle opens"): the open main
+    battle's group post is pinned silently, as the daily call was, and any old-call post still pinned is unpinned first (those
+    messages only). Unpinned at the lock by unpin(). Preview posts are never pinned."""
+    from app.predictions import battles
+
+    if (q.kind != "battle" or q.status != "open" or not q.tg_message_id or not q.tg_chat or battles.mode(settings) != "live"
+            or str(q.tg_chat) != str(group_chat(settings) or "")):
+        return False
+    p = _pin(q)
+    if p.get("pinned_at") and p.get("message_id") == int(q.tg_message_id) and not p.get("unpinned_at"):
+        return False
+    if p.get("failed_at") and p.get("message_id") == int(q.tg_message_id):
+        last = service._aware(datetime.fromisoformat(p["failed_at"]))
+        if last is not None and (now - last).total_seconds() < rules.POST_CHECK_SECONDS:
+            return False
+    await unpin_old(db, client, settings, now)
+    try:
+        await client.pin_message(q.tg_chat, int(q.tg_message_id), silent=True)
+    except Exception as exc:  # noqa: BLE001 - the battle works without the pin
+        log.warning("battles: could not pin %s (message %s): %s", q.slot, q.tg_message_id, str(exc)[:200])
+        _set_pin(db, q, {"chat": q.tg_chat, "message_id": int(q.tg_message_id), "failed_at": now.isoformat(), "error": str(exc)[:200]})
+        return False
+    _set_pin(db, q, {"chat": q.tg_chat, "message_id": int(q.tg_message_id), "pinned_at": now.isoformat()})
+    log.info("battles: pinned %s (message %s) in %s, silently", q.slot, q.tg_message_id, q.tg_chat)
+    return True
+
+
+async def unpin_old(db: Session, client: Any, settings: Any, now: datetime) -> int:
+    """Unpin every old higher / lower post the bot pinned and never unpinned (a daily call's own post, the consolidated post)."""
+    n = 0
+    for q in list(db.scalars(select(PredQuestion).where(PredQuestion.kind == "daily", PredQuestion.settle_day >= now.date() - timedelta(days=7)))):
+        if await unpin(db, client, q, now):
+            n += 1
+        ev = dict(q.evidence or {})
+        states = dict(ev.get("digest") or {})
+        changed = False
+        for chat, st in states.items():
+            p = dict((st or {}).get("pin") or {})
+            if not p.get("pinned_at") or p.get("unpinned_at"):
+                continue
+            try:
+                await client.unpin_message(p.get("chat") or chat, int(p["message_id"]))
+            except Exception as exc:  # noqa: BLE001
+                s = str(exc).lower()
+                if "not found" not in s and "not pinned" not in s:
+                    log.warning("battles: could not unpin the old consolidated post %s: %s", p.get("message_id"), str(exc)[:200])
+                    continue
+            p["unpinned_at"] = now.isoformat()
+            states[chat] = {**st, "pin": p}
+            changed = True
+            n += 1
+            log.info("battles: unpinned the old consolidated post (message %s)", p.get("message_id"))
+        if changed:
+            q.evidence = {**ev, "digest": states}
+            db.commit()
+    return n
 
 
 async def refresh(db: Session, client: Any, q: PredQuestion, now: datetime, force: bool = False) -> bool:
@@ -677,8 +736,10 @@ def _sig(items: list[PredQuestion]) -> str:
     return ",".join(f"{q.id}:{q.status}" for q in items)
 
 
-async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
-    """Post or update today's consolidated post: "off" | "waiting" | "posted" | "edited" | "idle"."""
+async def digest(db: Session, client: Any, settings: Any, now: datetime, new: bool = True) -> str:
+    """Post or update today's consolidated post: "off" | "waiting" | "posted" | "edited" | "idle". new=False (battles live, the old
+    calls retired): no new post; a post already in the group is still updated, stays pinned while open and is unpinned at its lock
+    (the first battle's post replaces any pin left, telegram.battle_pin)."""
     from app.predictions import polls
 
     chat = digest_chat(settings)
@@ -696,7 +757,7 @@ async def digest(db: Session, client: Any, settings: Any, now: datetime) -> str:
         states = dict(ev.get("digest") or {})
         state = dict(states.get(str(chat)) or {})
         if not state.get("message_id"):
-            if anchor.status != "open" or day != now.date() or state.get("final"):
+            if not new or anchor.status != "open" or day != now.date() or state.get("final"):
                 continue
             if anchor.tg_chat == str(chat) and anchor.tg_message_id:
                 continue  # the Bitcoin call already has its own post in this chat today (the expansion went live mid-day)
