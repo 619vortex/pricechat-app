@@ -237,13 +237,13 @@ async def test_post_203_as_telegram_and_x_send_it_now(db: Session, wall_street: 
     assert out["sent"], out
     assert tg.sent[0]["card"] and Image.open(io.BytesIO(tg.sent[0]["image"])).size  # the picture went with the post
     text = tg.sent[0]["text"]
-    assert "Nasdaq falls 4.4% today to 22,824.39." in text, text  # owner, 2026-12-03: one sentence, the lead market
+    assert "Nasdaq drops more than 4%." in text, text  # owner, 2026-12-03: one sentence, the lead market
     assert "24 hours" not in text.lower() and "Price from Yahoo Finance" not in text
     assert ev.facts["visual"]["kind"] == "photo" and ev.facts["visual"]["library"] == "stocks" and wall_street
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, T203 + timedelta(seconds=60))
     db.refresh(ev)
     x_text = db.get(NdPost, ev.x_post_id).text
-    assert ev.x_status == "dry_run" and "22,824.39" in x_text and "4.4%" in x_text  # X prints Telegram's figures, read a moment before
+    assert ev.x_status == "dry_run" and "more than 4%" in x_text and "22,824.39" not in x_text  # owner, 2026-12-06: X says the same rounded move
 
 
 @pytest.mark.parametrize("style", ["clean", "wire", "classic"])
@@ -264,7 +264,7 @@ async def test_every_post_style_prints_the_levels_the_reference_and_the_market_d
     assert msg is not None, why
     x = ev.facts["package"]["x_text"]
     for text in (msg["html"].replace("&amp;", "&"), x):
-        assert "Nasdaq falls 4.4% today to 22,824.39." in text, (style, text)  # owner, 2026-12-03: one sentence in every style
+        assert "Nasdaq drops more than 4%." in text, (style, text)  # owner, 2026-12-03: one sentence in every style
         assert "Market data" not in text and "Change from" not in text
 
 

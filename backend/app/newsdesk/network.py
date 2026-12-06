@@ -850,6 +850,7 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
         html, plain = moveline.telegram(one)
         checked = one
         names = []  # the chart names its data source; the sentence carries no source line
+        src = f"{src} {moveline.rounded_figures(ev)}"  # owner, 2026-12-06: "4%" rounded from the source's 4.4%
     rx = checks.check_post(x, source_text=src, source_names=names, breaking=breaking, links=allowed)
     rt = checks.check_post(checked, source_text=src, source_names=names, breaking=breaking, links=allowed, max_len=TG_CAPTION_LIMIT)  # the story, not the signature
     all_checks = [{**c_, "platform": "x"} for c_ in rx.checks] + [{**c_, "platform": "telegram"} for c_ in rt.checks]

@@ -257,7 +257,7 @@ def test_x_own_text_after_a_re_read_keeps_the_reference_and_market_data_line(mon
     ev.virality = 74.0
     b = events.brief_of(ev, T203)
     text, _, told, _ = engine.x_words(ev, b, [], ["Yahoo Finance"], package=False)  # the package was dropped: the figures changed
-    assert text == "Nasdaq falls 4.4% today to 22,824.39."  # owner, 2026-12-03: one sentence, from the fresh figures
+    assert text == "Nasdaq falls more than 4%."  # owner, 2026-12-03: one sentence, from the fresh figures
     assert network.x_length(text) <= network.X_LIMIT
     assert checks.check_post(text, source_text=told, source_names=[]).ok
 

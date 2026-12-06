@@ -309,7 +309,9 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
         pkg.telegram_html, pkg.telegram_plain = wire.with_credit(pkg.telegram_html, pkg.telegram_plain, meta)
     # the final-output gate (owner, 2026-11-13): the caption exactly as it will go out and the chart beside it, against the sources
     final_plain = pkg.telegram_plain if pkg is not None else plain
-    told_all = f"{network.source_text_of(ev, rows if ev.kind != 'recap' else [])} {f.get('told') or ''} {ev.title} {ev.summary}"
+    from app.newsdesk import moveline
+
+    told_all = f"{network.source_text_of(ev, rows if ev.kind != 'recap' else [])} {f.get('told') or ''} {ev.title} {ev.summary} {moveline.rounded_figures(ev)}"
     problems = checks.final_gate(final_plain, told_all, str(meta.get("symbol") or ""), wire=style == "wire")
     from app.newsdesk import quality
 

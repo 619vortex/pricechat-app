@@ -599,9 +599,9 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         shown = [next(x for x in ev.sources if x["name"] == n) for n in named]
         text, links, source_text, named = x_words(ev, b, shown, named, package=not own)
         if own:  # owner, 2026-12-05: X's own words pass the same accuracy (claim) gate as Telegram's caption: figures, people, accusations, quotes
-            from app.newsdesk import network
+            from app.newsdesk import moveline, network
 
-            if (claim := checks.final_gate(text, f"{source_text} {network.source_text_of(ev, [])}")):
+            if (claim := checks.final_gate(text, f"{source_text} {network.source_text_of(ev, [])} {moveline.rounded_figures(ev)}")):
                 events.mark(ev, "x", "skipped", f"failed the accuracy check: {'; '.join(claim)}"[:300])
                 logger.info("newsdesk: event %s not posted on X: its own text failed the accuracy check: %s", ev.id, "; ".join(claim))
                 db.commit()
@@ -664,7 +664,7 @@ def x_words(ev: NdEvent, b: Any, shown: list[dict[str, Any]], named: list[str], 
 
     one = moveline.desk_line(ev, "x")  # owner, 2026-12-03: a price move is one sentence on X too, also when X writes from fresh figures
     if one:
-        return checks.one_cashtag(one), [], f"{f.get('told') or ev.title} {ev.headline} {' '.join(b.tickers)}", []
+        return checks.one_cashtag(one), [], f"{f.get('told') or ev.title} {ev.headline} {' '.join(b.tickers)} {moveline.rounded_figures(ev)}", []
     pkg = network.stored(ev) if package else None
     if pkg and pkg.get("x_text"):
         links = [str(x.get("url")) for x in pkg.get("links") or [] if x.get("url")]

@@ -61,6 +61,18 @@ def desk_line(ev: Any, platform: str) -> str:
     return short(name, float(lead["change"]), window, float(f.get("ratio") or 0))
 
 
+def rounded_figures(ev: Any) -> str:
+    """The rounded size desk_line wrote ("4%" from the source's 4.4%), for the figures check: derived from the source's own figure, so the
+    gate still refuses any figure no source gave (owner, 2026-12-06: rounded percentages)."""
+    from app.newsdesk import headlines as hl
+
+    if not desk_line(ev, "telegram"):
+        return ""  # only a price move worded by desk_line; a news story's figures are checked exactly as reported
+    f = getattr(ev, "facts", None) or {}
+    figs = [x for x in f.get("figures") or [] if x.get("price") and x.get("change") is not None]
+    return hl.approx(float(figs[0]["change"])) if figs else ""
+
+
 SPEED = {"15m": " in 15 minutes", "1h": " in an hour"}  # within the hour the speed is the story; longer windows are on the card
 
 
