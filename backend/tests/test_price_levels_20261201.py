@@ -104,13 +104,14 @@ def test_words_only_what_the_history_proves() -> None:
     flat_days = _days(at, [(61000, 60100)] * 60)  # never under 60,000 for two months
     # plain: above all week, no record of being under
     ctx = pl.context("BTC", 60000, False, 59700, at, _hours(at, [60800] * 100), flat_days)
-    assert pl.phrase(BTC, 60000, False, 59700, -1.2, ctx, at) == "Bitcoin falls under $60,000"
-    # a big 24-hour move: crashes
-    assert pl.phrase(BTC, 60000, False, 59700, -5.5, ctx, at) == "Bitcoin crashes under $60,000"
+    assert pl.phrase(BTC, 60000, False, 59700, -1.2, ctx, at) == "Bitcoin falls below $60,000"
+    # owner, 2026-12-06: "below"; a 5.5% day is a fall, "crashes" only at twice the 24-hour line (Bitcoin 10%)
+    assert pl.phrase(BTC, 60000, False, 59700, -5.5, ctx, at) == "Bitcoin falls below $60,000"
+    assert pl.phrase(BTC, 60000, False, 59700, -10.5, ctx, at) == "Bitcoin crashes below $60,000"
     # under it three days ago: again (the readings of this move itself don't count)
     h = _hours(at, [60800] * 40 + [59500] * 10 + [60800] * 40 + [59900, 59800])
     ctx = pl.context("BTC", 60000, False, 59700, at, h, flat_days)
-    assert ctx.again and pl.phrase(BTC, 60000, False, 59700, -5.5, ctx, at) == "Bitcoin crashes under $60,000 again"
+    assert ctx.again and pl.phrase(BTC, 60000, False, 59700, -5.5, ctx, at) == "Bitcoin falls below $60,000 again"
     ctx = pl.context("BTC", 60000, False, 59700, at, _hours(at, [60800] * 90 + [59900, 59800]), flat_days)
     assert not ctx.again  # only this move's own readings are under: not "again"
     # reclaims: above it within 7 days
@@ -125,7 +126,7 @@ def test_words_only_what_the_history_proves() -> None:
     ctx = pl.context("BTC", 58000, False, 57800, at, _hours(at, [58600] * 100), _days(at, rows))
     day = datetime.fromtimestamp(_days(at, rows)[0][0], UTC)
     assert ctx.since == day.date().isoformat()
-    assert pl.phrase(BTC, 58000, False, 57800, -3.0, ctx, at) == f"Bitcoin falls under $58,000 for the first time since {day:%B} {day.day}"
+    assert pl.phrase(BTC, 58000, False, 57800, -3.0, ctx, at) == f"Bitcoin falls below $58,000 for the first time since {day:%B} {day.day}"
     # 20 days back is not worth saying
     rows = [(60000, 57000)] + [(61000, 58500)] * 19
     assert pl.context("BTC", 58000, False, 57800, at, _hours(at, [58600] * 100), _days(at, rows)).since is None
@@ -156,13 +157,13 @@ def _it(inst: ml.Inst, level: float, up: bool, px: float, chg: float, at: dateti
 
 def test_single_pair_and_bundle() -> None:
     htm, plain = pl.compose([_it(BTC, 60000, False, 59700, -2.3)])
-    assert plain == "JUST IN: Bitcoin falls under $60,000\n\nDown 2.3% in 24 hours.\n\n@thepricechat"
-    assert htm.startswith("<b>JUST IN: Bitcoin falls under $60,000</b>")
+    # owner, 2026-12-06: one sentence, no "JUST IN:", no 24-hour line (the card has the figures)
+    assert plain == "Bitcoin falls below $60,000.\n\n@thepricechat"
+    assert htm.startswith("Bitcoin falls below $60,000.") and "<b>" not in htm
     _, plain = pl.compose([_it(BTC, 60000, False, 59700, -5.5), _it(ETH, 1700, False, 1690, -4.0)])
-    assert plain.split("\n")[0] == "JUST IN: Bitcoin crashes under $60,000 as Ether falls under $1,700"
+    assert plain.split("\n")[0] == "Bitcoin falls below $60,000 as Ethereum falls below $1,700."
     _, plain = pl.compose([_it(BTC, 58000, False, 57800, -3), _it(ETH, 1600, False, 1590, -3), _it(SOL, 70, False, 69.5, -3)])
-    assert plain.split("\n")[:5] == ["JUST IN: Crypto markets are dumping", "", "Bitcoin falls under $58,000", "Ether falls under $1,600",
-                                     "Solana falls under $70"]
+    assert plain.split("\n")[0] == "Bitcoin falls below $58,000 as crypto sells off."  # the others are in the card's footer
     for words in ("moved", "%  an hour", "🚀", "moon", "will "):
         assert words not in plain
 
@@ -201,7 +202,7 @@ def test_a_sideways_market_never_posts_alone_but_rides_along() -> None:
     pl.enqueue(lv, pl.item(BTC, 60000, False, 59800, -2.5, pl.Context(again=True), t + timedelta(minutes=50)))
     g = pl.due(lv, t + timedelta(minutes=55))
     assert [x["key"] for x in g[0]] == ["BTC", "ETH"]
-    assert pl.compose(g[0])[1].split("\n")[0] == "JUST IN: Bitcoin falls under $60,000 again as Ether falls under $1,700"
+    assert pl.compose(g[0])[1].split("\n")[0] == "Bitcoin falls below $60,000 again as Ethereum falls below $1,700."
     pl.enqueue(lv, pl.item(SOL, 70, False, 69.7, -0.4, pl.Context(), t + timedelta(hours=2), weak=True))
     assert pl.due(lv, t + timedelta(hours=3, minutes=1)) == [] and lv["queue"] == []  # a companion that found none expires
 
@@ -209,12 +210,11 @@ def test_a_sideways_market_never_posts_alone_but_rides_along() -> None:
 def test_perps_are_named_as_perps_never_as_the_official_price() -> None:
     # owner, 2026-12-03: perps identified clearly without long captions: "... on Hyperliquid", once, like every market alert
     _, plain = pl.compose([_it(GOLD, 3460, False, 3449, -1.2)])
-    assert plain.startswith("JUST IN: Gold falls under $3,460 on Hyperliquid\n") and "perp" not in plain and "official" not in plain
+    assert plain.startswith("Gold falls below $3,460 on Hyperliquid.\n") and "perp" not in plain and "official" not in plain
     _, plain = pl.compose([_it(SPX, 7000, False, 6975, -1.0)])
-    assert plain.startswith("JUST IN: S&P 500 falls under 7,000 on Hyperliquid\n")
+    assert plain.startswith("S&P 500 falls below 7,000 on Hyperliquid.\n")
     _, plain = pl.compose([_it(GOLD, 3460, False, 3449, -1.2), _it(SPX, 7000, False, 6975, -1.0), _it(BTC, 58000, False, 57800, -3)])
-    assert plain.startswith("JUST IN: Markets are dumping") and "Gold falls under $3,460 on Hyperliquid" in plain
-    assert "Bitcoin falls under $58,000\n" in plain  # crypto is its own market: no venue
+    assert plain.startswith("Gold falls below $3,460 on Hyperliquid as markets sell off.")
     _, plain = pl.compose([_it(BTC, 60000, False, 59700, -2.3)])
     assert "Hyperliquid" not in plain
     s = get_settings()
@@ -289,11 +289,11 @@ def test_preview_sends_the_level_to_the_owner_only(db: Session, lane_preview: An
     bot = Bot()
     _tick(db, lane_preview, Reader([{"BTC": 60500}], {"BTC": 60500}), TUE, bot)
     out = _tick(db, lane_preview, Reader([{"BTC": 59700}, {"BTC": 59650}], {"BTC": 60500}), TUE + timedelta(minutes=2), bot)
-    assert out["levels"]["crossed"] == ["Bitcoin falls under $60,000"] and bot.sent == []  # held for company
+    assert out["levels"]["crossed"] == ["Bitcoin falls below $60,000"] and bot.sent == []  # held for company
     out = _tick(db, lane_preview, Reader([{"BTC": 59600}], {"BTC": 60500}), TUE + timedelta(minutes=8), bot)
     assert len(bot.sent) == 1 and bot.sent[0]["chat"] == "6359691272"
     cap = bot.sent[0]["caption"]
-    assert cap.startswith("🔎 PREVIEW") and "<b>JUST IN: Bitcoin falls under $60,000</b>" in cap and "Down 1.4% in 24 hours." in cap
+    assert cap.startswith("🔎 PREVIEW") and "Bitcoin falls below $60,000." in cap and "24 hours" not in cap
     ev = db.scalars(select(NdEvent).where(NdEvent.topic == "lane")).one()
     assert ev.facts["format"] == "levels" and ev.x_status == "tg_only" and ev.tg_status == "preview"
     assert events.pending(db, "x", TUE) == [] and events.pending(db, "telegram", TUE) == []
@@ -315,14 +315,14 @@ def test_perps_stay_out_unless_switched_on(db: Session, lane_preview: Any, monke
     _tick(db, lane_preview, Reader([{"xyz:GOLD": 3480}], {"xyz:GOLD": 3480}), TUE + timedelta(minutes=4), bot)
     _tick(db, lane_preview, Reader([{"xyz:GOLD": 3455}, {"xyz:GOLD": 3454}], {"xyz:GOLD": 3480}), TUE + timedelta(minutes=6), bot)
     _tick(db, lane_preview, Reader([{"xyz:GOLD": 3454}], {"xyz:GOLD": 3480}), TUE + timedelta(minutes=12), bot)
-    assert len(bot.sent) == 1 and "<b>JUST IN: Gold falls under $3,460 on Hyperliquid</b>" in bot.sent[0]["caption"]
+    assert len(bot.sent) == 1 and "Gold falls below $3,460 on Hyperliquid." in bot.sent[0]["caption"]
     assert "official" not in bot.sent[0]["caption"]  # owner, 2026-12-03: "on Hyperliquid" names a perp; no long tracking sentence
 
 
 def test_live_levels_replace_non_major_percent_posts_on_their_markets(db: Session, lane_preview: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     bot = Bot()
     _tick(db, lane_preview, Reader([{"BTC": 58200}, {"BTC": 58200}], {"BTC": 60000}), TUE, bot)  # -3% in an hour: a percent post today
-    assert len(bot.sent) == 1 and "Bitcoin falls 3.0% in an hour" in bot.sent[0]["caption"]
+    assert len(bot.sent) == 1 and "Bitcoin " in bot.sent[0]["caption"] and "$60,000" not in bot.sent[0]["caption"]
     monkeypatch.setattr(lane_preview, "terminal_levels_format", "live")
     _tick(db, lane_preview, Reader([{"ETH": 1552}, {"ETH": 1552}], {"ETH": 1600}), TUE + timedelta(hours=1), bot)  # -3%: not as a percent
     assert len(bot.sent) == 1

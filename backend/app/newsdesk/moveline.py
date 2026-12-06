@@ -5,6 +5,8 @@ alert commentary and unnecessary disclaimers. Preserve accurate instrument ident
     Bitcoin falls 10.2% in 24 hours to $81,240.
     Hyperliquid's Gold perp rises 3.1% in 4 hours to $4,212.
 
+Owner, 2026-12-06: shorter still, rounded and without the price: "Bitcoin plunges more than 12%." (short(); headlines.py for the lane).
+
 Only the words change: what is detected, checked and when it is sent are untouched (app/newsdesk/marketlane, events, livedata)."""
 from __future__ import annotations
 
@@ -56,10 +58,18 @@ def desk_line(ev: Any, platform: str) -> str:
     name = str(lead.get("name") or symbol)
     if platform == "x" and symbol in CRYPTO_TAGS:
         name = f"${CRYPTO_TAGS[symbol]}"
-    when = WINDOW_WORDS[window]
-    if window == "day" and str(f.get("session") or "") == "close":
-        when = "on the day"
-    return sentence(name, float(lead["change"]), when, _money(symbol, float(lead["price"])), float(f.get("ratio") or 0))
+    return short(name, float(lead["change"]), window, float(f.get("ratio") or 0))
+
+
+SPEED = {"15m": " in 15 minutes", "1h": " in an hour"}  # within the hour the speed is the story; longer windows are on the card
+
+
+def short(name: str, change: float, window: str, ratio: float = 0.0) -> str:
+    """Owner, 2026-12-06: "Do not repeat all those numbers in the headline ... Use rounded percentages": "Ethereum drops nearly 6%." The
+    exact figure, the window and the price stay on the chart (app/newsdesk/headlines)."""
+    from app.newsdesk import headlines as hl
+
+    return f"{hl.NAMES_BY_NAME.get(name, name)} {hl.verb(change, ratio)} {hl.approx(change)}{SPEED.get(window, '')}."
 
 
 def telegram(line: str, sign: str = "@thepricechat") -> tuple[str, str]:

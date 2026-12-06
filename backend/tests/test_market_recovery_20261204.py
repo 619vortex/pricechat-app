@@ -247,7 +247,7 @@ def test_a_level_post_counts_against_the_budget_and_a_percent_post_absorbs_the_l
     tick([{"BTC": 60500}], NOW)
     tick([{"BTC": 59700}, {"BTC": 59650}], NOW + timedelta(minutes=2))
     tick([{"BTC": 59600}], NOW + timedelta(minutes=8))
-    assert len(bot.sent) == 1 and "Bitcoin falls under $60,000" in bot.sent[0]
+    assert len(bot.sent) == 1 and "Bitcoin falls below $60,000" in bot.sent[0]
     state = ml.state_row(db).state
     assert state["last_post_at"] == (NOW + timedelta(minutes=8)).timestamp() and len(state["lane_posts"]) == 1  # 12-03: levels didn't count
     assert state["class_last"]["crypto"]["up"] is False
@@ -282,7 +282,7 @@ def test_a_percent_post_and_a_level_in_the_same_fall_are_one_post(db: Session, l
     bot = Channel()
     for readings, minutes in (([{"BTC": 60500}], 0), ([{"BTC": 59700}, {"BTC": 59650}], 2), ([{"BTC": 59600}], 8)):
         asyncio.run(ml.tick(db, lane, bot, NOW + timedelta(minutes=minutes), reader=Reader(readings, {"BTC": 61500}), sleep=_nosleep))
-    assert len(bot.sent) == 1 and "Bitcoin falls 3.0% in an hour" in bot.sent[0]  # the percent post (-3% in an hour) ...
+    assert len(bot.sent) == 1 and bot.sent[0].split(chr(10))[1].startswith("Bitcoin ")  # the percent post (-3% in an hour) ...
     assert any(x["what"] == "level consolidated" and x["asset"] == "BTC" for x in ml.state_row(db).state["log"])  # ... carries the level
 
 

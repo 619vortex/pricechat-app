@@ -711,35 +711,29 @@ def headline(g: list[Move], now: datetime) -> str:
     return f"{label(lead.inst)} {verb} {abs(lead.pct):.1f}% {window_words(lead, now)}"
 
 
-def caption(g: list[Move], now: datetime, checked: dict[str, bool] | None = None) -> tuple[str, str]:
-    """(html, plain). Owner, 2026-12-04 (new cards): a short, natural sentence with no exchange name; the card's footer names the instrument.
-    Crypto keeps its price ("Bitcoin falls 5.2% in 24 hours to $50,418."). Everything else is a perpetual that tracks another market, so the
-    sentence carries no price (never a derivative's price as the official one), and a stock or index perp is called the stock only when the
-    stock's own move was seen (checked[key], stock_check): otherwise "Nvidia perpetual falls 8.7% today." Several assets: one sentence."""
+def caption(g: list[Move], now: datetime, checked: dict[str, bool] | None = None, hist: Any = None,
+            last: dict[str, Any] | None = None) -> tuple[str, str]:
+    """(html, plain). Owner, 2026-12-06: one meaningful fact in one short sentence, rounded, with no price unless the fact is a round level
+    the move crossed; the card keeps every exact figure (app/newsdesk/headlines). hist: the lead's candles (headlines.History), None = the
+    plain move; last: the lane's last post on the lead ({"at", "pct"}), for "extends its slide". Naming is unchanged (owner, 2026-12-04):
+    a stock or index perp is the stock only when the stock's own move was seen (checked[key], stock_check), and a perpetual's price is never
+    given as the market's own: levels, highs and lows name the perpetual."""
+    from app.newsdesk import headlines as hl
     from app.newsdesk import moveline
 
     checked = checked or {}
-    lead = g[0]
-    when = "today" if lead.window == "day" else window_words(lead, now)
+    line = hl.one(g[0], hist, now, last=last, checked=checked) if len(g) == 1 else hl.group(g, hist, now, checked)
+    return moveline.telegram(hl.sentence(line), SIGN)
 
-    def name(m: Move) -> str:
-        return f"{m.inst.name} perpetual" if m.inst.cls == "stocks" and not checked.get(m.inst.key) else m.inst.name
 
-    if len(g) == 1:
-        if perp(lead.inst):
-            line = f"{name(lead)} {moveline.verb(lead.pct, lead.ratio)} {moveline.pct(lead.pct)} {when}."
-        else:
-            line = moveline.sentence(lead.inst.name, lead.pct, when, price_text(lead.inst, lead.price), lead.ratio)
-        return moveline.telegram(line, SIGN)
-    ms = sorted(g, key=lambda m: -abs(m.pct))
-    stocks_unchecked = [m for m in ms if m.inst.cls == "stocks" and not checked.get(m.inst.key)]
-    names = [m.inst.name for m in ms]
-    listed = ", ".join(names[:-1]) + f" and {names[-1]}"
-    if stocks_unchecked:
-        listed += " perpetuals"
-    verb = moveline.verb(ms[0].pct, max(m.ratio for m in ms))[:-1]  # "falls" -> "fall"
-    line = f"{listed} {verb} as much as {moveline.pct(ms[0].pct)} {when}."
-    return moveline.telegram(line, SIGN)
+def headline_history(reader: Any, inst: Inst, now: datetime) -> Any:
+    """What a headline may claim from (app/newsdesk/headlines): hourly closes for 200 days (one request: Hyperliquid serves 5,000 candles)
+    and daily candles since 2023 (pricelevels.PRE_HL_RECORD needs the history before the 2024 records). Nothing read: None."""
+    from app.newsdesk import headlines as hl
+
+    hourly = reader.candles(inst.coin, "1h", now - timedelta(days=200), now)
+    daily = reader.candles(inst.coin, "1d", datetime(2023, 1, 1, tzinfo=timezone.utc), now)
+    return hl.from_candles(hourly, daily, now) if (hourly or daily) else None
 
 
 # Yahoo symbols for the stock and index perps (verification only: Yahoo's figures are never published, TERMINAL_UNCLEARED_MARKET_DATA)
@@ -1147,7 +1141,12 @@ def _event(db: Session, g: list[Move], now: datetime, htm: str, plain: str) -> N
 async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any], g: list[Move], now: datetime, reader: Any = None,
                    retry_key: str = "") -> dict[str, Any] | None:
     checked = await stock_check(g, now)
-    htm, plain = caption(g, now, checked)
+    try:
+        hist = await asyncio.to_thread(headline_history, reader, g[0].inst, now) if reader is not None else None
+    except Exception as e:  # noqa: BLE001 - a headline never holds an alert: without history it is the plain move
+        logger.warning("market lane: headline history for %s not read (%s)", g[0].inst.key, type(e).__name__)
+        hist = None
+    htm, plain = caption(g, now, checked, hist=hist, last=(state.get("last") or {}).get(g[0].inst.key))
     series = await asyncio.to_thread(chart_series, reader, g[0], now)
     more = [await asyncio.to_thread(chart_series, reader, m, now) for m in g[1:4]]
     png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))), series, more, checked)

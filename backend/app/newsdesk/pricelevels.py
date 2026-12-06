@@ -1,10 +1,11 @@
 """Price levels in the Watcher Guru style (owner, 2026-12-01: "saying 'BTC moved 3.5% an hour' is retarded, if u watch watcherguru u see
 exactly how they announce price movements"). The market lane announces the round number a market just crossed:
 
-    JUST IN: Bitcoin crashes under $60,000 again
-    JUST IN: Bitcoin reclaims $61,000
-    JUST IN: Bitcoin crashes under $60,000 again as Ether falls under $1,700
-    JUST IN: Crypto markets are dumping / Bitcoin falls under $58,000 / Ether falls under $1,600 / Solana falls under $70
+    Bitcoin falls below $60,000 again.
+    Bitcoin reclaims $61,000.
+    Bitcoin falls below $60,000 again as Ethereum falls below $1,700.
+    Bitcoin falls below $58,000 as crypto sells off.
+(owner, 2026-12-06: one short sentence, no "JUST IN:"; before that "JUST IN: Bitcoin crashes under $60,000 again" and a 24-hour line.)
 
 Switch: TERMINAL_LEVELS_FORMAT = off | preview | live (app/config/settings.py), default off. It runs inside the market lane's pass
 (app/newsdesk/marketlane.tick), so TERMINAL_MARKET_FIRST must be preview or live too. preview: every level post goes to the owner's chat
@@ -189,8 +190,11 @@ def _day(iso: str, at: datetime) -> str:
 
 
 def phrase(inst: ml.Inst, level: float, up: bool, price: float, chg24: float | None, ctx: Context, at: datetime) -> str:
-    """"Bitcoin crashes under $60,000 again" (no "JUST IN:")."""
-    name, lv = ml.label(inst), money(inst, level, STEPS.get(inst.key))
+    """"Bitcoin falls below $60,000 again" (owner, 2026-12-06: plain words, "below" as in the owner's examples; "crashes" only for a move of
+    at least twice the asset's 24-hour line, the lane's "plunges" rule, so an ordinary fall is never a crash)."""
+    from app.newsdesk.headlines import NAMES
+
+    name, lv = (ml.label(inst) if ml.perp(inst) else NAMES.get(inst.key, inst.name)), money(inst, level, STEPS.get(inst.key))
     if up:
         if ctx.ath:
             return f"{name} hits a new all-time high of {money(inst, round(price), None)}"
@@ -198,7 +202,7 @@ def phrase(inst: ml.Inst, level: float, up: bool, price: float, chg24: float | N
             return f"{name} reclaims {lv}"
         return f"{name} breaks above {lv}" + (f" for the first time since {_day(ctx.since, at)}" if ctx.since else "")
     line = crash_line(inst)
-    verb = "crashes under" if (chg24 is not None and line and chg24 <= -line) else "falls under"
+    verb = "crashes below" if (chg24 is not None and line and chg24 <= -2 * line) else "falls below"
     tail = " again" if ctx.again else (f" for the first time since {_day(ctx.since, at)}" if ctx.since else "")
     return f"{name} {verb} {lv}{tail}"
 
@@ -337,26 +341,22 @@ def _named(x: dict[str, Any]) -> str:
 
 
 def compose(g: list[dict[str, Any]]) -> tuple[str, str]:
-    """(html, plain). One market: the headline and its 24-hour change; two: "A as B"; three or more: "<markets> are dumping" and a line each.
-    Owner, 2026-12-03: perps are identified clearly without long captions, like every market alert: "... on Hyperliquid", once."""
+    """(html, plain). Owner, 2026-12-06: one short sentence; the card shows the price, the level and the other markets, so no "JUST IN:" and
+    no 24-hour line. One market: its level; two: "A as B"; three or more: the lead's level "as crypto sells off" (rallies). Perps are named
+    once "... on Hyperliquid" (owner, 2026-12-03)."""
     insts = [ml.INSTRUMENTS[x["key"]] for x in g]
     venue = " on Hyperliquid" if any(ml.perp(i) for i in insts) else ""
-    lines: list[str] = []
     if len(g) == 1:
-        head = f"JUST IN: {_named(g[0])}{venue}"
-        c = g[0].get("chg24")
-        if c is not None and abs(c) >= 0.05:
-            lines.append(f"{'Up' if c > 0 else 'Down'} {abs(c):.1f}% in 24 hours.")
+        head = f"{_named(g[0])}{venue}"
     elif len(g) < BUNDLE_MIN:
-        head = f"JUST IN: {_named(g[0])} as {_named(g[1])}{venue}"
+        head = f"{_named(g[0])} as {_named(g[1])}{venue}"
     else:
-        head = f"JUST IN: {_subject(g)} {'rallying' if g[0]['up'] else 'dumping'}"
-        lines.extend(_named(x) + (" on Hyperliquid" if ml.perp(ml.INSTRUMENTS[x["key"]]) else "") for x in g)
+        noun = {"Crypto markets are": "crypto", "Metals are": "metals", "Stocks are": "stocks"}.get(_subject(g), "markets")
+        single = noun == "crypto"
+        head = f"{_named(g[0])}{venue} as {noun} " + (("rallies" if single else "rally") if g[0]["up"] else ("sells off" if single else "sell off"))
+    head = head[:1].upper() + head[1:] + "."
     esc = (lambda s: html.escape(s, quote=False))
-    body = "\n".join(lines)
-    plain = f"{head}\n" + (f"\n{body}\n" if body else "") + f"\n{ml.SIGN}"
-    htm = f"<b>{esc(head)}</b>\n" + (f"\n{esc(body)}\n" if body else "") + f"\n{ml.SIGN}"
-    return htm, plain
+    return f"{esc(head)}\n\n{ml.SIGN}", f"{head}\n\n{ml.SIGN}"
 
 
 def card(g: list[dict[str, Any]], now: datetime, series: list[tuple[float, float]] | None = None) -> bytes:
