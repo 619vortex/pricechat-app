@@ -712,7 +712,7 @@ def headline(g: list[Move], now: datetime) -> str:
 
 
 def caption(g: list[Move], now: datetime, checked: dict[str, bool] | None = None, hist: Any = None,
-            last: dict[str, Any] | None = None) -> tuple[str, str]:
+            last: dict[str, Any] | None = None, announced: list[Any] | None = None, used: dict[str, Any] | None = None) -> tuple[str, str]:
     """(html, plain). Owner, 2026-12-06: one meaningful fact in one short sentence, rounded, with no price unless the fact is a round level
     the move crossed; the card keeps every exact figure (app/newsdesk/headlines). hist: the lead's candles (headlines.History), None = the
     plain move; last: the lane's last post on the lead ({"at", "pct"}), for "extends its slide". Naming is unchanged (owner, 2026-12-04):
@@ -722,7 +722,8 @@ def caption(g: list[Move], now: datetime, checked: dict[str, bool] | None = None
     from app.newsdesk import moveline
 
     checked = checked or {}
-    line = hl.one(g[0], hist, now, last=last, checked=checked) if len(g) == 1 else hl.group(g, hist, now, checked)
+    line = (hl.one(g[0], hist, now, last=last, checked=checked, announced=announced, used=used) if len(g) == 1
+            else hl.group(g, hist, now, checked, announced=announced, used=used))
     return moveline.telegram(hl.sentence(line), SIGN)
 
 
@@ -1146,7 +1147,10 @@ async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any
     except Exception as e:  # noqa: BLE001 - a headline never holds an alert: without history it is the plain move
         logger.warning("market lane: headline history for %s not read (%s)", g[0].inst.key, type(e).__name__)
         hist = None
-    htm, plain = caption(g, now, checked, hist=hist, last=(state.get("last") or {}).get(g[0].inst.key))
+    key = g[0].inst.key
+    told = announced_levels(state, key, now)
+    used: dict[str, Any] = {}
+    htm, plain = caption(g, now, checked, hist=hist, last=(state.get("last") or {}).get(key), announced=told, used=used)
     series = await asyncio.to_thread(chart_series, reader, g[0], now)
     more = [await asyncio.to_thread(chart_series, reader, m, now) for m in g[1:4]]
     png = card(g, now, spark_of(state, g[0].inst.key, now - (WSPAN.get(g[0].window) or timedelta(hours=8))), series, more, checked)
@@ -1158,8 +1162,19 @@ async def _publish(db: Session, settings: Any, client: Any, state: dict[str, Any
     except IntegrityError:
         db.rollback()
         return None
-    return await _deliver(db, client, state, ev, htm, plain, png, now, channel=mode(settings) != "preview", writer="market-lane",
-                          log={"asset": g[0].inst.key, "pct": round(g[0].pct, 2)}, retry_key=retry_key)
+    out = await _deliver(db, client, state, ev, htm, plain, png, now, channel=mode(settings) != "preview", writer="market-lane",
+                         log={"asset": g[0].inst.key, "pct": round(g[0].pct, 2)}, retry_key=retry_key)
+    if out is not None and used.get("level"):  # owner, 2026-12-06: the level is told once per move, then not again nearby
+        hl_levels = state.setdefault("hl_levels", {})
+        hl_levels[key] = [x for x in hl_levels.get(key, []) if _ts(now) - float(x[0]) < 2 * 86400] + [[_ts(now), *used["level"]]]
+    return out
+
+
+def announced_levels(state: dict[str, Any], key: str, now: datetime) -> list[Any]:
+    """Levels already told on this asset: the lane's own headlines (state hl_levels) and price-level posts (pricelevels lv posts)."""
+    mine = list((state.get("hl_levels") or {}).get(key) or [])
+    posts = list((((state.get("lv") or {}).get("assets") or {}).get(key) or {}).get("posts") or [])
+    return [x for x in mine + posts if isinstance(x, (list, tuple)) and len(x) >= 3]
 
 
 def _reuse(db: Session, state: dict[str, Any], retry_key: str, fresh: NdEvent) -> NdEvent:

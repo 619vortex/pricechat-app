@@ -109,9 +109,9 @@ def test_erases_the_year_only_when_the_gains_were_real_and_gone_now() -> None:
 
 
 def test_perpetuals_never_given_as_the_official_price() -> None:
-    gold = mv(GOLD, 3.0, 3712.0, line=1.8)
-    h = hl.History(hours([3600] * 22 + [3690, 3712]), days([(3650, 3400)] * 100))
-    assert hl.one(gold, h, NOW) == "Gold perpetual breaks above $3,700"  # a level of the perp, named as the perp
+    gold = mv(GOLD, 3.0, 4012.0, line=1.8)
+    h = hl.History(hours([3900] * 22 + [3990, 4012]), days([(3950, 3700)] * 100))
+    assert hl.one(gold, h, NOW) == "Gold perpetual breaks above $4,000"  # a level of the perp, named as the perp
     nv = mv(NVDA, -8.7, 138.29, window="day")
     assert hl.one(nv, None, NOW) == "Nvidia perpetual drops nearly 9%"
     assert hl.one(nv, None, NOW, checked={"NVDA": True}) == "Nvidia drops nearly 9%"  # the stock's own move was seen
@@ -131,3 +131,45 @@ def test_no_catalyst_or_hype_words() -> None:
     for s in cases:
         for w in (" after ", " amid ", " due to ", "because", " as investors", "record", "!", "moon", "crash"):
             assert w not in s, s
+
+
+def test_only_significant_levels_unless_history_makes_one_matter() -> None:
+    assert [hl.significant(x) for x in (50000, 55000, 1500, 3700, 0.5, 45, 150, 75, 3000, 2500)] == [
+        True, False, True, False, True, False, True, True, True, True]
+    m = mv(GOLD, 3.0, 3712.0, line=1.8)  # crosses $3,700: an arbitrary round number
+    h = hl.History(hours([3600] * 22 + [3690, 3712]), days([(3650, 3400)] * 100))
+    assert "3,700" not in hl.one(m, h, NOW)
+    btc = mv(BTC, -4.0, 54800.0)  # $55,000 is said only with history behind it: last under it more than 180 days ago
+    lows = [(60000, 54000)] + [(62000, 56000)] * 250
+    h = hl.History(hours([57000] * 22 + [55300, 54800]), days(lows))
+    assert hl.one(btc, h, NOW).startswith("Bitcoin falls below $55,000 for the first time since ")
+    h = hl.History(h.hourly, days([(62000, 56000)] * 150 + [(60000, 54000)] + [(62000, 56000)] * 100))  # 101 days: not enough for $55,000
+    assert "55,000" not in hl.one(btc, h, NOW)
+
+
+def test_no_nearby_level_twice_in_one_selloff() -> None:
+    m = mv(BTC, -4.2, 49800.0)
+    h = hl.History(hours([51900] * 22 + [50400, 49800]), days([(60000, 52000)] * 30))
+    used: dict = {}
+    assert hl.one(m, h, NOW, used=used) == "Bitcoin falls below $50,000" and used["level"] == [50000.0, False]
+    told = [[(NOW - timedelta(hours=3)).timestamp(), 51000, False]]  # a price-level post at $51,000 three hours ago (2% away)
+    assert "50,000" not in hl.one(m, h, NOW, announced=told)
+    old = [[(NOW - timedelta(hours=30)).timestamp(), 51000, False]]  # yesterday's: a new day's move may say it
+    assert hl.one(m, h, NOW, announced=old) == "Bitcoin falls below $50,000"
+    other_way = [[(NOW - timedelta(hours=3)).timestamp(), 50000, True]]
+    assert hl.one(m, h, NOW, announced=other_way) == "Bitcoin falls below $50,000"
+
+
+def test_since_claims_need_unbroken_history() -> None:
+    m = mv(BTC, -8.0, 43600.0)
+    rows = days([(50000, 42000)] + [(60000, 46000)] * 400)
+    h = hl.History(hours([47000] * 20 + [44500, 43600]), rows)
+    assert hl.one(m, h, NOW).startswith("Bitcoin hits its lowest level since ")
+    holed = hl.History(h.hourly, rows[:100] + rows[110:])  # ten days missing between then and now
+    assert "lowest" not in hl.one(m, holed, NOW)
+
+
+def test_timeframe_only_where_it_carries_the_significance() -> None:
+    assert hl.plain(mv(BTC, -3.6, 58000.0, window="4h", line=3.5)) == "Bitcoin falls nearly 4% in four hours"
+    assert hl.plain(mv(BTC, -3.3, 58000.0, window="1h", line=2.5)) == "Bitcoin drops more than 3% in an hour"
+    assert hl.plain(mv(BTC, -6.2, 58000.0)) == "Bitcoin falls more than 6%"  # 24 hours: no timeframe needed
