@@ -636,6 +636,14 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         except Exception as e:  # noqa: BLE001 - a status line never stops the reports
             ctx.db.rollback()
             logger.warning("terminal status: unavailable (%s)", type(e).__name__)
+        try:  # owner, 2026-12-06: Market Battles watched on the server (posted, pinned, settled, re-read, results), alerts once each
+            from app.terminal import battlewatch
+
+            out["battles"] = await battlewatch.watch(ctx.db, ctx.now, s)
+        except Exception as e:  # noqa: BLE001 - the watch never stops the reports
+            ctx.db.rollback()
+            out["battles"] = f"failed: {type(e).__name__}"
+            logger.warning("battlewatch failed (%s)", type(e).__name__)
         try:
             out["ops"] = await dailyops.tick(ctx.db, ctx.now, s)
         except Exception as e:  # noqa: BLE001 - one report never stops the other

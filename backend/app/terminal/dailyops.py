@@ -173,6 +173,10 @@ def message(db: Session, now: datetime, settings: Any) -> str:
              "pictures": lambda: _pictures(db, now), "readers": lambda: _readers(db, now, settings), "reconnect": lambda: _reconnect(db, now),
              "predictions": lambda: _predictions(db, now), "production": lambda: _production(db, now, settings)}
     names = list(SECTIONS)
+    from app.terminal import battlewatch  # owner, 2026-12-06: the seven-day Market Battles measures, while battles are on
+
+    build["battles"] = lambda: battlewatch.report_lines(db, now, settings)
+    names.insert(names.index("predictions") + 1, "battles")
     from app.pulse import modes as _pulse_modes
 
     if _pulse_modes.mode(settings) != "off":  # Telegram Pulse (owner, 2026-12-03): a short section only while PULSE_MODE is not off
@@ -186,7 +190,8 @@ def message(db: Session, now: datetime, settings: Any) -> str:
         except Exception as e:  # noqa: BLE001
             db.rollback()
             part = [f"• {name}: not available ({type(e).__name__})"]
-        L += part + [""]
+        if part:
+            L += part + [""]
     text = "\n".join(L).strip()
     return text if len(text) <= 4000 else text[:3990] + "…"
 
