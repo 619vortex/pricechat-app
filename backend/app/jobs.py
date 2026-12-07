@@ -1202,6 +1202,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
 
         await alerts.discover_owner_chat(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)  # no chat set: find it (30 min)
         out = await alerts.check_brand_accounts(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        out["invite_manager"] = await alerts.check_invite_manager(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
         # the daily health digest (2026-11-29): the repetitive alerts of the last day in one message, from 05:00 UTC
         out["digest"] = await alerts.send_digest(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
         return out

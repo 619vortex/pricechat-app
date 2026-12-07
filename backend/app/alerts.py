@@ -26,6 +26,8 @@ from app.db.base import utcnow
 from app.db.singleton import get_or_create
 from app.models.alerts import OwnerAlert, OwnerAlertSettings
 
+_PROCESS_STARTED = __import__("time").time()  # the Invite Manager offline check waits this process's first 30 min
+
 logger = logging.getLogger(__name__)
 
 COOLDOWN = timedelta(hours=6)
@@ -741,3 +743,40 @@ def settings_out(db: Session, settings: Settings | None = None) -> dict[str, Any
     return {"enabled": row.enabled, "telegram_chat": row.telegram_chat, "delivers": problem is None, "problem": problem,
             "recent": [{"key": a.key, "last_sent_at": a.last_sent_at, "sent_count": a.sent_count, "open": a.open,
                         "text": a.last_text} for a in recent]}
+
+
+# --- Invite Manager PC offline (owner, 2026-12-07: "Fix watchdog recovery and offline reporting") ------------------------------------
+IM_OFFLINE_AFTER = timedelta(minutes=30)
+IM_REMIND = timedelta(hours=12)
+
+
+async def check_invite_manager(db: Session, *, settings: Settings | None = None, transport: Any = None, now: datetime | None = None,
+                               relay: Any = None, process_started: float | None = None) -> str:
+    """Tells the owner once when the desktop Invite Manager has not polled the relay for 30 min (again every 12 h while it stays away),
+    and once when it is back. 2026-12-07: the PC was signed out for 8 h overnight and nobody heard. The relay's last poll is held in
+    memory, so after a server restart it waits 30 min of this process's own uptime before calling the PC offline."""
+    import time as _time
+
+    from app.invite_manager.relay import RELAY
+
+    relay = relay or RELAY
+    now = now or utcnow()
+    key = "invite_manager:offline"
+    started = process_started if process_started is not None else _PROCESS_STARTED
+    seen = relay.last_seen_wall
+    if relay.online():
+        if _is_open(db, key):
+            text = f"Price Chat: Invite Manager back\nThe Invite Manager on your PC is connected again.\nTime: {_when(now)}"
+            if await notify_owner(db, f"{key}:recovered", text, settings=settings, transport=transport, now=now, cooldown=False):
+                _close(db, key)
+                return "recovered"
+        return "online"
+    away = (_time.time() - seen) if seen else (_time.time() - started)
+    if away < IM_OFFLINE_AFTER.total_seconds():
+        return "waiting"
+    last = datetime.fromtimestamp(seen, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if seen else "not since the server restarted"
+    text = (f"Price Chat alert: Invite Manager offline\nThe Invite Manager on your PC has not connected for {int(away // 60)} min "
+            f"(last seen {last}).\nIt runs only while you are signed in to Windows; the watchdog restarts it every 5 min after that.\n"
+            f"Time: {_when(now)}")
+    sent = await notify_owner(db, key, text, settings=settings, transport=transport, now=now, open_=True, cooldown=IM_REMIND)
+    return "alerted" if sent else "offline"
