@@ -32,10 +32,14 @@ def _visible(db: Session):  # type: ignore[no-untyped-def]
 
 
 def _referral_values(period: str):  # type: ignore[no-untyped-def]
-    """Verified invites: qualified Passport referrals plus friends verified in the Price Chat Telegram (Invite your crew)."""
+    """Verified invites: qualified Passport referrals plus friends verified in the Price Chat Telegram (Invite your crew).
+    A friend who came through both invites of the same member counts once (referrals.crew_also_qualified)."""
+    from app.members.referrals import crew_also_qualified
+
     since = _since(period)
     web = select(Referral.referrer_id.label("mid")).where(Referral.status == "qualified", Referral.referrer_id.is_not(None))
-    tg = select(CrewReferral.referrer_id.label("mid")).where(CrewReferral.status == "verified", CrewReferral.referrer_id.is_not(None))
+    tg = select(CrewReferral.referrer_id.label("mid")).where(CrewReferral.status == "verified", CrewReferral.referrer_id.is_not(None),
+                                                            ~crew_also_qualified(since))
     if since is not None:
         web = web.where(Referral.qualified_at >= since)
         tg = tg.where(CrewReferral.verified_at >= since)

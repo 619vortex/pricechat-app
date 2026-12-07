@@ -139,10 +139,13 @@ def sign_in_with(db: Session, identity: dict[str, Any], purpose: str, current: M
     from app.members import gummy_welcome
 
     gummy_welcome.on_new_member(db, member, platform, uid)  # attributed to a GUMMY welcome invite, if there was one (never raises)
-    if referral_code:
-        from app.members.referrals import attribute
+    from app.members.referrals import attribute, attribute_from_crew
 
-        attribute(db, member, referral_code, browser=browser, browser_member=current)
+    ref = attribute(db, member, referral_code, browser=browser, browser_member=current) if referral_code else None
+    if ref is None and platform == "telegram":
+        # no invite code in this browser: the friend may have come through a member's Telegram bot invite (crew_<code>),
+        # whose code the bot recorded against this Telegram account when they pressed Start
+        attribute_from_crew(db, member, uid, browser=browser, browser_member=current)
     db.commit()
     return member
 

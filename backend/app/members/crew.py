@@ -4,7 +4,9 @@ Flow (no contact scraping, no messages to anyone who didn't write to the bot fir
   1. The member shares t.me/<bot>?start=crew_<code> through Telegram's own share sheet (they pick the chats).
   2. The friend presses Start: the bot records "this Telegram account was invited by <member>" (one row per Telegram
      account EVER) and answers privately with the community link. If Telegram says they're ALREADY in the community,
-     or they've posted there before, it's recorded as an existing member (no reward).
+     or they've posted there before, it's recorded as an existing member (no reward). The reply's Passport link is the
+     inviter's website invite (/website/join/<code>), and a Passport created by signing in with this Telegram account is
+     attributed to the inviter even without it (referrals.attribute_from_crew); that referral then qualifies like any other.
   3. The members.verify job checks with Telegram (getChatMember) whether they joined; once they've stayed for the check
      period (crew_hold_hours) and are still there, the inviter is paid +referral.telegram through the XP ledger
      (idempotent: source_ref "crew:<id>", claim "tg:<id>"), and +referral.crew_bonus once at crew_bonus_at friends.
@@ -22,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.db.base import utcnow
 from app.members import referrals
 from app.members import xp as ledger
-from app.models.members import CrewReferral, LinkedIdentity, Member, ReputationEvent
+from app.models.members import CrewReferral, LinkedIdentity, Member, ReferralCode, ReputationEvent
 from app.telegram import destinations
 
 START_PREFIX = "crew_"
@@ -41,6 +43,15 @@ def share_url(link: str) -> str:
     return "https://t.me/share/url?" + urllib.parse.urlencode({"url": link, "text": INVITE_TEXT}, quote_via=urllib.parse.quote)
 
 
+def passport_link(code: str | None) -> str:
+    """Where a crew friend creates their Passport: the inviter's website invite link (/website/join/<code>), so the
+    Passport is attributed to them the same way as a shared website link (members/referrals.py)."""
+    from app.config.settings import get_settings
+
+    base = get_settings().members_public_url
+    return referrals.invite_link(base, code) if code else f"{base.rstrip('/')}/website/join"
+
+
 def community_url(db: Session) -> str:
     chat = referrals.program(db).crew_chat or destinations.COMMUNITY
     return destinations.link(chat) if chat.startswith("@") else destinations.link(destinations.COMMUNITY)
@@ -56,12 +67,21 @@ async def on_start(db: Session, bot: Any, code: str, tg_user_id: int, is_bot: bo
     prog = referrals.program(db)
     referrer = referrals.owner_of(db, code)
     join = community_url(db)
-    welcome = (f"👋 Welcome to Price Chat!\n\nA friend invited you. Join the community here:\n{join}\n\n"
-               "Then create your free Kiwi Passport at pricechat.live to earn XP and level up your Kiwi 🥝")
+
+    def welcome_for(inviter_code: str | None) -> str:
+        # the Passport link carries the inviter's code (it used to be a bare pricechat.live, so the Passport a crew friend
+        # created was never attributed to the friend who invited them)
+        return (f"👋 Welcome to Price Chat!\n\nA friend invited you. Join the community here:\n{join}\n\n"
+                f"Then create your free Kiwi Passport to earn XP and level up your Kiwi 🥝\n{passport_link(inviter_code)}")
+
     if referrer is None or not prog.referrals_enabled:
         return f"👋 Welcome to Price Chat! Join the community here:\n{join}"
-    if db.scalar(select(CrewReferral.id).where(CrewReferral.tg_user_id == tg_user_id)):
-        return welcome  # this Telegram account was already invited once: the first invite stands
+    first = db.scalar(select(CrewReferral).where(CrewReferral.tg_user_id == tg_user_id))
+    if first is not None:  # this Telegram account was already invited once: the first invite stands
+        first_code = (db.scalar(select(ReferralCode.code).where(ReferralCode.member_id == first.referrer_id))
+                      if first.referrer_id and first.status != "rejected" else None)
+        return welcome_for(first_code)  # a refused first invite (self / bot / existing member): a plain link, no code
+    welcome = welcome_for(referrals.normalise(code) or code[:24])
     reason = None
     if is_bot:
         reason = "bot"
