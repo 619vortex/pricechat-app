@@ -123,3 +123,4 @@ from app.models.gummy_life import BkPlayer, GgActivity, GgLeague, GgPlayer, GgRe
 from app.models.finance import FinCost, FinWallet  # noqa: E402,F401  (Admin › Finance 0140)
 from app.models.pulse import PlCandidate, PlDecision, PlPost, PlState, PlSubscriber  # noqa: E402,F401  (Telegram Pulse 0146)
 from app.models.ai_consent import TgAiConsent, TgAiConsentEvent  # noqa: E402,F401  (Community AI consent 0147)
+from app.models.growth_center import GcJoin, GcLesson, GcLink, GcSalt, GcSignup, GcVisit, GcVisitor  # noqa: E402,F401  (Growth Center, measurement only, 0150)

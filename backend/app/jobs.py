@@ -1401,6 +1401,16 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "a friendly question (shadow: drafts only). Never the same person within 60 days; never a DM or a follow-up; opt-out "
                              "by button or /reconnect_off. Tracks replies and returns for 7 days",
                              300, reconnect_tick, initial_delay_seconds=240, timeout_seconds=120))
+    if s.growth_center_mode == "on":  # Growth Center, measurement only (app/growth_center): not even registered while off
+        async def growth_center_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.growth_center import service as gc
+
+            return gc.tick(ctx.db, ctx.now)  # no Telegram client: this job cannot send anything
+
+        specs.append(JobSpec("growth_center.tick", "Growth Center (measurement only)", "Every hour: forgets yesterday's website visitor keys "
+                             "and their salt, refreshes the lessons drawn from first-party numbers (fixed rules, no AI) and gives the before/after "
+                             "verdict of lessons marked as applied. Never sends a message; never changes XP, ranks, rewards or money",
+                             3600, growth_center_tick, initial_delay_seconds=300, timeout_seconds=300))
     if s.gummy_life_mode != "off":  # GUMMY Life Support (app/gummy_game): not even registered while off
         async def gummy_life_tick(ctx: JobContext) -> dict[str, Any]:
             from app.gummy_game import service as gummy_life

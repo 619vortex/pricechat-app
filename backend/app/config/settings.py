@@ -350,6 +350,10 @@ class Settings(BaseSettings):
     # Passport shows it only to predictions_preview_members (the group keeps the old calls). live: the battle post goes where
     # Predictions posts, and the old higher / lower calls are no longer posted to Telegram (history and tables stay).
     predictions_battles: str = Field("off", pattern="^(off|preview|live)$")
+    # Growth Center (app/growth_center), MEASUREMENT ONLY (owner, 2026-12-07): off: nothing is recorded and every route answers 404.
+    # on: joins per named invite link, first-party website visits (no tracker, no cookie, no IP), the per-source funnel and lessons.
+    # There is no setting that makes it post, reply, nudge, welcome or send a digest: this build has no send path at all.
+    growth_center_mode: str = Field("off", pattern="^(off|on)$")
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.

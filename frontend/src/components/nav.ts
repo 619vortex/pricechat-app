@@ -68,6 +68,8 @@ export const AREAS: NavArea[] = [
       // owner, 2026-11-29: named "Growth"; /invite-manager and /invite-bot open it
       { to: "/growth", label: "Growth", about: "Your Price Chat Invite Manager from the PC: Telegram accounts, groups, members, invitations and conversations.",
         match: ["/growth/", "/invite-manager", "/invite-bot"], kind: "tool", sidebar: true },
+      // owner, 2026-12-07: Growth Center in measurement-only mode (never posts): acquisition per named invite link, funnel, lessons
+      { to: "/growth-center", label: "Growth Center", about: "Measurement only: where members come from (one invite link per source), whether they stay, and lessons with before/after verdicts.", kind: "tool", sidebar: true },
       // owner, 2026-12-02: "an admin panel called GUMMY Brain": GUMMY's memories, decisions, upcoming actions, AI drafts, overrides
       { to: "/gummy-brain", label: "GUMMY Brain", about: "GUMMY's memory, today's decisions, what he does next, what the PC wrote for him, and your overrides. Nothing here posts.", kind: "tool", sidebar: true },
       { to: "/telegram-ads", label: "Telegram Ads", about: "Campaign links into the GUMMY and BAKED welcome in the bot, what those people did next, and what each one cost.", kind: "tool", sidebar: true },

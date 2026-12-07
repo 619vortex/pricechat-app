@@ -111,6 +111,9 @@ def link_identity(db: Session, member: Member, platform: str, platform_user_id: 
         from app.members import gummy_passport
 
         gummy_passport.on_telegram_linked(db, member, uid)  # GUMMY Life: their caretaker record attaches now (never raises; off = nothing)
+        from app.growth_center import service as growth_center
+
+        growth_center.on_telegram_linked(db, member, uid)  # Growth Center: notes when a recorded joiner linked (never raises; off = nothing)
     return ident
 
 

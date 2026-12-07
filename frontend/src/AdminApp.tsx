@@ -16,6 +16,7 @@ const SystemHub = lazy(() => import("./pages/hubs/SystemHub").then((m) => ({ def
 const PublishingHub = lazy(() => import("./pages/hubs/PublishingHub").then((m) => ({ default: m.PublishingHub })));
 const MembersPage = lazy(() => import("./pages/Members").then((m) => ({ default: m.MembersPage })));
 const ReconnectAdminPage = lazy(() => import("./pages/ReconnectAdmin").then((m) => ({ default: m.ReconnectAdminPage })));
+const GrowthCenterPage = lazy(() => import("./pages/GrowthCenter").then((m) => ({ default: m.GrowthCenterPage })));
 const PredictionsAdminPage = lazy(() => import("./pages/PredictionsAdmin").then((m) => ({ default: m.PredictionsAdminPage })));
 const BrandManagerPage = lazy(() => import("./pages/brand/BrandManager").then((m) => ({ default: m.BrandManagerPage })));
 const ShortMarketPage = lazy(() => import("./pages/shortmarket/ShortMarket").then((m) => ({ default: m.ShortMarketPage })));
@@ -63,6 +64,7 @@ export function AdminApp() {
             <Route path="members" element={<MembersPage />} />
             <Route path="predictions" element={<PredictionsAdminPage />} />
             <Route path="reconnect" element={<ReconnectAdminPage />} />
+            <Route path="growth-center" element={<GrowthCenterPage />} />
             <Route path="community" element={<CommunityHub />} />
             <Route path="trading-bot" element={<CommunityHub />} />
             <Route path="affiliate" element={<Overview />} />
