@@ -30,6 +30,8 @@ export type Overview = {
   website: { days: number; visitors: number; passports: number; rate: number | null; measured_from: string | null };
   lessons: Lesson[];
   lesson_rules: { min_sample: number; window_days: number; z: number; metrics: Record<string, string> };
+  referrals?: { link_opens: { website: number; telegram: number; total: number }; signups: number; signups_refused: number;
+    qualified: { passport: number; telegram: number; credited: number } } | null;
 };
 type Perm = { key: string; name: string; why: string; required: boolean; granted: boolean | null; error: string };
 
@@ -199,6 +201,7 @@ export function GrowthCenterView({ data, reload, period, setPeriod }: { data: Ov
       <SourceTable data={data} reload={reload} />
       <p className="muted small">Website, last {data.website.days} days (our own counter, no cookie, no IP stored): {n(data.website.visitors)} visitors, {n(data.website.passports)} new Passports from those visits{data.website.measured_from ? ` · counted since ${data.website.measured_from}` : " · not counted yet"}.</p>
 
+      {data.referrals && <p className="muted small">Referrals, same period: {n(data.referrals.link_opens.total)} invite links opened ({n(data.referrals.link_opens.website)} website · {n(data.referrals.link_opens.telegram)} Telegram) → {n(data.referrals.signups)} Passports through an invite{data.referrals.signups_refused ? ` (${n(data.referrals.signups_refused)} refused: own invite or unknown code)` : ""} → {n(data.referrals.qualified.credited)} friends who took part and were credited.</p>}
       <Lessons data={data} reload={reload} />
       <Permissions />
     </div>

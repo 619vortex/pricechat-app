@@ -80,7 +80,18 @@ def overview(db: DbSession, runtime: Runtime, period: int = Query(30)) -> dict[s
     _on(runtime)
     if period not in (0, 30, 90):
         raise HTTPException(400, "period is 30 or 90 days, or 0 for everything since measuring began.")
-    return gc.overview(db, runtime.settings, utcnow(), period)
+    out = gc.overview(db, runtime.settings, utcnow(), period)
+    try:  # 2026-12-07: the referral funnel (members/referrals.funnel), counts only
+        from datetime import timedelta
+
+        from app.members import referrals
+
+        now = utcnow()
+        out["referrals"] = referrals.funnel(db, now - timedelta(days=period or 3650), now)
+    except Exception:  # noqa: BLE001 - one block never breaks the overview
+        db.rollback()
+        out["referrals"] = None
+    return out
 
 
 @router.get("/growth-center/permissions")
