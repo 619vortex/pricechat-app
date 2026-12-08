@@ -18,7 +18,7 @@ from app.db.singleton import get_or_create
 from app.config.settings import Settings
 from app.db.base import utcnow
 from app.models.trending import TtPost, TtSettings, TtSignal, TtTopic
-from app.newsdesk import checks
+from app.newsdesk import checks, xsend
 from app.terminal import discovery, intel
 from app.trending import coordinate, gates, learning, postmortem, rank, sensitive, sources, status_feeds, writer
 
@@ -669,115 +669,110 @@ def _flag(post: TtPost, which: str) -> bool:
     return ("trending" in text) if which == "buzz" else ("a top thread on r/" in text)
 
 
-def _claim(db: Session, post: TtPost) -> bool:
-    done = db.execute(update(TtPost).where(TtPost.id == post.id, TtPost.status == "queued").values(status="publishing", attempts=TtPost.attempts + 1, updated_at=utcnow()))
-    db.commit()
-    return done.rowcount == 1
+class _TrendX(xsend.Lane):
+    """Trending Topics' X lane for the one X sender (app/newsdesk/xsend). Not one of the publish gate's automatic lanes: only the emergency
+    stop holds it there (Trending's own approval mode is its pause). Its words pass Trending's own gate right before every send (gates.gate,
+    which runs the claim gate, checks.final_gate, with the wire rules, on the same text and sources: publish_due, approve, the Terminal's
+    publish), so no source text is handed to the sender and the claim check is not run a second time."""
 
+    gate_lane = "trending"
+    guard_outcome, guard_reason = "executed", "trending topics"
 
-async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, runtime: Any, agent_id: int, now: datetime) -> str:
-    """Send one post, or record it as a dry run. Never raises: the outcome is on the post (and the health line)."""
-    from app.connectors.x.errors import XAuthError, XCreditsError, XError, XForbiddenError, XRateLimitError, XUnavailableError
-    from app.models.enums import Platform, SocialAction
-    from app.social.guard import ActionRequest, SocialActionGuard
-    from app.social.x_service import make_x_client
-    from app.newsdesk import gate
-    from app.newsdesk.engine import STOPPED
+    def __init__(self, db: Session, s: TtSettings, settings: Settings, post: TtPost, now: datetime) -> None:
+        self.s, self.settings, self.now = s, settings, now
+        self.live = False
+        self.topic: TtTopic | None = None
 
-    stop = gate.stop_reason(db, "trending")  # the publish gate's stop (app/newsdesk/gate); Trending's own approval mode is the pause
-    if stop:  # the moment of sending, as the News Desk's X and Telegram lanes: a stop switched on after the post was queued still holds it
-        post.note = f"Not sent: {stop}"[:500]  # still queued (never claimed, never marked sent): it goes when the stop is lifted, if still fresh
+    def not_sent(self, db: Session, post: TtPost, verdict: Any) -> str:
+        # the moment of sending, as the News Desk's X and Telegram lanes: a stop switched on after the post was queued still holds it
+        post.note = f"Not sent: {verdict.reason}"[:500]  # still queued (never claimed, never marked sent): it goes when the stop is lifted, if still fresh
         db.commit()
-        logger.warning("trending: post %s not sent: %s", post.id, stop)
-        return STOPPED
-    if not _claim(db, post):
-        return "already claimed"
-    db.refresh(post)
-    topic = db.get(TtTopic, post.topic_id)
-    problems = final_problems(post)
-    if problems:  # never sent, in dry run either: it is held with the reason, for the owner to see in Admin
-        post.status, post.hold_reason, post.note = "held", f"Final check: {problems[0]}", "; ".join(problems)[:500]
-        db.commit()
-        logger.info("trending: post %s held by the final check: %s", post.id, "; ".join(problems))
-        return "held"
-    if not coordinate.x_live(db, s):
-        why = "Trending's own dry-run switch" if not s.live else "the News Desk's X lane is in dry run"
-        post.status, post.published_at, post.note = "dry_run", now, f"Dry run ({why}): recorded, not sent"
-        if topic is not None:
-            topic.status, topic.posted_at = "posted", now
-        record_latency(s, post, topic, now)
+        logger.warning("trending: post %s not sent: %s", post.id, verdict.reason)
+        return xsend.STOPPED
+
+    def after_claim(self, db: Session, post: TtPost) -> str | None:
+        self.topic = db.get(TtTopic, post.topic_id)
+        problems = final_problems(post)
+        if problems:  # never sent, in dry run either: it is held with the reason, for the owner to see in Admin
+            post.status, post.hold_reason, post.note = "held", f"Final check: {problems[0]}", "; ".join(problems)[:500]
+            db.commit()
+            logger.info("trending: post %s held by the final check: %s", post.id, "; ".join(problems))
+            return "held"
+        self.live = coordinate.x_live(db, self.s)
+        return None
+
+    def dry_run(self, db: Session, post: TtPost) -> str:
+        why = "Trending's own dry-run switch" if not self.s.live else "the News Desk's X lane is in dry run"
+        post.status, post.published_at, post.note = "dry_run", self.now, f"Dry run ({why}): recorded, not sent"
+        if self.topic is not None:
+            self.topic.status, self.topic.posted_at = "posted", self.now
+        record_latency(self.s, post, self.topic, self.now)
         db.commit()
         logger.info("trending DRY RUN [%s score %.1f]: %s", post.category, post.score, post.text.replace("\n", " / "))
         return "dry_run"
-    guard = SocialActionGuard(db, agent_id, settings)
-    req = ActionRequest(Platform.X, SocialAction.POST, text=post.text)
-    problem = guard.news_problem(req)
-    if problem:
+
+    def guard_blocked(self, db: Session, post: TtPost, problem: str) -> str:
         post.status, post.note = "queued", f"X guard: {problem}"
         db.commit()
         return "blocked"
-    # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. A tweet carries an uploaded picture from the News Desk's own pipeline
-    # (app/newsdesk/lanepictures: a V4 chart for a move, else the Visual Editor's licensed photograph). A link alone does not count (owner,
-    # 2026-12-04: "A link alone does not qualify"): X's link card is the publisher's, and it may show nothing. Never the words alone.
-    image, meta = await picture_for(db, post, topic, now)
-    if gate.picture_problem(image):  # the publish gate's picture rule
-        post.status, post.hold_reason = "held", f"{NO_PICTURE}: {meta.get('why') or 'no licensed picture passed the Visual Editor'}"[:500]
+
+    async def picture(self, db: Session, post: TtPost) -> tuple[bytes, str]:
+        # owner, 2026-12-04 (mandatory): NO IMAGE = NO PUBLICATION. A tweet carries an uploaded picture from the News Desk's own pipeline
+        # (app/newsdesk/lanepictures: a V4 chart for a move, else the Visual Editor's licensed photograph). A link alone does not count (owner,
+        # 2026-12-04: "A link alone does not qualify"): X's link card is the publisher's, and it may show nothing. Never the words alone.
+        image, meta = await picture_for(db, post, self.topic, self.now)
+        return image, str(meta.get("why") or "no licensed picture passed the Visual Editor")
+
+    def no_picture(self, db: Session, post: TtPost, why: str) -> str:
+        post.status, post.hold_reason = "held", f"{NO_PICTURE}: {why}"[:500]
         post.note = "No picture: try the picture again (Regenerate in the Terminal), or skip it"
         db.commit()
         logger.info("trending: post %s held: %s", post.id, post.hold_reason)
         return "held"
-    client = make_x_client(db, settings, runtime)
-    try:
-        media = None
-        if image:
-            upload_permit = guard.issue_news_permit(req)  # permits are single use: the upload and the post each need one
-            media = [await client.upload_image(image, permit=upload_permit)]
-        permit = guard.issue_news_permit(req)
-        data = await client.create_post(post.text, permit=permit, media_ids=media)
-    except XUnavailableError as e:
-        post.status = "uncertain" if "in time" in str(e) else ("failed" if post.attempts >= MAX_ATTEMPTS else "queued")
-        post.error = f"X unavailable: {str(e)[:200]}"
-        db.commit()
-        return post.status
-    except XRateLimitError as e:
-        post.status = "failed" if post.attempts >= MAX_ATTEMPTS else "queued"
-        post.error = f"X rate limit / cap: {str(e)[:200]}"
-        db.commit()
-        return post.status
-    except (XCreditsError, XAuthError, XForbiddenError) as e:
-        post.status, post.error = "failed", f"X refused it ({type(e).__name__}): {str(e)[:200]}"
-        _note(s, "x_last_error", {"at": now.isoformat(), "post_id": post.id, "message": post.error})
-        db.commit()
-        await _alert(db, settings, "trending:x", f"Price Chat alert: Trending Topics couldn't post to X\n{post.error}", now)
-        return "failed"
-    except XError as e:
-        post.status, post.error = "failed", f"{type(e).__name__}: {str(e)[:200]}"
-        db.commit()
-        return "failed"
-    except Exception as e:  # noqa: BLE001
-        post.status, post.error = "uncertain", f"{type(e).__name__} while posting: check X before resending"
-        db.commit()
-        logger.exception("trending: post %s stopped", post.id)
-        return "uncertain"
-    finally:
-        await client.aclose()
-    x_id = str((data or {}).get("id") or "")
-    if not x_id:
-        post.status, post.error = "uncertain", "X answered without a post id"
-        db.commit()
-        return "uncertain"
-    post.status, post.x_id, post.published_at, post.error = "published", x_id, now, None
-    if topic is not None:
-        topic.status, topic.posted_at = "posted", now
-    record_latency(s, post, topic, now)
-    guard.record_attempt(req, None, None, "executed", reason="trending topics", external_id=x_id)
-    _note(s, "x_last_ok", {"at": now.isoformat(), "post_id": post.id, "x_id": x_id})
-    from app.newsdesk import memory  # the story's memory across every lane
 
-    memory.remember(db, "x-trending", str(post.id), (topic.title if topic is not None else "") or (post.text or "").split("\n")[0], "", now)
-    db.commit()
-    logger.info("trending published %s (post %s)", x_id, post.id)
-    return "published"
+    async def failed(self, db: Session, post: TtPost, f: Any) -> str:
+        e = f.error
+        if f.kind == xsend.NO_ID:
+            post.status, post.error = "uncertain", "X answered without a post id"
+        elif f.kind == xsend.UNAVAILABLE:
+            post.status = "uncertain" if f.timed_out else ("failed" if post.attempts >= MAX_ATTEMPTS else "queued")
+            post.error = f"X unavailable: {str(e)[:200]}"
+        elif f.kind == xsend.RATE_LIMITED:
+            post.status = "failed" if post.attempts >= MAX_ATTEMPTS else "queued"
+            post.error = f"X rate limit / cap: {str(e)[:200]}"
+        elif f.kind == xsend.REFUSED:
+            post.status, post.error = "failed", f"X refused it ({type(e).__name__}): {str(e)[:200]}"
+            _note(self.s, "x_last_error", {"at": self.now.isoformat(), "post_id": post.id, "message": post.error})
+            db.commit()
+            await _alert(db, self.settings, "trending:x", f"Price Chat alert: Trending Topics couldn't post to X\n{post.error}", self.now)
+            return "failed"
+        elif f.kind == xsend.X_ERROR:
+            post.status, post.error = "failed", f"{type(e).__name__}: {str(e)[:200]}"
+        else:
+            post.status, post.error = "uncertain", f"{type(e).__name__} while posting: check X before resending"
+            db.commit()
+            logger.error("trending: post %s stopped", post.id, exc_info=e)
+            return "uncertain"
+        db.commit()
+        return post.status
+
+    async def published(self, db: Session, post: TtPost, x_id: str, picture: bytes) -> None:
+        topic, now = self.topic, self.now
+        if topic is not None:
+            topic.status, topic.posted_at = "posted", now
+        record_latency(self.s, post, topic, now)
+        _note(self.s, "x_last_ok", {"at": now.isoformat(), "post_id": post.id, "x_id": x_id})
+        from app.newsdesk import memory  # the story's memory across every lane
+
+        memory.remember(db, "x-trending", str(post.id), (topic.title if topic is not None else "") or (post.text or "").split("\n")[0], "", now)
+        db.commit()
+        logger.info("trending published %s (post %s)", x_id, post.id)
+
+
+async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, runtime: Any, agent_id: int, now: datetime) -> str:
+    """Send one post, or record it as a dry run, through the one X sender (app/newsdesk/xsend: the publish gate, the claim, Trending's final
+    check, the dry run, the guard, the picture, X, the outcome). Never raises: the outcome is on the post (and the health line)."""
+    return await xsend.send(db, post, _TrendX(db, s, settings, post, now), settings, runtime, agent_id, now)
 
 
 NO_PICTURE = "No picture and no link"  # kept: older held tweets' reasons start with it

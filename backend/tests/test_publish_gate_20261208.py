@@ -265,7 +265,8 @@ async def test_trendings_sender_asks_the_gate_for_the_stop(db: Session, monkeypa
     from app.trending import engine as trending
 
     asked: list[str] = []
-    monkeypatch.setattr(gate, "stop_reason", lambda db, lane="owner": asked.append(lane) or "Emergency stop is on")
+    # the one X sender (app/newsdesk/xsend) asks gate.may_publish, which asks the stop (gate._held) for Trending's lane
+    monkeypatch.setattr(gate, "_held", lambda db, lane="owner": asked.append(lane) or gate.Verdict(False, "Emergency stop is on", gate.STOP))
     t = TtTopic(key="gate-trend", title="A trend", category="crypto", parts={}, sources=[], status="active", first_seen=NOW, last_seen=NOW)
     db.add(t)
     db.commit()
