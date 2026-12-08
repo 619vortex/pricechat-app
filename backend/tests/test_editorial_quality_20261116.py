@@ -222,18 +222,6 @@ def test_a_title_case_headline_is_set_in_sentence_case_without_losing_names() ->
 
 # --- 5. slots are never filled with evergreen comparisons ----------------------------------------------------------------------------
 
-def test_a_year_long_asset_battle_never_fills_a_slot(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    battle = datapost.DataPost(kind="battle", subject="battle:BTC-USD:^IXIC:365", headline="Bitcoin vs the Nasdaq over the past year: −31.1% against +9.9%",
-                               lines=[], interest=95, symbols=["BTC-USD", "^IXIC"])
-    week = datapost.DataPost(kind="ranking", subject="ranking:week", headline="The week's best and worst: Tesla +8.9%, Solana −17.4%", lines=[],
-                             interest=datapost.DATA_BAR + 5, symbols=["TSLA", "SOL-USD"])
-    monkeypatch.setattr(datapost, "candidates", lambda data, now: [battle, week])
-    made = datapost.offer(db, NOW.replace(hour=10), {"BTC-USD": [(NOW, 1.0)]}, [], 56)
-    assert [e.facts["data"]["kind"] for e in made] == ["ranking"]
-    monkeypatch.setattr(datapost, "candidates", lambda data, now: [battle])
-    assert datapost.offer(db, NOW.replace(hour=10), {"BTC-USD": [(NOW, 1.0)]}, [], 56) == []  # nothing worth it: no post
-
-
 def test_story_rows_are_loaded_for_the_identity_check(db: Session) -> None:
     lead = "Iran launches drone attacks against US military base in Bahrain"
     a = NdStory(link="https://dw.test/1", title=lead, source="DW", summary="", tier=1, category="politics")

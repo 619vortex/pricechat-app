@@ -98,8 +98,7 @@ async def agrees(item: dict[str, Any], price: float, market: Any = None) -> tupl
 async def decide(db: Session, now: Any, quotes: dict[str, Any] | None = None, second: Any = agrees) -> dict[str, Any]:
     """What the desk's own run does: the shared decision, for X and Telegram alike."""
     desk = engine.settings_row(db)
-    return await events.decide(db, now, quotes=quotes or {}, watchlist=desk.watchlist or [], categories=desk.categories or {}, desk_state=desk.state, liquidations=False,
-                               second_opinion=second)
+    return await events.decide(db, now, quotes=quotes or {}, categories=desk.categories or {}, desk_state=desk.state)
 
 
 async def run(db: Session, tg: Tg, now: Any = None, **kw: Any) -> dict[str, Any]:
@@ -329,19 +328,6 @@ async def test_a_market_figure_we_cant_check_needs_a_second_outlet(db: Session) 
 def crash(now: datetime, *, minutes_ago: int = 0) -> dict[str, sources.Quote]:
     """Bitcoin falls from $70,000 to $60,000 in the hour to `minutes_ago` before now."""
     return {"BTC-USD": quote("BTC-USD", 70000, 60000, now - timedelta(minutes=minutes_ago), hours=1)}
-
-
-async def test_a_live_crash_goes_out_with_the_same_headline_on_both_platforms_under_its_picture(db: Session) -> None:
-    now = utcnow()
-    tg = Tg()
-    await run(db, tg, now, quotes=crash(now))
-    sent = tg.sent[0]
-    # owner, 2026-12-04: no image, no publication (never text only): the words go as the uploaded picture's caption
-    assert sent["card"] is True and "Bitcoin crashes 14.3% in an hour to $60,000" in sent["text"].splitlines()[0] and "matched against Hyperliquid" in sent["text"]
-    ev = db.scalars(select(NdEvent)).one()
-    assert rows(db)[0].story_link == f"event:{ev.id}" and rows(db)[0].writer.startswith("network-")
-    await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, now)
-    assert "crashes 14.3% in an hour to $60,000" in db.get(NdPost, ev.x_post_id).text  # X says what Telegram said
 
 
 async def test_a_crash_crypto_can_t_confirm_on_a_second_source_never_goes_out(db: Session) -> None:
@@ -677,9 +663,8 @@ def test_price_data_only_vouches_for_the_asset_the_headline_is_about(db: Session
     assert v.status == "held"
 
 
-@pytest.mark.xfail(strict=True, reason="2026-12-08 (six-slot plan removed): the per-asset cooldown on news (Policy.asset_cooldown) was only "
-                   "applied by the slot plan. Flexible pacing, production's schedule since 2026-12-04, lets the newsworthy gate pass a verified "
-                   "cause of a move already shown, so X carries the move and then its cause. Owner decision needed; kept failing on purpose.")
+# 2026-12-08: the desk's Yahoo move detector is retired (it was licence-held in production), so X carries one post here. The
+# remaining gap (a market-lane alert, then the news story of its cause, with no per-asset cooldown on news) is an owner decision.
 async def test_x_carries_one_move_per_asset_too(db: Session) -> None:
     now = utcnow()
     btc = {"BTC-USD": quote("BTC-USD", 70000, 60000, now, hours=24)}

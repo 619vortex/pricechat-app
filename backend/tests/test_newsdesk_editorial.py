@@ -52,8 +52,7 @@ async def decide(db: Session, now: datetime, quotes: dict[str, Any] | None = Non
     async def agrees(*a: Any, **k: Any) -> tuple[bool, str]:
         return True, "agrees"
 
-    out = await events.decide(db, now, quotes=quotes or {}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, second_opinion=agrees,
-                              liquidations=False, market=QuietHL())
+    out = await events.decide(db, now, quotes=quotes or {}, categories=desk.categories or {}, desk_state=desk.state)
     return db.get(NdEvent, out["released"]) if out["released"] else None
 
 

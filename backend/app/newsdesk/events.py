@@ -7,22 +7,21 @@ Nothing is ever posted to fill a quota: FLOW_SAFETY_PER_DAY is a malfunction gua
 
 Every few minutes (from whichever lane runs first) `decide`:
 1. judges fresh stories with the evidence rules (app/newsdesk/chaos) and scores those that pass from 0 to 100 (app/newsdesk/virality);
-2. measures live market moves from our own prices (app/newsdesk/moves), and the liquidation flushes the exchange feeds recorded;
+2. (market moves are not the desk's: the market lane posts them, app/newsdesk/marketlane. The desk's own Yahoo move detector, its
+   liquidation flushes and data posts were retired on 2026-12-08, after months held by the licence pause; Yahoo prices only verify);
 3. folds other outlets and reworded headlines into the event they belong to, and turns real developments of a story already out into updates;
 4. releases at most one event (_release_slot). A released event goes to both platforms; each records its own delivery.
 
-One asset's move goes out once in six hours (as news or as prices) unless it escalates. An update needs a real development (a bigger
-figure, an arrest, a halt, an official confirmation) and replies to the original.
+An update needs a real development (a bigger figure, an arrest, a halt, an official confirmation) and replies to the original.
 """
 
-import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -218,27 +217,6 @@ def slot_label(t: datetime) -> str:
     return t.astimezone(DUBAI).strftime("%H:%M")
 
 
-# Kept from the six-slot schedule because it still decides something under flexible pacing: a MAJOR market move released in the
-# MARK_EARLY before one of these four-hourly Dubai marks is filed as a regular ("slot") post rather than a breaking one, once per mark
-# (_release_market_major). X then queues it as scheduled, not breaking.
-MARK_HOURS_DUBAI = (0, 4, 8, 12, 16, 20)
-MARK_EARLY = timedelta(minutes=45)
-
-
-def next_mark(now: datetime) -> datetime:
-    """The next of the four-hourly Dubai marks (MARK_HOURS_DUBAI), in now's timezone."""
-    local = now.astimezone(DUBAI)
-    marks = sorted((local + timedelta(days=d)).replace(hour=h, minute=0, second=0, microsecond=0) for d in (0, 1) for h in MARK_HOURS_DUBAI)
-    return next(t for t in marks if t > local).astimezone(now.tzinfo or timezone.utc)
-
-
-def _mark_taken(db: Session, t: datetime) -> bool:
-    """A market move already went out early as the post of the mark at t (facts.slot_at), and Telegram didn't refuse it."""
-    early = db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.slot == "slot", NdEvent.released_at >= t - MARK_EARLY - timedelta(minutes=5),
-                                             NdEvent.released_at < t))
-    return any(str((e.facts or {}).get("slot_at") or "") == t.isoformat() and not refused_by_checks(e) for e in early)
-
-
 def refused_by_checks(ev: NdEvent) -> bool:
     """Released, and then both platforms' own checks refused it: nothing went out and nothing will (owner, 2026-12-02: "Make the slot picker
     continue through eligible stories if a candidate fails publication checks"). A delivery that failed, was missed or is uncertain is NOT
@@ -269,13 +247,6 @@ def canon_assets(ev: NdEvent) -> set[str]:
 
 def urgency_of(ev: NdEvent) -> str:
     return str(((ev.facts or {}).get("urgency") or {}).get("level") or "")
-
-
-def _shares_asset(ev: NdEvent, others: list[NdEvent], now: datetime, within: timedelta) -> NdEvent | None:
-    mine = canon_assets(ev)
-    if not mine:
-        return None
-    return next((e for e in others if mine & canon_assets(e) and now - _utc(e.released_at, now) < within), None)
 
 
 def _utc(at: datetime | None, now: datetime) -> datetime | None:
@@ -441,9 +412,8 @@ def development(story: NdStory, parent: NdEvent, told_before: list[str] | tuple[
 # --- decide --------------------------------------------------------------------------------------------------------
 
 
-async def decide(db: Session, now: datetime, *, quotes: dict[str, sources.Quote], watchlist: list[dict[str, Any]] | None = None, categories: dict[str, bool] | None = None,
-                 market: Any = None, second_opinion: Any = None, desk_state: dict[str, Any] | None = None, liquidations: bool = True,
-                 daily: dict[str, Any] | None = None) -> dict[str, Any]:
+async def decide(db: Session, now: datetime, *, quotes: dict[str, sources.Quote], categories: dict[str, bool] | None = None,
+                 desk_state: dict[str, Any] | None = None, daily: dict[str, Any] | None = None) -> dict[str, Any]:
     """One pass of the desk. Safe to run from both lanes: event keys are unique and release is one row at a time."""
     safety.migrate_pause(db, now)  # once: the old unscoped automatic market pause moves to the scope its anomalies justify (2026-11-24)
     try:  # established wars in the desk's own record (importance.established_wars): strikes inside them are significant, not major
@@ -453,45 +423,24 @@ async def decide(db: Session, now: datetime, *, quotes: dict[str, sources.Quote]
     p = policy(desk_state)
     adj = engagement.adjustments(db, now)
     recent = list(db.scalars(select(NdEvent).where(NdEvent.created_at >= now - TRACK)))
-    out = {"stories": 0, "markets": 0, "updates": 0, "released": None}
+    out = {"stories": 0, "updates": 0, "released": None}
     _expire(db, recent, now, p)
     # stories
     rows = list(db.scalars(select(NdStory).where(NdStory.created_at >= now - timedelta(hours=36))))
     ready, held = chaos.candidates(rows, quotes, now, max_age=p.news_ttl, categories=categories)
     for v in [*ready, *important(held, rows, now)]:
         out["stories"] += _offer_story(db, v, recent, quotes, now, adj, p)
-    # market moves, judged against each asset's own daily history (app/newsdesk/urgency): the daily closes are read first (cached 20 min)
-    enabled = categories or {}
+    # the daily closes (cached 20 min) and these quotes are kept for the price checks made from them later (app/newsdesk/livedata, urgency):
+    # verification only. The desk no longer turns them into market posts (the market lane does, from Hyperliquid; owner 2026-12-08)
     from app.newsdesk import datapost
 
     if daily is None:
         try:
             daily = await datapost.fetch_all()
-        except Exception as e:  # noqa: BLE001 - without history a move is judged on its alert line alone (routine unless 1.5x / 2x)
+        except Exception as e:  # noqa: BLE001 - without history a price check reads its own (livedata)
             logger.info("newsdesk events: daily closes: %s", type(e).__name__)
             daily = {}
     livedata.remember(quotes, daily)  # a post made from these seconds later uses them as its re-read (app/newsdesk/livedata)
-    for m in moves.detect(quotes, sources.DEFAULT_WATCHLIST if watchlist is None else watchlist, now):
-        if not enabled.get(str(m.item.get("category") or "crypto"), True):
-            continue
-        out["markets"] += await _offer_move(db, m, recent, now, adj, p, second_opinion, market, daily, quotes)
-    if liquidations and enabled.get("crypto", True):
-        try:
-            # in a worker thread: judging a flush reads OKX and Hyperliquid with blocking HTTP (up to ~18 s per coin, once an hour per
-            # coin), which stalled every job, request and websocket on the event loop (2026-11-29 hourly slow-job alerts)
-            out["markets"] += await asyncio.to_thread(_offer_liquidations, db, recent, now, adj, p)
-        except Exception as e:  # noqa: BLE001 - the optional source never stops the rest
-            logger.info("newsdesk events: liquidations: %s", type(e).__name__)
-            db.rollback()
-            recent = list(db.scalars(select(NdEvent).where(NdEvent.created_at >= now - timedelta(hours=36))))
-    # Viral Engine 2.0: data posts and MARKETS GONE MAD, from daily closes we measure (app/newsdesk/datapost). Admin can switch them off.
-    if (desk_state or {}).get("data_posts", True) is not False and enabled.get("stocks", True) is not False:
-        try:
-            db.flush()
-            recent = list(db.scalars(select(NdEvent).where(NdEvent.created_at >= now - TRACK)))  # with this pass's moves (one story per move)
-            out["data"] = len(datapost.offer(db, now, daily or {}, recent, p.regular_bar))
-        except Exception as e:  # noqa: BLE001 - the optional source never stops the rest
-            logger.info("newsdesk events: data posts: %s", type(e).__name__)
     db.commit()
     out["updates"] = sum(1 for e in recent if e.kind == "update" and e.status == "candidate")
     # held figures (implausible, contradicted by a second market) are recorded and reported, and enough of them pause market posts,
@@ -739,144 +688,6 @@ def _fill(ev: NdEvent, v: chaos.Verdict, score: virality.Score, facts: dict[str,
         _angle(ev, v, quotes, now, adj, experiments)
 
 
-async def _offer_move(db: Session, m: moves.Move, recent: list[NdEvent], now: datetime, adj: dict[str, float], p: Policy, second_opinion: Any, market: Any,
-                      daily: dict[str, Any] | None = None, quotes: dict[str, Any] | None = None) -> int:
-    assets = sorted({moves.KEYS.get(sym, sym) for sym in ([m.symbol] if m.kind != "wide" else [])} | ({"BTC", "ETH", "SOL", "XRP"} if m.symbol == "CRYPTO" else set())
-                    | ({"SPX", "IXIC", "DJI"} if m.symbol == "US-STOCKS" else set()))
-    direction = "up" if m.up else "down"
-    if m.kind == "wide" and not m.figures:
-        return 0  # a market-wide post prints every member's level (Telegram 203, 2026-11-20, printed percentages only): no levels, no post
-    if m.kind == "milestone" and any((e.facts or {}).get("kind") == "milestone" and (e.facts or {}).get("symbol") == m.symbol and (e.facts or {}).get("level") == m.level for e in recent):
-        return 0  # one post per level per asset in three days, whichever way it crossed
-    # the same asset: nothing new for six hours, and the same way for a day unless the move escalates ("oil -9.5% in 24h" again at -9.8% isn't news)
-    # (the data posts' one-day anomaly is the same story: owner, 2026-11-20, never two crash posts for one move)
-    mine = {editorial.canon(a) for a in assets}
-    same = [e for e in recent if e.kind in ("market", "update", "news", "data") and canon_assets(e) & mine
-            and _utc(e.created_at, now) >= now - (timedelta(hours=24) if (e.facts or {}).get("direction", direction) == direction else p.asset_cooldown)]
-    live = [e for e in same if e.status == "candidate" and e.kind == "market"]
-    out_already = [e for e in same if e.status == RELEASED]
-    parent = None
-    if out_already:
-        last = max(out_already, key=lambda e: _utc(e.released_at, now) or now)
-        prev = float((last.facts or {}).get("ratio") or 0)
-        same_way = (last.facts or {}).get("direction") == direction
-        if not (m.kind in ("move", "wide") and same_way and prev and m.ratio >= prev + 1 and last.kind == "market"):
-            return 0  # one move per asset per six hours, unless it has escalated
-        if db.scalar(select(func.count()).select_from(NdEvent).where(NdEvent.parent_id == last.id, NdEvent.status.in_(("candidate", RELEASED)))) >= p.updates_per_story:
-            return 0
-        parent = last
-    confirmed = False  # a second market compared and agreed (owner, 2026-11-23: no automatic move without it)
-    if second_opinion is not None and m.kind == "wide" and any(sources.has_second(_item_of(f["symbol"])) for f in m.figures):
-        # a market-wide move: every member with a second market is checked against it (the S&P 500 always is)
-        details = []
-        for fig in m.figures:
-            it = _item_of(fig["symbol"])
-            if not sources.has_second(it):
-                continue
-            ok, detail = await sources.call_second(second_opinion, it, float(fig["price"]), market, change=float(fig.get("change") or 0))
-            if not ok:
-                logger.info("newsdesk events: %s not verified (%s): %s", m.symbol, fig["name"], detail)
-                if "apart" in detail:  # a real disagreement, not a second market that couldn't be read
-                    safety.note("second_source", str(fig["symbol"]), detail, price=fig["price"])
-                return 0
-            details.append(f"{fig['name']}: {detail}")
-        verified = "; ".join(details)
-        confirmed = bool(details)
-    elif second_opinion is not None and sources.has_second(m.item):
-        ok, detail = await sources.call_second(second_opinion, m.item, m.price, market, change=m.change)
-        if not ok:
-            logger.info("newsdesk events: %s not verified: %s", m.symbol, detail)
-            if "apart" in detail:  # a real disagreement between two markets, not a source that couldn't be read
-                safety.note("second_source", m.symbol, detail, price=m.price)
-            return 0
-        verified = detail
-        confirmed = True
-    elif m.symbol == "CRYPTO":
-        verified = "several assets, one price source (Yahoo Finance)"
-    else:
-        verified = "one price source (Yahoo Finance)" if not m.item.get("hl") else "one price source (Yahoo Finance): no second opinion available"
-    two = confirmed  # a second market compared and agreed (Hyperliquid, trade.xyz)
-    round_level = m.kind == "milestone" and moves.is_round(m.symbol, m.level, moves.step_of(m.item))
-    score = virality.market(kind=m.kind, group=str(m.item.get("group") or "stock"), ratio=m.ratio, two_sources=two, symbol_key=m.key, round_level=round_level,
-                            engagement=_engagement_points(adj, "move"))
-    # the move against the asset's own history (owner, 2026-11-20): its urgency, ranking points for the context, and the verified line
-    # "Daily closes show no one-day drop this large for Silver since May 2026" when it is that rare
-    u = livedata.assess(m.symbol, m.change, m.ratio, now, daily) if m.kind in ("move", "wide") else None
-    if u is not None and u.points:
-        score.parts["context"] = u.points
-        score.total = max(0, min(100, int(round(score.total + u.points))))
-    extra = livedata.since_line(m, u) if u is not None else ""
-    # a level or a 52-week extreme: what it means in the asset's own record (owner, 2026-11-24: intelligent price milestones)
-    ms = moves.milestone_context(m, (daily or {}).get(m.symbol) or [], now) if m.kind in ("milestone", "high", "low") else {}
-    if ms:
-        extra = headline.milestone_line(m, ms)
-    cross = moves.cross_asset(m, quotes or {}, now)  # the markets around it over the same window (figures only, never a cause)
-    extra = " ".join(x for x in (extra, moves.cross_line(m, cross)) if x)
-    head = headline.market(m)
-    told = livedata.market_told(m, head, extra)
-    tk = moves.CASHTAG.get(m.symbol)
-    names = {"Bitcoin": "BTC", "Ethereum": "ETH", "Solana": "SOL", "XRP": "XRP"}
-    tickers = [tk] if tk else [names[n] for n, _ in m.members if n in names][:3]
-    facts = {"symbol": m.symbol, "assets": assets, "kind": m.kind, "window": m.window, "change_pct": round(m.change, 2), "ratio": round(m.ratio, 2), "price": m.price,
-             "as_of": m.as_of.isoformat(), "level": m.level, "members": m.members, "direction": direction, "verified": verified, "two_sources": two,
-             "tickers": tickers, "falling": not m.up,
-             "risk": False, "told": told, "spark": m.spark, "stat": f"{'+' if m.change > 0 else '-'}{abs(m.change):.1f}%" if m.kind in ("move", "wide") else writer_money(m),
-             "published_at": m.as_of.isoformat(), "flag": "🇺🇸" if m.symbol == "US-STOCKS" else "", **({"urgency": u.out()} if u is not None else {}),
-             "round_level": round_level, **({"milestone": ms} if ms else {}), **({"cross": cross} if cross else {}),
-             **livedata.move_facts(m, verified, extra)}
-    url = f"https://finance.yahoo.com/quote/{m.symbol}" if m.symbol not in ("CRYPTO", "US-STOCKS") else "https://finance.yahoo.com/markets/"
-    src = [{"name": "Yahoo Finance", "url": url, "at": m.as_of.isoformat()}]
-    if live:
-        ev = max(live, key=lambda e: e.virality)  # the move is still on: the waiting post always carries the latest price and time
-        ev.title = ev.headline = head
-        ev.virality, ev.parts, ev.facts, ev.sources = float(score.total), score.parts, {**facts, "development": (ev.facts or {}).get("development", "")}, src
-        ev.summary = livedata.market_summary(m, verified, extra)
-        ev.expires_at = now + p.market_ttl
-        return 0
-    key = f"move:{m.key}:{m.kind}:{direction}:{now:%Y%m%d%H}" if parent is None else f"move-update:{m.key}:{parent.id}:{m.window}:{now:%Y%m%d%H%M}"
-    ev = NdEvent(key=key[:200], kind="update" if parent else "market", parent_id=parent.id if parent else None, title=head, headline=head, summary=livedata.market_summary(m, verified, extra),
-                 topic="move", label="", evidence="price data", category=str(m.item.get("category") or "crypto"), virality=float(score.total), parts=score.parts, sources=src,
-                 facts={**facts, "development": "the move has deepened" if parent and not m.up else "the move has extended" if parent else ""}, status="candidate",
-                 first_seen=now, expires_at=now + p.market_ttl)
-    return 1 if _insert(db, recent, ev) else 0
-
-
-def _item_of(symbol: str) -> dict[str, Any]:
-    return next((x for x in moves.watch_items(sources.DEFAULT_WATCHLIST) if x["symbol"] == symbol), {"symbol": symbol})
-
-
-def writer_money(m: moves.Move) -> str:
-    from app.newsdesk import writer
-
-    return writer.plain(m.price) if m.item.get("group") == "index" else writer.usd(m.price)
-
-
-def _offer_liquidations(db: Session, recent: list[NdEvent], now: datetime, adj: dict[str, float], p: Policy) -> int:
-    """The flushes Price Chat's exchange feeds recorded: only a big one (three times the source's own threshold in an hour)."""
-    from app.brand_manager.sources import LIQ_HOUR_USD, liquidation_topics
-
-    made = 0
-    for t in liquidation_topics(db, now):
-        data = t.brief or {}
-        total = float((data.get("numbers") or {}).get("liquidations_1h_usd") or 0)
-        head = str(data.get("headline") or "")
-        coin = str((data.get("coin") or {}).get("symbol") or "")
-        if total < LIQ_HOUR_USD * 3 or not head or not coin:
-            continue
-        if any(f"LIQ:{coin}" in ((e.facts or {}).get("assets") or []) and _utc(e.created_at, now) >= now - timedelta(hours=3) for e in recent):
-            continue
-        score = virality.liquidations(usd=total, coin=coin, engagement=_engagement_points(adj, "liquidations"))
-        text = brief.clean_headline(head)
-        ev = NdEvent(key=f"liq:{coin}:{now:%Y%m%d%H}", kind="market", title=head[:300], headline=text[:300], summary="Data: public exchange liquidation feeds.", topic="liquidations",
-                     evidence="exchange data", category="crypto", virality=float(score.total), parts=score.parts,
-                     sources=[{"name": "public exchange feeds", "url": "https://pricechat.live", "at": now.isoformat()}],
-                     facts={"assets": [f"LIQ:{coin}"], "usd": total, "tickers": [coin], "told": f"{head} {total}", "stat": brief.AMOUNT.search(head).group(0) if brief.AMOUNT.search(head) else "",
-                            "published_at": now.isoformat(), "falling": True, "risk": False, "flag": ""},
-                     status="candidate", first_seen=now, expires_at=now + p.market_ttl)
-        made += 1 if _insert(db, recent, ev) else 0
-    return made
-
-
 # --- release -------------------------------------------------------------------------------------------------------
 
 
@@ -916,8 +727,7 @@ def release(db: Session, now: datetime, p: Policy = POLICY) -> NdEvent | None:
 
 def memory(db: Session, ev: NdEvent, covered: list[editorial.Covered], now: datetime) -> str:
     """THE repeat check (owner, 2026-11-23: one decision pipeline): is this event already out, on any lane, with nothing materially new?
-    One question, asked once at release for every candidate (review) and every major market move (_release_market_major); after the
-    release only the publish gate's per-platform guard (gate.repeat_problem) is asked again. Four detectors behind it, strictest first: the
+    One question, asked once at release for every candidate (review); after the release only the publish gate's per-platform guard (gate.repeat_problem) is asked again. Four detectors behind it, strictest first: the
     story signature against released events (editorial.repeat_verdict, which knows a material development), what the channel actually
     delivered this week (quality.already_posted, by story identity), the event family across every lane (newsworthy.repeat_of: Telegram,
     X, Trending, the Terminal; same figure, same death toll), and one incident told in other words (_same_incident, which turns a material
@@ -1002,12 +812,6 @@ def review(db: Session, waiting: list[NdEvent], now: datetime, p: Policy, out: l
             parent = db.get(NdEvent, ev.parent_id) if ev.parent_id else None
             if parent is None or parent.status != RELEASED:
                 importance.record(ev, None, "thread", "waiting", now, "an update: its original never went out")
-                continue
-        elif ev.kind == "market":
-            same = _shares_asset(ev, out, now, p.asset_cooldown)
-            if same is not None:
-                importance.record(ev, None, "thread", "waiting", now, f"this asset's move went out at {_utc(same.released_at, now):%H:%M} UTC (#{same.id}): "
-                                  "a deeper move is an update, not a new post")
                 continue
         if ev.kind in ("news", "update") and age > INCIDENT_SLOT_MAX_MIN and _outage_story(ev):
             importance.record(ev, None, "recency", "refused", now, f"an infrastructure incident first reported {int(age)} min ago: news while it happens")
@@ -1104,15 +908,11 @@ def _significant_breaks() -> bool:
 
 def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], waiting: list[NdEvent]) -> NdEvent | None:
     """Every release, importance first (owner, 2026-11-23; flexible pacing since 2026-12-04):
-    1. a MAJOR market move on a priority asset goes now (its own lane, _release_market_major);
-    2. a MAJOR verified story goes now, outside the diversity rule and any daily count; only the minimum gap between posts and the burst
+    1. a MAJOR verified story goes now, outside the diversity rule and any daily count; only the minimum gap between posts and the burst
        guard (MAJOR_BURST in BURST_WINDOW) hold it. A SIGNIFICANT story confirmed by two outlets may break too when
        NEWSDESK_SIGNIFICANT_BREAKING is on, within SIGNIFICANT_BREAKING_PER_DAY and two in six hours;
-    3. otherwise the best story goes once the spacing for its tier has passed (_release_flow); a story failing the factual checks is
+    2. otherwise the best story goes once the spacing for its tier has passed (_release_flow); a story failing the factual checks is
        rejected and the next one is tried; every candidate that waits says why (tier, score, reason)."""
-    moved = _release_market_major(db, now, p, out, waiting)
-    if moved is not None:
-        return moved
     ranked = review(db, waiting, now, p, out)
     day = [e for e in out if now - _utc(e.released_at, now) < timedelta(hours=24)]
     last = max((_utc(e.released_at, now) for e in day), default=None)
@@ -1124,27 +924,8 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
     six_h = sum(1 for e in day if e.slot == "breaking" and not (e.facts or {}).get("major") and not (e.facts or {}).get("market_major")
                 and now - _utc(e.released_at, now) < timedelta(hours=6))
 
-    def lane_held() -> str:  # the wire style's measured moves: only MAJOR moves take this lane (owner, 2026-11-23)
-        # owner, 2026-11-24: no daily or six-hour count on genuinely major news (breaking_per_day / breaking_per_6h held major moves before);
-        # the spacing after the last post and the burst guard remain
-        if last is not None and now - last < p.min_gap:
-            return f"under {int(p.min_gap.total_seconds() // 60)} minutes since the last post"
-        return major_burst(out, now)
-
     for ev, d in ranked:
-        # owner, 2026-11-23: immediate breaking ONLY for verified MAJOR events; significant and notable stories are paced.
-        # The wire style's extra way for a measured move (exceptional, live, a priority asset) therefore needs a MAJOR move too
-        way = _wire_breaking(db, ev, now, p, out, ev.virality) if p.wire and d.tier == importance.MAJOR and ev.kind not in ("news", "update") else ""
-        if way:
-            held = lane_held()
-            if held:
-                _note_breaking_miss(ev, held, now)
-                importance.record(ev, d, "breaking", "waiting", now, f"{way}, held from breaking: {held}")
-                continue
-            rel = _release(db, ev, d, now, "breaking", f"breaking ({way}), posted now")
-            if rel is not None:
-                return rel
-            continue
+        # owner, 2026-11-23: immediate breaking ONLY for verified MAJOR events; significant and notable stories are paced
         if ev.kind not in ("news", "update") or not d.verified or _age(ev, now) > p.breaking_max_age.total_seconds() / 60:
             continue
         if d.tier != importance.MAJOR:
@@ -1163,7 +944,7 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
         rel = _release(db, ev, d, now, "breaking", f"breaking ({d.tier}, confirmed by {len(outlets_of(ev))} outlets), posted now")
         if rel is not None:
             return rel
-    # 3. flexible pacing: the best story goes once the spacing for its tier has passed (owner QA 2026-12-04)
+    # 2. flexible pacing: the best story goes once the spacing for its tier has passed (owner QA 2026-12-04)
     return _release_flow(db, now, p, out, ranked, last, covered)
 
 
@@ -1261,63 +1042,6 @@ def major_breaking(ev: NdEvent) -> str:
     return why if kind else ""
 
 
-def _release_market_major(db: Session, now: datetime, p: Policy, out: list[NdEvent], waiting: list[NdEvent]) -> NdEvent | None:
-    """A MAJOR or SIGNIFICANT measured move on a priority asset goes now, majors first (owner, 2026-11-20: "significant market moves publish
-    promptly without waiting hours"). Production: the silver crash (-6.4% in 24 h, then -6.75% on the day, its biggest one-day drop in 189
-    days) waited from before the 00:00 UTC slot to the 04:00 one and was then stale. Every repeat, diversity, newsworthiness and accuracy
-    check still applies; min_gap, the burst guard and the asset cooldown keep a market-wide day from flooding the channel. Within MARK_EARLY
-    of a four-hourly Dubai mark (next_mark) the first one is filed as that mark's regular post ("slot"), as under the old schedule."""
-    # owner, 2026-11-23: only a MAJOR move (the editor's tier, which reads the urgency) takes this lane; a significant one is paced
-    majors = [e for e in waiting if e.kind == "market" and urgency_of(e) in (urgency.MAJOR, urgency.SIGNIFICANT) and priority(e, p)
-              and importance.judge_event(e, _age(e, now)).tier == importance.MAJOR]
-    if not majors:
-        return None
-    day = [e for e in out if now - _utc(e.released_at, now) < timedelta(hours=24)]
-    last = max((_utc(e.released_at, now) for e in day), default=None)
-    upcoming = next_mark(now)
-    early = upcoming - now < MARK_EARLY and not _mark_taken(db, upcoming)
-    closed = ""
-    # 2026-11-24: no daily count for major moves (was market_breaking_per_day); one post per asset (the cooldown below), the gap and the burst guard
-    if last is not None and now - last < p.min_gap:
-        closed = f"under {int(p.min_gap.total_seconds() // 60)} minutes since the last post"
-    else:
-        closed = major_burst(out, now)
-    covered = editorial.coverage(db, now)
-    for ev in sorted(majors, key=lambda e: (urgency_of(e) != urgency.MAJOR, -e.virality, e.id)):
-        u = (ev.facts or {}).get("urgency") or {}
-        if closed:
-            _note_breaking_miss(ev, f"{urgency_of(ev)} market move held: {closed}", now)
-            continue
-        same = _shares_asset(ev, out, now, p.asset_cooldown)
-        if same is not None:
-            ev.why = f"this asset went out at {_utc(same.released_at, now):%H:%M} UTC (#{same.id}): a deeper move is an update, not a new post"
-            continue
-        if _blocked(ev) or memory(db, ev, covered, now):  # the one repeat check, as for every other release (review)
-            continue
-        # owner, 2026-11-23: diversity never holds a major or significant market move (it only ranks): no hard hold here
-        label = virality.label_for(int(ev.virality), topic=ev.topic, strong=True, age_minutes=_age(ev, now), risk=False)
-        nw_why, label = _newsworthy(db, ev, label, now)
-        if nw_why:
-            ev.why = nw_why
-            continue
-        f = ev.facts or {}
-        problem = preflight(ev, label, now)
-        if problem:
-            ev.status, ev.why = "rejected", f"failed the checks: {problem}"
-            continue
-        ev.status, ev.slot, ev.released_at, ev.label = RELEASED, ("slot" if early else "breaking"), now, label
-        ev.facts = {**f, "latency": latency(ev, now), "market_major": u.get("why") or "major move", **({"slot_at": upcoming.isoformat(), "early": True} if early else {})}
-        editorial.stamp(ev, now)
-        ev.why = (f"{urgency_of(ev)} market move ({u.get('why')}): scores {ev.virality:g} ({virality.describe(ev.parts or {})}); "
-                  + (f"posted now as the {slot_label(upcoming)} Dubai slot's post" if early else f"posted now instead of waiting for the {slot_label(upcoming)} Dubai slot"))
-        ev.x_status = ev.tg_status = "pending"
-        logger.info("newsdesk events: released #%s as a %s MARKET MOVE%s [%s, %s] (event %s min, seen %s min ago): %s", ev.id, urgency_of(ev).upper(),
-                    f" for the {slot_label(upcoming)} Dubai slot" if early else "", int(ev.virality), u.get("why"),
-                    ev.facts["latency"]["event_to_release_min"], ev.facts["latency"]["detect_to_release_min"], ev.headline[:100])
-        return ev
-    return None
-
-
 _MISSES_LOGGED: dict[tuple[int, str, str], None] = {}
 
 
@@ -1336,35 +1060,6 @@ def _note_breaking_miss(ev: NdEvent, reason: str, now: datetime) -> None:
         _MISSES_LOGGED.pop(next(iter(_MISSES_LOGGED)))
     logger.info("newsdesk events: #%s not breaking (%s) [%s %s, %d outlets, %d min old]: %s", ev.id, reason, int(ev.virality), ev.evidence,
                 len(outlets_of(ev)), int(_age(ev, now)), (ev.headline or ev.title or "")[:100])
-
-
-def _wire_breaking(db: Session, ev: NdEvent, now: datetime, p: Policy, out: list[NdEvent], bare: float) -> str:
-    """The wire style's two extra ways to break between slots (what makes it, or ""). Both still meet every rule below in _release_breaking
-    (repeats, diversity, the owner's block, the checks) and its caps.
-    - an exceptional measured move or liquidation flush (editorial.exceptional) on a priority asset, scoring market_bar, while it happens,
-      and not this asset's second move in asset_cooldown;
-    - an update with a material development (editorial.material_development) on a story already out, strong evidence, regular_bar,
-      update_gap after the original, fresh."""
-    f = ev.facts or {}
-    if ev.kind == "market":
-        if ev.virality < p.market_bar or not priority(ev, p) or _age(ev, now) > p.breaking_market_age.total_seconds() / 60:
-            return ""
-        big, detail = editorial.exceptional(ev)
-        if not big:
-            return ""
-        if _shares_asset(ev, out, now, p.asset_cooldown) is not None:
-            return ""
-        return f"exceptional market move: {detail}"
-    if ev.kind == "update":
-        parent = db.get(NdEvent, ev.parent_id) if ev.parent_id else None
-        if parent is None or parent.status != RELEASED or now - (_utc(parent.released_at, now) or now) < p.update_gap:
-            return ""
-        if not editorial.material_development(str(f.get("development") or "")) or ev.evidence not in STRONG or bare < p.regular_bar:
-            return ""
-        if _age(ev, now) > p.breaking_max_age.total_seconds() / 60:
-            return ""
-        return f"material development: {f.get('development')}"
-    return ""
 
 
 TRACK = timedelta(days=5)  # how long a story we posted is followed for material developments (updates_per_story caps how many go out)
@@ -1658,9 +1353,6 @@ def held_market(db: Session, ev: NdEvent) -> str:
                 why = safety.class_paused(state, sym)
                 if why:
                     return why
-    if ev.kind in ("market", "update") and not liquidation_post(ev) and (ev.facts or {}).get("two_sources") is False:
-        # owner, 2026-11-23: "No automatic major-move publishing without reliable verification"
-        return f"not verified by a second market ({str((ev.facts or {}).get('verified') or 'one price source')[:120]}): a measured move goes out only when two markets agree"
     return ""
 
 

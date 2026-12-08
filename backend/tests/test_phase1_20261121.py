@@ -224,20 +224,6 @@ async def test_no_second_market_means_one_source_said_plainly(monkeypatch: pytes
     assert not ok and detail.startswith("not verified: Hyperliquid trade.xyz couldn't be read")
 
 
-async def test_a_combined_index_move_contradicted_by_the_second_market_is_not_offered(db: Session) -> None:
-    from tests.test_price_updates_20261121 import T203, wide_at
-
-    m = wide_at(T203)
-
-    async def disagrees(item: dict[str, Any], price: float, market: Any = None) -> tuple[bool, str]:
-        if item.get("symbol") != "^GSPC":  # any other member with a second market agrees
-            return True, f"second market {price:,.2f} vs Yahoo {price:,.2f}: 0.00% apart"
-        return False, f"Hyperliquid trade.xyz SP500 7,150.00 vs Yahoo {price:,.2f}: 2.60% apart"
-
-    assert await events._offer_move(db, m, [], T203, {}, events.POLICY, disagrees, None, {}) == 0
-    assert any(p["kind"] == "second_source" and p["subject"] == "^GSPC" for p in safety._pending)
-
-
 async def test_at_sending_a_disagreement_holds_the_post(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.test_price_updates_20261121 import T203, wide_at
 

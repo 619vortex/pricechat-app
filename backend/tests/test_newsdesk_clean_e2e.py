@@ -39,7 +39,7 @@ async def _release_and_render(client: Any, db: Session, live: dict[str, Any]) ->
                               NATIONAL["url"]: [{"title": TITLE + ", officials say", "link": NAT_URL, "at": at - timedelta(minutes=25), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     ev = as_paced(db, at)
     got = rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at + timedelta(seconds=5))
     rq.complete(db, got["id"], w, _picture(7), {"model": "Qwen/Qwen-Image-2512", "seconds": 73.0, "ocr": {"checked": True, "found": []},

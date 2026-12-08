@@ -110,15 +110,6 @@ def _earlier_breaking(db: Session, hours: list[float]) -> None:
     db.commit()
 
 
-def test_an_exceptional_measured_move_breaks_in_the_wire_style_only(db: Session) -> None:
-    ev = _move(db, "m1")
-    older = events.release(db, BETWEEN, events.policy({"post_style": "clean"}))
-    assert older is None or older.slot != "breaking"  # the older styles: a move is paced, never breaking
-    db.rollback()
-    got = events.release(db, BETWEEN, events.policy({}))
-    assert got is not None and got.id == ev.id and got.slot == "breaking" and "exceptional market move" in got.why
-
-
 @pytest.mark.parametrize("why,kw", [
     ("a routine move", {"ratio": 0.8}),
     ("under the market bar", {"score": 64}),
@@ -130,28 +121,6 @@ def test_a_move_breaks_only_when_exceptional_strong_and_live(db: Session, why: s
     _move(db, "m2", **kw)
     got = events.release(db, BETWEEN, events.policy({}))
     assert got is None or got.slot != "breaking", why  # flexible pacing may still post it, never as breaking
-
-
-def test_a_major_move_has_no_daily_or_rolling_cap(db: Session) -> None:
-    # owner, 2026-11-24: "Do not impose an arbitrary daily limit on genuinely major breaking news" (2 a day and 2 in six hours held
-    # major moves before); the gap after the last post and the burst guard remain
-    _earlier_breaking(db, [2, 4])  # two in the last six hours
-    got = _move(db, "m3")
-    rel = events.release(db, BETWEEN, events.policy({}))
-    assert rel is not None and rel.id == got.id and rel.slot == "breaking", got.why
-    db.query(NdEvent).delete()
-    from app.newsdesk import marketlane
-
-    marketlane.state_row(db).state = {}  # owner, 2026-12-04: the one market budget (tests/test_one_market_budget_20261204.py) is tested there
-    db.commit()
-    _earlier_breaking(db, [7, 12, 15])  # three today
-    m4 = _move(db, "m4")
-    rel = events.release(db, BETWEEN, events.policy({}))
-    assert rel is not None and rel.slot == "breaking", m4.why
-    db.query(NdEvent).delete()
-    _earlier_breaking(db, [0.1])  # six minutes ago: the gap holds it
-    _move(db, "m5")
-    assert events.release(db, BETWEEN, events.policy({})) is None
 
 
 def test_breaking_never_crowds_another_post(db: Session) -> None:

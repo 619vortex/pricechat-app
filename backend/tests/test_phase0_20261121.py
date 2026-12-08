@@ -196,47 +196,6 @@ def btc_quote(now: datetime) -> sources.Quote:
     return sources.Quote("BTC-USD", 57600.0, now, None, None, bars)
 
 
-async def test_a_bitcoin_move_in_an_hour_is_published_with_its_photograph(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The audit's replay: "BITCOIN FALLS 4.0% IN AN HOUR TO $57,600" was refused, "the chart covers 24.0 h, not the 1 h window"."""
-    from tests.test_newsdesk_photography_20261119 import REAL, pic
-
-    monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")
-
-    async def records(client: Any, subject: Any) -> list[Any]:
-        return list(REAL.get(subject.key, []))
-
-    async def fetch(client: Any, p: Any, min_width: int = 0, colour: bool = True) -> Image.Image:
-        return pic()
-
-    monkeypatch.setattr(photography, "_records", records)
-    monkeypatch.setattr(photos, "fetch", fetch)
-    photography._cache.clear()
-    hl = WindowHL(NOW)
-    monkeypatch.setattr(visual, "candles_for", lambda coin, market=None, window="24H": _candles(coin, hl, window))
-    desk_running(db, NOW, OPEN)
-    q = {"BTC-USD": btc_quote(NOW)}
-    await events.decide(db, NOW, quotes=q, watchlist=sources.DEFAULT_WATCHLIST, categories={}, desk_state=engine.settings_row(db).state,
-                        liquidations=False, second_opinion=agrees, daily={})
-    [ev] = list(db.scalars(select(NdEvent).where(NdEvent.kind == "market")))
-    assert ev.headline == "BITCOIN FALLS 4.0% IN AN HOUR TO $57,600" and ev.facts["window"] == "1h"
-    if ev.status != "released":
-        ev.status, ev.released_at, ev.slot = "released", NOW, "slot"
-        db.commit()
-    livedata.remember(q)
-
-    class PhotoTg(Tg):
-        async def send_photo(self, chat: Any, image: bytes, caption: str, **kw: Any) -> dict[str, Any]:
-            self.sent.append({"chat": chat, "text": caption, "card": True, "image": image, **kw})
-            return self._answer()
-
-    tg = PhotoTg()
-    out = await lane.tick(db, get_settings(), tg, NOW + timedelta(seconds=20))
-    db.refresh(ev)
-    assert out["sent"], out
-    assert ev.facts["number_check"]["ok"] and ev.facts["visual"]["kind"] == "photo" and ev.facts["visual"]["library"] == "bitcoin" and tg.sent[0]["card"]
-    assert "4.0%" in tg.sent[0]["text"] and "Market data: Yahoo Finance, matched against Hyperliquid" in tg.sent[0]["text"]
-
-
 async def _candles(coin: str, hl: WindowHL, window: str) -> list[tuple[int, float]]:
     from app.newsdesk.visual import CHART_CANDLES
     from app.tradingos.market import INTERVALS
@@ -259,33 +218,6 @@ def test_x_own_text_after_a_re_read_keeps_the_reference_and_market_data_line(mon
     assert text == "Nasdaq falls more than 4%."  # owner, 2026-12-03: one sentence, from the fresh figures
     assert network.x_length(text) <= network.X_LIMIT
     assert checks.check_post(text, source_text=told, source_names=[]).ok
-
-
-async def test_a_silver_move_gets_its_bullion_photograph_after_the_yahoo_check(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Commodities had no checked series (Hyperliquid has no GOLD/SILVER candles): text only, figures unchecked."""
-    import time
-
-    from app.newsdesk import clean, datapost
-    from tests.test_market_urgency_20261120 import NOW as SILVER_NOW, daily_at, desk_pass, released
-    from tests.test_newsdesk_photography_20261119 import pic, rec
-
-    bar = rec("File:Scottsdale Mint 100 Troy Ounce Silver Bar.jpg", "Scottsdale Mint", "CC BY 2.0", 4000, 2600)
-
-    async def records(client: Any, subject: Any) -> list[Any]:
-        return [bar] if subject.key == "silver" else []
-
-    async def fetch(client: Any, p: Any, min_width: int = 0, colour: bool = True) -> Image.Image:
-        return pic()
-
-    monkeypatch.setattr(photography, "_records", records)
-    monkeypatch.setattr(photos, "fetch", fetch)
-    photography._cache.clear()
-    monkeypatch.setitem(datapost._cache, "SI=F:2y", (time.time(), daily_at(SILVER_NOW, 41.95)["SI=F"]))
-    await desk_pass(db, SILVER_NOW)
-    [ev] = released(db)
-    data, meta = await clean.picture(ev, now=SILVER_NOW + timedelta(seconds=30), platform="telegram")
-    assert meta["kind"] == "photo" and meta["library"] == "silver" and data
-    assert ev.facts["number_check"]["ok"]
 
 
 # --- 5. owner alerts are kept until they can be delivered; the watchdog runs the desk's monitors ------------------------------------

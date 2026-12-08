@@ -46,8 +46,7 @@ def _report(live: dict[str, Any], at: Any, *, title: str = TITLE, extra: str = "
 async def _decide(db: Session, at: Any, quotes: dict[str, Any] | None = None, daily_data: dict[str, Any] | None = None) -> None:
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes=quotes or {}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False,
-                        daily=daily_data if daily_data is not None else {})
+    await events.decide(db, at, quotes=quotes or {}, categories=desk.categories or {}, desk_state=desk.state, daily=daily_data if daily_data is not None else {})
 
 
 @pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about the hook
@@ -79,34 +78,6 @@ async def test_a_story_goes_out_with_its_strongest_factual_hook_on_both_platform
     ev = db.get(NdEvent, ev.id)
     post = db.get(NdPost, ev.x_post_id)
     assert post.facts["viral"]["hook"] == v["hook"] and post.facts["viral"]["format"] == ev.facts["visual"]["kind"]  # learnable
-
-
-async def test_markets_gone_mad_takes_the_slot_after_the_close_once_a_day_and_needs_a_picture(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
-    from app.newsdesk import datapost
-
-    data = {"BTC-USD": daily(60000, [-9.0], AT - timedelta(hours=1)), "GC=F": daily(3000, [0.2], AT - timedelta(hours=1))}
-    btc = data["BTC-USD"]
-    # what Yahoo's metadata says about the last value (2026-11-19): crypto never closes, so the day so far, from 00:00 UTC
-    # (2026-11-20: a live price is re-read right before sending and must be under 20 minutes old then, so the price here is 5 minutes old)
-    datapost._last["BTC-USD"] = datapost.Last("utc_day", btc[-1][1], btc[-2][1], AT - timedelta(minutes=5), "CRYPTOCURRENCY")
-    await _decide(db, AT, daily_data=data)
-    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
-    assert ev.kind == "data" and ev.key.startswith("mgm:") and ev.facts["kicker"] == "MARKETS GONE MAD"
-    assert ev.headline == "Bitcoin's biggest one-day drop in at least two years, so far today: −9.0%" and ev.evidence == "price data"
-    assert "since the 00:00 UTC daily open" in ev.facts["told"] and "closed at" not in ev.facts["told"]
-    tg = live["tg"]
-    # the clean style has no picture for it here (no licensed photo, no chart): no image, no publication (owner, 2026-12-04), on either platform
-    out = await lane.tick(db, get_settings(), tg, AT + timedelta(minutes=1))
-    assert out["sent"] is None and "no picture" in out["skipped"] and tg.sent == []
-    await engine.follow_telegram(db, get_settings(), None, 0, AT + timedelta(minutes=1))
-    assert live["x"].posts == []
-    db.expire_all()
-    ev = db.get(NdEvent, ev.id)
-    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held"
-    # the next slot, same US day: no second MARKETS GONE MAD
-    await _decide(db, AT + timedelta(hours=3), daily_data=data)
-    assert db.scalar(select(NdEvent.id).where(NdEvent.key.like("mgm:%"), NdEvent.id != ev.id)) is None
-    datapost._last.clear()
 
 
 async def test_the_emergency_pause_holds_data_posts_too(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811

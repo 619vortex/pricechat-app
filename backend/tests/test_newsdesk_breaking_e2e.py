@@ -112,7 +112,7 @@ def _gpu_online(client: Any, db: Session) -> BmWorker:
 async def _desk_tick(db: Session) -> None:
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, BETWEEN)
-    await events.decide(db, BETWEEN, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, BETWEEN, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
 
 
 async def test_a_world_monitor_event_without_a_picture_is_held_on_telegram_and_on_x(client: Any, db: Session, live: dict[str, Any]) -> None:
@@ -188,7 +188,7 @@ async def test_paced_posts_still_get_qwen(client: Any, db: Session, live: dict[s
                               NATIONAL["url"]: [{**_report(NATIONAL, title + ", officials say", 0, SAYS_NATIONAL), "at": at - timedelta(minutes=25)}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     assert ev.slot == "slot"
     job = db.scalars(select(NdRenderJob).where(NdRenderJob.event_id == ev.id)).one()

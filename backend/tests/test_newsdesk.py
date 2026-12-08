@@ -147,38 +147,13 @@ async def test_dry_run_runs_the_whole_pipeline_and_never_touches_x(db: Session, 
     now = utcnow()
     web = Web()
     web.feeds[OFFICIAL["url"]] = rss([("Federal Reserve lowers interest rate target", "https://fed.test/1", now - timedelta(minutes=20))])
-    web.prices["BTC-USD"] = chart(60000, 70000, now)
     setup(db, [OFFICIAL], [BTC], target_per_day=12)
     out = await run(db, web, Market(60100))
     assert out["mode"] == "dry_run" and out["published"] == "dry_run"
     assert fake_x.writes == []
     done = posts(db, status="dry_run")
-    assert len(done) == 1 and done[0].priority == "breaking" and done[0].published_at
+    assert len(done) == 1 and done[0].priority == "scheduled" and done[0].published_at  # the official story (a BTC move was the desk's own until 2026-12-08)
     assert done[0].x_id is None and done[0].checks and done[0].sources
-
-
-async def test_a_real_move_needs_the_second_source_to_agree(db: Session) -> None:
-    now = utcnow()
-    web = Web()
-    web.prices["BTC-USD"] = chart(60000, 70000, now)
-    setup(db, [], [BTC])
-    await run(db, web, Market(50000))  # Hyperliquid says otherwise
-    assert posts(db) == []
-    await run(db, web, Market(60100), now=now + timedelta(minutes=5))
-    made = posts(db)
-    assert len(made) == 1 and "BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" in made[0].text and "Source: Yahoo Finance" in made[0].text  # 4.8 times its alert line
-    assert made[0].facts["headline"] == "BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" and made[0].facts["label"] == "🚨 BREAKING"  # what Telegram carries too
-    assert "Hyperliquid" in made[0].facts["verified"] and "Yahoo Finance" in made[0].text
-
-
-async def test_a_move_isnt_repeated_while_cooling_down(db: Session) -> None:
-    now = utcnow()
-    web = Web()
-    web.prices["BTC-USD"] = chart(60000, 70000, now)
-    setup(db, [], [BTC])
-    await run(db, web, Market(60000), now=now)
-    await run(db, web, Market(60000), now=now + timedelta(minutes=5))
-    assert len(posts(db)) == 1
 
 
 async def test_small_moves_are_ignored(db: Session) -> None:
@@ -188,29 +163,6 @@ async def test_small_moves_are_ignored(db: Session) -> None:
     setup(db, [], [BTC])
     await run(db, web, Market(69500))
     assert posts(db) == []
-
-
-async def test_a_round_number_milestone(db: Session) -> None:
-    now = utcnow()
-    web = Web()
-    web.prices["GC=F"] = chart(3020, 2990, now, seconds=1800)  # through $3,000 in the last half hour, and holding 0.5% past it
-    setup(db, [], [GOLD])
-    from app.newsdesk import sources as _sources
-
-    async def gold_xyz(*_: object, **__: object) -> dict[str, tuple[float, float]]:
-        return {"xyz:GOLD": (3021.0, 3021.0)}  # the second market agrees (a move is published only when two markets agree, 2026-11-23)
-
-    _sources._xyz = None
-    import pytest as _pytest
-
-    mp = _pytest.MonkeyPatch()
-    mp.setattr(_sources, "xyz_prices", gold_xyz)
-    try:
-        await run(db, web)
-    finally:
-        mp.undo()
-    made = posts(db)
-    assert len(made) == 1 and "GOLD BREAKS ABOVE $3,000, NOW $3,020" in made[0].text
 
 
 async def test_a_rumour_or_a_story_with_no_market_angle_is_ignored(db: Session) -> None:

@@ -59,8 +59,7 @@ async def decide(db: Session, now: datetime, quotes: dict[str, Any] | None = Non
     desk = engine.settings_row(db)
     desk.state = {"last_run": {"at": now.isoformat()}, **({"policy": plan} if plan else {})}
     db.commit()
-    return await events.decide(db, now, quotes=quotes or {}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, second_opinion=agrees, liquidations=False,
-                               market=market)
+    return await events.decide(db, now, quotes=quotes or {}, categories=desk.categories or {}, desk_state=desk.state)
 
 
 def released(db: Session) -> list[NdEvent]:

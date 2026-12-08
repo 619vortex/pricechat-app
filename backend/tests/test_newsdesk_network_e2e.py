@@ -43,7 +43,7 @@ async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram
                               NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(minutes=25), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     ev = as_paced(db, at)
     # the GPU job carries the caption request: the PC's local model writes the words with the picture
     job = db.scalars(select(NdRenderJob).where(NdRenderJob.event_id == ev.id)).one()
@@ -93,7 +93,7 @@ async def test_a_pc_caption_with_an_invented_figure_never_posts(client: Any, db:
                               NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(minutes=25), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     as_paced(db, at)
     got = rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at + timedelta(seconds=5))
     bad = {"headline": "Oil jumps 9% after missile hits Aramco terminal", "short": "", "context": "", "stakes": "", "question": ""}
@@ -114,7 +114,7 @@ async def test_x_follows_telegram_at_once_but_never_through_a_pause(client: Any,
                               NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(minutes=25), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     network.configure(db, emergency=True, now=at)  # paused before Telegram's tick: nothing on either platform
     assert (await lane.tick(db, get_settings(), live["tg"], at + timedelta(minutes=1)))["sent"] is None
     assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=1)) is None and live["x"].posts == []
@@ -140,7 +140,7 @@ async def test_world_monitor_scan_shows_what_was_read_and_what_will_post(client:
         NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(hours=3), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     import app.newsdesk.monitor as monitor
     from unittest.mock import patch
 

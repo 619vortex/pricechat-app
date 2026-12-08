@@ -400,8 +400,7 @@ async def _decide_if_desk_is_not(db: Session, now: datetime, transport: Any, quo
     if quotes is None:
         quotes = await _prices(db, now, transport, desk.watchlist or sources.DEFAULT_WATCHLIST)
     try:
-        await events.decide(db, now, quotes=quotes, watchlist=desk.watchlist or sources.DEFAULT_WATCHLIST, categories=desk.categories or {}, second_opinion=sources.second_opinion,
-                            desk_state=desk.state or {})
+        await events.decide(db, now, quotes=quotes, categories=desk.categories or {}, desk_state=desk.state or {})
     except IntegrityError:
         db.rollback()
 

@@ -33,7 +33,7 @@ async def decide(db: Session, now: datetime, quotes: dict[str, Any] | None = Non
     desk = engine.settings_row(db)
     desk.state = {"last_run": {"at": now.isoformat()}, **({"policy": plan} if plan else {})}
     db.commit()
-    return await events.decide(db, now, quotes=quotes or {}, watchlist=desk.watchlist if quotes else [], categories=desk.categories or {}, desk_state=desk.state, second_opinion=agrees, liquidations=False)
+    return await events.decide(db, now, quotes=quotes or {}, categories=desk.categories or {}, desk_state=desk.state)
 
 
 def released(db: Session) -> list[NdEvent]:
@@ -156,22 +156,6 @@ async def test_the_plan_can_be_changed_from_the_desk_settings(db: Session) -> No
 
 def crash(now: datetime, start: float = 70000, end: float = 60000, hours: int = 1) -> dict[str, sources.Quote]:
     return {"BTC-USD": quote("BTC-USD", start, end, now, hours=hours)}
-
-
-async def test_the_same_move_isn_t_reposted_as_its_figure_rolls_on_but_an_escalation_is_an_update(db: Session) -> None:
-    btc = [w for w in sources.DEFAULT_WATCHLIST if w["symbol"] == "BTC-USD"]
-    desk = engine.settings_row(db)
-    desk.watchlist = btc
-    db.commit()
-    easy = {"opening_bar": 56}
-    await decide(db, T0, crash(T0, 70000, 66800), easy)  # -4.6% in an hour: 1.5 times the line
-    await decide(db, T0 + timedelta(hours=7), crash(T0 + timedelta(hours=7), 70000, 66500), easy)  # about the same, seven hours on
-    assert len(released(db)) == 1
-    later = T0 + timedelta(hours=8)
-    await decide(db, later, crash(later, 70000, 57000), easy)  # -18.6%: far worse
-    [first] = released(db)
-    upd = db.scalars(select(NdEvent).where(NdEvent.id != first.id)).one()
-    assert upd.kind == "update" and upd.parent_id == first.id  # an update of the first (flexible pacing's market budget decides when it goes)
 
 
 async def test_a_story_s_developments_become_at_most_two_updates(db: Session) -> None:

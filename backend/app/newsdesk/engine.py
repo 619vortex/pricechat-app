@@ -985,8 +985,7 @@ async def tick(db: Session, settings: Settings, runtime: XRuntime | None, agent_
     _learn_casing(db, now)
     posts = _recent_posts(db, now)
     # the shared desk decides for X and Telegram alike; the daily market table is X-only and off unless Admin turns it on (state.snapshot)
-    decided = await events.decide(db, now, quotes=quotes, watchlist=s.watchlist or [], categories=s.categories or {}, market=market, second_opinion=sources.second_opinion,
-                                  desk_state=s.state or {})
+    decided = await events.decide(db, now, quotes=quotes, categories=s.categories or {}, desk_state=s.state or {})
     made_snap = snapshot(db, s, quotes, posts, now) if (s.state or {}).get("snapshot") else 0
     db.commit()
     await events.alert_slots(db, now)

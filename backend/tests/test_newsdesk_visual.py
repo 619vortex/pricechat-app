@@ -88,8 +88,7 @@ async def decide(db: Session, now: datetime, market: Any) -> dict[str, Any]:
     async def agrees(*a: Any, **k: Any) -> tuple[bool, str]:
         return True, "agrees"
 
-    return await events.decide(db, now, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, second_opinion=agrees, liquidations=False,
-                               market=market)
+    return await events.decide(db, now, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
 
 
 # --- the words ---------------------------------------------------------------------------------------------------------
