@@ -181,7 +181,7 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
     head = visual.post_headline(ev)
     src = visual.source_name(ev)
     plain = f"{head}\n\nSource: {src}"
-    style = network.post_style(desk_state) if ev.kind != "recap" else ""
+    style = network.post_style(desk_state)
     wire_html = ""
     if style == "wire" and pkg is None:  # the wire fallback: the outlet's headline in sentence case and its source, nothing else
         from app.newsdesk import wire
@@ -236,7 +236,7 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
     final_plain = pkg.telegram_plain if pkg is not None else plain
     from app.newsdesk import moveline
 
-    told_all = f"{network.source_text_of(ev, rows if ev.kind != 'recap' else [])} {f.get('told') or ''} {ev.title} {ev.summary} {moveline.rounded_figures(ev)}"
+    told_all = f"{network.source_text_of(ev, rows)} {f.get('told') or ''} {ev.title} {ev.summary} {moveline.rounded_figures(ev)}"
     problems = checks.final_gate(final_plain, told_all, str(meta.get("symbol") or ""), wire=style == "wire")
     from app.newsdesk import quality
 
@@ -458,7 +458,7 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
     if (paused := engine.automation_paused(db)):  # the Terminal's pause: nothing automatic, and no taking over the paused desk's decisions
         return done(skipped=paused)
     await _decide_if_desk_is_not(db, now, transport, quotes)
-    await events.alert_slots(db, now, events.policy(engine.settings_row(db).state or {}))
+    await events.alert_slots(db, now)
     handle = channel_handle(db)
     if not handle:
         return done(skipped="No announcement channel is set")

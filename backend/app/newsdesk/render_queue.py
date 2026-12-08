@@ -82,9 +82,7 @@ GRADE = ["muted teal and amber grade", "cool steel grade", "warm low-contrast gr
 # which model renders what (benchmark on the RTX 5090, 2026-11-10): Qwen-Image-2512 is the best picture at ~57 s, so it paints the
 # scheduled slots, rendered ahead of time; FLUX.2 klein 4B takes ~2 s, so breaking news never waits on Qwen.
 MODEL_SLOT, MODEL_BREAKING = "qwen", "klein"
-PRERENDER_BEFORE = timedelta(minutes=25)  # a slot's likely stories get their backgrounds this long before it opens
-PRERENDER_TOP = 3
-MAX_JOBS_PER_EVENT = 3  # first try plus two fresh art directions  # the best few waiting candidates
+MAX_JOBS_PER_EVENT = 3  # first try plus two fresh art directions
 WAIT_SLOT = timedelta(minutes=6)  # the longest a released post waits for its background, then it goes with the desk's own visual
 WAIT_BREAKING = timedelta(seconds=150)
 FORMATS_WITH_BACKGROUND = ("cinematic",)
@@ -150,26 +148,14 @@ def _aware(t: datetime) -> datetime:
 
 
 def wants_background(ev: Any) -> bool:
-    """Charts and market checks are their numbers; every other story may carry a painted background."""
-    return getattr(ev, "kind", "") not in ("recap", "market") and len((getattr(ev, "facts", None) or {}).get("points") or []) < 10
+    """Charts and market moves are their numbers; every other story may carry a painted background."""
+    return getattr(ev, "kind", "") != "market" and len((getattr(ev, "facts", None) or {}).get("points") or []) < 10
 
 
 def _breaking(ev: Any) -> bool:
     from app.newsdesk import brief
 
     return getattr(ev, "slot", "") in ("extra", "breaking") or getattr(ev, "label", "") in (brief.BREAKING, brief.ALERT)
-
-
-def prerender(db: Session, now: datetime, upcoming: datetime | None, candidates: list[NdEvent]) -> int:
-    """Before a slot opens, the likely stories get Qwen backgrounds, so the post doesn't wait at release."""
-    if upcoming is None or not timedelta(0) <= _aware(upcoming) - now <= PRERENDER_BEFORE or not online(db, now):
-        return 0
-    n = 0
-    for ev in [e for e in candidates if wants_background(e)][:PRERENDER_TOP]:
-        if db.scalar(select(NdRenderJob.id).where(NdRenderJob.event_id == ev.id).limit(1)) is None:
-            enqueue(db, ev, now, priority=0, deadline=_aware(upcoming) + WAIT_SLOT, model=MODEL_SLOT)
-            n += 1
-    return n
 
 
 # Owner, 2026-11-19: "No fabricated documentary scenes ... or misleading AI visuals." The Visual Editor (app/newsdesk/editor) never

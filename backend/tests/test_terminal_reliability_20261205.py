@@ -67,7 +67,6 @@ def test_trendings_own_stop_is_not_shown_as_a_full_stop(db: Session) -> None:
 
 
 async def test_a_picture_telegram_refuses_holds_that_story_with_the_reason(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(events, "FLOW", True)  # production's flexible pacing: the story goes when eligible, whatever the time of day
     verified(db)
     tg = Tg(photo_fail=TelegramRequestError("Telegram rejected sendPhoto: bad image"))
     await run(db, tg)  # the shared fixtures' own clock (an open slot), not the time of day the suite runs
@@ -86,15 +85,12 @@ async def test_a_failed_post_is_reported_under_flexible_pacing(db: Session, monk
         return True
 
     monkeypatch.setattr("app.alerts.notify_owner", notify)
-    monkeypatch.setattr(events, "FLOW", True)  # production's flexible pacing (the test suite runs the slot plan by default)
     now = utcnow()
     ev = NdEvent(kind="news", status=events.RELEASED, slot="slot", key="k", title="Exchange halts withdrawals", headline="Exchange halts withdrawals",
                  summary="", sources=[], facts={}, tg_status="failed", tg_note="Telegram error", x_status="skipped", created_at=now, released_at=now - timedelta(minutes=5))
     db.add(ev)
     db.commit()
-    p = events.policy(engine.settings_row(db).state or {})
-    assert events.sched(p) != "slots"
-    await events.alert_slots(db, now, p)
+    await events.alert_slots(db, now)
     assert any("was not delivered to Telegram" in t for t in told)
 
 
@@ -176,7 +172,6 @@ def test_the_status_board_says_what_each_lane_is_doing(db: Session) -> None:
 def test_flexible_pacing_is_not_shown_as_stopped(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.terminal import ops
 
-    monkeypatch.setattr(events, "FLOW", True)
     s = engine.settings_row(db)
     s.automation, s.kill_switch = True, False
     db.commit()

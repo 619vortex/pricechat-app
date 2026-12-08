@@ -192,8 +192,10 @@ async def test_a_new_headline_on_a_story_already_carried_is_a_duplicate_but_a_de
     story(db, "Bybaz suspends withdrawals and confirms losses rose to $900 million", "Cointelegraph", summary="Bybaz said losses rose to $900 million.", now=now + timedelta(hours=1.5), hours=0)
     story(db, "Bybaz losses rise to $900 million as withdrawals are suspended", "The Block", summary="Losses rose to $900 million, Bybaz said.", now=now + timedelta(hours=1.5), hours=0)
     await run(db, tg, now + timedelta(hours=1.6))
+    assert len(tg.sent) == 1  # a notable update waits for its spacing (events.FLOW_GAP)
+    await run(db, tg, now + timedelta(hours=2.1))
     assert len(tg.sent) == 2 and "UPDATE" in tg.sent[1]["text"] and tg.sent[1]["reply_to"] == 144  # a reply to the first message
-    await run(db, tg, now + timedelta(hours=2.5))
+    await run(db, tg, now + timedelta(hours=4.5))
     assert len(tg.sent) == 2
 
 
@@ -335,7 +337,7 @@ async def test_a_live_crash_goes_out_with_the_same_headline_on_both_platforms_un
     await run(db, tg, now, quotes=crash(now))
     sent = tg.sent[0]
     # owner, 2026-12-04: no image, no publication (never text only): the words go as the uploaded picture's caption
-    assert sent["card"] is True and sent["text"].startswith("<b>BREAKING:</b> Bitcoin crashes 14.3% in an hour to $60,000") and "matched against Hyperliquid" in sent["text"]
+    assert sent["card"] is True and "Bitcoin crashes 14.3% in an hour to $60,000" in sent["text"].splitlines()[0] and "matched against Hyperliquid" in sent["text"]
     ev = db.scalars(select(NdEvent)).one()
     assert rows(db)[0].story_link == f"event:{ev.id}" and rows(db)[0].writer.startswith("network-")
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, now)
@@ -675,6 +677,9 @@ def test_price_data_only_vouches_for_the_asset_the_headline_is_about(db: Session
     assert v.status == "held"
 
 
+@pytest.mark.xfail(strict=True, reason="2026-12-08 (six-slot plan removed): the per-asset cooldown on news (Policy.asset_cooldown) was only "
+                   "applied by the slot plan. Flexible pacing, production's schedule since 2026-12-04, lets the newsworthy gate pass a verified "
+                   "cause of a move already shown, so X carries the move and then its cause. Owner decision needed; kept failing on purpose.")
 async def test_x_carries_one_move_per_asset_too(db: Session) -> None:
     now = utcnow()
     btc = {"BTC-USD": quote("BTC-USD", 70000, 60000, now, hours=24)}

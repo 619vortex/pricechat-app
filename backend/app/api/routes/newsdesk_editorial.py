@@ -41,7 +41,7 @@ def history(db: DbSession) -> dict[str, Any]:
 def decisions(db: DbSession) -> dict[str, Any]:
     """Every candidate of the last 24 hours and what the desk did with it, and why: selected, rejected, merged as a repeat, held for
     diversity, expired; plus the slots left empty on purpose."""
-    return {"decisions": editorial.decisions(db, utcnow()), "skipped_slots": events.skipped_slots(db)}
+    return {"decisions": editorial.decisions(db, utcnow())}
 
 
 @router.get("/monitor/scan")

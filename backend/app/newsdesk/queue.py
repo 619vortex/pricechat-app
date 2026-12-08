@@ -48,7 +48,7 @@ def gates(ev: NdEvent, now: datetime, p: events.Policy, covered: list[editorial.
         as_of = datetime.fromisoformat(stamp) if stamp else now
         as_of = as_of if as_of.tzinfo else as_of.replace(tzinfo=now.tzinfo)
         c = visual.verify_series([tuple(x) for x in f["points"]], window=str(f.get("window") or "24h").upper(), headline=visual.post_headline(ev), as_of=as_of, now=now,
-                                 max_age_minutes=90 if ev.kind in ("recap", "market") else 360, second_pct=f.get("second_pct"), second_name=str(f.get("second_source") or ""))
+                                 max_age_minutes=90 if ev.kind == "market" else 360, second_pct=f.get("second_pct"), second_name=str(f.get("second_source") or ""))
         out["numbers"] = _gate(c.ok, "; ".join(c.reasons) or c.detail)
     elif ev.kind == "market":
         out["numbers"] = _gate(True, "checked against the price series when the chart is drawn; refused = no post")
@@ -63,10 +63,8 @@ def gates(ev: NdEvent, now: datetime, p: events.Policy, covered: list[editorial.
 
 
 def build(db: Session, now: datetime, desk_state: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The next slot and its candidates, in the order the desk would take them."""
+    """The waiting candidates, in the order the desk would take them."""
     p = events.policy(desk_state)
-    nxt = events.current_slot(now, p)
-    nxt = nxt if nxt is not None and events.slot_filled(db, nxt, p) is None else events.next_slot(now, p)
     waiting = list(db.scalars(select(NdEvent).where(NdEvent.status == "candidate")))
     covered = editorial.coverage(db, now)
     waiting.sort(key=lambda e: (-(e.virality + (p.priority_bonus if events.priority(e, p) else 0) + editorial.rank_bonus(e)
@@ -83,15 +81,13 @@ def build(db: Session, now: datetime, desk_state: dict[str, Any] | None = None) 
         plan = (ev.facts or {}).get("visual") or shown or visual.plan(ev, recent)
         cards.append({"event": ev.id, "kind": ev.kind, "headline": visual.post_headline(ev), "credit": f"Source: {visual.source_name(ev)}", "score": ev.virality,
                       "held_score": events.held_score(ev, now, p), "topic": ev.topic, "picture": plan.get("kind"), "gates": g, "will_post": will,
-                      "status": "will post at the next slot" if will else ("passes, but another candidate ranks first" if passes else "won't post: " + "; ".join(
+                      "status": "will post next" if will else ("passes, but another candidate ranks first" if passes else "won't post: " + "; ".join(
                           f"{k}: {v['detail']}" for k, v in g.items() if not v["ok"])), "image": f"/api/x/newsdesk/editorial/preview/{ev.id}.jpg",
                       "blocked": bool(((ev.facts or {}).get("blocked") or {}).get("on")), "expires_at": ev.expires_at.isoformat() if ev.expires_at else None})
     held = list(db.scalars(select(NdEvent).where(NdEvent.status == "released", NdEvent.released_at >= now - timedelta(hours=3))))
     owed = [{"event": e.id, "headline": visual.post_headline(e), "telegram": e.tg_status, "x": e.x_status, "blocked": bool(((e.facts or {}).get("blocked") or {}).get("on"))}
             for e in held if e.tg_status in ("pending", "queued") or e.x_status in ("pending", "queued")]
-    return {"next_slot": nxt.isoformat(), "next_slot_dubai": events.slot_label(nxt), "rule": editorial.RULE, "candidates": cards, "releasing": owed,
-            "fallback": "No candidate passes: the slot gets the day's biggest EXCEPTIONAL market move the channel hasn't shown (charted only if its numbers pass "
-                        "the gate), or stays empty. Nothing is posted to fill it.",
+    return {"rule": editorial.RULE, "candidates": cards, "releasing": owed, "fallback": "Nothing is posted to fill the day: a story goes when one passes.",
             "bar": p.regular_bar}
 
 

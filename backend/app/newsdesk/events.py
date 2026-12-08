@@ -1,23 +1,18 @@
 """The shared editorial desk: one decision per story or market move, released once, delivered by X and Telegram each on its own.
 
-SCHEDULE (owner, 2026-11-09, Policy.schedule = "slots", the default): exactly six posts a day, at 00:00, 04:00, 08:00, 12:00, 16:00 and
-20:00 Dubai time. Each slot carries the best verified story that clears regular_bar (Bitcoin, Ethereum, Hyperliquid, macro, commodities
-and geopolitics rank first); if none does, a market check made only of measured prices (app/newsdesk/recap). Nothing is posted between
-slots. A slot the server couldn't fill within slot_catch_up is missed, never posted late, and the owner is told. The "windows" plan
-described below is kept for state.policy.schedule = "windows".
+PACING (owner QA 2026-12-04, "flexible pacing for ordinary news rather than rigid slots"): there are no fixed posting times. A MAJOR
+verified story or measured move goes at once (only the minimum gap and the burst guard hold it); otherwise the best candidate goes once
+the spacing for its editorial tier (FLOW_GAP) has passed since the last post, while it is still news (FLOW_MAX_AGE, FLOW_NOTABLE_MAX_AGE).
+Nothing is ever posted to fill a quota: FLOW_SAFETY_PER_DAY is a malfunction guard, and Telegram's posts-a-day setting is the ceiling.
 
 Every few minutes (from whichever lane runs first) `decide`:
 1. judges fresh stories with the evidence rules (app/newsdesk/chaos) and scores those that pass from 0 to 100 (app/newsdesk/virality);
 2. measures live market moves from our own prices (app/newsdesk/moves), and the liquidation flushes the exchange feeds recorded;
 3. folds other outlets and reworded headlines into the event they belong to, and turns real developments of a story already out into updates;
-4. releases at most one event, by the plan below. A released event goes to both platforms; each records its own delivery.
+4. releases at most one event (_release_slot). A released event goes to both platforms; each records its own delivery.
 
-The plan: 3-4 regular posts a day, one per six-hour window (00, 06, 12, 18 UTC), at least three hours apart. The bar
-starts at 64 when a window opens and eases to 56 by its last 90 minutes: a strong story goes at once, a fair one only if nothing better came. A quiet
-day posts fewer: nothing is ever posted to fill the plan. On top of it, an extraordinary event (strong evidence, fresh) may go out at
-once (80+): at most 3 a day, 45 minutes from any other post, and never more than 7 posts in 24 hours in all. Any two posts are 20 minutes apart. One
-asset's move goes out once in six hours (as news or as prices) unless it escalates; at most two posts on one topic in 12 hours unless
-extraordinary. An update needs a real development (a bigger figure, an arrest, a halt, an official confirmation) and replies to the original.
+One asset's move goes out once in six hours (as news or as prices) unless it escalates. An update needs a real development (a bigger
+figure, an arrest, a halt, an official confirmation) and replies to the original.
 """
 
 import asyncio
@@ -40,13 +35,10 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class Policy:
-    regular_per_day: int = 4
-    window_hours: int = 6
-    regular_gap: timedelta = timedelta(hours=3)
-    regular_bar: int = 56  # the lowest a regular post may score, reached late in its window
-    # owner, 2026-11-10: important stories were losing their scores while they waited for a slot (Ukraine talks 67 -> 43, Saudi pipeline
-    # 56 -> 31). Verified important news (verified_important) keeps its eligibility up to hold_hours, its best score fading hold_decay a
-    # point an hour after the first slot interval, and is rechecked (significance, repeats, diversity, the checks) when its slot comes.
+    regular_bar: int = 56  # the lowest score a story may be released at (queue gates, data posts, the wire style's updates)
+    # owner, 2026-11-10: important stories were losing their scores while they waited (Ukraine talks 67 -> 43, Saudi pipeline 56 -> 31).
+    # Verified important news (verified_important) keeps its eligibility up to hold_hours, its best score fading hold_decay a point an
+    # hour after HOLD_INTERVAL_MIN, and is rechecked (significance, repeats, diversity, the checks) before it goes.
     # owner, 2026-11-15 (today's news first): 6 h, not 10. Past six hours a story is stale; only a real development (an update) goes.
     hold_hours: timedelta = timedelta(hours=6)
     hold_decay: float = 1.0
@@ -54,70 +46,42 @@ class Policy:
     # owner, 2026-11-10: 70, and only clear financial, market or major geopolitical significance (editorial.breaking_worthy); routine
     # political controversy never breaks ("Pete Hegseth decries impeachment push" broke at 67 in the replay)
     breaking_bar: int = 70  # its score now (fresh), not a remembered best
-    controversy_penalty: int = 12  # regular slots: routine political controversy without market/geopolitical consequence ranks this much lower
     breaking_max_age: timedelta = timedelta(minutes=90)  # from first publication: breaking means it just happened
     breaking_per_day: int = 2
-    breaking_gap: timedelta = timedelta(minutes=90)  # since the last post of any kind
-    breaking_before_slot: timedelta = timedelta(minutes=45)  # this close to a slot, breaking news goes now AS that slot's post (owner, 2026-11-15)
-    aging_from: timedelta = timedelta(hours=3)  # slot ranking: a story older than this ranks lower, up to aging_penalty points at news_ttl
-    aging_penalty: float = 10.0
-    opening_bar: int = 64  # what a regular post must score at the start of a window: early on, something better may still come
-    extra_bar: int = 80
-    extra_per_day: int = 3
-    extra_gap: timedelta = timedelta(minutes=45)
-    extra_max_age: timedelta = timedelta(minutes=90)
     min_gap: timedelta = timedelta(minutes=20)
-    ceiling: int = 7
     asset_cooldown: timedelta = timedelta(hours=6)
-    topic_window: timedelta = timedelta(hours=12)
-    topic_max: int = 2
     updates_per_story: int = 2
     update_gap: timedelta = timedelta(minutes=30)
     news_ttl: timedelta = timedelta(hours=6)  # a story older than this isn't released
     market_ttl: timedelta = timedelta(minutes=45)
     deliver_news: timedelta = timedelta(hours=2)  # a platform that can't deliver in this time misses it
     deliver_market: timedelta = timedelta(minutes=40)
-    # the schedule (owner, 2026-11-09): "slots" = exactly one post at each of these Dubai hours, the best story that clears regular_bar or,
-    # if none does, a verified market check (app/newsdesk/recap); no extraordinary posts in between. "windows" = the plan above.
-    schedule: str = ""  # "" = DEFAULT_SCHEDULE
-    slot_hours: tuple[int, ...] = (0, 4, 8, 12, 16, 20)  # Dubai (UTC+4, no daylight saving)
-    slot_catch_up: timedelta = timedelta(minutes=90)  # a slot not filled by then (the server was down) is missed, never posted late
-    recap: bool = False  # see RECAP_FALLBACK
-    market_bar: int = 70  # a price move or liquidation flush on its own needs this to take a slot: no small "price alert" posts
+    market_bar: int = 70  # a price move or liquidation flush on its own needs this to be posted: no small "price alert" posts
     experiments: bool = True  # about one story in five tries its runner-up factual hook (app/newsdesk/viral)
     priority_bonus: int = 6  # ranking only, never the bar: Bitcoin, Ethereum, Hyperliquid, macro, commodities, geopolitics come first
     # owner, 2026-11-20: the desk's own canonical names too (editorial.canon: GOLD, SILVER, OIL, SPX, IXIC). A silver move is filed as
     # "SILVER", so before this a silver crash never counted as a priority subject
     priority_assets: frozenset[str] = field(default_factory=lambda: frozenset({"BTC", "ETH", "HYPE", "$BTC", "$ETH", "$HYPE", "BTC-USD", "ETH-USD", "GC=F", "CL=F", "SI=F", "^GSPC", "^IXIC",
                                                                              "GOLD", "SILVER", "OIL", "SPX", "IXIC"}))
-    # the wire style (app/newsdesk/wire, network.post_style "wire"): exceptional market moves and material updates may break between slots
-    # too, under a rolling cap (breaking_per_6h) as well as the daily one; slot ranking favours surprising stories and downranks filler
+    # the wire style (app/newsdesk/wire, network.post_style "wire"): exceptional market moves and material updates may break too, under a
+    # rolling cap (breaking_per_6h) as well as the daily one
     wire: bool = False
     breaking_per_6h: int = 0  # 0 = no rolling cap (the older styles)
     breaking_market_age: timedelta = timedelta(minutes=30)  # a measured move breaks only while it is happening
-    # owner, 2026-11-20 ("allow significant market moves to publish promptly without waiting hours"): a MAJOR or SIGNIFICANT measured move
-    # on a priority asset (app/newsdesk/urgency) goes promptly, between slots, in every style, majors first. Its own lane: at most
-    # market_breaking_per_day in 24 h (the backtest's busiest days had 4 majors at once: a few posts a market day are enough), never within
-    # min_gap of another post, never a second post on the same asset inside asset_cooldown (a deeper move is an update)
-    market_breaking_per_day: int = 3
 
 
 # the wire style's breaking lane (owner, 2026-11-14: "publish meaningful breaking updates quickly ... a sane rate limit so breaking can't
-# flood the channel"): at most 3 a day and 2 in any six hours, 90 minutes from any other post, never 45 minutes before a slot
+# flood the channel"): at most 3 a day and 2 in any six hours
 WIRE_BREAKING_PER_DAY = 3
-INCIDENT_SLOT_MAX_MIN = 180  # an infrastructure incident takes a regular slot only within 3 h of its first report
+INCIDENT_SLOT_MAX_MIN = 180  # an infrastructure incident is posted (unless major) only within 3 h of its first report
 WIRE_BREAKING_PER_6H = 2
 
 
-DEFAULT_SCHEDULE = "slots"
 # Owner, 2026-11-09: "every telegram post will also post a tweet". X waits for Telegram's outcome on each event and posts exactly what
 # Telegram delivered: X's own daily limit and category switches no longer drop one, and X gets extra time after Telegram's delivery.
 X_FOLLOWS_TELEGRAM = True
 X_AFTER_TELEGRAM = timedelta(hours=1)  # how long X may still post an event after Telegram delivered it
 TG_WAITING = ("pending", "queued")  # "uncertain": Telegram may well have posted it, so X follows
-# owner, 2026-11-10: a slot with no important story is SKIPPED, never filled with a market check (the four WTI "market check" posts of
-# 2026-11-10 were this fallback). The code stays for tests and a deliberate future decision; nothing in Admin turns it back on.
-RECAP_FALLBACK = False
 POLICY = Policy()
 DUBAI = timezone(timedelta(hours=4), "Dubai")
 PRIORITY_TOPICS = {"macro", "hack", "liquidations", "etf", "failure", "geopolitics", "flows"}
@@ -125,14 +89,14 @@ PRIORITY_CATEGORIES = {"economics", "commodities", "politics"}
 PRIORITY_WORDS = re.compile(r"\b(bitcoin|btc|ethereum|ether|eth|hyperliquid|hype|fed|federal reserve|rate (?:cut|hike)|inflation|cpi|jobs report|tariffs?|sanctions?|"
                             r"war|missile|ceasefire|opec|oil|gold|treasur(?:y|ies)|recession)\b", re.I)
 STRONG = ("official", "two outlets", "price data", "exchange data")
-# slots are four hours apart, so a story can wait up to four hours for one while freshness fades its score. For the bar (never the ranking),
-# a news story is judged by its best score before freshness (facts["peak"]) until it has waited one full slot interval: a strong story at
-# 22:10 is still strong at 00:00, and one that more outlets picked up since counts them. Older than that, it had its slot: freshness counts.
-# Freshness always decides between candidates.
+# For the bar (never the ranking), a news story is judged by its best score before freshness (facts["peak"]) for HOLD_INTERVAL_MIN: a strong
+# story is still strong an hour later, and one that more outlets picked up since counts them. Older than that, freshness counts.
+# Freshness always decides between candidates. (The interval is the four hours between the six Dubai slots of the old schedule.)
+HOLD_INTERVAL_MIN = 240
 
 
 CREDIBLE = ("official", "two outlets")
-# important enough to be held for a later slot or to break between slots: verified significance (geopolitics, regulation, mega-cap
+# important enough to be held for longer or to break at once: verified significance (geopolitics, regulation, mega-cap
 # corporate, institutions, flows, macro data) or a chaos topic. A story only about a price moving, or a whale, is not.
 IMPORTANT_TOPICS = {"hack", "scam", "failure", "controversy", "macro", "etf", "flows", "geopolitics", "regulation", "corporate", "structure"}
 
@@ -150,11 +114,11 @@ def verified_important(ev: NdEvent) -> bool:
 
 
 def held_score(ev: NdEvent, now: datetime, p: Policy) -> float:
-    """What a candidate stands at for the bar. A story's best score counts for one slot interval; verified important news keeps it up
+    """What a candidate stands at for the bar. A story's best score counts for HOLD_INTERVAL_MIN; verified important news keeps it up
     to hold_hours, fading hold_decay a point per hour after that interval. Freshness always decides the ranking between candidates."""
     if ev.kind == "market":
         return float(ev.virality)
-    interval = 24 * 60 / max(1, len(p.slot_hours))
+    interval = HOLD_INTERVAL_MIN
     peak = float((ev.facts or {}).get("peak") or 0)
     age = _age(ev, now)
     if age <= interval:
@@ -213,13 +177,12 @@ ESCALATE = re.compile(r"\b(lazarus|north korea\w*|behind the|blamed?|attribut\w+
                       r"fbi|doj|justice department|criminal)\b", re.I)
 
 
-NUMBERS = ("market_bar", "regular_per_day", "regular_bar", "opening_bar", "extra_bar", "extra_per_day", "ceiling", "window_hours", "topic_max", "updates_per_story")
-MINUTES = ("regular_gap", "extra_gap", "min_gap", "asset_cooldown")
+NUMBERS = ("market_bar", "regular_bar", "updates_per_story")
+MINUTES = ("min_gap", "asset_cooldown")
 
 
 def policy(desk_state: dict[str, Any] | None = None) -> Policy:
-    """The plan, with any override stored in the desk's state.policy: the numbers above as integers, and the gaps as "<name>_minutes".
-    window_hours 0 turns the six-hour windows off."""
+    """The plan, with any override stored in the desk's state.policy: the numbers above as integers, and the gaps as "<name>_minutes"."""
     p = Policy()
     for k, v in ((desk_state or {}).get("policy") or {}).items():
         if not isinstance(v, int) or isinstance(v, bool) or v < 0:
@@ -228,17 +191,6 @@ def policy(desk_state: dict[str, Any] | None = None) -> Policy:
             setattr(p, k, v)
         elif k.endswith("_minutes") and k[:-8] in MINUTES and v <= 2880:
             setattr(p, k[:-8], timedelta(minutes=v))
-    if p.window_hours and 24 % p.window_hours:
-        p.window_hours = 6
-    over = (desk_state or {}).get("policy") or {}
-    if over.get("schedule") in ("slots", "windows"):
-        p.schedule = over["schedule"]
-    hours = over.get("slot_hours")
-    if isinstance(hours, list) and hours and all(isinstance(h, int) and 0 <= h <= 23 for h in hours):
-        p.slot_hours = tuple(sorted(set(hours)))
-    if isinstance(over.get("slot_catch_up_minutes"), int) and 10 <= over["slot_catch_up_minutes"] <= 230:
-        p.slot_catch_up = timedelta(minutes=over["slot_catch_up_minutes"])
-    p.recap = RECAP_FALLBACK and over.get("recap") is not False
     p.experiments = (desk_state or {}).get("experiments", True) is not False  # Viral Engine 2.0 hook experiments (Admin switch)
     from app.newsdesk import network
 
@@ -251,10 +203,9 @@ def policy(desk_state: dict[str, Any] | None = None) -> Policy:
 
 
 # owner QA 2026-12-04, recovery phase 2: "Stop making important news wait four hours. Publish significant verified stories when they happen.
-# Use flexible pacing for ordinary news rather than rigid slots." "flow" keeps every editorial check of the slot pipeline (_release_slot) but
-# releases the best story whenever the spacing for its tier has passed since the last post, instead of at six fixed Dubai hours. The
-# six-slot plan stays available: set FLOW = False (or a desk policy of "windows") to go back.
-FLOW = True
+# Use flexible pacing for ordinary news rather than rigid slots." Flexible pacing ("flow") keeps every editorial check of the old slot
+# pipeline (_release_slot) but releases the best story whenever the spacing for its tier has passed since the last post. The six fixed
+# Dubai slots and the older "windows" plan were removed on 2026-12-08 (production had run flow only since 12-04).
 FLOW_GAP = {"major": timedelta(minutes=20), "significant": timedelta(minutes=45), "notable": timedelta(minutes=100)}
 FLOW_NOTABLE_MAX_AGE = timedelta(hours=3)  # an ordinary story is posted while it is news, or not at all
 # replay 2026-12-04: a story confirmed by a second outlet 7-11 h after the first report was posted at once as fresh (689, 560, 475 min)
@@ -262,44 +213,30 @@ FLOW_MAX_AGE = {"significant": timedelta(hours=4), "major": timedelta(hours=8)}
 FLOW_SAFETY_PER_DAY = 16  # a malfunction guard (a feed or a judgement gone wrong), not a quota
 
 
-def sched(p: Policy) -> str:
-    s = p.schedule or DEFAULT_SCHEDULE
-    return "flow" if FLOW and s == "slots" else s
-
-
-# --- the schedule --------------------------------------------------------------------------------------------------
-
-
-def slot_times(now: datetime, p: Policy, back_hours: int = 24) -> list[datetime]:
-    """Every slot (UTC) from back_hours ago up to and including the next one, oldest first."""
-    local = now.astimezone(DUBAI)
-    out = []
-    for d in (-2, -1, 0, 1):
-        day = (local + timedelta(days=d)).replace(minute=0, second=0, microsecond=0)
-        out += [day.replace(hour=h).astimezone(now.tzinfo or timezone.utc) for h in p.slot_hours]
-    out = sorted(set(out))
-    nxt = next(t for t in out if t > now)
-    return [t for t in out if now - timedelta(hours=back_hours) <= t <= nxt]
-
-
-def current_slot(now: datetime, p: Policy) -> datetime | None:
-    """The slot this moment belongs to, while it may still be filled (its start up to slot_catch_up later)."""
-    past = [t for t in slot_times(now, p, back_hours=6) if t <= now]
-    if not past:
-        return None
-    t = past[-1]
-    return t if now - t <= p.slot_catch_up else None
-
-
-def next_slot(now: datetime, p: Policy) -> datetime:
-    return slot_times(now, p, back_hours=0)[-1]
-
-
 def slot_label(t: datetime) -> str:
+    """A time as Dubai shows it (HH:MM): what the owner's alerts quote."""
     return t.astimezone(DUBAI).strftime("%H:%M")
 
 
-SLOT_TRIES = 5  # releases refused everywhere in one slot before the desk stops trying (a systemic fault, not five bad stories)
+# Kept from the six-slot schedule because it still decides something under flexible pacing: a MAJOR market move released in the
+# MARK_EARLY before one of these four-hourly Dubai marks is filed as a regular ("slot") post rather than a breaking one, once per mark
+# (_release_market_major). X then queues it as scheduled, not breaking.
+MARK_HOURS_DUBAI = (0, 4, 8, 12, 16, 20)
+MARK_EARLY = timedelta(minutes=45)
+
+
+def next_mark(now: datetime) -> datetime:
+    """The next of the four-hourly Dubai marks (MARK_HOURS_DUBAI), in now's timezone."""
+    local = now.astimezone(DUBAI)
+    marks = sorted((local + timedelta(days=d)).replace(hour=h, minute=0, second=0, microsecond=0) for d in (0, 1) for h in MARK_HOURS_DUBAI)
+    return next(t for t in marks if t > local).astimezone(now.tzinfo or timezone.utc)
+
+
+def _mark_taken(db: Session, t: datetime) -> bool:
+    """A market move already went out early as the post of the mark at t (facts.slot_at), and Telegram didn't refuse it."""
+    early = db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.slot == "slot", NdEvent.released_at >= t - MARK_EARLY - timedelta(minutes=5),
+                                             NdEvent.released_at < t))
+    return any(str((e.facts or {}).get("slot_at") or "") == t.isoformat() and not refused_by_checks(e) for e in early)
 
 
 def refused_by_checks(ev: NdEvent) -> bool:
@@ -309,33 +246,6 @@ def refused_by_checks(ev: NdEvent) -> bool:
     # owner QA 2026-12-04 ("Refill publishing slots whenever a candidate fails"): the channel is what readers see. Telegram refusing the
     # story (its checks) or holding it (no picture) leaves the slot open for the next story, whatever X did (19 of 45 slots went empty)
     return ev.tg_status in ("skipped", "held")
-
-
-def slot_filled(db: Session, t: datetime, p: Policy) -> NdEvent | None:
-    """The event released for the slot starting at t (anything released from t until the next slot, or breaking news released just
-    before it as that slot's post: facts.slot_at). A story both platforms then refused doesn't fill it: the next eligible one is tried, at
-    most SLOT_TRIES."""
-    later = [x for x in slot_times(t + timedelta(minutes=1), p, back_hours=0) if x > t]
-    end = later[0] if later else t + timedelta(hours=4)
-    tried = list(db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.released_at >= t, NdEvent.released_at < end).order_by(NdEvent.released_at)))
-    ev = next((e for e in tried if not refused_by_checks(e)), None)
-    if ev is not None:
-        return ev
-    if len(tried) >= SLOT_TRIES:
-        return tried[0]
-    early = db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.slot == "slot", NdEvent.released_at >= t - p.breaking_before_slot - timedelta(minutes=5),
-                                             NdEvent.released_at < t))
-    return next((e for e in early if str((e.facts or {}).get("slot_at") or "") == t.isoformat() and not refused_by_checks(e)), None)
-
-
-def aging(ev: NdEvent, now: datetime, p: Policy) -> float:
-    """Slot ranking only: points off a news story older than aging_from, growing to aging_penalty at news_ttl (today's news first)."""
-    if ev.kind not in ("news", "data"):
-        return 0.0
-    age, start, end = _age(ev, now), p.aging_from.total_seconds() / 60, p.news_ttl.total_seconds() / 60
-    if age <= start:
-        return 0.0
-    return p.aging_penalty * min(1.0, (age - start) / max(1.0, end - start))
 
 
 def latency(ev: NdEvent, now: datetime) -> dict[str, int | None]:
@@ -370,10 +280,6 @@ def _shares_asset(ev: NdEvent, others: list[NdEvent], now: datetime, within: tim
 
 def _utc(at: datetime | None, now: datetime) -> datetime | None:
     return at if at is None or at.tzinfo else at.replace(tzinfo=now.tzinfo)
-
-
-def window_start(now: datetime, hours: int) -> datetime:
-    return now.replace(hour=now.hour - now.hour % hours, minute=0, second=0, microsecond=0)
 
 
 # --- what each event is --------------------------------------------------------------------------------------------
@@ -591,15 +497,10 @@ async def decide(db: Session, now: datetime, *, quotes: dict[str, sources.Quote]
     # held figures (implausible, contradicted by a second market) are recorded and reported, and enough of them pause market posts,
     # before anything is released in this pass (app/newsdesk/safety)
     out["held"] = await safety.settle(db, now)
-    _prerender(db, now, p)
     released = release(db, now, p)
     db.commit()
     if released is not None:
         _render_for(db, released, now)
-    if released is None and sched(p) == "slots":
-        released = await fill_with_recap(db, now, p, quotes, market)
-        if released is None:
-            note_skip(db, now, p)
     out["released"] = released.id if released is not None else None
     db.commit()
     return out
@@ -615,22 +516,6 @@ def render_queue_enabled(state: dict[str, Any]) -> bool:
     from app.newsdesk import render_queue
 
     return render_queue.enabled(state)
-
-
-def _prerender(db: Session, now: datetime, p: Policy) -> None:
-    """The GPU PC paints the likely stories' backgrounds before a slot opens (app/newsdesk/render_queue). Never stops the desk."""
-    try:
-        if sched(p) != "slots" or not _gpu_on(db):
-            return
-        from app.newsdesk import render_queue
-
-        waiting = sorted(db.scalars(select(NdEvent).where(NdEvent.status == "candidate")), key=lambda e: (-e.virality, e.id))
-        waiting = [e for e in waiting if e.virality >= p.regular_bar - 4 and not _blocked(e)]
-        if render_queue.prerender(db, now, next_slot(now, p), waiting):
-            db.commit()
-    except Exception as e:  # noqa: BLE001
-        logger.info("newsdesk events: prerender: %s", type(e).__name__)
-        db.rollback()
 
 
 def _render_for(db: Session, ev: NdEvent, now: datetime) -> None:
@@ -1026,86 +911,7 @@ def release(db: Session, now: datetime, p: Policy = POLICY) -> NdEvent | None:
         waiting = [e for e in waiting if e not in over]
     if not waiting:
         return None
-    if sched(p) in ("slots", "flow"):
-        return _release_slot(db, now, p, out, waiting)
-    times = sorted(_utc(e.released_at, now) for e in out)
-    last_any = times[-1] if times else None
-    regular = [e for e in out if e.slot == "regular"]
-    extra = [e for e in out if e.slot == "extra"]
-    window = window_start(now, p.window_hours) if p.window_hours else None
-    into = (now - window).total_seconds() / (p.window_hours * 3600) if window is not None else 1.0
-    bar = round(p.opening_bar - (p.opening_bar - p.regular_bar) * min(1.0, into / 0.75))
-    last_regular = max((_utc(e.released_at, now) for e in regular), default=None)
-    covered = editorial.coverage(db, now)
-    for ev in waiting:
-        f = ev.facts or {}
-        age = _age(ev, now)
-        if _repeat(ev, covered, now) or _blocked(ev):
-            continue
-        f = ev.facts or {}
-        if ev.kind == "update":
-            parent = db.get(NdEvent, ev.parent_id) if ev.parent_id else None
-            if parent is None or parent.status != RELEASED:
-                ev.why = "its original never went out"
-                continue
-            if now - (_utc(parent.released_at, now) or now) < p.update_gap:
-                ev.why = "too soon after the original"
-                continue
-        if ev.kind != "update" and _shares_asset(ev, out, now, p.asset_cooldown) is not None:
-            ev.why = "this asset's move went out within six hours"
-            continue
-        topical = sum(1 for e in out if e.topic == ev.topic and now - _utc(e.released_at, now) < p.topic_window)
-        strong = ev.evidence in STRONG
-        reasons = []
-        slot = ""
-        if len(out) >= p.ceiling:
-            ev.why = f"{len(out)} posts in 24 hours, the ceiling"
-            continue
-        if last_any is not None and now - last_any < p.min_gap:
-            ev.why = "under 20 minutes since the last post"
-            continue
-        # a regular slot
-        if ev.virality < bar:
-            reasons.append(f"scores {ev.virality:g}, under the bar of {bar} at this point in the window")
-        elif len(regular) >= p.regular_per_day:
-            reasons.append(f"{len(regular)} regular posts in 24 hours already")
-        elif window is not None and any(_utc(e.released_at, now) >= window for e in regular):
-            reasons.append("this six-hour window has had its post")
-        elif last_regular is not None and now - last_regular < p.regular_gap:
-            reasons.append("under three hours since the last regular post")
-        elif topical >= p.topic_max:
-            reasons.append(f"{topical} {ev.topic or 'other'} posts in 12 hours")
-        else:
-            slot = "regular"
-        # or an extraordinary one, outside the plan
-        if not slot and ev.virality >= p.extra_bar and strong and age <= p.extra_max_age.total_seconds() / 60:
-            if len(extra) >= p.extra_per_day:
-                reasons.append(f"{len(extra)} extraordinary posts in 24 hours already")
-            elif last_any is not None and now - last_any < p.extra_gap:
-                reasons.append("under 45 minutes since the last post")
-            else:
-                slot = "extra"
-        if not slot:
-            ev.why = "; ".join(reasons) or "waiting"
-            continue
-        risk = bool(f.get("risk"))
-        label = brief.UPDATE if ev.kind == "update" else virality.label_for(int(ev.virality), topic=ev.topic, strong=strong, age_minutes=age, risk=risk)
-        nw_why, label = _newsworthy(db, ev, label, now)
-        if nw_why:  # owner, 2026-11-18: better news, not more news
-            ev.why = nw_why
-            continue
-        f = ev.facts or {}  # now with its newsworthiness verdict
-        problem = preflight(ev, label, now)
-        if problem:  # both platforms must be able to carry it, or neither does: they stay in step
-            ev.status, ev.why = "rejected", f"failed the checks: {problem}"
-            continue
-        ev.status, ev.slot, ev.released_at, ev.label = RELEASED, slot, now, label
-        editorial.stamp(ev, now)
-        ev.why = ("extraordinary: " if slot == "extra" else "") + f"scores {ev.virality:g} ({virality.describe(ev.parts or {})})"
-        ev.x_status = ev.tg_status = "pending"
-        logger.info("newsdesk events: released #%s [%s %s %s]: %s", ev.id, slot, int(ev.virality), ev.evidence, ev.headline[:100])
-        return ev
-    return None
+    return _release_slot(db, now, p, out, waiting)
 
 
 def memory(db: Session, ev: NdEvent, covered: list[editorial.Covered], now: datetime) -> str:
@@ -1294,24 +1100,17 @@ def _significant_breaks() -> bool:
 
 
 def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], waiting: list[NdEvent]) -> NdEvent | None:
-    """Schedule "slots", with importance first (owner, 2026-11-23):
+    """Every release, importance first (owner, 2026-11-23; flexible pacing since 2026-12-04):
     1. a MAJOR market move on a priority asset goes now (its own lane, _release_market_major);
-    2. a MAJOR verified story goes now, outside the slot plan, the diversity rule and any daily count; only the minimum gap between
-       posts and the burst guard (MAJOR_BURST in BURST_WINDOW) hold it. A SIGNIFICANT verified story scoring breaking_bar or more may break too,
-       within the lane's caps (breaking_per_day, breaking_gap). Close to an unfilled slot either goes AS that slot's post;
-    3. an open slot takes the best SIGNIFICANT story, else the best NOTABLE one; diversity only ranks, except that two posts in a row from
-       one desk hold a NOTABLE story; a story failing the factual checks is rejected and the next one is tried;
-    4. otherwise the slot waits, and every candidate says why (tier, score, reason)."""
-    flow = sched(p) == "flow"
-    slot = None if flow else current_slot(now, p)
-    open_slot = slot is not None and slot_filled(db, slot, p) is None
-    if not open_slot:  # between slots, as before: an open slot's post is chosen from every candidate, moves and stories ranked together
-        moved = _release_market_major(db, now, p, out, waiting)
-        if moved is not None:
-            return moved
+    2. a MAJOR verified story goes now, outside the diversity rule and any daily count; only the minimum gap between posts and the burst
+       guard (MAJOR_BURST in BURST_WINDOW) hold it. A SIGNIFICANT story confirmed by two outlets may break too when
+       NEWSDESK_SIGNIFICANT_BREAKING is on, within SIGNIFICANT_BREAKING_PER_DAY and two in six hours;
+    3. otherwise the best story goes once the spacing for its tier has passed (_release_flow); a story failing the factual checks is
+       rejected and the next one is tried; every candidate that waits says why (tier, score, reason)."""
+    moved = _release_market_major(db, now, p, out, waiting)
+    if moved is not None:
+        return moved
     ranked = review(db, waiting, now, p, out)
-    upcoming = next_slot(now, p)
-    early = not flow and not open_slot and upcoming - now < p.breaking_before_slot and slot_filled(db, upcoming, p) is None
     day = [e for e in out if now - _utc(e.released_at, now) < timedelta(hours=24)]
     last = max((_utc(e.released_at, now) for e in day), default=None)
     gap_ok = last is None or now - last >= p.min_gap
@@ -1330,7 +1129,7 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
         return major_burst(out, now)
 
     for ev, d in ranked:
-        # owner, 2026-11-23: immediate breaking ONLY for verified MAJOR events; significant and notable stories take the six slots.
+        # owner, 2026-11-23: immediate breaking ONLY for verified MAJOR events; significant and notable stories are paced.
         # The wire style's extra way for a measured move (exceptional, live, a priority asset) therefore needs a MAJOR move too
         way = _wire_breaking(db, ev, now, p, out, ev.virality) if p.wire and d.tier == importance.MAJOR and ev.kind not in ("news", "update") else ""
         if way:
@@ -1339,7 +1138,7 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
                 _note_breaking_miss(ev, held, now)
                 importance.record(ev, d, "breaking", "waiting", now, f"{way}, held from breaking: {held}")
                 continue
-            rel = _release(db, ev, d, now, "breaking", f"breaking ({way}), posted now instead of waiting for the {slot_label(upcoming)} Dubai slot")
+            rel = _release(db, ev, d, now, "breaking", f"breaking ({way}), posted now")
             if rel is not None:
                 return rel
             continue
@@ -1347,7 +1146,7 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
             continue
         if d.tier != importance.MAJOR:
             # owner, 2026-12-03 URGENT: "Publish significant verified breaking news on both Telegram and X." A SIGNIFICANT story confirmed by two
-            # outlets breaks too, at most SIGNIFICANT_BREAKING_PER_DAY a day and 2 in six hours; anything less takes the next slot.
+            # outlets breaks too, at most SIGNIFICANT_BREAKING_PER_DAY a day and 2 in six hours; anything less is paced.
             if not (_significant_breaks() and d.tier == importance.SIGNIFICANT and len(outlets_of(ev)) >= 2
                     and breaking_today < SIGNIFICANT_BREAKING_PER_DAY and six_h < 2):
                 _note_breaking_miss(ev, f"{d.tier}, not major: it takes the next slot", now)
@@ -1358,46 +1157,11 @@ def _release_slot(db: Session, now: datetime, p: Policy, out: list[NdEvent], wai
             _note_breaking_miss(ev, held, now)
             importance.record(ev, d, "breaking", "waiting", now, f"{d.tier}, held from breaking: {held}")
             continue
-        if open_slot or early:
-            target = slot if open_slot else upcoming
-            rel = _release(db, ev, d, now, "slot", f"breaking ({d.tier}, confirmed by {len(outlets_of(ev))} outlets), posted now as the "
-                           f"{slot_label(target)} Dubai slot's post instead of waiting for it",
-                           {"slot_at": target.isoformat(), **({"early": True} if early else {})})
-        else:
-            rel = _release(db, ev, d, now, "breaking", f"breaking ({d.tier}, confirmed by {len(outlets_of(ev))} outlets), posted now instead of "
-                           f"waiting for the {slot_label(upcoming)} Dubai slot")
+        rel = _release(db, ev, d, now, "breaking", f"breaking ({d.tier}, confirmed by {len(outlets_of(ev))} outlets), posted now")
         if rel is not None:
             return rel
     # 3. flexible pacing: the best story goes once the spacing for its tier has passed (owner QA 2026-12-04)
-    if flow:
-        return _release_flow(db, now, p, out, ranked, last, covered)
-    # 3. the slot
-    if not open_slot:
-        for ev, d in ranked:
-            importance.record(ev, d, "slot", "waiting", now, f"waiting for the {slot_label(upcoming)} Dubai slot: {d.reason}")
-        return None
-    if not gap_ok:
-        for ev, d in ranked:
-            importance.record(ev, d, "slot", "waiting", now, f"the slot is open, but under {int(p.min_gap.total_seconds() // 60)} minutes since the last post: {d.reason}")
-        return None
-    for ev, d in ranked:
-        if d.tier == importance.NOTABLE and not d.verified and ev.kind in ("news", "update"):
-            # owner, 2026-11-23 (quality above quantity): a minor story from one unofficial outlet never takes a post
-            importance.record(ev, d, "slot", "waiting", now, f"a notable story from one outlet: it fills a slot only once confirmed ({d.reason})")
-            continue
-        if d.tier == importance.NOTABLE:
-            run = editorial.diversity(ev, covered, now)[1]
-            if run:
-                importance.record(ev, d, "diversity", "waiting", now, f"{run} (a notable story; significant ones are never held by it)")
-                continue
-            topical = sum(1 for e in out if e.topic == ev.topic and e.kind != "recap" and now - _utc(e.released_at, now) < p.topic_window)
-            if topical >= p.topic_max:
-                importance.record(ev, d, "diversity", "waiting", now, f"{topical} {ev.topic or 'other'} posts on this subject in 12 hours (a notable story)")
-                continue
-        rel = _release(db, ev, d, now, "slot", f"the {slot_label(slot)} Dubai slot", {"slot_at": slot.isoformat()})
-        if rel is not None:
-            return rel
-    return None
+    return _release_flow(db, now, p, out, ranked, last, covered)
 
 
 def _release_flow(db: Session, now: datetime, p: Policy, out: list[NdEvent], ranked: list[tuple[NdEvent, "importance.Decision"]],
@@ -1433,11 +1197,6 @@ def _release_flow(db: Session, now: datetime, p: Policy, out: list[NdEvent], ran
         if rel is not None:
             return rel
     return None
-
-
-def _release_breaking(db: Session, now: datetime, p: Policy, out: list[NdEvent], waiting: list[NdEvent]) -> NdEvent | None:
-    """Kept for the callers that ask for the between-slots lane on its own: the same pipeline (_release_slot) decides."""
-    return _release_slot(db, now, p, out, waiting)
 
 
 STRONG_BYPASS_PER_DAY = 3  # owner, 2026-11-18: strong (not major) stories that may break through the lane's limits in 24 h
@@ -1504,20 +1263,20 @@ def major_breaking(ev: NdEvent) -> str:
 
 
 def _release_market_major(db: Session, now: datetime, p: Policy, out: list[NdEvent], waiting: list[NdEvent]) -> NdEvent | None:
-    """Between slots: a MAJOR or SIGNIFICANT measured move on a priority asset goes now, majors first (owner, 2026-11-20: "significant
-    market moves publish promptly without waiting hours"). Production: the silver crash (-6.4% in 24 h, then -6.75% on the day, its biggest
-    one-day drop in 189 days) waited from before the 00:00 UTC slot to the 04:00 one and was then stale. Every repeat, diversity, newsworthiness and accuracy check still applies; its own
-    caps (Policy.market_breaking_per_day, min_gap, the asset cooldown) keep a market-wide day from flooding the channel. Close to a slot it
-    goes AS that slot's post, so the day's count is unchanged."""
-    # owner, 2026-11-23: between slots only a MAJOR move (the editor's tier, which reads the urgency); a significant one takes the next slot
+    """A MAJOR or SIGNIFICANT measured move on a priority asset goes now, majors first (owner, 2026-11-20: "significant market moves publish
+    promptly without waiting hours"). Production: the silver crash (-6.4% in 24 h, then -6.75% on the day, its biggest one-day drop in 189
+    days) waited from before the 00:00 UTC slot to the 04:00 one and was then stale. Every repeat, diversity, newsworthiness and accuracy
+    check still applies; min_gap, the burst guard and the asset cooldown keep a market-wide day from flooding the channel. Within MARK_EARLY
+    of a four-hourly Dubai mark (next_mark) the first one is filed as that mark's regular post ("slot"), as under the old schedule."""
+    # owner, 2026-11-23: only a MAJOR move (the editor's tier, which reads the urgency) takes this lane; a significant one is paced
     majors = [e for e in waiting if e.kind == "market" and urgency_of(e) in (urgency.MAJOR, urgency.SIGNIFICANT) and priority(e, p)
               and importance.judge_event(e, _age(e, now)).tier == importance.MAJOR]
     if not majors:
         return None
     day = [e for e in out if now - _utc(e.released_at, now) < timedelta(hours=24)]
     last = max((_utc(e.released_at, now) for e in day), default=None)
-    upcoming = next_slot(now, p)
-    early = upcoming - now < p.breaking_before_slot and slot_filled(db, upcoming, p) is None
+    upcoming = next_mark(now)
+    early = upcoming - now < MARK_EARLY and not _mark_taken(db, upcoming)
     closed = ""
     # 2026-11-24: no daily count for major moves (was market_breaking_per_day); one post per asset (the cooldown below), the gap and the burst guard
     if last is not None and now - last < p.min_gap:
@@ -1642,121 +1401,11 @@ def _blocked(ev: NdEvent) -> bool:
     return False
 
 
-async def fill_with_recap(db: Session, now: datetime, p: Policy, quotes: dict[str, sources.Quote], market: Any = None) -> NdEvent | None:
-    """Schedule "slots": an open slot no story filled gets the verified market check. The key (recap:<slot>) makes it once per slot,
-    whichever lane runs first."""
-    from app.newsdesk import recap
-
-    slot = current_slot(now, p)
-    if sched(p) != "slots" or not p.recap or slot is None or slot_filled(db, slot, p) is not None:
-        return None
-    if db.scalar(select(NdEvent.id).where(NdEvent.key == f"recap:{slot:%Y-%m-%dT%H:%M}")) is not None:
-        return None
-    try:
-        ev = await (recap.build_visual if recap.VISUAL else recap.build)(db, now, slot, slot_label(slot), quotes, market)
-    except Exception as e:  # noqa: BLE001 - the market check failing never stops the desk; the slot alert tells the owner
-        logger.warning("newsdesk recap: failed for the %s slot (%s)", slot_label(slot), type(e).__name__)
-        db.rollback()
-        return None
-    if ev is None:
-        return None
-    ev.status, ev.slot, ev.released_at = RELEASED, "slot", now
-    editorial.stamp(ev, now)
-    ev.why = f"the {slot_label(slot)} Dubai slot: no story cleared the bar of {p.regular_bar}, so the biggest real market move" if recap.VISUAL else f"the {slot_label(slot)} Dubai slot: no story cleared the bar of {p.regular_bar}, so a market brief from measured data"
-    ev.x_status = ev.tg_status = "pending"
-    if not _insert(db, [], ev):
-        db.rollback()
-        return None
-    db.commit()
-    logger.info("newsdesk events: released #%s for the %s Dubai slot: market check (%s)", ev.id, slot_label(slot), ", ".join((ev.facts or {}).get("recap_assets") or []))
-    return ev
-
-
 FAILED = ("missed", "failed", "skipped", "uncertain")
-SKIP_REASON = "nothing new and worthwhile: no verified story cleared the bar, no exceptional market move the channel hasn't already shown"
 
 
-def note_skip(db: Session, now: datetime, p: Policy) -> None:
-    """An open slot the desk looked at and chose to leave empty (owner, 2026-11-10: skip rather than repeat or fill). Recorded in the desk's
-    state, so the schedule shows it as skipped, not missed, and the owner isn't alerted as if the server were down."""
-    from app.models.newsdesk import NdSettings
-
-    slot = current_slot(now, p)
-    row = db.get(NdSettings, 1)
-    if slot is None or row is None or slot_filled(db, slot, p) is not None:
-        return
-    skips = dict((row.state or {}).get("skipped_slots") or {})
-    if slot.isoformat() in skips:
-        return
-    skips[slot.isoformat()] = SKIP_REASON
-    row.state = {**(row.state or {}), "skipped_slots": dict(sorted(skips.items())[-24:])}
-    # what the desk passed over, in the logs (2026-11-16: two overnight slots went empty and production had no record of why)
-    waiting = list(db.scalars(select(NdEvent).where(NdEvent.status == "candidate")))
-    # 2026-11-24: ranked by the editor's tier first (production 11-23 listed three high-virality refusals and never said why approved,
-    # lower-virality stories such as #1200 US sanctions on Iran were passed over), and an empty reason says which pause holds it
-    order = {"major": 0, "significant": 1, "notable": 2}
-    best = sorted(waiting, key=lambda e: (order.get(_tier(e), 3), -e.virality, e.id))[:6]
-
-    def _why(e: NdEvent) -> str:
-        return (e.why or held_market(db, e) or "no reason recorded")[:140]
-
-    logger.info("newsdesk events: skipped the %s Dubai slot; best waiting: %s", slot_label(slot),
-                " | ".join(f"#{e.id} {_tier(e) or '-'} {int(e.virality)} {e.evidence} \"{(e.headline or e.title or '')[:70]}\": {_why(e)}" for e in best) or "none")
-    # and why, for the owner alert when slots keep going empty (2026-11-22: every slot from 11-21 12:00 UTC was skipped and nobody was told)
-    details = dict((row.state or {}).get("skip_details") or {})
-    important = [e for e in waiting if _tier(e) in IMPORTANT]
-    details[slot.isoformat()] = {"important": [f"#{e.id} {_tier(e)}: \"{(e.headline or e.title or '')[:100]}\": {(e.why or 'no reason recorded')[:200]}"
-                                               for e in sorted(important, key=lambda e: (_tier(e) != "major", e.id))[:5]],
-                                 "reasons": refusal_reasons(waiting),
-                                 "best": (f"#{best[0].id} scores {best[0].virality:g} ({best[0].evidence}) \"{(best[0].headline or best[0].title or '')[:100]}\": "
-                                          f"{(best[0].why or 'no reason recorded')[:160]}") if best else ""}
-    row.state = {**(row.state or {}), "skip_details": dict(sorted(details.items())[-24:])}
-    db.commit()
-
-
-def _reason_key(why: str) -> str:
-    """Refusals that differ only in their numbers are one reason ("scores 41, under the bar of 56" and "scores 38, ...")."""
-    return re.sub(r"\s+", " ", re.sub(r"\d[\d.,:%]*", "#", why or "")).strip()[:160]
-
-
-def refusal_reasons(waiting: list[NdEvent], top: int = 5) -> list[list[Any]]:
-    """The commonest reasons the waiting candidates were refused: [[one example, how many], ...], commonest first."""
-    seen: dict[str, list[Any]] = {}
-    for e in waiting:
-        why = (e.why or "no reason recorded").strip()
-        k = _reason_key(why)
-        if k in seen:
-            seen[k][1] += 1
-        else:
-            seen[k] = [why[:200], 1]
-    return sorted(seen.values(), key=lambda r: -r[1])[:top]
-
-
-def skipped_slots(db: Session) -> dict[str, str]:
-    from app.models.newsdesk import NdSettings
-
-    row = db.get(NdSettings, 1)
-    return dict((row.state or {}).get("skipped_slots") or {}) if row is not None else {}
 ALERT_HOURS = 6
 _alerted: dict[str, datetime] = {}  # this process: each alert key handled once per ALERT_HOURS, even while the owner chat is unset (no log spam)
-
-
-def slots_since(db: Session, now: datetime | None = None) -> datetime | None:
-    """When the six-slot schedule started on this database (stored in the desk's state). Slots before it were never owed, so they are
-    neither shown as missed nor alerted on. With `now`, the moment is recorded if it isn't yet."""
-    from app.models.newsdesk import NdSettings
-
-    row = db.get(NdSettings, 1)
-    if row is None:
-        return None
-    at = (row.state or {}).get("slots_since")
-    if at:
-        return datetime.fromisoformat(at)
-    if now is not None:
-        row.state = {**(row.state or {}), "slots_since": now.isoformat()}
-        db.commit()
-        return now
-    return None  # only slots this recent are alerted on, so each problem is told once (the owner-alert cooldown is 6 hours)
 
 
 def _fresh(key: str, now: datetime) -> bool:
@@ -1767,33 +1416,14 @@ def _fresh(key: str, now: datetime) -> bool:
     return True
 
 
-async def alert_slots(db: Session, now: datetime, p: Policy) -> int:
-    """Owner alerts, never silent: a missed slot, and a platform that failed to deliver a slot's post. Returns how many were sent."""
+async def alert_slots(db: Session, now: datetime) -> int:
+    """Owner alerts, never silent: a platform that failed to deliver a released post, important stories lost, publishing failing
+    repeatedly. Returns how many were sent. (Named for the six-slot schedule it was written for; under flexible pacing every release is
+    owed, owner 2026-12-05.)"""
     from app.alerts import notify_owner
 
     sent = 0
-    # owner, 2026-12-05: under flexible pacing (the default since 12-04) there are no slots, but every delivery-failure alert below still
-    # runs. Before, this function returned 0 here for any schedule but "slots", so no failed post was ever reported.
-    if sched(p) == "slots":
-        since = slots_since(db, now)
-        for sl in schedule(db, now, p)["slots"]:
-            at = datetime.fromisoformat(sl["at"])
-            if now - at > timedelta(hours=ALERT_HOURS) or (since is not None and at < since - p.slot_catch_up):
-                continue
-            if sl["state"] == "missed" and _fresh(f"newsdesk:slot:{sl['at']}", now):
-                sent += await notify_owner(db, f"newsdesk:slot:{sl['at']}", f"News Desk: the {sl['dubai']} Dubai slot was missed. Nothing was released within "
-                                           f"{int(p.slot_catch_up.total_seconds() // 60)} minutes: no story cleared the bar and no market check could be verified, "
-                                           "or the server was down. Check Admin > X > News Desk.", now=now)
-            for platform, status in (("Telegram", sl["telegram"]), ("X", sl["x"])):
-                if sl["event"] and status in FAILED and _fresh(f"newsdesk:delivery:{sl['event']}:{platform}", now):
-                    ev = db.get(NdEvent, sl["event"])
-                    note = (ev.tg_note if platform == "Telegram" else ev.x_note) if ev is not None else ""
-                    sent += await notify_owner(db, f"newsdesk:delivery:{sl['event']}:{platform}", f"News Desk: the {sl['dubai']} Dubai post (event #{sl['event']}) "
-                                               f"was not delivered to {platform}: {status}" + (f" ({note[:240]})" if note else "") + "."
-                                               + (f"\n{(ev.headline or '')[:160]}" if ev is not None else "") + "\nCheck Admin > Terminal.", now=now)
-    # owner, 2026-11-20: posts released between slots (breaking news, major market moves) are owed too: one that a platform didn't deliver
-    # is told the same way
-    kinds = ("breaking", "extra") if sched(p) == "slots" else ("breaking", "extra", "slot")  # under flow every release is owed (12-05)
+    kinds = ("breaking", "slot")
     for ev in db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.slot.in_(kinds),
                                                NdEvent.released_at >= now - timedelta(hours=ALERT_HOURS))):
         for platform, status, note in (("Telegram", ev.tg_status, ev.tg_note), ("X", ev.x_status, ev.x_note)):
@@ -1803,7 +1433,6 @@ async def alert_slots(db: Session, now: datetime, p: Policy) -> int:
                 sent += await notify_owner(db, key, f"News Desk: the {at.astimezone(DUBAI):%H:%M} Dubai {(urgency_of(ev) or 'major') + ' market move' if (ev.facts or {}).get('market_major') else 'news post' if ev.slot == 'slot' else 'breaking post'} "
                                            f"(event #{ev.id}) was not delivered to {platform}: {status}" + (f" ({(note or '')[:240]})" if note else "") + "."
                                            f"\n{(ev.headline or '')[:160]}\nCheck Admin > Terminal.", now=now)
-    sent += await _alert_skip_run(db, now, p)
     sent += await _alert_important_lost(db, now)
     sent += await _alert_publishing(db, now)
     return sent
@@ -1894,114 +1523,17 @@ async def _alert_important_lost(db: Session, now: datetime) -> int:
         return 0
 
 
-SKIP_ALERT_AFTER = 2  # empty (skipped) slots in a row before the owner is told; told again after each further SKIP_ALERT_AFTER
-
-
-async def _alert_skip_run(db: Session, now: datetime, p: Policy) -> int:
-    """Owner, 2026-11-22: production skipped every slot from 11-21 12:00 UTC into 11-22 and nobody was alerted (a skip is by design, so it
-    never counted as missed). Slots are followed in order once each is decided (filled, skipped, missed); the run of skipped slots in a row
-    is kept in the desk's state (skip_run). At SKIP_ALERT_AFTER skips in a row: ONE owner alert with the top refusal reasons and the best
-    waiting candidate; no repeat until SKIP_ALERT_AFTER more skips or a slot is filled. A filled slot after an alerted run sends one
-    "recovered" message. A missed slot ends the run quietly (it has its own alert). Never raises."""
-    from app.alerts import notify_owner
-    from app.models.newsdesk import NdSettings
-
-    try:
-        row = db.get(NdSettings, 1)
-        if row is None:
-            return 0
-        state = row.state or {}
-        run = dict(state.get("skip_run") or {})
-        seen = datetime.fromisoformat(run["seen"]) if run.get("seen") else None
-        details = state.get("skip_details") or {}
-        decided = [s for s in schedule(db, now, p)["slots"] if s["state"] in ("filled", "skipped", "missed", "before")
-                   and (seen is None or datetime.fromisoformat(s["at"]) > seen)]
-        if not decided:
-            return 0
-        sent = 0
-        for s in decided:
-            run["seen"] = s["at"]
-            if s["state"] == "skipped":
-                important = (details.get(s["at"]) or {}).get("important") or []
-                key = f"newsdesk:skipped-important:{s['at']}"
-                if important and _fresh(key, now):  # owner, 2026-11-23: never a silent empty slot while a significant story waits
-                    sent += await notify_owner(db, key, f"News Desk: the {s['dubai']} Dubai slot went empty while major or significant stories were waiting:\n"
-                                               + "\n".join(f"- {x}" for x in important) + "\nCheck Admin > Terminal.", now=now)
-                if not run.get("first"):
-                    run.update(first=s["at"], count=0, alerted=0)
-                run["count"] = int(run.get("count") or 0) + 1
-                run["last"] = s["at"]
-                continue
-            if s["state"] == "filled" and run.get("alerted"):
-                key = f"newsdesk:skipped:{run['first']}:recovered"
-                if _fresh(key, now):
-                    sent += await notify_owner(db, key, f"News Desk recovered: the {s['dubai']} Dubai slot was filled (event #{s['event']}) after "
-                                               f"{run.get('count')} empty slots in a row.\n{(s.get('headline') or '')[:160]}", now=now)
-            run = {"seen": run["seen"]}  # filled, missed or before the schedule: the run of skips, if any, is over
-        count, first = int(run.get("count") or 0), run.get("first")
-        if first and count >= SKIP_ALERT_AFTER and count // SKIP_ALERT_AFTER > int(run.get("alerted") or 0):
-            key = f"newsdesk:skipped:{first}:{count // SKIP_ALERT_AFTER}"
-            run["alerted"] = count // SKIP_ALERT_AFTER
-            if _fresh(key, now):
-                sent += await notify_owner(db, key, _skip_run_text(run, details, now, p), now=now)
-            row = db.get(NdSettings, 1)  # read again: notify_owner commits
-        row.state = {**(row.state or {}), "skip_run": run}
-        db.commit()
-        return sent
-    except Exception as e:  # noqa: BLE001 - the skip alert never breaks the slot alerts or the lane that asked
-        logger.warning("newsdesk events: the skipped-slots alert failed (%s)", type(e).__name__)
-        db.rollback()
-        return 0
-
-
-def _skip_run_text(run: dict[str, Any], details: dict[str, Any], now: datetime, p: Policy) -> str:
-    first, last = datetime.fromisoformat(run["first"]), datetime.fromisoformat(run["last"])
-    slots = [t for t in sorted(details) if first <= datetime.fromisoformat(t) <= last]
-    merged: dict[str, list[Any]] = {}
-    for t in slots:
-        for example, n in (details[t].get("reasons") or []):
-            k = _reason_key(example)
-            if k in merged:
-                merged[k][1] += n
-            else:
-                merged[k] = [example, n]
-    top = sorted(merged.values(), key=lambda r: -r[1])[:3]
-    best = next((details[t].get("best") for t in reversed(slots) if details[t].get("best")), "")
-    lines = [f"News Desk: {run['count']} slots in a row went empty (skipped), from the {slot_label(first)} Dubai slot ({first:%m-%d %H:%M} UTC) "
-             f"to the {slot_label(last)} Dubai slot ({last:%m-%d %H:%M} UTC). No story cleared the bar of {p.regular_bar}."]
-    lines.append("Top reasons the waiting stories were refused:" if top else "Top reasons: none recorded (no candidates were waiting, or the skips came before this alert existed).")
-    lines += [f"- {example[:200]} ({n}x)" for example, n in top]
-    lines.append(f"Best waiting: {best}" if best else "Best waiting: none")
-    lines.append("Check Admin > X > News Desk.")
-    return "\n".join(lines)
-
-
-def schedule(db: Session, now: datetime, p: Policy) -> dict[str, Any]:
-    """What Admin and the monitors show: every slot of the last 24 hours with what filled it and each platform's delivery, the next slot,
-    the last delivery per platform."""
-    slots = []
-    since = slots_since(db)
-    skips = skipped_slots(db)
-    for t in slot_times(now, p):
-        if t > now:
-            continue
-        ev = slot_filled(db, t, p)
-        state = "filled" if ev is not None else ("open" if now - t <= p.slot_catch_up else "missed")
-        if ev is None and t.isoformat() in skips and state == "missed":
-            state = "skipped"  # the desk looked and found nothing worth posting: by design, not a fault
-        if ev is None and since is not None and t < since - p.slot_catch_up:
-            state = "before"  # the schedule wasn't running yet
-        slots.append({"at": t.isoformat(), "dubai": slot_label(t), "state": state, "event": ev.id if ev else None, "kind": ev.kind if ev else None,
-                      "headline": ev.headline if ev else None, "x": ev.x_status if ev else None, "telegram": ev.tg_status if ev else None,
-                      "telegram_message_id": ev.tg_message_id if ev else None})
+def schedule(db: Session, now: datetime) -> dict[str, Any]:
+    """What Admin shows about delivery: the last post per platform, and the last 24 hours' releases a platform didn't deliver (a story
+    Telegram's own checks refused is not one: the next story was tried instead)."""
+    day = db.scalars(select(NdEvent).where(NdEvent.status == RELEASED, NdEvent.released_at >= now - timedelta(hours=24)).order_by(NdEvent.released_at))
     last_tg = db.scalar(select(NdEvent).where(NdEvent.tg_status == "delivered").order_by(NdEvent.released_at.desc()).limit(1))
     last_x = db.scalar(select(NdEvent).where(NdEvent.x_status.in_(("published", "dry_run"))).order_by(NdEvent.released_at.desc()).limit(1))
-    nxt = next_slot(now, p)
-    return {"schedule": sched(p), "slot_hours_dubai": list(p.slot_hours), "next_slot": nxt.isoformat(), "next_slot_dubai": slot_label(nxt), "slots": slots,
+    return {"schedule": "flow",
             "last_telegram": {"event": last_tg.id, "at": last_tg.released_at.isoformat() if last_tg.released_at else None, "message_id": last_tg.tg_message_id} if last_tg else None,
             "last_x": {"event": last_x.id, "at": last_x.released_at.isoformat() if last_x.released_at else None, "status": last_x.x_status} if last_x else None,
-            "failures": [{"event": x["event"], "dubai": x["dubai"], "x": x["x"], "telegram": x["telegram"]} for x in slots
-                         if x["event"] and (x["telegram"] in FAILED or x["x"] in FAILED)]}
+            "failures": [{"event": e.id, "dubai": slot_label(_utc(e.released_at, now)), "x": e.x_status, "telegram": e.tg_status} for e in day
+                         if not refused_by_checks(e) and (e.tg_status in FAILED or e.x_status in FAILED)]}
 
 
 def preflight(ev: NdEvent, label: str, now: datetime) -> str:
@@ -2141,9 +1673,9 @@ def liquidations_paused(db: Session) -> bool:
 
 
 def market_post(ev: NdEvent) -> bool:
-    """A post made of the desk's own measured market data: a price move, a level, a data post, a market check or a liquidation flush."""
+    """A post made of the desk's own measured market data: a price move, a level, a data post or a liquidation flush."""
     f = ev.facts or {}
-    return ev.kind in ("market", "data", "recap") or bool(f.get("symbol")) or (ev.topic or "") == "liquidations"
+    return ev.kind in ("market", "data") or bool(f.get("symbol")) or (ev.topic or "") == "liquidations"
 
 
 # owner, 2026-11-21 (Phase 0 deployment): desk-measured market posts stay paused from the moment this code runs until the owner explicitly
@@ -2217,9 +1749,8 @@ def event_out(ev: NdEvent) -> dict[str, Any]:
             "x": {"status": ev.x_status, "note": ev.x_note, "post_id": ev.x_post_id}, "telegram": {"status": ev.tg_status, "note": ev.tg_note, "message_id": ev.tg_message_id}}
 
 
-def overview(db: Session, now: datetime, desk_state: dict[str, Any] | None = None) -> dict[str, Any]:
+def overview(db: Session, now: datetime) -> dict[str, Any]:
     rows = list(db.scalars(select(NdEvent).where(NdEvent.created_at >= now - timedelta(hours=48)).order_by(NdEvent.id.desc()).limit(60)))
     day = [e for e in rows if e.status == RELEASED and e.released_at and _utc(e.released_at, now) >= now - timedelta(hours=24)]
-    return {"plan": {"regular_per_day": POLICY.regular_per_day, "regular_bar": POLICY.regular_bar, "extra_bar": POLICY.extra_bar, "extra_per_day": POLICY.extra_per_day, "ceiling": POLICY.ceiling},
-            "released_24h": {"regular": sum(1 for e in day if e.slot == "regular"), "extra": sum(1 for e in day if e.slot == "extra"), "slot": sum(1 for e in day if e.slot == "slot")},
-            "schedule": schedule(db, now, policy(desk_state)), "events": [event_out(e) for e in rows]}
+    return {"released_24h": {"slot": sum(1 for e in day if e.slot == "slot"), "breaking": sum(1 for e in day if e.slot == "breaking")},
+            "schedule": schedule(db, now), "events": [event_out(e) for e in rows]}

@@ -74,7 +74,7 @@ async def test_a_story_goes_out_with_its_strongest_factual_hook_on_both_platform
     assert not chosen["stakes"] or chosen["stakes"] not in cap
     assert await engine.follow_telegram(db, get_settings(), None, 0, AT + timedelta(minutes=1)) == "published"
     x = live["x"].posts[0]["text"]
-    assert x.startswith(chosen["headline"]) and network.x_length(x) <= 280
+    assert x.removeprefix("JUST IN: ").startswith(chosen["headline"]) and network.x_length(x) <= 280  # flow posts at once: fresh, so JUST IN
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     post = db.get(NdPost, ev.x_post_id)

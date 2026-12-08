@@ -306,7 +306,7 @@ def test_surprising_consequential_stories_rank_first_and_filler_ranks_lower() ->
 def test_the_policy_follows_the_style(db: Session) -> None:
     p = events.policy({})
     # the daily breaking cap stays the desk's own 2 in every style (owner, 2026-11-16: existing publishing limits preserved)
-    assert p.wire and p.breaking_per_day == 2 and p.breaking_per_6h == 2 and p.breaking_gap == timedelta(minutes=90)
+    assert p.wire and p.breaking_per_day == 2 and p.breaking_per_6h == 2
     for style in ("clean",):
         q = events.policy({"post_style": style})
         assert not q.wire and q.breaking_per_day == 2 and q.breaking_per_6h == 0

@@ -602,7 +602,7 @@ def judge(title: str, summary: str = "", *, outlets: int = 1, official: bool = F
     live = re.match(r"^[\w .'’-]{2,40}\b(?:latest|live)\s*[:\-–—]\s*(.+)$", head, re.I)
     if live:  # "Middle East latest: Bahrain says civilian industrial facility damaged in Iran attack": the event after the label
         head = live.group(1)
-    if kind in ("market", "data", "recap"):
+    if kind in ("market", "data"):
         return _judge_move(head, facts or {}, age_min)
     noise = _noise(head)
     if noise:

@@ -6,7 +6,7 @@ const iso = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
 const data = (over: Partial<OpsData> = {}): OpsData => ({
   pc: { set_up: true, online: true, last_seen_at: iso(0), boot_at: iso(-125), uptime_s: 7500, model: true, ollama_restarts: 0, version: "1.4.0" },
   last: { telegram: { at: iso(-30), headline: "A headline", url: null }, x: { at: iso(-90), headline: "Older" } },
-  next: { at: iso(61), dubai: "16:00", open: null, stopped: null }, ...over });
+  next: { at: null, dubai: null, open: null, stopped: null, flow: true }, ...over });
 async function show(d: unknown) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(d), { status: 200, headers: { "Content-Type": "application/json" } })));
   render(<OpsStrip />);
@@ -36,7 +36,7 @@ describe("Terminal operations strip", () => {
     expect(screen.getByText("Up 2h 5m")).toBeTruthy();
     expect(screen.getByText("Available")).toBeTruthy();
     expect(screen.getByText(/^Telegram, /)).toBeTruthy();
-    expect(screen.getByText(/16:00 Dubai, in 1h/)).toBeTruthy();
+    expect(screen.getByText("When a story is ready")).toBeTruthy();
   });
 
   it("never shows an uptime or a model for a PC that stopped reporting", async () => {

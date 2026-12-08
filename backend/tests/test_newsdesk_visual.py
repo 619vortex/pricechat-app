@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.config.settings import get_settings
 from app.members.referrals import program
 from app.models.newsdesk import NdEvent
-from app.newsdesk import engine, events, recap, sources, telegram as lane, visual
+from app.newsdesk import engine, events, sources, telegram as lane, visual
 
 from tests.test_newsdesk_telegram import Tg as _Tg, verified
 
@@ -62,17 +62,14 @@ class FakeHL:
         return [Candle(t0 + i * 900_000, prev + (mark - prev) * i / 96 + wig(i)) for i in range(97)]
 
 
-HAMMERED = FakeHL({"BTC": (73900.0, 75900.0), "ETH": (2094.0, 2407.0), "HYPE": (72.5, 75.0), "SOL": (85.6, 88.0)})  # ETH -13.0%: exceptional
 ROUTINE = FakeHL({"BTC": (73900.0, 75900.0), "ETH": (2094.0, 2240.0), "HYPE": (72.5, 75.0), "SOL": (85.6, 88.0)})  # ETH -6.5%: under its 8% line
 QUIET = FakeHL({"BTC": (75100.0, 75000.0), "ETH": (2240.0, 2236.0), "HYPE": (75.0, 74.6), "SOL": (88.0, 87.9)})
 
 
 @pytest.fixture(autouse=True)
 def _visual(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
-    monkeypatch.setattr(recap, "VISUAL", True)
     events._alerted.clear()
     program(db).updates_channel = "@Pricechatupdates"
     db.commit()
@@ -132,20 +129,6 @@ def test_photo_search_matches_the_subject() -> None:
     assert ("United States Treasury Building", "treasury") in visual.subject_queries("U.S. TREASURY MOVES TO CUT OFF MEXC")
 
 
-# --- the slots, end to end ---------------------------------------------------------------------------------------------
-
-
-async def test_a_slot_without_a_story_holds_the_biggest_real_move_without_a_picture_on_telegram_and_x(db: Session) -> None:
-    now = SLOT + timedelta(minutes=1)
-    await decide(db, now, HAMMERED)
-    ev = db.scalar(select(NdEvent).where(NdEvent.status == "released"))
-    assert ev is not None and ev.kind == "recap" and visual.post_headline(ev) == "ETHEREUM TUMBLES 13.0% IN 24 HOURS"
-    tg = Tg()
-    out = await lane.tick(db, get_settings(), tg, now, quotes={})
-    # the clean style draws no chart for a 24-hour market check and has no photo of Ether: no image, no publication (owner, 2026-12-04)
-    assert not out["sent"] and tg.sent == []
-    db.refresh(ev)
-    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held"
 
 
 async def test_a_quiet_market_and_no_story_means_no_post_rather_than_filler(db: Session) -> None:
@@ -153,7 +136,7 @@ async def test_a_quiet_market_and_no_story_means_no_post_rather_than_filler(db: 
     assert db.scalar(select(NdEvent).where(NdEvent.status == "released")) is None
 
 
-async def test_a_routine_move_is_not_news_and_the_slot_stays_empty(db: Session) -> None:
+async def test_a_routine_move_is_not_news_and_nothing_goes(db: Session) -> None:
     await decide(db, SLOT + timedelta(minutes=1), ROUTINE)  # Ethereum -6.5% in 24 h: posted twice on 2026-11-09 as a "brief"; under its 8% line
     assert db.scalar(select(NdEvent).where(NdEvent.status == "released")) is None
 

@@ -87,7 +87,6 @@ export function OpsStrip() {
   const { pc, last, next } = data;
   const tg = last.telegram;
   const newest = [tg && { ...tg, on: "Telegram" }, last.x && { ...last.x, on: "X" }].filter((p) => !!p).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
-  const inMin = next.at ? Math.max(0, Math.round((Date.parse(next.at) - Date.now()) / 60_000)) : null;
   return (
     <>
     <div className="ed-health ops" aria-label="Terminal operations" data-testid="ops-strip">
@@ -101,8 +100,8 @@ export function OpsStrip() {
         <strong>{newest ? `${newest.on}, ${relativeTime(newest.at)}` : "None yet"}</strong>
         <span className="t2-meta">{tg ? `Telegram ${dubai(tg.at)}` : "Telegram none"} · {last.x ? `X ${dubai(last.x.at)}` : "X none"} Dubai</span></div>
       <div><span className="ed-k">Next publication</span>
-        <strong className={next.stopped ? "bad" : ""}>{next.stopped ? `Stopped: ${next.stopped}` : next.flow ? "When a story is ready" : next.at && inMin != null ? `${next.dubai} Dubai, in ${span(inMin * 60)}` : "—"}</strong>
-        <span className="t2-meta">{next.open ? `${next.open} slot still open` : next.stopped ? "" : next.flow ? "flexible pacing, within the daily limit" : "scheduled slot; breaking news any time"}</span></div>
+        <strong className={next.stopped ? "bad" : ""}>{next.stopped ? `Stopped: ${next.stopped}` : "When a story is ready"}</strong>
+        <span className="t2-meta">{next.stopped ? "" : "flexible pacing, within the daily limit"}</span></div>
     </div>
     {data.lanes?.some((l) => l.state === "failing") && (
       <div className="t2-alert bad" role="alert"><strong>Delivery failing</strong><span>{data.lanes.filter((l) => l.state === "failing").map((l) => `${l.name}: ${l.why}`).join(" · ")}</span></div>

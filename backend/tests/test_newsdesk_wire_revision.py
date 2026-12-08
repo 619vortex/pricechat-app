@@ -37,7 +37,6 @@ HERE = Path(__file__).parent
 
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     events._alerted.clear()
 
     async def nothing(*a: Any, **k: Any) -> list[Any]:

@@ -54,7 +54,7 @@ def test_last_and_next(client: TestClient, db: Session) -> None:
     db.commit()
     v = client.get("/api/terminal/ops").json()
     assert v["last"]["telegram"]["headline"] == "Delivered" and v["last"]["x"]["headline"] == "On X"
-    assert v["next"]["stopped"] is None and v["next"]["at"] > now.isoformat()[:19]
+    assert v["next"]["stopped"] is None and v["next"]["flow"] is True and v["next"]["at"] is None  # flexible pacing: no fixed time
     s.kill_switch = True
     db.commit()
     assert client.get("/api/terminal/ops").json()["next"] == {"at": None, "dubai": None, "open": None, "stopped": "emergency stop"}

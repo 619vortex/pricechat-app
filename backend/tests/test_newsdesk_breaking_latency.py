@@ -65,9 +65,8 @@ async def test_a_held_back_story_says_why_in_the_logs(client: Any, db: Session, 
     with caplog.at_level(logging.INFO, logger="app.newsdesk.events"):
         await _desk_tick(db)
         await _desk_tick(db)  # a second pass: the same reason is not logged again
-    assert db.scalar(select(NdEvent.id).where(NdEvent.status == "released")) is None
     misses = [r.getMessage() for r in caplog.records if "not breaking" in r.getMessage()]
-    # owner, 2026-11-23: only a verified MAJOR event breaks; three killed in Kharkiv (two outlets) is significant: the next slot, said once
+    # owner, 2026-11-23: only a verified MAJOR event breaks; three killed in Kharkiv (two outlets) is significant: paced, said once
     assert len(misses) == 1 and "not major: it takes the next slot" in misses[0] and "KHARKIV" in misses[0].upper()
-    ev = db.scalars(select(NdEvent).where(NdEvent.status == "candidate")).one()
-    assert "not major: it takes the next slot" in ev.facts["breaking_miss"]
+    ev = db.scalars(select(NdEvent).where(NdEvent.kind == "news")).one()
+    assert "not major: it takes the next slot" in ev.facts["breaking_miss"] and ev.slot != "breaking"  # paced (flexible pacing), never breaking

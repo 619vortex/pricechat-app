@@ -1,4 +1,4 @@
-"""End to end, Price Chat News (owner, 2026-11-11): two outlets report a story; the desk verifies it, releases it in the 04:00 Dubai slot and
+"""End to end, Price Chat News (owner, 2026-11-11): two outlets report a story; the desk verifies it, releases it as a paced post and
 queues a Qwen job that also asks the GPU PC's local model for the caption; the PC returns the picture and a fact-checked caption; Telegram
 posts the picture with the caption, the byline and clickable article links; X posts the same caption with the article link and the same
 picture. No approval step, no real service."""
@@ -23,6 +23,16 @@ DW_URL = "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-7991
 NAT_URL = "https://www.thenationalnews.com/news/gulf/2026/11/11/missile-strike-ras-tanura-terminal/"
 
 
+def as_paced(db: Session, at: Any) -> NdEvent:
+    """Flexible pacing (the only schedule since 2026-12-08) breaks this MAJOR story at once, and breaking news gets no GPU job. These tests
+    are about the PC's caption for a paced ("slot") post, so the released event is filed as one and given its job, as decide does for it."""
+    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
+    ev.slot, ev.label = "slot", ""
+    db.commit()
+    events._render_for(db, ev, at)
+    return ev
+
+
 @pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about the caption
 async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram_and_x(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     w = _gpu_online(client, db)
@@ -34,8 +44,7 @@ async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
     await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
-    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
-    assert ev.slot == "slot"
+    ev = as_paced(db, at)
     # the GPU job carries the caption request: the PC's local model writes the words with the picture
     job = db.scalars(select(NdRenderJob).where(NdRenderJob.event_id == ev.id)).one()
     assert job.payload["model"] == "qwen" and title in job.payload["copy_request"]["user"]
@@ -85,6 +94,7 @@ async def test_a_pc_caption_with_an_invented_figure_never_posts(client: Any, db:
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
     await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    as_paced(db, at)
     got = rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at + timedelta(seconds=5))
     bad = {"headline": "Oil jumps 9% after missile hits Aramco terminal", "short": "", "context": "", "stakes": "", "question": ""}
     rq.complete(db, got["id"], w, _picture(8), {"model": "Qwen/Qwen-Image-2512", "seconds": 70.0, "copy": {"draft": bad, "ok": True}}, at + timedelta(seconds=90))

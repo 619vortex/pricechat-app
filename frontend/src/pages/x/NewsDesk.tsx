@@ -25,9 +25,7 @@ export type Desk = { settings: DeskSettings; blocked: string | null; last_run: (
   queue: DeskPost[]; published: DeskPost[]; problems: DeskPost[];
   feed_health?: { at?: string; feeds?: Record<string, { name: string; tier: number; items: number; new?: number; newest: string | null; problem: string | null; via?: string | null; fails?: number; last_ok?: string | null }> };
   desk?: { schedule?: Schedule }; x_lane?: XLane };
-export type SlotRow = { at: string; dubai: string; state: "filled" | "open" | "missed" | "skipped" | "before"; event: number | null; kind: string | null; headline: string | null; x: string | null; telegram: string | null;
-  telegram_message_id: number | null };
-export type Schedule = { schedule: string; slot_hours_dubai: number[]; next_slot: string; next_slot_dubai: string; slots: SlotRow[];
+export type Schedule = { schedule: string;
   last_telegram: { event: number; at: string | null; message_id: number | null } | null; last_x: { event: number; at: string | null; status: string } | null;
   failures: { event: number; dubai: string; x: string | null; telegram: string | null }[] };
 
@@ -37,21 +35,16 @@ export type XLane = { mode: string; live: boolean; paused: string | null; last_o
   last_error: { at: string; post_id: number; event_id: number | null; outcome: string; stage: string; message: string } | null; events: XLaneEvent[] };
 type TestPreview = { event_id: number; headline: string; text: string; ok: boolean; reason: string; x_status: string | null; image: string };
 
-const SLOT_TONE: Record<string, Tone> = { filled: "good", open: "info", missed: "bad", skipped: "neutral" }; // skipped: nothing new worth posting (by design)
-
-/** The six Dubai slots: what filled each, each platform's delivery, and the feeds' health (2026-11-09). */
+/** Delivery: the last post on each platform, any release a platform didn't deliver in the last 24 hours, and the feeds' health. News is
+ * paced flexibly (2026-12-04): a story goes when it is ready, so there are no fixed posting times to show. */
 export function SchedulePanel({ schedule, feeds }: { schedule: Schedule; feeds?: Desk["feed_health"] }) {
   const rows = Object.entries(feeds?.feeds ?? {});
   return (
-    <Card title={`Schedule: next post ${schedule.next_slot_dubai} Dubai`}>
-      <p className="small">Six posts a day at {schedule.slot_hours_dubai.map((h) => `${String(h).padStart(2, "0")}:00`).join(", ")} Dubai. Last Telegram post:{" "}
+    <Card title="Delivery">
+      <p className="small">Flexible pacing: a story goes when it is ready, within the daily limit. Last Telegram post:{" "}
         {schedule.last_telegram?.message_id ? <a href={`${NEWS_URL}/${schedule.last_telegram.message_id}`} target="_blank" rel="noreferrer">#{schedule.last_telegram.message_id}</a> : "none"}
         {schedule.last_telegram?.at ? ` (${new Date(schedule.last_telegram.at).toLocaleString()})` : ""}. Last X: {schedule.last_x ? `${schedule.last_x.status}${schedule.last_x.at ? ` (${new Date(schedule.last_x.at).toLocaleString()})` : ""}` : "none"}.</p>
       {schedule.failures.length > 0 && <p className="small banner banner-warn">Not delivered: {schedule.failures.map((f) => `${f.dubai} (Telegram ${f.telegram ?? "-"}, X ${f.x ?? "-"})`).join(", ")}</p>}
-      <table className="table small"><thead><tr><th>Dubai</th><th>Slot</th><th>Post</th><th>Telegram</th><th>X</th></tr></thead>
-        <tbody>{schedule.slots.slice().reverse().map((r) => (
-          <tr key={r.at}><td>{r.dubai}</td><td><Badge tone={SLOT_TONE[r.state] ?? "neutral"}>{r.state}</Badge></td><td>{r.kind === "recap" ? "Market check" : r.headline ?? "-"}</td>
-            <td>{r.telegram ?? "-"}{r.telegram_message_id ? ` #${r.telegram_message_id}` : ""}</td><td>{r.x ?? "-"}</td></tr>))}</tbody></table>
       {rows.length > 0 && <details><summary>Feed health ({rows.filter(([, f]) => f.problem).length} with problems of {rows.length})</summary>
         {rows.some(([, f]) => f.via) && <p className="small muted">{rows.filter(([, f]) => f.via).length} feeds were found through the World Monitor catalog; each is read directly from its publisher, and posts credit the publisher.</p>}
         <table className="table small"><thead><tr><th>Feed</th><th>Found via</th><th>Tier</th><th>Items</th><th>New</th><th>Newest</th><th>Problem</th><th>Failing for</th><th>Last OK</th></tr></thead>

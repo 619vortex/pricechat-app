@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.config.settings import get_settings
-from app.newsdesk import engine, events, recap, sources, telegram as lane
+from app.newsdesk import engine, events, sources, telegram as lane
 
 from tests.test_newsdesk_events import T0, decide, hack, released
 from tests.test_newsdesk_telegram import Tg
@@ -15,9 +15,7 @@ from tests.test_newsdesk_telegram import Tg
 
 @pytest.fixture(autouse=True)
 def plan(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "windows")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
-    monkeypatch.setattr(recap, "VISUAL", False)
     from tests.conftest import stub_tg_picture
 
     stub_tg_picture(monkeypatch)  # owner, 2026-12-04: no image, no publication; this file checks what X follows, not pictures

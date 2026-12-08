@@ -777,7 +777,7 @@ def story_type(ev: Any) -> str:
     f = ev.facts or {}
     if (f.get("importance") or {}).get("kind"):
         return str(f["importance"]["kind"])
-    if ev.kind in ("recap", "market"):
+    if ev.kind == "market":
         return "market"
     return editorial.FAMILY.get(ev.topic or "", "news")
 
@@ -786,9 +786,9 @@ def kinds_for(ev: Any) -> list[str]:
     """The kinds of picture this story may carry, most fitting first."""
     f = ev.facts or {}
     typ = story_type(ev)
-    chartable = len(f.get("points") or []) >= 10 or ev.kind in ("recap", "market")
-    if chartable and ev.kind in ("recap", "market"):
+    if ev.kind == "market":
         return ["chart"]
+    chartable = len(f.get("points") or []) >= 10
     from app.newsdesk import brief
 
     major = typ == "incident" or ev.topic == "liquidations" or ev.label == brief.BREAKING
@@ -869,10 +869,10 @@ async def _chart_for(ev: Any, chosen: dict[str, Any], market: Any, now: Any = No
     coin = str(f.get("coin") or (f.get("tickers") or [""])[0] or "").lstrip("$").upper()
     window = str(f.get("window") or "24h").upper()
     other_source = False  # the series is Hyperliquid's while the headline was measured on Yahoo: two feeds, two clocks
-    if len(points) < 10 and coin and ev.kind in ("recap", "market"):
+    if len(points) < 10 and coin and ev.kind == "market":
         try:
-            points = await candles_for(coin, market, window if ev.kind == "market" else "24H")
-            other_source = ev.kind == "market"
+            points = await candles_for(coin, market, window)
+            other_source = True
         except Exception as e:  # noqa: BLE001
             logger.info("newsdesk visual: no candles for %s (%s)", coin, type(e).__name__)
     if len(points) < 10:
@@ -883,14 +883,14 @@ async def _chart_for(ev: Any, chosen: dict[str, Any], market: Any, now: Any = No
     as_of = datetime.fromisoformat(stamp) if stamp else (now or datetime.now(timezone.utc))
     as_of = as_of if as_of.tzinfo else as_of.replace(tzinfo=timezone.utc)  # now None (X re-rendering what Telegram checked): no age limit
     check = verify_series(points, window=window, headline=post_headline(ev), as_of=as_of, now=now,
-                          max_age_minutes=markethours.FRESH.total_seconds() / 60 if ev.kind in ("recap", "market") else 360,
+                          max_age_minutes=markethours.FRESH.total_seconds() / 60 if ev.kind == "market" else 360,
                           second_pct=f.get("second_pct"), second_name=str(f.get("second_source") or ""),
                           headline_pp=CROSS_SOURCE_PP if other_source else SAME_SERIES_PP,
                           synthetic=bool(f.get("synthetic")))
     ev.facts = {**f, "number_check": check.out()}
     if not check.ok:
         logger.warning("newsdesk visual: no chart for event %s: %s", getattr(ev, "id", None), "; ".join(check.reasons))
-        if ev.kind in ("recap", "market"):
+        if ev.kind == "market":
             raise NumbersRefused("; ".join(check.reasons))  # a market post IS its numbers: unverified, it doesn't go
         return None
     name = DISPLAY.get(str(f.get("name") or coin), str(f.get("name") or coin))

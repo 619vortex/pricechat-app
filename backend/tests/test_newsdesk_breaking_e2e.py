@@ -70,7 +70,6 @@ class X:
 @pytest.fixture
 def live(db: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Production's setup: six slots, the desk live on X, Telegram on with a channel; the outside world faked."""
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     program(db).updates_channel = "@Pricechatupdates"
     lane.settings_row(db).enabled = True
     desk = engine.settings_row(db)
@@ -180,11 +179,11 @@ async def test_talk_about_a_strike_never_breaks(client: Any, db: Session, live: 
     assert db.scalar(select(NdEvent.id).where(NdEvent.status == "released")) is None
 
 
-async def test_scheduled_slots_still_post_and_get_qwen(client: Any, db: Session, live: dict[str, Any]) -> None:
+async def test_paced_posts_still_get_qwen(client: Any, db: Session, live: dict[str, Any]) -> None:
     w = _gpu_online(client, db)
-    at = SLOT + timedelta(minutes=2)  # the 04:00 Dubai slot is open
+    at = SLOT + timedelta(minutes=2)
     rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at - timedelta(seconds=20))
-    title = "Missile strike hits Saudi Aramco oil terminal at Ras Tanura"
+    title = "Russian drone attack on Odesa kills three"  # significant, not major: a paced ("slot") post, not breaking
     live["feeds"]["items"] = {DW["url"]: [{**_report(DW, title, 0, SAYS_DW), "at": at - timedelta(minutes=30)}],
                               NATIONAL["url"]: [{**_report(NATIONAL, title + ", officials say", 0, SAYS_NATIONAL), "at": at - timedelta(minutes=25)}]}
     desk = engine.settings_row(db)

@@ -9,33 +9,31 @@ from sqlalchemy.orm import Session
 
 from app.members.referrals import program
 from app.models.newsdesk import NdEvent
-from app.newsdesk import editorial, events, recap, sources
+from app.newsdesk import editorial, events, sources, telegram as lane
 
 from tests.test_newsdesk_editorial import SLOT, decide, oil, sig
 
 
 @pytest.fixture(autouse=True)
 def _desk(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
-    monkeypatch.setattr(recap, "VISUAL", True)
     events._alerted.clear()
     program(db).updates_channel = "@Pricechatupdates"
     db.commit()
 
 
-def test_the_market_check_fallback_is_off_and_admin_cannot_turn_it_on() -> None:
-    assert events.RECAP_FALLBACK is False
-    assert events.policy({}).recap is False
-    assert events.policy({"policy": {"recap": True}}).recap is False
+def test_the_market_check_fallback_is_gone_and_admin_cannot_turn_it_on() -> None:
+    import importlib.util
+
+    assert importlib.util.find_spec("app.newsdesk.recap") is None  # removed 2026-12-08: nothing fills a quiet day
+    assert not hasattr(events.policy({"policy": {"recap": True}}), "recap")
 
 
-async def test_a_quiet_slot_is_skipped_never_filled_with_a_market_check(db: Session) -> None:
-    for hours, pct in ((0, -4.4), (4, -5.2), (8, -6.0), (12, -5.6)):  # the 2026-11-10 channel, slot by slot
+async def test_a_quiet_day_is_never_filled_with_a_market_check(db: Session) -> None:
+    for hours, pct in ((0, -4.4), (4, -5.2), (8, -6.0), (12, -5.6)):  # the 2026-11-10 channel, four hours apart
         now = SLOT + timedelta(hours=hours, minutes=1)
         assert await decide(db, now, oil(now, pct)) is None
-        assert (now - timedelta(minutes=1)).isoformat() in events.skipped_slots(db)  # skipped on purpose, not missed (no owner alert)
     assert db.query(NdEvent).filter(NdEvent.status == "released").count() == 0
 
 
@@ -166,12 +164,6 @@ def test_a_held_story_lives_to_six_hours_and_no_longer(db: Session) -> None:
     assert single.status == "missed"
 
 
-def test_the_held_story_takes_the_slot_it_would_have_missed(db: Session) -> None:
-    ev = _news(db, "z", "Russia and Ukraine sign ceasefire agreement in Abu Dhabi", 43, ["CNBC", "Bloomberg", "New York Times"], age_min=5 * 60, peak=67)
-    got = events.release(db, SLOT + timedelta(minutes=1), events.policy({}))
-    assert got is not None and got.id == ev.id
-
-
 BETWEEN = SLOT + timedelta(hours=2)  # 06:00 Dubai: no slot open, the next is two hours away
 ORDINARY = "EU ministers back new sanctions on Russian oil traders"  # important, verified, but not a major event (app/terminal/intel)
 MAJOR = "Missile strike hits Saudi oil terminal"
@@ -194,29 +186,29 @@ def test_breaking_needs_two_outlets_a_major_score_freshness_and_importance(db: S
     args.update(kw)
     major = why in ("not major", "only a price story")  # a verified major event (owner, 2026-11-18) isn't held by the bar or the desk's topic label
     _news(db, "b2", ORDINARY if major else "Missile strike hits Saudi oil terminal", args.pop("score"), args.pop("outlets"), now=BETWEEN, **args)
-    assert events.release(db, BETWEEN, events.policy({})) is None, why
+    got = events.release(db, BETWEEN, events.policy({}))
+    assert got is None or got.slot != "breaking", why  # flexible pacing may still post it, never as breaking
 
 
-def test_breaking_near_a_slot_goes_now_as_that_slots_post_and_never_crowds_another_post(db: Session) -> None:
+def test_breaking_goes_now_and_an_expected_decision_never_breaks(db: Session) -> None:
     p = events.policy({})
-    near = SLOT + timedelta(hours=3, minutes=30)  # 30 minutes before the next slot: it no longer waits (owner, 2026-11-15)
+    near = SLOT + timedelta(hours=3, minutes=30)
     ev = _news(db, "b3", "Missile strike hits Saudi oil terminal", 72, ["Financial Times", "Bloomberg"], age_min=25, now=near)
     got = events.release(db, near, p)
-    upcoming = events.next_slot(near, p)
-    assert got is not None and got.id == ev.id and got.slot == "slot" and got.facts["slot_at"] == upcoming.isoformat() and got.facts["early"]
-    assert "instead of waiting for it" in got.why and got.facts["latency"]["event_to_release_min"] == 25 and got.facts["editor"]["tier"] == "major"
+    assert got is not None and got.id == ev.id and got.slot == "breaking"
+    assert got.facts["latency"]["event_to_release_min"] == 25 and got.facts["editor"]["tier"] == "major"
     db.commit()
-    assert events.slot_filled(db, upcoming, p) is not None  # the slot had its post: the day's count is unchanged
-    # an expected decision is significant: it waits for the next slot (a SURPRISE hike is major since 2026-11-24 and would break)
-    _news(db, "b3b", "Bank of Japan raises rates by 25 basis points as expected", 60, ["Financial Times", "Bloomberg"], age_min=20,
-          now=upcoming + timedelta(minutes=2), topic="macro")
-    assert events.release(db, upcoming + timedelta(minutes=2), p) is None
+    # an expected decision is significant: never breaking (a SURPRISE hike is major since 2026-11-24 and would break)
+    bo = _news(db, "b3b", "Bank of Japan raises rates by 25 basis points as expected", 60, ["Financial Times", "Bloomberg"], age_min=20,
+               now=near + timedelta(minutes=2), topic="macro")
+    events.release(db, near + timedelta(minutes=2), p)
+    assert bo.slot != "breaking"
     db.query(NdEvent).delete()
     db.add(NdEvent(key="prev", kind="news", title="Fed holds rates", headline="FED HOLDS RATES", topic="macro", evidence="official", status="released",
-                   slot="slot", released_at=BETWEEN - timedelta(minutes=60), facts={}))
+                   slot="slot", released_at=BETWEEN - timedelta(minutes=30), facts={}))
     db.commit()
     _news(db, "b4", ORDINARY, 72, ["Financial Times", "Bloomberg"], age_min=25, now=BETWEEN)
-    assert events.release(db, BETWEEN, events.policy({})) is None  # 60 minutes after the last post: under the 90-minute gap
+    assert events.release(db, BETWEEN, events.policy({})) is None  # 30 minutes after the last post: inside its spacing
     _news(db, "b4m", MAJOR, 72, ["Financial Times", "Bloomberg"], age_min=25, now=BETWEEN)
     got = events.release(db, BETWEEN, events.policy({}))  # a verified major event isn't held by the gap (owner, 2026-11-18)
     assert got is not None and got.slot == "breaking" and "breaking (major" in got.why
@@ -227,8 +219,12 @@ def test_at_most_two_breaking_posts_a_day(db: Session) -> None:
         db.add(NdEvent(key=f"br{i}", kind="news", title=f"Earlier breaking {i}", headline=f"EARLIER BREAKING {i}", topic="hack", evidence="two outlets",
                        status="released", slot="breaking", released_at=BETWEEN - timedelta(hours=3 + i * 3), facts={}))
     db.commit()
-    _news(db, "b5", ORDINARY, 72, ["Financial Times", "Bloomberg"], age_min=25, now=BETWEEN)
-    assert events.release(db, BETWEEN, events.policy({})) is None
+    b5 = _news(db, "b5", ORDINARY, 72, ["Financial Times", "Bloomberg"], age_min=25, now=BETWEEN)
+    got = events.release(db, BETWEEN, events.policy({}))
+    assert b5.slot != "breaking"  # ordinary news never breaks (flexible pacing may post it as a paced post)
+    if got is not None:
+        got.status = "rejected"  # out of the way: the next question is about the two-a-day cap alone
+        db.commit()
     _news(db, "b5m", MAJOR, 72, ["Financial Times", "Bloomberg"], age_min=25, now=BETWEEN)
     got = events.release(db, BETWEEN, events.policy({}))  # nor by the two-a-day cap
     assert got is not None and got.slot == "breaking"
@@ -254,8 +250,9 @@ def test_breaking_needs_seventy_now() -> None:
 
 
 def test_69_does_not_break(db: Session) -> None:
-    _news(db, "b7", ORDINARY, 69, ["Financial Times", "Bloomberg"], age_min=25, now=BETWEEN)
-    assert events.release(db, BETWEEN, events.policy({})) is None
+    ev = _news(db, "b7", ORDINARY, 69, ["Financial Times", "Bloomberg"], age_min=25, now=BETWEEN)
+    events.release(db, BETWEEN, events.policy({}))
+    assert ev.slot != "breaking"
 
 
 @pytest.mark.parametrize("title", [
@@ -272,23 +269,20 @@ def test_routine_political_controversy_or_talk_never_breaks(db: Session, title: 
 
 @pytest.mark.parametrize(("title", "topic"), [
     ("Missile strike hits Saudi oil terminal", "geopolitics"),  # major: breaks at once
-    ("US imposes sweeping sanctions on Russian oil exports", "geopolitics"),  # significant: the next slot
+    ("US imposes sweeping sanctions on Russian oil exports", "geopolitics"),  # significant: a paced post
     ("Binance halts withdrawals after $400 million hack", "hack"),
     ("US inflation jumps to 4.1%, highest in two years", "macro"),
 ])
 def test_financial_market_or_hard_geopolitical_news_breaks(db: Session, title: str, topic: str) -> None:
-    """Owner, 2026-11-23: immediate breaking ONLY for a verified MAJOR event; everything else of importance takes the very next slot (the
-    11-10 rule "financial, market or major geopolitical news breaks" is narrowed to MAJOR). None of them is lost: the slot carries it."""
+    """Owner, 2026-11-23: immediate breaking ONLY for a verified MAJOR event; everything else of importance is a paced post (the 11-10 rule
+    "financial, market or major geopolitical news breaks" is narrowed to MAJOR). None of them is lost: flexible pacing carries it."""
     ev = _news(db, "b9", title, 74, ["Financial Times", "Bloomberg"], age_min=20, now=BETWEEN, topic=topic)
     got = events.release(db, BETWEEN, events.policy({}))
     if ev.facts["editor"]["tier"] == "major":
         assert got is not None and got.id == ev.id and got.slot == "breaking" and got.why.startswith("breaking (major"), title
         return
-    assert got is None and ev.facts["editor"]["tier"] == "significant" and "it takes the next slot" in ev.facts["breaking_miss"], title
-    db.commit()
-    nxt = events.next_slot(BETWEEN, events.policy({})) + timedelta(minutes=1)
-    got = events.release(db, nxt, events.policy({}))
-    assert got is not None and got.id == ev.id and got.slot == "slot", title
+    assert ev.facts["editor"]["tier"] == "significant" and "it takes the next slot" in ev.facts["breaking_miss"], title
+    assert got is not None and got.id == ev.id and got.slot == "slot", title  # paced: nothing posted before it, so it goes now
 
 
 def _story(title: str, tier: int = 1, source: str = "Reuters") -> Any:
@@ -371,10 +365,6 @@ def test_a_controversy_with_no_outcome_never_fills_a_slot_however_it_scores(db: 
 
 def test_slot_ranking_puts_todays_news_first(db: Session) -> None:
     p = events.policy({})
-    assert events.aging(_news(db, "f1", "Fresh story one", 60, ["CNBC", "Bloomberg"], age_min=60), SLOT, p) == 0
-    assert events.aging(_news(db, "f2", "Aging story two", 60, ["CNBC", "Bloomberg"], age_min=270), SLOT, p) == pytest.approx(5)
-    db.query(NdEvent).delete()
-    db.commit()
     old = _news(db, "o", "Ukraine peace talks resume this week in Abu Dhabi", 64, ["CNBC", "Bloomberg"], age_min=5 * 60 + 30)
     new = _news(db, "n", "Saudi oil terminal hit by a missile strike", 60, ["CNBC", "Bloomberg"], age_min=40)
     got = events.release(db, SLOT + timedelta(minutes=1), p)

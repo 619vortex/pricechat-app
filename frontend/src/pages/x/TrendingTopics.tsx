@@ -30,7 +30,7 @@ export type TrendSettings = { enabled: boolean; kill_switch: boolean; mode: "app
   sources: Record<string, Record<string, unknown> & { on: boolean }> };
 export type Trending = { settings: TrendSettings; last_run: (Record<string, unknown> & { at?: string }) | null; health: Record<string, SourceHealth>;
   usage: { date?: string; requests?: Record<string, number>; cost_usd?: Record<string, number> }; topics: Topic[]; queue: TrendPost[]; held: TrendPost[]; published: TrendPost[];
-  coordination: { posts_24h: { newsdesk: number; trending: number; total: number }; shared_cap: number; next_newsdesk_slot: string | null; desk_blocked: string | null; spacing: string | null; cap: string | null; newsdesk_x_mode: "live" | "dry_run"; x_live: boolean };
+  coordination: { posts_24h: { newsdesk: number; trending: number; total: number }; shared_cap: number; desk_blocked: string | null; spacing: string | null; cap: string | null; newsdesk_x_mode: "live" | "dry_run"; x_live: boolean };
   learning: { measured_posts: number; learning: boolean; needs: number; weights: Record<string, number>; totals: Record<string, number>; bounds: number[];
     per_category?: Record<string, { posts: number; impressions: number; likes: number; reposts: number; replies: number; rate: number }> };
   latency?: { event_to_publish: LatencyStat; detect_to_publish: LatencyStat; written_to_publish: LatencyStat; recent: Latency[] };
@@ -255,7 +255,6 @@ export function TrendingTopics() {
           <Stat label="Hot topics now" value={data.topics.filter((t) => t.status === "active" && t.score >= s.hot_score).length} hint={`score ${s.hot_score}+`} />
           <Stat label="Waiting for you" value={data.queue.filter((p) => p.status === "pending").length} />
           <Stat label="X posts, 24 h (shared)" value={`${c.posts_24h.total} / ${c.shared_cap}`} hint={`News Desk ${c.posts_24h.newsdesk} · Trending ${c.posts_24h.trending} / ${s.max_per_day}`} />
-          <Stat label="Next News Desk slot" value={c.next_newsdesk_slot ? new Date(c.next_newsdesk_slot).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "-"} hint={`trend posts keep ${s.newsdesk_gap_minutes} min clear`} />
           <Stat label="Last scan" value={data.last_run?.at ? relativeTime(data.last_run.at) : "Not yet"} />
         </div>
       </Card>

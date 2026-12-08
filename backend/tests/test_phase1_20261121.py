@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config.settings import Settings
 from app.models.tradingos import TsLiquidation
-from app.newsdesk import corrections, datapost, engine, events, livedata, markethours, moves, recap, safety, sources
+from app.newsdesk import corrections, datapost, engine, events, livedata, markethours, moves, safety, sources
 from app.brand_manager import sources as bm_sources
 
 CALIB = json.loads(Path(__file__).with_name("newsdesk_plausibility_calibration_20261121.json").read_text())
@@ -183,14 +183,6 @@ def test_fridays_record_drop_read_on_monday_says_on_friday_never_today() -> None
     post = saturday
     assert post is not None and "today" not in post.headline.lower() and ("yesterday" in post.headline or "on Friday" in post.headline)
     assert not any("today was" in x for x in post.lines)
-
-
-def test_the_recap_measures_us_indices_against_the_previous_close() -> None:
-    from tests.test_price_updates_20261121 import T203, quotes_at
-
-    out = recap.rows({}, quotes_at(T203), T203)  # the market check's rows, as recap builds them (no crypto markets given)
-    spx = next(r for r in out if r["name"] == "S&P 500")
-    assert round(spx["pct"], 2) == round((6966.75 - 7175.83) / 7175.83 * 100, 2)  # -2.91% against Thursday's close, never a rolling 24 h
 
 
 def test_a_52_week_extreme_is_stamped_with_its_price_time_not_the_desks_pass() -> None:
