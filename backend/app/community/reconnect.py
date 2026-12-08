@@ -394,8 +394,13 @@ async def handle_command(db: Session, client: Any, chat_id: int, user_id: int, t
     off = word == "/reconnect_off"
     set_optout(db, user_id, author, "command", active=off)
     db.commit()
-    msg = ("Done: Kiwi won't tag you again. Send /reconnect_on if you change your mind." if off
-           else "Done: Kiwi may tag you now and then with a question for the group. /reconnect_off stops it.")
+    from app.config.settings import get_settings
+
+    # QA 2026-12-08: say what is true now (Reconnect may be off) and call the bot what members see: the Price Chat bot, not "Kiwi"
+    on = mode(get_settings()) == "live"
+    msg = ("Done: the Price Chat bot won't tag you. Send /reconnect_on if you change your mind." if off
+           else "Done: the Price Chat bot may tag you now and then with a question for the group. /reconnect_off stops it." if on
+           else "Done: you can be tagged again if the Price Chat bot starts asking quiet members questions. /reconnect_off stops it.")
     await client.send_message(chat_id, msg, reply_to=reply_to if group else None, silent=True)
 
 

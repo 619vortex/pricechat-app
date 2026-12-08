@@ -711,11 +711,11 @@ def market_text(coin: str) -> str:
     from app.tradingos.readout import usd_short
     from app.tradingos.signalcard import px
 
-    # bot declutter (2026-12-01): 7 lines with 12-digit dollar amounts down to 4 short ones; the same numbers
+    # bot declutter (2026-12-01): 7 lines with 12-digit dollar amounts down to 4 short ones; the same numbers. The 4th line, a
+    # "/open" call to action, went on 2026-12-08 (owner: trading isn't promoted any more)
     return "\n".join([f"<b>{esc(m.coin)}</b> perp · Hyperliquid  <b>{px(m.mark)}</b>  {m.change_24h:+.1f}% 24h",
                       f"Funding {m.funding * 100:+.4f}%/h ({m.funding * 24 * 365 * 100:+.1f}% a year) · spread {spread}",
-                      f"OI {usd_short(oi_usd)} · 24h volume {usd_short(m.day_volume)} · max {min(m.max_leverage, risk.HARD_MAX_LEVERAGE)}x here",
-                      f"Trade it privately: /open {esc(m.coin)} long 50 3x (a preview first)"])
+                      f"OI {usd_short(oi_usd)} · 24h volume {usd_short(m.day_volume)} · max {min(m.max_leverage, risk.HARD_MAX_LEVERAGE)}x here"])
 
 
 def bot_positions_text(db: Session, acc: TrAccount) -> str:

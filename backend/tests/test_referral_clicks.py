@@ -67,12 +67,13 @@ def test_bot_surfaces_use_tracked_urls(db: Session) -> None:
     assert bot.footer(db).endswith(f"@botpricechat · 4% off Hyperliquid fees: {R}footer?src=tg")  # one line (2026-12-01)
     assert bot.signup_block(db, "help").endswith(f"{R}help?src=tg\n\n")
     tg = TG()
-    asyncio.run(bot.handle_command(db, tg, 1, 9, "/start"))  # private /start: pitch + its own button
+    # owner, 2026-12-08 (trading isn't promoted): private /start and /help no longer pitch the sign-up or carry its button
+    asyncio.run(bot.handle_command(db, tg, 1, 9, "/start"))
     text, buttons = tg.sent[-1]
-    assert text.startswith("🎁 <b>4% off Hyperliquid fees</b>") and f"{R}start?src=tg" in text
-    assert buttons[-1] == [{"text": "🎁 Sign up on Hyperliquid · 4% off fees", "url": f"{R}start?src=tg"}]
+    assert "4% off" not in text and "/api/r/" not in text and "hyperliquid.xyz/join" not in text
+    assert all("Hyperliquid" not in b["text"] for row in buttons for b in row)
     asyncio.run(bot.handle_command(db, tg, 1, 9, "/help"))
-    assert f"{R}help?src=tg" in tg.sent[-1][0] and "hyperliquid.xyz/join" not in tg.sent[-1][0]
+    assert "/api/r/" not in tg.sent[-1][0] and "hyperliquid.xyz/join" not in tg.sent[-1][0]
 
 
 def test_admin_counts_per_placement_and_window(client: TestClient, db: Session) -> None:

@@ -60,7 +60,8 @@ def ask(db: Session, text: str, group: bool = False, uid: int = 9) -> list[tuple
 
 
 # measured 2026-12-01 with these fakes (visible characters, footer included): before → budget (after + a little room)
-BUDGET = {"/help": (2005, 850), "/start": (718, 500), "/markets": (353, 320), "/chart BTC 1h": (684, 600), "/record": (411, 400),
+# /help 850 -> 880 (2026-12-08): the Market Battles section, /aiwithdraw and the open-trades line were added, the trading line went
+BUDGET = {"/help": (2005, 880), "/start": (718, 500), "/markets": (353, 320), "/chart BTC 1h": (684, 600), "/record": (411, 400),
           "/connect": (596, 470), "/idea BTC long tp 70000 inv 50000 breakout soon": (285, 270), "/indicator BTC": (232, 230),
           "/price BTC": (126, 125), "/markets weekly": (1096, 960)}
 
@@ -76,11 +77,12 @@ def test_every_reply_is_shorter_than_before(db: Session, md: StudyMD, ref: None,
 def test_help_is_short_grouped_and_the_trading_commands_are_one_tap_away(db: Session, md: StudyMD, ref: None) -> None:
     text = ask(db, "/help")[-1][2]
     assert len(lines(text)) <= 26 and len(EMOJI.findall(body(text))) <= 3  # was 49 lines and 12 emojis
-    for head in ("Market data", "Charts", "Technical analysis", "AI committee", "Alerts and ideas", "Trading bot"):
+    for head in ("Market data", "Charts", "Technical analysis", "AI committee", "Market Battles", "Alerts and ideas"):
         assert f"<b>{head}</b>" in text
-    assert text.count("4% off Hyperliquid fees") == 1  # pitched once, at the top: no second copy in the footer
+    # owner, 2026-12-08: trading isn't promoted: no trading section, no Hyperliquid pitch (was once, at the top)
+    assert "Trading bot" not in text and "4% off Hyperliquid fees" not in text
     assert "/warn" not in text and "mute" not in text  # admin tools aren't listed (the bot never mutes since 2026-11-10)
-    trading = ask(db, "/help trading")[-1][2]
+    trading = ask(db, "/help trading")[-1][2]  # still answered when asked for
     for c in ("/status", "/connect", "/positions", "/pnl", "/long", "/short", "/close", "/closeall", "/sl", "/tp", "/pause", "/mainnet"):
         assert c in trading, c
     assert "nothing trades without your Confirm" in trading
@@ -131,11 +133,11 @@ def test_markets_and_record_are_a_glance(db: Session, md: StudyMD, ref: None) ->
 def test_start_is_short_and_keeps_the_safety_line(db: Session, md: StudyMD, ref: None) -> None:
     unlinked = body(ask(db, "/start", uid=991)[-1][2])
     assert len(lines(unlinked)) <= 6 and "Never share a private key" in unlinked and "link this Telegram" in unlinked
-    assert unlinked.count("4% off Hyperliquid fees") == 1
+    assert "4% off Hyperliquid fees" not in unlinked  # owner, 2026-12-08: no trading pitch on /start (was once, at the top)
     kiwi(db, 4, "992")
     member = body(ask(db, "/start", uid=992)[-1][2])
-    assert len(lines(member)) <= 7 and "<b>Your setup</b>  Rank 4 · PAPER (simulated) · API wallet not yet · AUTO off" in member
-    assert "<b>Next:</b>" in member and "Never share a private key" in member
+    assert len(lines(member)) <= 7 and "Your setup" not in member and "ENTER" not in member and "/predict" in member
+    assert "Never share a private key" in member
 
 
 def test_account_replies_are_compact_and_money_reads_naturally(db: Session, md: StudyMD, ref: None, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -341,7 +341,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         if s.telegram_configured and not bot._menu_set:  # the "/" command menu, once per process
             menu_client = make_client(s, runtime.telegram.transport)
             try:
-                await bot.ensure_menu(menu_client)
+                await bot.ensure_menu(menu_client, ctx.db)  # per group: @thepricechat, GUMMY's and BAKED's (2026-12-08)
             except Exception:  # noqa: BLE001 - cosmetic; retried next run
                 pass
             finally:

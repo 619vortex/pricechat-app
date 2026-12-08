@@ -335,9 +335,11 @@ class TelegramBotClient:
                                 "reply_markup": _json.dumps({"inline_keyboard": buttons or []})}
         await self._call("editMessageMedia", data, files={"anim": ("gummy.gif", gif, "image/gif")})
 
-    async def set_commands(self, commands: list[tuple[str, str]], scope: str = "default") -> None:
-        """The "/" menu Telegram shows (scope: default = private chats, all_group_chats = groups)."""
-        await self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands], "scope": {"type": scope}})
+    async def set_commands(self, commands: list[tuple[str, str]], scope: str | dict[str, Any] = "default") -> None:
+        """The "/" menu Telegram shows. scope: a BotCommandScope type ("default", "all_private_chats", "all_group_chats") or the
+        whole scope object, e.g. {"type": "chat", "chat_id": -100123} for one group's own menu."""
+        await self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands],
+                                           "scope": {"type": scope} if isinstance(scope, str) else scope})
 
     async def answer_callback(self, callback_id: str, text: str, alert: bool = False, url: str | None = None) -> None:
         """`url`: our own t.me/<bot>?start=... link, which Telegram opens for the person who tapped."""
