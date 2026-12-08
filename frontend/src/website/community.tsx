@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
-import { SiteFooter, SiteHeader, useReveal, useStored } from "./Website";
+import { SiteFooter, SiteHeader, useReveal, useStored } from "./siteChrome";
 import { pageHead } from "./seo";
 import { useHead } from "./useHead";
 import { site } from "./websiteData";
@@ -13,6 +13,7 @@ import { RankKiwi } from "./RankKiwi";
 import { InviteModal, useReferrals } from "./invite";
 import { rememberVpnReturn, vpnReturnPage } from "./vpnConfig";
 import { LoginPanel } from "./emailLogin";
+import { GummyJoinBanner } from "./gummyWelcome";
 import { ConnectButton, PIcon, TelegramButton } from "./socialButtons";
 
 export { ConnectButton, PIcon, TelegramButton };
@@ -50,6 +51,7 @@ export function JoinPage() {
   const [providers, setProviders] = useState<Providers | null>(null);
   const [invited, setInvited] = useState<{ welcome_xp: number } | null>(null);
   const error = param("error");
+  const gummyOffer = param("offer") === "gummy";  // the Telegram bot's GUMMY Welcome link: /join?via=telegram&offer=gummy&src=...
   const [next] = useState(() => vpnReturnPage(param("next")));  // /join?next=/vpn: signing in from Kiwi VPN comes back to it (vpnConfig.ts)
   useEffect(() => {
     if (next) rememberVpnReturn(next);
@@ -65,28 +67,42 @@ export function JoinPage() {
     }).then((r) => r.valid && !r.signed_in && setInvited({ welcome_xp: r.welcome_xp ?? 0 })).catch(() => undefined);
   }, [code]);
   useEffect(() => {
-    if (member) location.replace(next ?? "/passport");  // already signed in: straight back to Kiwi VPN when that's where they came from
-  }, [member, next]);
+    if (member) location.replace(next ?? (gummyOffer ? "/earn#gummy-welcome" : "/passport"));  // already signed in: straight back to Kiwi VPN when that's where they came from
+  }, [member, next, gummyOffer]);
   const emailOn = providers ? !!providers.email?.available : null;
+  // /tg (the link pinned in the Price Chat Telegram) lands here: for people already chatting there, one point only
+  const fromTelegram = param("via") === "telegram";
   return (
     <SitePage {...pageHead("join")}>
       <section className="site-join-page site-reveal">
         <div className="site-join-intro">
           <RankKiwi art={{ treatment: "egg", overlay: null, placeholder: null, slot: null }} rankKey="egg" size={120} />
+          {fromTelegram ? (
+            <>
+              <h1 className="site-display site-h1">
+                <span>Your chat</span>
+                <span className="site-green">earns XP.</span>
+              </h1>
+              <p className="site-join-lines">
+                <span>Tap Continue with Telegram, then Start in the bot. No password, no form.</span>
+                <span>From then on your messages in the Price Chat Telegram earn Kiwi XP by themselves. Messages from before you connect don't count.</span>
+              </p>
+            </>
+          ) : <>
           <h1 className="site-display site-h1">
             <span>Join</span>
             <span className="site-green">Price Chat.</span>
           </h1>
           <p className="site-join-lines">
             <span>{signInWays(providers)}. No password.</span>
-            <span>Earn XP. Level up.</span>
-            <span>Connect your socials later for missions.</span>
+            <span>Free, and it takes a minute.</span>
           </p>
           <ul className="site-join-perks" aria-label="What you get">
-            <li><span aria-hidden>▶</span> Watch Price Chat videos and read our posts for Kiwi XP</li>
+            <li><span aria-hidden>💬</span> Chat in the Price Chat Telegram, watch our videos and read our posts for Kiwi XP</li>
             <li><span aria-hidden>🥝</span> Grow your Kiwi from The Egg to Mythic and unlock rewards along the way</li>
-            <li><span aria-hidden>🎁</span> Free virtual Pokémon packs, a daily streak and the leaderboard</li>
+            <li><span aria-hidden>🔥</span> A daily streak and the leaderboard</li>
           </ul>
+          </>}
         </div>
         <div className="site-join-box">
           {invited && (
@@ -95,6 +111,7 @@ export function JoinPage() {
                 <strong> +{invited.welcome_xp} XP</strong> welcome bonus.</> : null}
             </p>
           )}
+          {gummyOffer && <GummyJoinBanner />}
           {error && <p className="site-error" role="alert">{error}</p>}
           <LoginPanel available={emailOn} onDone={({ created }) => location.assign(`/passport?welcome=${created ? "new" : "back"}`)} />
 

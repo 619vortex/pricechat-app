@@ -2,6 +2,8 @@
 --prefer-binary
 
 fastapi>=0.115
+# opentelemetry-api 1.46.0 (2026-12-04) changed get_logger(); FastAPI 0.165 telemetry crashes on it at the first request
+opentelemetry-api>=1.30,<1.46
 uvicorn[standard]>=0.32
 websockets>=12  # Lunch Bot live feed (PumpPortal); also pulled in by uvicorn[standard]
 sqlalchemy>=2.0.36

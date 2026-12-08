@@ -239,6 +239,8 @@ PUBLIC_PREFIXES = ("/api/members/",
                    "/api/committee/",  # Kiwi AI Investment Committee: public research JSON; starting a run checks member / owner itself  # Vortex trade checks: the owner's home AI, its own bearer token (never the admin cookie)
                    "/api/website/seo/",  # sitemaps and link previews: only what public pages already show
                    "/api/webhooks/",
+                   "/api/intel-worker/",  # the owner PC's intel channel: its own pci_ token + HMAC-signed results (app/intel/channel)
+                   "/api/invite-manager/pc/",  # the desktop Invite Manager's panel link: its own bearer token (app/invite_manager/relay)
                    "/api/newsdesk-worker/",  # the GPU PC's News Desk pictures: the AI worker's own bearer token (app/api/routes/newsdesk_worker)
                    "/api/kalshi/bot/",  # the Kalshi bot's read-only reports: its own bearer token (app.kalshi.service)  # TikTok etc.: each webhook verifies its sender's signature over the raw body
                    "/api/r/")  # tracked referral links: count a click, 302 on (stores no IP / user agent / member)
@@ -253,6 +255,13 @@ PUBLIC_EXACT = {
     ("GET", "/api/website/latest"),
     ("GET", "/api/website/content"),
     ("GET", "/api/website/chat"),  # read-only preview of the public Telegram group (chat bubble)
+    ("GET", "/api/earn/gummy"),
+    ("GET", "/api/earn/baked"),
+    ("GET", "/api/earn/baked/life.gif"),
+    ("GET", "/api/earn/baked/card.png"),
+    ("GET", "/api/earn/gummy/life.gif"),
+    ("GET", "/api/earn/gummy/wallet"),
+    ("GET", "/api/earn/gummy/card.png"),  # GUMMY's shareable adventure card  # GUMMY's own public wallet and paper liquidity (read only)  # the community's shared GUMMY (GUMMY Life Support): the same picture as the Telegram game  # GUMMY's public market figures (DEX Screener) and price samples: what the page shows
 }
 
 

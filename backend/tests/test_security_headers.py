@@ -62,15 +62,21 @@ def test_a_header_a_route_sets_itself_is_kept() -> None:
 def test_a_blocked_wordlist_dependency_never_breaks_logging(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """The secret-redaction log filter loads the BIP-39 list from eth_account. If that import fails with a plain ImportError (a DLL
     blocked by Application Control, a broken wheel), the filter must fall back, not raise into whatever was being logged."""
-    import importlib.resources
+    import importlib.util
     import logging
 
     from app.security import redact
 
+    redact._bip39.cache_clear()
+    try:  # the list is read without importing eth_account (2026-12-08), so a blocked compiled dependency no longer matters
+        assert redact.has_phrase("abandon " * 12) is True
+    finally:
+        redact._bip39.cache_clear()
+
     def blocked(name):  # type: ignore[no-untyped-def]
         raise ImportError("DLL load failed while importing _bitarray")
 
-    monkeypatch.setattr(importlib.resources, "files", blocked)
+    monkeypatch.setattr(importlib.util, "find_spec", blocked)
     redact._bip39.cache_clear()
     try:
         assert redact.has_phrase("abandon " * 12) is False

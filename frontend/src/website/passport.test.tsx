@@ -148,7 +148,7 @@ describe("Kiwi Passport V3", () => {
     expect(container.querySelector("#pp-name-input")).toBeNull();
   });
 
-  it("with nothing left in the queue, nudges today's streak and offers the easy XP, a pack included", async () => {
+  it("with nothing left in the queue, nudges today's streak and offers the easy XP", async () => {
     const streak = { current: 2, best: 2, done_today: false, at_risk: true, next_day: 3, next_reward: 9, next_is_milestone: true, next_milestone: 3,
                      next_milestone_bonus: 15, today_xp: 0, days: [{ day: "2026-10-04", done: false, xp: 0, today: true }], milestones: { 3: 15 } };
     serveV3(base(v3({ missions: [], today: [], more_missions: [], streak })));
@@ -158,7 +158,7 @@ describe("Kiwi Passport V3", () => {
     expect(container.querySelectorAll(".stk")).toHaveLength(1);  // and has no section of its own
     expect(container.querySelector(".pp-mcard-done")!.textContent).not.toMatch(/caught up/i);  // never next to more things to do
     expect(container.querySelector(".pp-easy-title")!.textContent).toBe("Keep earning XP");
-    expect(container.querySelector<HTMLAnchorElement>(".pp-quick-card[href='/giveaway']")).toBeTruthy();
+    expect(container.querySelector(".pp-quick-card[href='/giveaway']")).toBeNull();  // the retired pack giveaway is gone
     // no Watch & Earn section on the page (no videos): "Watch a short" still goes somewhere that pays, never nowhere
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
@@ -551,7 +551,7 @@ describe("Kiwi Passport: Telegram chat bar, honest daily status, compact VIP", (
     const { container } = await show(<ProfilePage />);
     const rows = [...container.querySelectorAll(".pp-quick > li")].map((li) => li.textContent ?? "");
     expect(rows.map((t) => t.match(/Watch a short|Read a post|Open a pack|Telegram chat/)?.[0])).toEqual(
-      ["Watch a short", "Read a post", "Open a pack", "Telegram chat"]);
+      ["Watch a short", "Read a post", "Telegram chat"]);
     const tg = container.querySelector(".pp-quick .tgb.is-row")!;
     expect(tg.textContent).toContain("4 today · 12 / 50 XP");  // counter, daily progress and chat XP kept
     expect(container.querySelectorAll(".tgb")).toHaveLength(1);  // no standalone Telegram box any more
@@ -562,9 +562,7 @@ describe("Kiwi Passport: Telegram chat bar, honest daily status, compact VIP", (
     const now = new Date().toISOString();
     for (const m of p.missions as MissionView[]) { m.status = "completed"; m.completed_at = now; }
     const rules = [{ event_type: "website.x_post_read", label: "Read", description: "", xp: 1, daily_cap: 10, max_per_member: null, enabled: true,
-                     availability: "available", availability_note: "", verification_source: "website" },
-                   { event_type: "pack.open", label: "Pack", description: "", xp: 5, daily_cap: 100, max_per_member: null, enabled: true,
-                     availability: "available", availability_note: "", verification_source: "packs" }];
+                     availability: "available", availability_note: "", verification_source: "website" }];
     serveV3({ ...base(p), "/api/members/rules": { rules } });
     const { container } = await show(<ProfilePage />);
     const done = container.querySelector(".pp-mcard-done")!;
@@ -573,7 +571,7 @@ describe("Kiwi Passport: Telegram chat bar, honest daily status, compact VIP", (
       expect(done.textContent).not.toMatch(/caught up/i);
       const cards = [...container.querySelectorAll(".pp-quick-card")].map((c) => c.textContent);
       expect(cards.find((t) => t!.includes("Read a post"))).toContain("+1 XP");
-      expect(cards.find((t) => t!.includes("Open a pack"))).toContain("+5 XP");
+      expect(cards.find((t) => t!.includes("Open a pack"))).toBeUndefined();
     }
   });
 

@@ -38,11 +38,11 @@ describe("Price Chat News switches", () => {
     await waitFor(() => expect(screen.getByText(/\$0\.015 per X post/)).toBeTruthy());
   });
 
-  it("shows Wire, Clean and Classic as three buttons, Clean the default, and switches only the style", async () => {
+  it("shows Wire and Clean as two buttons, Clean the default, and switches only the style", async () => {
     const { findByRole, getByRole, getByText } = within(render(<PostStyleSwitch />).container);
     const group = await findByRole("group", { name: "Post style" });
     const names = within(group).getAllByRole("button").map((b) => b.textContent);
-    expect(names).toEqual(["Wire", "Clean (default)", "Classic"]);
+    expect(names).toEqual(["Wire", "Clean (default)"]);
     expect(getByRole("button", { name: "Clean (default)" }).getAttribute("aria-pressed")).toBe("true");
     expect(getByText(/^Default: picture first/)).toBeTruthy();
     fireEvent.click(getByRole("button", { name: "Clean (default)" }));
@@ -51,17 +51,34 @@ describe("Price Chat News switches", () => {
     await waitFor(() => expect(getByRole("button", { name: "Wire" }).getAttribute("aria-pressed")).toBe("true"));
     expect(getByText(/^Opt-in: short factual headline/)).toBeTruthy();
     expect(JSON.parse(String(calls.find((c) => c.init?.method === "PUT")?.init?.body))).toEqual({ post_style: "wire" });
-    fireEvent.click(getByRole("button", { name: "Classic" }));
-    await waitFor(() => expect(getByRole("button", { name: "Classic" }).getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(getByRole("button", { name: "Clean (default)" }));
     await waitFor(() => expect(getByRole("button", { name: "Clean (default)" }).getAttribute("aria-pressed")).toBe("true"));
     const puts = calls.filter((c) => c.init?.method === "PUT").map((c) => JSON.parse(String(c.init?.body)));
-    expect(puts).toEqual([{ post_style: "wire" }, { post_style: "classic" }, { post_style: "clean" }]);
+    expect(puts).toEqual([{ post_style: "wire" }, { post_style: "clean" }]);
   });
 
   it("shows clean for a style it doesn't know, or when none is saved", async () => {
-    state = { ...state, post_style: "something-else" };
+    state = { ...state, post_style: "classic" }; // the retired Classic layout reads as Clean
     const { findByRole } = within(render(<PostStyleSwitch />).container);
     expect((await findByRole("button", { name: "Clean (default)" })).getAttribute("aria-pressed")).toBe("true");
+  });
+  it("in Terminal › Settings: no emergency pause of its own (the top bar has the stop), links under Limits, and a pause that is on can be lifted", async () => {
+    const general = render(<NetworkSwitches part="general" />);
+    const g = within(general.container);
+    expect(await g.findByText("Posting automatically")).toBeTruthy();
+    expect(g.queryByText("Emergency pause")).toBeNull();
+    expect(g.queryByText("Turn links off")).toBeNull();
+    general.unmount();
+    const limits = render(<NetworkSwitches part="limits" />);
+    const l = within(limits.container);
+    fireEvent.click(await l.findByText("Turn links off"));
+    await waitFor(() => expect(l.getByText(/\$0\.015 per X post/)).toBeTruthy());
+    expect(l.queryByText("Posting automatically")).toBeNull();
+    limits.unmount();
+    state = { ...state, emergency: true };
+    const r = within(render(<NetworkSwitches part="general" />).container);
+    fireEvent.click(await r.findByText("Resume posting"));
+    await waitFor(() => expect(r.getByText("Posting automatically")).toBeTruthy());
+    expect(JSON.parse(String(calls.filter((c) => c.init?.method === "PUT").pop()?.init?.body))).toEqual({ emergency: false });
   });
 });

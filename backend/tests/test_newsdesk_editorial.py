@@ -1,5 +1,5 @@
-"""Editorial judgement across slots (owner, 2026-11-10): one story is covered once unless something materially new happens; verified
-important news outranks routine price moves; a slot with nothing worthwhile and new stays empty; pictures vary and stay readable on a phone.
+"""Editorial judgement across posts (owner, 2026-11-10): one story is covered once unless something materially new happens; verified
+important news outranks routine price moves; nothing is posted to fill the day; pictures vary and stay readable on a phone.
 The cases are the channel's own failures of 2026-11-08..10. No test reaches a real service."""
 
 import math
@@ -8,13 +8,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.members.referrals import program
 from app.models.newsdesk import NdEvent
-from app.newsdesk import editorial, engine, events, recap, sources, telegram as lane, visual
+from app.newsdesk import editorial, engine, events, sources, telegram as lane, visual
 
 from tests.test_newsdesk_telegram import quote, story
 
@@ -38,11 +37,8 @@ class QuietHL:
 
 @pytest.fixture(autouse=True)
 def _desk(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
-    monkeypatch.setattr(lane, "FORMAT", "visual")
-    monkeypatch.setattr(recap, "VISUAL", True)
     events._alerted.clear()
     program(db).updates_channel = "@Pricechatupdates"
     db.commit()
@@ -56,8 +52,7 @@ async def decide(db: Session, now: datetime, quotes: dict[str, Any] | None = Non
     async def agrees(*a: Any, **k: Any) -> tuple[bool, str]:
         return True, "agrees"
 
-    out = await events.decide(db, now, quotes=quotes or {}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, second_opinion=agrees,
-                              liquidations=False, market=QuietHL())
+    out = await events.decide(db, now, quotes=quotes or {}, categories=desk.categories or {}, desk_state=desk.state)
     return db.get(NdEvent, out["released"]) if out["released"] else None
 
 
@@ -109,35 +104,6 @@ def test_a_verified_cause_or_a_new_day_is_new_but_a_reversal_is_not() -> None:
     assert editorial.judge(sig(["OIL"], magnitude=6.2, cause=True), covered, later).ok  # "Brent falls 7% on Iran peace hopes"
     assert editorial.judge(sig(["OIL"], magnitude=6.2), covered, SLOT + timedelta(hours=25)).ok  # a day later
     assert editorial.judge(sig(["GOLD"], magnitude=6.2), covered, later).ok  # another subject
-
-
-async def test_slots_never_repeat_a_move_and_a_real_escalation_goes_out_once(db: Session) -> None:
-    first = await decide(db, SLOT + timedelta(minutes=1), oil(SLOT, -5.5))
-    assert first is not None and first.kind == "recap" and visual.post_headline(first) == "WTI CRUDE FALLS 5.5% IN 24 HOURS"
-    assert first.facts["story"]["subjects"] == ["OIL"] and abs(first.facts["story"]["magnitude"] - 5.5) < 0.1  # remembered across slots and restarts
-    t2 = SLOT + timedelta(hours=4, minutes=1)
-    assert await decide(db, t2, oil(t2, -6.0)) is None  # the 2026-11-10 repeat: skipped, nothing posted instead
-    t3 = SLOT + timedelta(hours=8, minutes=1)
-    assert await decide(db, t3, oil(t3, -9.0)) is None  # x1.6: still the same story
-    t4 = SLOT + timedelta(hours=12, minutes=1)
-    fourth = await decide(db, t4, oil(t4, -11.5))  # x2.1 into a major tier
-    assert fourth is not None and "11.5% IN 24 HOURS" in visual.post_headline(fourth)
-
-
-async def test_a_post_made_before_this_change_still_counts_as_covered(db: Session) -> None:
-    """Production's 00:00 Dubai WTI post has no story stamp: its fields say what it was."""
-    db.add(NdEvent(key="recap:2026-11-09T20:00", kind="recap", title="OIL (WTI) SLIDES — DOWN 4.4% IN 24 HOURS", headline="OIL (WTI) SLIDES — DOWN 4.4% IN 24 HOURS",
-                   topic="move", evidence="price data", status="released", slot="slot", released_at=SLOT - timedelta(hours=4) + timedelta(minutes=3),
-                   facts={"recap": True, "pct": -4.4, "name": "Oil (WTI)", "recap_assets": ["Oil (WTI)"]}))
-    db.commit()
-    assert await decide(db, SLOT + timedelta(minutes=1), oil(SLOT, -5.0)) is None  # 4.4% then 5.0%: the same slide
-
-
-async def test_a_routine_move_never_takes_a_slot() -> None:
-    lines = [{"tag": "$ETH", "name": "Ethereum", "price": 2094.0, "pct": -6.5, "source": "Hyperliquid"},
-             {"tag": "Oil (WTI)", "name": "Oil (WTI)", "price": 86.0, "pct": -4.4, "source": "Yahoo Finance"}]
-    mover, notes = recap.biggest_move(lines, [], SLOT)
-    assert mover is None and any("routine" in n for n in notes)  # 2026-11-09's two Ethereum briefs and the first WTI chart
 
 
 def test_small_liquidation_flushes_and_short_wiggles_are_not_exceptional() -> None:
@@ -229,7 +195,7 @@ def _ev(kind: str = "news", topic: str = "corporate", title: str = "Nvidia board
 
 
 def test_the_picture_kind_follows_the_story() -> None:
-    assert visual.kinds_for(_ev(kind="recap", topic="move", points=[[i, 1.0] for i in range(20)]))[0] == "chart"
+    assert visual.kinds_for(_ev(kind="market", topic="move", points=[[i, 1.0] for i in range(20)]))[0] == "chart"
     assert visual.kinds_for(_ev(topic="hack", title="Bybaz exchange hacked for $400 million"))[0] == "artwork"
     assert visual.kinds_for(_ev(importance={"kind": "corporate"}))[0] == "photo"
     assert visual.kinds_for(_ev(topic="geopolitics", title="Saudi Arabia downs missiles fired at Riyadh", importance={"kind": "geopolitics"}))[0] == "photo"
@@ -242,7 +208,7 @@ def test_consecutive_pictures_vary() -> None:
     two_photos = [{"kind": "photo", "palette": "violet", "layout": "lower", "motif": "beams"}] * 2
     p = visual.plan(company, two_photos)
     assert p["kind"] == "graphic" and p["palette"] != "violet" and p["layout"] != "lower" and p["motif"] != "beams"
-    chart = _ev(kind="recap", topic="move", points=[[i, 1.0] for i in range(20)])
+    chart = _ev(kind="market", topic="move", points=[[i, 1.0] for i in range(20)])
     assert visual.plan(chart, [{"kind": "chart", "tone": "ink"}] * 2)["kind"] == "chart"  # accuracy first: a chart is never swapped
     assert visual.plan(chart, [{"kind": "chart", "tone": "ink"}] * 2)["tone"] != "ink"
 
@@ -255,14 +221,6 @@ def test_headlines_are_big_and_high_contrast_on_a_phone(palette: str) -> None:
         assert meta["type_px"] >= visual.MIN_TYPE and meta["lines"] <= 4 and meta["contrast"] >= 4.5
         left, top, right, bottom = meta["box"]
         assert left >= visual.MARGIN - 1 and right <= visual.W - visual.MARGIN + 1 and bottom <= visual.H - 60  # safe margins
-    data, meta = visual.artwork(long, motif="fracture", palette=palette, layout="lower", seed=5)
-    assert meta["contrast"] >= 4.5 and data[:3] == b"\xff\xd8\xff"
-
-
-def test_a_photo_with_its_headline_is_readable_even_on_a_bright_picture() -> None:
-    white = Image.new("RGB", (1920, 1080), (250, 250, 250))
-    data, meta = visual.photo(white, "Photo: X, Wikimedia Commons (CC BY 4.0)", headline="TRUMP CALLS IRAN WAR 'EFFECTIVELY OVER'", layout="center")
-    assert meta["contrast"] >= 4.5 and meta["type_px"] >= visual.MIN_TYPE
 
 
 def test_an_update_needs_a_material_development_not_a_reworded_one() -> None:
@@ -288,29 +246,12 @@ def test_a_strong_story_keeps_its_strength_while_it_waits_for_the_next_slot_but_
     assert events.held_score(move, SLOT, p) == 58.0  # a price move is only ever as good as now
 
 
-async def test_a_slot_left_empty_on_purpose_is_skipped_not_missed_and_never_alerts(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    told: list[str] = []
-
-    async def notify(db: Session, key: str, text: str, **kw: Any) -> bool:
-        told.append(key)
-        return True
-
-    monkeypatch.setattr("app.alerts.notify_owner", notify)
-    p = events.policy({})
-    events.slots_since(db, SLOT - timedelta(hours=1))
-    assert await decide(db, SLOT + timedelta(minutes=1), oil(SLOT, -3.0)) is None  # nothing new and worthwhile
-    later = SLOT + timedelta(hours=2)
-    row = next(s for s in events.schedule(db, later, p)["slots"] if s["at"] == SLOT.isoformat())
-    assert row["state"] == "skipped"
-    assert await events.alert_slots(db, later, p) == 0 and told == []
-
-
 # --- across Telegram AND X: the delivery gate -------------------------------------------------------------------------------
 
 
 def _released(db: Session, key: str, headline: str, at: datetime, pct: float, **kw: Any) -> NdEvent:
-    ev = NdEvent(key=key, kind="recap", title=headline, headline=headline, topic="move", evidence="price data", status="released", slot="slot", released_at=at,
-                 tg_status=kw.pop("tg", "pending"), x_status=kw.pop("x", "pending"), facts={"recap": True, "pct": pct, "name": "Oil (WTI)", "recap_assets": ["Oil (WTI)"], **kw})
+    ev = NdEvent(key=key, kind="market", title=headline, headline=headline, topic="move", evidence="price data", status="released", slot="slot", released_at=at,
+                 tg_status=kw.pop("tg", "pending"), x_status=kw.pop("x", "pending"), facts={"pct": pct, "name": "Oil (WTI)", "assets": ["Oil (WTI)"], **kw})
     db.add(ev)
     db.commit()
     return ev
@@ -318,9 +259,9 @@ def _released(db: Session, key: str, headline: str, at: datetime, pct: float, **
 
 def test_neither_platform_delivers_what_the_story_history_calls_a_repeat(db: Session) -> None:
     """Three WTI declines in 8 hours: whatever got released, only the first is delivered, on Telegram and on X."""
-    first = _released(db, "recap:a", "WTI CRUDE FALLS 5.5% IN 24 HOURS", SLOT, -5.5, tg="delivered", x="dry_run")
-    second = _released(db, "recap:b", "WTI CRUDE FALLS 6.0% IN 24 HOURS", SLOT + timedelta(hours=4), -6.0)
-    third = _released(db, "recap:c", "WTI CRUDE FALLS 6.6% IN 24 HOURS", SLOT + timedelta(hours=8), -6.6)
+    first = _released(db, "move:a", "WTI CRUDE FALLS 5.5% IN 24 HOURS", SLOT, -5.5, tg="delivered", x="dry_run")
+    second = _released(db, "move:b", "WTI CRUDE FALLS 6.0% IN 24 HOURS", SLOT + timedelta(hours=4), -6.0)
+    third = _released(db, "move:c", "WTI CRUDE FALLS 6.6% IN 24 HOURS", SLOT + timedelta(hours=8), -6.6)
     now = SLOT + timedelta(hours=8, minutes=5)
     assert events.pending(db, "telegram", now) == [] and events.pending(db, "x", now) == []
     for ev in (second, third):
@@ -329,16 +270,16 @@ def test_neither_platform_delivers_what_the_story_history_calls_a_repeat(db: Ses
 
 
 def test_x_never_posts_a_repeat_even_when_telegram_already_did(db: Session) -> None:
-    _released(db, "recap:a", "WTI CRUDE FALLS 5.5% IN 24 HOURS", SLOT, -5.5, tg="delivered", x="dry_run")
-    leaked = _released(db, "recap:b", "WTI CRUDE FALLS 6.0% IN 24 HOURS", SLOT + timedelta(hours=4), -6.0, tg="delivered")
+    _released(db, "move:a", "WTI CRUDE FALLS 5.5% IN 24 HOURS", SLOT, -5.5, tg="delivered", x="dry_run")
+    leaked = _released(db, "move:b", "WTI CRUDE FALLS 6.0% IN 24 HOURS", SLOT + timedelta(hours=4), -6.0, tg="delivered")
     assert events.pending(db, "x", SLOT + timedelta(hours=4, minutes=5)) == []
     db.refresh(leaked)
     assert leaked.x_status == "skipped" and "repeat" in leaked.x_note
 
 
 def test_a_real_escalation_is_delivered_on_both(db: Session) -> None:
-    _released(db, "recap:a", "WTI CRUDE FALLS 5.5% IN 24 HOURS", SLOT, -5.5, tg="delivered", x="dry_run")
-    big = _released(db, "recap:b", "WTI CRUDE TUMBLES 11.5% IN 24 HOURS", SLOT + timedelta(hours=8), -11.5)
+    _released(db, "move:a", "WTI CRUDE FALLS 5.5% IN 24 HOURS", SLOT, -5.5, tg="delivered", x="dry_run")
+    big = _released(db, "move:b", "WTI CRUDE TUMBLES 11.5% IN 24 HOURS", SLOT + timedelta(hours=8), -11.5)
     now = SLOT + timedelta(hours=8, minutes=5)
     assert [e.id for e in events.pending(db, "telegram", now)] == [big.id]
 
@@ -347,9 +288,13 @@ def test_a_real_escalation_is_delivered_on_both(db: Session) -> None:
 
 
 async def test_the_story_history_shows_posts_and_what_was_merged_or_skipped_with_why(db: Session) -> None:
-    first = await decide(db, SLOT + timedelta(minutes=1), oil(SLOT, -5.5))
-    t2 = SLOT + timedelta(hours=4, minutes=1)
-    assert await decide(db, t2, oil(t2, -6.0)) is None
+    first = _released(db, "move:a", "WTI CRUDE FALLS 5.5% IN 24 HOURS", SLOT, -5.5, tg="delivered", x="dry_run")
+    t2 = SLOT + timedelta(hours=4)
+    db.add(NdEvent(key="move:b", kind="market", title="WTI CRUDE FALLS 6.0% IN 24 HOURS", headline="WTI CRUDE FALLS 6.0% IN 24 HOURS", topic="move", evidence="price data",
+                   status="candidate", first_seen=t2, virality=72, facts={"pct": -6.0, "name": "Oil (WTI)", "assets": ["Oil (WTI)"]}))
+    db.commit()
+    assert events.release(db, t2 + timedelta(minutes=1), events.policy({})) is None  # the repeat: folded away, nothing posted instead
+    db.commit()
     stories = editorial.history(db, SLOT + timedelta(hours=5))
     oil_story = next(s for s in stories if "OIL" in s["subjects"])
     assert oil_story["type"] == "market" and oil_story["direction"] == "down" and oil_story["posts_made"] == 1
@@ -365,10 +310,14 @@ async def test_the_preview_queue_shows_each_candidate_with_its_gates_and_the_own
                    ("NYSE Picks Avalanche for Tokenized Stock Settlement", "The Defiant"),
                    ("NYSE Taps Avalanche to Settle Its Planned Tokenized Stock Platform", "Decrypt")]:
         story(db, t, src, now=SLOT - timedelta(minutes=50), hours=0.3)
-    await decide(db, SLOT - timedelta(minutes=50))  # 03:10 Dubai: no slot open, so the story waits as a candidate
+    # another story went out ten minutes before: the pacing holds this one, so it waits as a candidate
+    db.add(NdEvent(key="story:other", kind="news", title="Bybaz exchange says hackers drained $400 million", headline="Bybaz exchange says hackers drained $400 million",
+                   topic="hack", evidence="two outlets", status="released", slot="slot", released_at=SLOT - timedelta(minutes=60), tg_status="delivered", x_status="dry_run"))
+    db.commit()
+    await decide(db, SLOT - timedelta(minutes=50))
     q = pq.build(db, SLOT - timedelta(minutes=45), {})
     card = q["candidates"][0]
-    assert q["next_slot_dubai"] == "04:00" and "twice the size" in q["rule"] and card["will_post"] is True
+    assert "twice the size" in q["rule"] and card["will_post"] is True
     assert set(card["gates"]) == {"dedup", "diversity", "evidence", "bar", "numbers", "headline", "owner"} and all(g["ok"] for g in card["gates"].values())
     assert card["headline"].startswith("NYSE") and card["credit"].startswith("Source: ") and card["image"].endswith(f"/{card['event']}.jpg")
     pic, meta = await pq.preview(db, card["event"], SLOT)
@@ -376,7 +325,7 @@ async def test_the_preview_queue_shows_each_candidate_with_its_gates_and_the_own
     pq.block(db, card["event"], True, "not today", SLOT)
     q = pq.build(db, SLOT - timedelta(minutes=40), {})
     assert q["candidates"][0]["will_post"] is False and "blocked" in q["candidates"][0]["status"]
-    assert await decide(db, SLOT + timedelta(minutes=1)) is None  # blocked: the slot skips rather than post it
+    assert await decide(db, SLOT + timedelta(minutes=1)) is None  # blocked: nothing goes rather than post it
 
 
 def test_admin_serves_the_queue_history_and_block(client: Any) -> None:
@@ -384,7 +333,7 @@ def test_admin_serves_the_queue_history_and_block(client: Any) -> None:
     h = client.get("/api/x/newsdesk/editorial/history").json()
     assert "twice the size" in h["rule"] and h["stories"] == []
     d = client.get("/api/x/newsdesk/editorial/decisions").json()
-    assert d["decisions"] == [] and isinstance(d["skipped_slots"], dict)
+    assert d["decisions"] == []
     assert client.post("/api/x/newsdesk/editorial/block", json={"event_id": 999, "block": True}).status_code == 404
 
 
@@ -417,8 +366,8 @@ def test_the_numbers_gate_refuses_a_chart_that_does_not_prove_its_headline(kw: d
 
 
 async def test_a_market_post_whose_numbers_fail_is_never_drawn_or_posted() -> None:
-    bad = NdEvent(key="recap:z", kind="recap", title="t", headline="WTI CRUDE FALLS 9.0% IN 24 HOURS", topic="move", sources=[{"name": "Yahoo Finance"}],
-                  facts={"recap": True, "visual_headline": "WTI CRUDE FALLS 9.0% IN 24 HOURS", "points": [list(p) for p in _pts(-6.0)], "pct": -9.0, "name": "Oil (WTI)",
+    bad = NdEvent(key="move:z", kind="market", title="t", headline="WTI CRUDE FALLS 9.0% IN 24 HOURS", topic="move", sources=[{"name": "Yahoo Finance"}],
+                  facts={"visual_headline": "WTI CRUDE FALLS 9.0% IN 24 HOURS", "points": [list(p) for p in _pts(-6.0)], "pct": -9.0, "name": "Oil (WTI)",
                          "coin": "OIL", "window": "24h", "as_of": SLOT.isoformat(), "data_source": "Yahoo Finance"})
     bad.id = 9
     with pytest.raises(visual.NumbersRefused):

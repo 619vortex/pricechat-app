@@ -76,7 +76,7 @@ describe("header account link", () => {
     const login = container.querySelector<HTMLAnchorElement>(".site-login")!;
     expect(login.textContent).toBe("Login");
     expect(login.getAttribute("href")).toBe("/website/join");
-    expect(container.querySelector(".site-joincta .site-button")!.textContent).toBe("Join Price Chat");
+    expect(container.querySelector(".site-joincta .site-button")!.textContent).toBe("Get your free Kiwi Passport");
     // a first-time visitor reads what joining gets them, right by the button
     expect(container.querySelector(".site-joincta-note")!.textContent).toContain("unlock rewards as your Kiwi ranks up");
     expect(container.querySelector(".site-joincta-note")!.textContent).not.toMatch(/every rank/i);  // audit UX-7: 4 of 10 ranks have no reward yet

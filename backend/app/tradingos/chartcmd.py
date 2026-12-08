@@ -39,6 +39,9 @@ WORD_TF = {"h": "1h", "1h": "1h", "60m": "1h", "4h": "4h", "d": "1d", "1d": "1d"
 _TF_WORD = re.compile(r"(\d{1,4})(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)")
 _UNIT_S = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 FC_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d", "1w")  # the buttons under an "fc" chart
+CHART_TIMEFRAMES = ("15m", "1h", "4h", "1d")  # the buttons under a /chart (owner, 2026-12-05)
+TERMINAL_SHOW = 80  # candles on a /chart (wide: TERMINAL_SHOW_WIDE): fewer, larger candles for a phone screen
+TERMINAL_SHOW_WIDE = 140
 USAGE = ("Usage: /chart BTC 15m [options]\n"
          "Timeframes: 1m 5m 15m 30m 1h 4h 1d 1w\n"
          "Options: indicators (RSI + MACD + EMAs) · rsi · bb · macd · ma · volume · oi · funding · depth · wide\n"
@@ -127,7 +130,7 @@ def _stamp(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-CAPTION_LIMIT = 1024 - 160  # Telegram's photo-caption limit, minus the footer added under every reply (bot channel + referral line, ~130)
+CAPTION_LIMIT = 1024 - 160  # Telegram's photo-caption limit with room to spare (a note on top, emoji counted twice)
 DETAILS_LIMIT = 3600  # the follow-up message, well inside Telegram's 4096
 HL_ONLY = {"funding": "Funding", "oi": "OI history", "depth": "Order book depth"}  # Hyperliquid panels
 
@@ -140,9 +143,12 @@ def build(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = None)
 
 def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = None, settings: Any = None,
                brief: bool = False, meta: dict[str, Any] | None = None) -> tuple[bytes, str, str | None]:
-    """(PNG, caption, details). The caption is the compact readout (Telegram HTML); the layer list, data-basis lines and
-    notes go under it when everything fits a photo caption, otherwise into `details` for a message right after the chart
-    (nothing is cut off). `brief` ("fc sui"): no signal or plan on the chart or in the caption (/signal gives those).
+    """(PNG, caption, details). /chart (owner, 2026-12-05: compact, mobile-first): the caption is readout.compact_caption
+    (price, 24h, trend, signal status, the setup or watch idea, RSI, OI, funding) plus any note about a requested panel that
+    couldn't be drawn when it fits; `details` is the Full Analysis text (readout.full_analysis, then the layer list, the
+    data-basis lines, every note and the market's other venues: nothing is cut off). With `meta`, meta["listing"] and
+    meta["readout"] are what was charted (the bot builds the buttons from them).
+    `brief` ("fc sui"): no signal or plan on the chart or in the caption (/signal gives those); details as before.
     Raises venues.NotFound / venues.Ambiguous / MarketError. Blocking: call it in a thread."""
     from app.tradingos.bot import esc
 
@@ -152,7 +158,9 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
         meta["listing"] = listing
     hl = listing.venue == "hyperliquid"
     m = md.market(listing.symbol) if hl else None
-    show = 200 if req.wide else 120
+    if hl:  # owner, 2026-12-05 (/chart speed): the independent reads at once, warming the cache the steps below read from
+        _warm(md, listing.symbol, req.tf, brief)
+    show = (200 if req.wide else 120) if brief else (TERMINAL_SHOW_WIDE if req.wide else TERMINAL_SHOW)
     warm = 210 if "ma" in req.opts else 60  # extra candles so the indicators (EMA 200 with "ma") are settled at the left edge
     candles = venues.candles(listing, req.tf, show + warm, md, vs)
     if len(candles) < 2:
@@ -212,20 +220,24 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
     r = readout.read(listing, candles, req.tf, md, settings, signal=not brief)  # fc never runs the signal rules
     busy = bool(layers.get("zones") or layers.get("walls"))  # structure levels already crowd the price panel
     change = m.change_24h if m else listing.change_24h
+    if meta is not None:
+        meta["readout"] = r
+    terminal = {} if brief else {"terminal": True, "status": r.status}
     png = chart.render_study(candles, title, sub, show=show, interval_ms=INTERVALS[req.tf] * 1000, wide=req.wide,
                              ma="ma" in req.opts, bb="bb" in req.opts, panels=panels, depth=depth, source=listing.label,
-                             levels=None if busy else (r.support, r.resistance), plan=None if brief else r.plan, change=change, **layers)
+                             levels=None if busy else (r.support, r.resistance), plan=None if brief else r.plan, change=change,
+                             **terminal, **layers)
     drawn = {k for k, _ in panels} | {k for k in ("zones", "walls", "twap") if layers.get(k)} | ({"heatmap"} if layers.get("heat") else set())
     shown = [o for o in ("rsi", "bb", "macd", "ma", "volume", "funding", "oi", "depth", *STRUCTURE_ORDER) if o in req.opts
              and (o not in ("funding", "oi", *STRUCTURE_ORDER) or o in drawn) and (o != "depth" or depth)]
-    caption = readout.caption(listing, req.tf, r, brief)
     extra = ([f"Layers: {' · '.join(shown)}"] if shown else []) + [esc(b) for b in basis] + [f"ℹ️ {esc(n)}" for n in notes]
     if listing.alternatives:
         extra.append(f"Also trades on: {esc(', '.join(listing.alternatives))}")
     if listing.venue == "dex":
         extra.append(f"Pool {esc(listing.pool_name or '')} · token <code>{esc(listing.token_address or '')}</code> · liquidity {readout.usd_short(listing.liquidity)}")
-    if r.rules == "chart rules" and not brief:
-        extra.append("Chart rules: trend, pullback, RSI, MACD and levels from this market's candles")
+    if not brief:
+        return png, _terminal_caption(listing, req.tf, r, notes), _analysis(listing, req.tf, r, extra)
+    caption = readout.caption(listing, req.tf, r, brief)
     if not extra:
         return png, caption, None
     together = caption + "\n\n" + "\n".join(extra)
@@ -239,6 +251,51 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
         kept.append(line)
         size += len(line) + 1
     return png, caption, f"<b>{esc(listing.tag)}</b> {readout.tf_label(req.tf)} · chart details\n" + "\n".join(kept)
+
+
+def _warm(md: MarketData, coin: str, tf: str, brief: bool) -> None:
+    """Fetch the chart's candles, the order book and BTC's candles (the signal rules' market filter) in parallel. A failure here is
+    ignored: the step that needs the data fetches it again and reports its own error."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = [lambda: md.candles(coin, tf, 201), lambda: md.book(coin)]
+    if not brief and coin.upper() != "BTC":
+        jobs.append(lambda: md.candles("BTC", tf, 121))
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        for f in [pool.submit(j) for j in jobs]:
+            try:
+                f.result(timeout=20)
+            except Exception:  # noqa: BLE001 - warming only
+                pass
+
+
+def _terminal_caption(listing: Any, tf: str, r: Any, notes: list[str]) -> str:
+    """The compact caption, then the notes about requested panels that couldn't be drawn, whole lines, while they fit."""
+    from app.tradingos.bot import esc
+
+    caption = readout.compact_caption(listing, tf, r)
+    for n in notes:
+        line = f"\nℹ️ {esc(n)}"
+        if len(caption) + len(line) > CAPTION_LIMIT:
+            break
+        caption += line
+    return caption
+
+
+def _analysis(listing: Any, tf: str, r: Any, extra: list[str]) -> str:
+    """Full Analysis: the readout's reasoning, then every layer / basis / note line (whole lines; past DETAILS_LIMIT the rest
+    is counted, never cut mid-tag)."""
+    head = readout.full_analysis(listing, tf, r)
+    if not extra:
+        return head
+    kept, size = [], len(head) + 2
+    for i, line in enumerate(extra):
+        if size + len(line) > DETAILS_LIMIT:
+            kept.append(f"… and {len(extra) - i} more notes")
+            break
+        kept.append(line)
+        size += len(line) + 1
+    return head + "\n\n" + "\n".join(kept)
 
 
 def build_chart_response(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = None, settings: Any = None) -> tuple[bytes, str, str | None]:

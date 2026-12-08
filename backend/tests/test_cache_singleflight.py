@@ -3,7 +3,7 @@
 import threading
 import time
 
-from app.pokemon import history
+from app.services import cache as history
 
 
 def test_concurrent_callers_share_one_build() -> None:

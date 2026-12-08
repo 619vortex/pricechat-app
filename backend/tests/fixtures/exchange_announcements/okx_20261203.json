@@ -1,0 +1,53 @@
+{
+ "code": "0",
+ "msg": "",
+ "data": [
+  {
+   "details": [
+    {
+     "annType": "announcements-trading-updates",
+     "title": "Notice on Changes to Reference Prices Displayed for Simple Options Positions",
+     "url": "https://www.okx.com/en-eu/help/notice-on-changes-to-reference-prices-displayed-for-simple-options-positions",
+     "pTime": "1796295867785",
+     "businessPTime": "1796277600000"
+    },
+    {
+     "annType": "announcements-p2p-trading",
+     "title": "Save 3 USDT on your first P2P buy",
+     "url": "https://www.okx.com/en-eu/help/save-3-usdt-on-your-first-p2p-buy",
+     "pTime": "1796219853499",
+     "businessPTime": "1796140800000"
+    },
+    {
+     "annType": "announcements-others",
+     "title": "OKX Event Contract — Phased Suspension of New Hit & Between Events",
+     "url": "https://www.okx.com/en-eu/help/okx-event-contract-delist-hit-and-between-events",
+     "pTime": "1795511526863",
+     "businessPTime": "1795514400000"
+    },
+    {
+     "annType": "announcements-new-listings",
+     "title": "OKX to list SLX/USDT (Solstice) for spot trading",
+     "url": "https://www.okx.com/en-eu/help/okx-to-list-slx-usdt-solstice-for-spot-trading",
+     "pTime": "1783648816124",
+     "businessPTime": "1783648800000"
+    },
+    {
+     "annType": "announcements-new-listings",
+     "title": "OKX will launch PROS/USD and PROS/EUR for spot trading",
+     "url": "https://www.okx.com/en-eu/help/okx-will-launch-pros-usd-and-pros-eur-for-spot-trading",
+     "pTime": "1778644810930",
+     "businessPTime": "1778644800000"
+    },
+    {
+     "annType": "announcements-delistings",
+     "title": "OKX to delist perpetual futures for KITEUSDT",
+     "url": "https://www.okx.com/en-eu/help/okx-to-delist-perpetual-futures-for-kiteusdt",
+     "pTime": "1765176083705",
+     "businessPTime": "1765173600000"
+    }
+   ],
+   "totalPage": "104"
+  }
+ ]
+}

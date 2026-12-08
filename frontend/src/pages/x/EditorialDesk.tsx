@@ -3,13 +3,13 @@ import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, relativeTime } from "../../components/ui";
 
-/** Admin › X › News Desk: the editorial desk (owner, 2026-11-10). The next slot's preview queue (the exact picture, headline and credit,
+/** Admin › X › News Desk: the editorial desk (owner, 2026-11-10). The waiting stories' preview queue (the exact picture, headline and credit,
  * the score, every gate, whether it will post, and a Block button) and the story history (what was posted, what was merged or skipped, why). */
 
 type Gate = { ok: boolean; detail: string };
 export type QueueCard = { event: number; kind: string; headline: string; credit: string; score: number; held_score: number; topic: string; picture: string | null;
   gates: Record<string, Gate>; will_post: boolean; status: string; image: string; blocked: boolean; expires_at: string | null };
-export type Queue = { next_slot: string; next_slot_dubai: string; rule: string; candidates: QueueCard[]; fallback: string; bar: number;
+export type Queue = { rule: string; candidates: QueueCard[]; fallback: string; bar: number;
   releasing: { event: number; headline: string; telegram: string; x: string; blocked: boolean }[] };
 type StoryPost = { event: number; at: string; kind: string; headline: string; telegram: string; x: string; why: string };
 type Merged = { event: number | null; at: string | null; headline: string; why: string };
@@ -26,7 +26,7 @@ const json = (value: unknown): RequestInit => ({ method: "POST", body: JSON.stri
 export function EditorialDesk() {
   const queue = useApi(() => request<Queue>("/x/newsdesk/editorial/queue"), 60000);
   const history = useApi(() => request<{ rule: string; stories: Story[] }>("/x/newsdesk/editorial/history"), 120000);
-  const decided = useApi(() => request<{ decisions: Decision[]; skipped_slots: Record<string, string> }>("/x/newsdesk/editorial/decisions"), 120000);
+  const decided = useApi(() => request<{ decisions: Decision[] }>("/x/newsdesk/editorial/decisions"), 120000);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const q = queue.data && Array.isArray(queue.data.candidates) ? queue.data : null;
@@ -40,7 +40,7 @@ export function EditorialDesk() {
   };
   return (
     <>
-      <Card title={q ? `Next slot: ${q.next_slot_dubai} Dubai` : "Next slot"}>
+      <Card title="Next post">
         {error ? <ApiErrorBanner error={error} /> : null}
         {queue.failure ? <ApiErrorBanner error={queue.failure} /> : null}
         {q && <p className="muted small">{q.rule}</p>}
@@ -102,9 +102,6 @@ export function EditorialDesk() {
               ))}
             </tbody>
           </table>
-        )}
-        {decided.data && Object.keys(decided.data.skipped_slots || {}).length > 0 && (
-          <p className="muted small">Slots skipped on purpose: {Object.keys(decided.data.skipped_slots).slice(-6).map((t) => new Date(t).toISOString().slice(5, 16).replace("T", " ")).join(", ")} UTC</p>
         )}
       </Card>
     </>

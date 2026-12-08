@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import StructuredOutputError, complete_structured
+from app.community import ai_consent
 from app.community.formatting import format_messages
 from app.community.tuning import CommunityTuning
 from app.community.vectors import from_blob, normalise, to_blob
@@ -144,9 +145,12 @@ async def canonicalise_questions(db: Session, router: ModelRouter, limit: int = 
     for group in groups:
         examples = list(
             db.scalars(
-                select(TelegramMessage).where(TelegramMessage.question_id == group.id).order_by(TelegramMessage.sent_at).limit(8)
+                select(TelegramMessage).where(TelegramMessage.question_id == group.id, ai_consent.clause()).order_by(TelegramMessage.sent_at).limit(8)
             )
         )
+        if not examples:  # nobody who asked consented (Telegram's terms, app/community/ai_consent.py): keep the members' wording, no model
+            group.needs_canonical = False
+            continue
         text, _ = format_messages(examples, char_budget=3000, max_chars_each=300)
         try:
             parsed, _, route = await complete_structured(

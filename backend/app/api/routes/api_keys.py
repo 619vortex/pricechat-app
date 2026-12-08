@@ -1,4 +1,4 @@
-"""Settings › API keys: the Pokémon data providers' keys in one place.
+"""Settings › API keys: the dashboard-managed provider keys (Anthropic, Resend, TikTok) in one place.
 
 Values are stored encrypted (app.security.secrets) and take priority over .env; they are never returned. The list
 shows names, where each key comes from ("dashboard" / "env") and when it was saved.
@@ -20,31 +20,20 @@ from app.security.credentials import KNOWN_SECRETS, env_name, info, secret_store
 router = APIRouter(prefix="/settings/api-keys", tags=["settings"])
 
 # name (KNOWN_SECRETS) -> (provider, label, hint). Only these can be set from Settings.
-POKEMON_KEYS: dict[str, tuple[str, str, str]] = {
-    "pokemontcg_api_key": ("Pokémon TCG API", "API key", "Optional: free key from dev.pokemontcg.io raises the rate limit."),
-    "pricecharting_api_key": ("PriceCharting", "API key", "Paid subscription with API access."),
-    "ebay_client_id": ("eBay", "App ID (Client ID)", "eBay developer account › Application keys (Production)."),
-    "ebay_client_secret": ("eBay", "Cert ID (Client Secret)", "Same eBay app as the Client ID (Production keyset). Server-side only: never sent to the browser."),
-    "ebay_dev_id": ("eBay", "Dev ID", "eBay developer account › Application keys. Identifies the account (not needed for OAuth)."),
-    "psa_api_token": ("PSA", "API access token", "PSA account › Public API (needs PSA's approval). Certs + population by spec."),
-    "gemrate_api_key": ("GemRate", "API key", "From the GemRate team (population data)."),
-    "scrydex_api_key": ("Scrydex", "API key", "scrydex.com › Account Hub › API key (paid plan). Graded prices + PSA population."),
-    "scrydex_team_id": ("Scrydex", "Team ID", "scrydex.com › Account Hub › Team. Sent with every request."),
-    "anthropic_api_key": ("AI condition assistant (Anthropic)", "API key", "console.anthropic.com › API keys. Reviews raw-card photos for the "
-                          "Pokémon Portfolio's ✨ Estimate Condition (vision model, daily limits). Server-side only."),
+API_KEYS: dict[str, tuple[str, str, str]] = {
+    "anthropic_api_key": ("AI writers (Anthropic)", "API key", "console.anthropic.com › API keys. The News Desk, Terminal and Trending "
+                          "writers and the Intelligence Engine's cloud model. Server-side only."),
     "newsdesk_vision_api_key": ("News Desk image check (Anthropic vision)", "API key", "console.anthropic.com › API keys. Used ONLY to check that a "
                                 "news photo shows the story's subject; captions never use it. Also needs NEWSDESK_VISION_ENABLED=true. Server-side only."),
-    "newsdesk_chief_api_key": ("News Desk AI editor (Anthropic)", "API key", "console.anthropic.com › API keys. Used ONLY by the AI "
-                               "Editor-in-Chief's shadow review of shortlisted stories. Also needs NEWSDESK_CHIEF_ENABLED=true and has its own daily cap. Server-side only."),
+    "terminal_editor_api_key": ("Terminal AI editor (Anthropic)", "API key", "console.anthropic.com › API keys. Used ONLY when the PC can't "
+                                "answer the AI editor (shadow decisions), capped at $1 a day; captions and other writers never use it. Server-side only."),
     "resend_api_key": ("Email sign-in (Resend)", "API key", "resend.com › API Keys › Create (Full access, so Price Chat can add and verify the "
                        "pricechat.live domain). Sends the 6-digit sign-in codes. Server-side only."),
     "tiktok_client_key": ("TikTok (Brand Manager)", "Client key", "developers.tiktok.com › your app › App details. Login Kit + Content Posting API. "
                           "Redirect URI: https://pricechat.live/api/brand-manager/tiktok/callback"),
     "tiktok_client_secret": ("TikTok (Brand Manager)", "Client secret", "Same TikTok app as the Client key. Server-side only: never sent to the browser."),
 }
-assert set(POKEMON_KEYS) <= set(KNOWN_SECRETS)
-# provider name -> the Pokémon data source key its "Test connection" button checks (POST /pokemon/sources/{key}/test)
-TEST_KEYS = {"Pokémon TCG API": "pokemontcg", "PriceCharting": "pricecharting", "eBay": "ebay", "PSA": "psa", "GemRate": "gemrate", "Scrydex": "scrydex"}
+assert set(API_KEYS) <= set(KNOWN_SECRETS)
 
 
 ENV_FILE = PROJECT_ROOT / ".env"
@@ -71,10 +60,10 @@ def _env_names() -> set[str]:
 def _keys(runtime: Runtime) -> dict[str, Any]:
     in_file = _env_names()
     out = []
-    for name, (provider, label, hint) in POKEMON_KEYS.items():
+    for name, (provider, label, hint) in API_KEYS.items():
         i = info(name, runtime.settings)
         out.append({
-            "name": name, "env_name": env_name(name), "provider": provider, "label": label, "hint": hint, "test_key": TEST_KEYS.get(provider),
+            "name": name, "env_name": env_name(name), "provider": provider, "label": label, "hint": hint,
             "configured": i.configured, "source": i.source, "saved_at": i.saved_at, "in_env_file": env_name(name) in in_file or name.upper() in in_file,
         })
     return {"keys": out, "env_file": str(ENV_FILE), "env_writable": not runtime.settings.is_production}
@@ -84,20 +73,8 @@ class KeyValue(StrictInput):
     value: str = Field(min_length=1, max_length=4096)
 
 
-def _check_value(name: str, value: str, runtime: Runtime) -> None:
-    """Catch the common eBay mix-up before it is saved: the Cert ID is not the App ID (it starts with PRD- or SBX-)."""
-    from app.security.credentials import resolve
-
-    if name == "ebay_client_secret":
-        v = value.strip()
-        if v == (resolve("ebay_client_id", runtime.settings) or "").strip() or "-PRD-" in v or "-SBX-" in v:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                "That is the eBay App ID (Client ID), not the Cert ID. Copy the Cert ID (Client Secret) from the same "
-                                "Production keyset: it starts with PRD-.")
-
-
 def _known(name: str) -> str:
-    if name not in POKEMON_KEYS:
+    if name not in API_KEYS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown API key")
     return name
 
@@ -119,7 +96,7 @@ def write_env(payload: EnvEntry, runtime: Runtime) -> dict[str, Any]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "In production .env isn't used: set variables on the host (Railway).")
     name, value = payload.name.strip().upper(), payload.value.strip()
     if not _ENV_NAME.match(name):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Name: capital letters, digits and _ only (e.g. PRICECHARTING_API_KEY)")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Name: capital letters, digits and _ only (e.g. RESEND_API_KEY)")
     if not value or any(c in value for c in "\r\n\0"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The value must be one line and not empty")
     if any(c in value for c in " #'\"\\"):
@@ -144,7 +121,6 @@ def write_env(payload: EnvEntry, runtime: Runtime) -> dict[str, Any]:
 
 @router.put("/{name}")
 def save_key(name: str, payload: KeyValue, runtime: Runtime) -> dict[str, Any]:
-    _check_value(_known(name), payload.value, runtime)
     value = payload.value.strip()
     if not value:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The key is empty")

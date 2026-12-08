@@ -1,4 +1,4 @@
-"""End to end, Price Chat News (owner, 2026-11-11): two outlets report a story; the desk verifies it, releases it in the 04:00 Dubai slot and
+"""End to end, Price Chat News (owner, 2026-11-11): two outlets report a story; the desk verifies it, releases it as a paced post and
 queues a Qwen job that also asks the GPU PC's local model for the caption; the PC returns the picture and a fact-checked caption; Telegram
 posts the picture with the caption, the byline and clickable article links; X posts the same caption with the article link and the same
 picture. No approval step, no real service."""
@@ -6,6 +6,7 @@ import io
 from datetime import timedelta
 from typing import Any
 
+import pytest
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,6 +23,17 @@ DW_URL = "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-7991
 NAT_URL = "https://www.thenationalnews.com/news/gulf/2026/11/11/missile-strike-ras-tanura-terminal/"
 
 
+def as_paced(db: Session, at: Any) -> NdEvent:
+    """Flexible pacing (the only schedule since 2026-12-08) breaks this MAJOR story at once, and breaking news gets no GPU job. These tests
+    are about the PC's caption for a paced ("slot") post, so the released event is filed as one and given its job, as decide does for it."""
+    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
+    ev.slot, ev.label = "slot", ""
+    db.commit()
+    events._render_for(db, ev, at)
+    return ev
+
+
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about the caption
 async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram_and_x(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     w = _gpu_online(client, db)
     at = SLOT + timedelta(minutes=2)
@@ -31,9 +43,8 @@ async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram
                               NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(minutes=25), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
-    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
-    assert ev.slot == "slot"
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
+    ev = as_paced(db, at)
     # the GPU job carries the caption request: the PC's local model writes the words with the picture
     job = db.scalars(select(NdRenderJob).where(NdRenderJob.event_id == ev.id)).one()
     assert job.payload["model"] == "qwen" and title in job.payload["copy_request"]["user"]
@@ -47,30 +58,33 @@ async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram
                                                        "copy": {"draft": draft, "ok": True, "problems": [], "model": "gpt-oss:20b", "seconds": 41.0}},
                        at + timedelta(seconds=90))
     assert done["ok"] is True
-    # Telegram: the AI illustration (labelled), the PC's caption, the byline, both outlets' articles as links
+    # Telegram (the clean style, owner 2026-12-04): the PC's headline, the source's article as a link and @thepricechat, nothing else
     tg = live["tg"]
     sent = await lane.tick(db, get_settings(), tg, at + timedelta(minutes=2))
     assert sent["sent"] and len(tg.sent) == 1
     cap = tg.sent[0]["caption"]
-    assert cap.startswith("<b>Missile hits Aramco's Ras Tanura, the kingdom's largest oil export terminal</b>")
-    assert 'href="https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345"' in cap and f'href="{NAT_URL}"' in cap  # tracking dropped
-    assert "Price Chat News · Verified across 2 outlets" in cap and "Are markets pricing this in yet?" in cap
-    assert tg.sent[0]["image"] is None  # owner, 2026-11-19: the GPU's painted scene is never the news picture of a missile strike
+    assert cap.startswith("Missile hits Aramco's Ras Tanura, the kingdom's largest oil export terminal\n\n")
+    assert 'href="https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345"' in cap  # tracking dropped
+    assert "@thepricechat" in cap and "Are markets pricing this in yet?" not in cap and "Saudi officials said" not in cap
+    # owner, 2026-11-19: the GPU's painted scene is never the news picture of a missile strike; owner, 2026-12-04: nor is the article's
+    # link preview. The caption goes under an uploaded licensed photo (a stand-in here)
+    assert tg.sent[0]["image"] is not None and tg.sent[0]["image"] != _picture(7) and "preview_url" not in tg.sent[0]
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert ev.facts["package"]["copy"]["writer"] == "local" and ev.facts["visual"]["kind"] == "text"  # the PC's caption still goes
-    # X: the same words and the article link, the same picture, posted automatically
+    assert ev.facts["package"]["copy"]["writer"] == "local" and ev.facts["visual"]["kind"] == "photo"  # the PC's caption still goes
+    # X: the same headline and the source named (no link: no article card), posted automatically, with its picture
     x = live["x"]
     # the same moment as Telegram (owner, 2026-11-11): the Telegram job hands straight to X, no 5-minute wait for X's own tick
     assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=2)) == "published"
     text = x.posts[0]["text"]
-    assert text.startswith("Missile hits Aramco's Ras Tanura") and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in text
-    assert network.x_length(text) <= 280 and "Source: DW" not in text and x.uploads == []
+    assert text.startswith("Missile hits Aramco's Ras Tanura") and "http" not in text
+    assert network.x_length(text) <= 280 and "Source: DW" in text and len(x.uploads) == 1  # its picture
     db.expire_all()
     post = db.get(NdPost, db.get(NdEvent, ev.id).x_post_id)
     assert post.status == "published" and any(c["check"] == "no_link" and c["passed"] for c in post.checks)
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the words
 async def test_a_pc_caption_with_an_invented_figure_never_posts(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     w = _gpu_online(client, db)
     at = SLOT + timedelta(minutes=2)
@@ -79,7 +93,8 @@ async def test_a_pc_caption_with_an_invented_figure_never_posts(client: Any, db:
                               NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(minutes=25), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
+    as_paced(db, at)
     got = rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at + timedelta(seconds=5))
     bad = {"headline": "Oil jumps 9% after missile hits Aramco terminal", "short": "", "context": "", "stakes": "", "question": ""}
     rq.complete(db, got["id"], w, _picture(8), {"model": "Qwen/Qwen-Image-2512", "seconds": 70.0, "copy": {"draft": bad, "ok": True}}, at + timedelta(seconds=90))
@@ -91,6 +106,7 @@ async def test_a_pc_caption_with_an_invented_figure_never_posts(client: Any, db:
     assert pkg["copy"]["writer"] in ("angle", "desk") and pkg["copy"]["rejected"][0].startswith("local: figures")  # the hook's own plain draft
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about timing
 async def test_x_follows_telegram_at_once_but_never_through_a_pause(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     at = SLOT + timedelta(minutes=2)
     title = "Missile strike hits Saudi Aramco oil terminal at Ras Tanura"
@@ -98,7 +114,7 @@ async def test_x_follows_telegram_at_once_but_never_through_a_pause(client: Any,
                               NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(minutes=25), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     network.configure(db, emergency=True, now=at)  # paused before Telegram's tick: nothing on either platform
     assert (await lane.tick(db, get_settings(), live["tg"], at + timedelta(minutes=1)))["sent"] is None
     assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=1)) is None and live["x"].posts == []
@@ -124,7 +140,7 @@ async def test_world_monitor_scan_shows_what_was_read_and_what_will_post(client:
         NATIONAL["url"]: [{"title": title + ", officials say", "link": NAT_URL, "at": at - timedelta(hours=3), "summary": SAYS_NATIONAL}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     import app.newsdesk.monitor as monitor
     from unittest.mock import patch
 
@@ -140,8 +156,8 @@ async def test_world_monitor_scan_shows_what_was_read_and_what_will_post(client:
     assert scan["counts"]["verified"] >= 1 and scan["world_monitor_found"] >= 2
     post = next(p for p in up["posts"] if p["event"] == aramco["event"]["id"])
     pkg = post["package"]
-    assert pkg["ok"] and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in pkg["x_text"]
-    assert "Verified across 2 outlets" in pkg["telegram_html"] and network.x_length(pkg["x_text"]) <= 280 and post["image"].endswith(".jpg")
+    assert pkg["ok"] and pkg["x_text"].endswith("Source: DW") and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in pkg["telegram_html"]
+    assert "@thepricechat" in pkg["telegram_html"] and network.x_length(pkg["x_text"]) <= 280 and post["image"].endswith(".jpg")
     assert monitor.SCAN_LIMIT >= len(scan["stories"])
     # reading changed nothing: still not posted anywhere
     db.expire_all()

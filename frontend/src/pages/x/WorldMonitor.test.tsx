@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TelegramText, WorldMonitor, xLength, type AppSnap, type Scan } from "./WorldMonitor";
 
 const SCAN: Scan = {
-  at: "2026-11-11T08:00:00Z", hours: 12, counts: { verified: 1, held: 1, rejected: 1 }, world_monitor_found: 2, world_monitor_confirmed: 1, next_slot_dubai: "12:00",
+  at: "2026-11-11T08:00:00Z", hours: 12, counts: { verified: 1, held: 1, rejected: 1 }, world_monitor_found: 2, world_monitor_confirmed: 1,
   note: "Market claims show as unchecked here.", feeds_checked_at: "2026-11-11T07:58:00Z",
   feeds: [{ url: "https://rss.dw.com/x", name: "DW", items: 30, world_monitor: true, problem: null }],
   stories: [
@@ -15,8 +15,8 @@ const SCAN: Scan = {
       confirmed_by: [], world_monitor_confirms: [], important: false, roundup: true, event: null },
   ],
 };
-const NEXT = { at: "", next_slot_dubai: "12:00", x_links: true, simultaneous: "X posts the moment Telegram delivers.", posts: [{
-  event: 9, when: "12:00 Dubai slot", will_post: true, status: "will post", score: 61, image: "/api/x/newsdesk/editorial/preview/9.jpg",
+const NEXT = { at: "", x_links: true, simultaneous: "X posts the moment Telegram delivers.", posts: [{
+  event: 9, when: "next, when its spacing allows", will_post: true, status: "will post", score: 61, image: "/api/x/newsdesk/editorial/preview/9.jpg",
   package: { ok: true, final: false, x_text: "Missile hits Aramco terminal\n\nDW: https://www.dw.com/en/a-1", links: [{ name: "DW", url: "https://www.dw.com/en/a-1", kind: "article" }],
     telegram_html: '<b>Missile hits Aramco terminal</b>\n\n🔗 Source: <a href="https://www.dw.com/en/a-1">DW</a> <a href="javascript:alert(1)">bad</a><script>x</script>',
     copy: { writer: "local" } } }] };
@@ -57,7 +57,7 @@ describe("World Monitor", () => {
     serve();
     render(<WorldMonitor />);
     fireEvent.click(await screen.findByText("Up next"));
-    expect(await screen.findByText("Posts: 12:00 Dubai slot")).toBeTruthy();
+    expect(await screen.findByText("Posts: next, when its spacing allows")).toBeTruthy();
     const dw = screen.getAllByRole("link", { name: "DW" })[0];
     expect(dw.getAttribute("href")).toBe("https://www.dw.com/en/a-1");
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();  // only https links survive

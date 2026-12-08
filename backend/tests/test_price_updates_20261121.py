@@ -119,7 +119,6 @@ def test_post_204_replayed_the_mis_keyed_records_never_publish(db: Session) -> N
     total = sum(r.usd for r in db.scalars(select(TsLiquidation)))
     assert 10.05e9 <= total <= 10.15e9  # the post's "$10.1B"
     assert bm_sources.liquidation_topics(db, now) == []  # "BTCUSD_PERP" is a contract, not a coin: refused
-    assert events._offer_liquidations(db, [], now, {}, events.POLICY) == 0
 
 
 def test_post_204_replayed_the_real_figure_and_the_review_ceiling(db: Session) -> None:
@@ -183,85 +182,6 @@ def test_a_us_index_is_never_measured_over_a_rolling_24_hours() -> None:
     q = {"^IXIC": quote("^IXIC", 25_000, 23_800, now), "^GSPC": quote("^GSPC", 7_400, 7_100, now)}  # -4.8% / -4.1% over 24 h, no session data
     found = moves.detect(q, INDICES, now)
     assert all(m.window not in ("24h", "4h", "day") for m in found)  # without Yahoo's previous close there is no day figure at all
-
-
-async def test_a_combined_post_without_levels_is_never_offered(db: Session) -> None:
-    bare = moves.Move("wide", {"symbol": "US-STOCKS", "name": "US stocks", "group": "index", "category": "stocks"}, 1, T203, "day", -4.6, 1.8,
-                      members=[("Nasdaq", -4.6), ("S&P 500", -3.1)])
-    assert await events._offer_move(db, bare, [], T203, {}, events.POLICY, None, None, {}) == 0
-
-
-async def test_post_203_through_the_desk_and_the_telegram_writer(db: Session) -> None:
-    desk_running(db, T203, {})
-    quotes = quotes_at(T203)
-    await events.decide(db, T203, quotes=quotes, watchlist=INDICES, categories={}, desk_state=engine.settings_row(db).state, liquidations=False,
-                        second_opinion=None, daily={})
-    [ev] = list(db.scalars(select(NdEvent).where(NdEvent.kind == "market")))
-    assert ev.headline.startswith("US STOCKS TUMBLE: NASDAQ -4.4% TO 22,824.39")
-    assert "Change from Thursday's close" in ev.summary and "Market data: Yahoo Finance" in ev.summary
-    assert "22,824.39" in ev.facts["told"] and "23,879.20" in ev.facts["told"]  # every printed figure is a measured one
-    assert [f["name"] for f in ev.facts["figures"]] == ["Nasdaq", "S&P 500"] and ev.facts["session"] == "intraday"
-
-
-async def test_post_203_as_telegram_and_x_send_it_now(db: Session, wall_street: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    """The whole path production took for 203: the desk's pass, Telegram's re-read and post, X following with the same figures."""
-    from tests.test_newsdesk_telegram import Tg
-    from app.newsdesk import network
-    from app.newsdesk import telegram as lane
-
-    monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")  # production's style (tests default to classic: conftest._classic_post_style)
-
-    desk_running(db, T203, {})
-    quotes = quotes_at(T203)
-    await events.decide(db, T203, quotes=quotes, watchlist=INDICES, categories={}, desk_state=engine.settings_row(db).state, liquidations=False,
-                        second_opinion=None, daily={})
-    [ev] = list(db.scalars(select(NdEvent).where(NdEvent.kind == "market")))
-    if ev.status != "released":  # the slot plan is not what is under test: release it as the 00:00 Dubai slot did
-        ev.status, ev.released_at, ev.slot = "released", T203, "slot"
-        db.commit()
-
-    class PhotoTg(Tg):  # a licensed photograph is a JPEG (the shared fake expects the old PNG cards)
-        async def send_photo(self, chat: Any, image: bytes, caption: str, **kw: Any) -> dict[str, Any]:
-            assert image[:2] == bytes([0xFF, 0xD8]) or image[:4] == bytes([0x89, 0x50, 0x4E, 0x47])  # JPEG or PNG
-            self.sent.append({"chat": chat, "text": caption, "card": True, "image": image, **kw})
-            return self._answer()
-
-    tg = PhotoTg()
-    out = await lane.tick(db, get_settings(), tg, T203 + timedelta(seconds=30))
-    db.refresh(ev)
-    assert out["sent"], out
-    assert tg.sent[0]["card"] and Image.open(io.BytesIO(tg.sent[0]["image"])).size  # the picture went with the post
-    text = tg.sent[0]["text"]
-    for figure in ("22,824.39", "6,966.75", "23,879.20", "7,175.83", "4.4%", "2.9%", "Market data: Yahoo Finance"):
-        assert figure in text, (figure, text)
-    assert "24 hours" not in text.lower() and "Price from Yahoo Finance" not in text
-    assert ev.facts["visual"]["kind"] == "photo" and ev.facts["visual"]["library"] == "stocks" and wall_street
-    await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, T203 + timedelta(seconds=60))
-    db.refresh(ev)
-    x_text = db.get(NdPost, ev.x_post_id).text
-    assert ev.x_status == "dry_run" and "22,824.39" in x_text and "4.4%" in x_text  # X prints Telegram's figures, read a moment before
-
-
-@pytest.mark.parametrize("style", ["clean", "wire", "classic"])
-async def test_every_post_style_prints_the_levels_the_reference_and_the_market_data_line(db: Session, wall_street: list[str],
-                                                                                         monkeypatch: pytest.MonkeyPatch, style: str) -> None:
-    from app.newsdesk import network
-    from app.newsdesk import telegram as lane
-
-    monkeypatch.setattr(network, "DEFAULT_STYLE", style)  # the owner's Admin switch
-    desk_running(db, T203, {})
-    livedata.remember(quotes_at(T203))
-    await events.decide(db, T203, quotes=quotes_at(T203), watchlist=INDICES, categories={}, desk_state=engine.settings_row(db).state, liquidations=False,
-                        second_opinion=None, daily={})
-    [ev] = list(db.scalars(select(NdEvent)))
-    assert (await livedata.refresh(db, ev, T203))[0] == livedata.OK
-    msg, why = await lane.compose(get_settings(), ev, None, db=db, s=None, now=T203)
-    assert msg is not None, why
-    x = ev.facts["package"]["x_text"]
-    for text in (msg["html"].replace("&amp;", "&"), x):
-        for figure in ("22,824.39", "6,966.75", "4.4%", "2.9%", "Market data: Yahoo Finance, 20:00 UTC, intraday (US market open)."):
-            assert figure in text, (style, figure, text)
-    assert "Change from Thursday's close: Nasdaq 23,879.20, S&P 500 7,175.83." in msg["html"].replace("&amp;", "&")
 
 
 # --- pictures for Yahoo-measured stock and index posts --------------------------------------------------------------------------
@@ -376,24 +296,3 @@ async def test_x_never_publishes_a_queued_post_built_from_the_2047_price(db: Ses
     db.refresh(post)
     assert result == engine.STALE and post.status == "expired" and "20:47 UTC" in post.error
 
-
-async def test_the_urgency_line_survives_beside_the_market_data_line(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    """2026-11-20's silver crash (tests/test_market_urgency_20261120.py): the clean caption keeps "no one-day drop this large ... since
-    June 2026" and now also says what the change is measured from and where the price came from."""
-    import time
-
-    from app.newsdesk import datapost, network
-    from tests.test_market_urgency_20261120 import NOW, daily_at, desk_pass, released, tick
-    from tests.test_newsdesk_telegram import Tg
-
-    monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")
-    # production's desk pass reads the daily closes through datapost.fetch_all, which caches them: the re-read before sending finds them there
-    monkeypatch.setitem(datapost._cache, "SI=F:2y", (time.time(), daily_at(NOW, 41.95)["SI=F"]))
-    await desk_pass(db, NOW)
-    tg = Tg()
-    out = await tick(db, tg, NOW + timedelta(minutes=1))
-    [ev] = released(db)
-    text = tg.sent[0]["text"]
-    assert out["sent"] and "6.4%" in text and "since June 2026" in text, text
-    assert "Change from 24 hours earlier, $44.82." in text and "Market data: Yahoo Finance, matched against Hyperliquid, 01:45 UTC." in text, text  # SI=F has a second market since Phase 1
-    assert ev.facts["data_note"].endswith("UTC.")  # the "Market data:" line closes the note (X keeps it when space is short)

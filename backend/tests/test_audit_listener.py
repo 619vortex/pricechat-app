@@ -289,8 +289,9 @@ async def test_fc_buttons_are_limited_per_user(db: Session, monkeypatch: pytest.
     assert [m[2] for m in tg.sent if m[0] == "answer"] == ["One moment: wait a few seconds before the next timeframe."] * 2
 
 
-def test_only_the_telegram_listener_has_its_own_lane(client: Any) -> None:
+def test_only_the_telegram_listener_and_lunch_bot_have_their_own_lane(client: Any) -> None:
     from app.jobs import build_jobs
 
     own = [s.name for s in build_jobs(client.app.state.runtime) if s.own_lane]
-    assert own == ["telegram.ingest"]  # everything else keeps the one-at-a-time lane (SQLite writers stay serial)
+    # everything else keeps the one-at-a-time lane (SQLite writers stay serial); Lunch Bot (2026-11-29) does its DB work in a thread
+    assert own == ["telegram.ingest", "tradingos.lunch_bot"]

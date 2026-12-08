@@ -2,6 +2,7 @@
 once; Telegram posts it as text only (no real picture fits: no AI image, no stand-in photo) with the BREAKING tag it earned and the sources and
 @thepricechat on the last line; X posts the same words with no picture. Exceptional market moves and material updates may break too, under a
 rolling cap; filler ranks lower in a slot. No approval step, no real service."""
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -20,8 +21,6 @@ from tests.test_newsdesk_hardblock import _news
 @pytest.fixture(autouse=True)
 def _wire(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(network, "DEFAULT_STYLE", "wire")
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
-    monkeypatch.setattr(lane, "FORMAT", "visual")
     events._alerted.clear()
 
     async def nothing(*a: Any, **k: Any) -> list[Any]:
@@ -36,49 +35,68 @@ class TextTg(Tg):
         return {"message_id": 500 + len(self.sent), "chat": {"id": -100123, "type": "channel"}}
 
 
-async def test_breaking_news_goes_out_text_only_on_telegram_and_x(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+async def test_breaking_news_without_a_picture_is_held_on_telegram_and_x(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     _both_report(live)
     await _desk_tick(db)
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     assert ev.slot == "breaking"
     tg = TextTg()
+    # owner, 2026-12-04 (URGENT): no photo of ours and no chart -> the story is skipped, breaking news included: never the article's link
+    # preview, never the words alone
     sent = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
-    assert sent["sent"] == 501 and tg.sent[0]["image"] is None  # a text message, no picture forced
+    assert not sent["sent"] and tg.sent == []
+    db.expire_all()
+    ev = db.get(NdEvent, ev.id)
+    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held"
+    x = live["x"]
+    await engine.follow_telegram(db, get_settings(), None, 0, BETWEEN + timedelta(minutes=1))
+    assert x.posts == [] and x.uploads == []
+
+
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the wire wording
+async def test_breaking_news_goes_out_in_the_wire_wording_under_its_picture(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+    _both_report(live)
+    await _desk_tick(db)
+    tg = TextTg()
+    sent = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
+    assert sent["sent"] == 501 and tg.sent[0]["image"] is not None and "preview_url" not in tg.sent[0]
     cap = tg.sent[0]["caption"]
     assert cap.startswith("<b>BREAKING:</b> ") and "Ras Tanura" in cap
     assert cap.endswith('· <a href="https://t.me/thepricechat">@thepricechat</a>') and cap.count("\n\n") == 1  # story, then one footer line
     for poster in ("PRICE CHAT NEWS", "Verified across", "Why it matters", "AI illustration"):
         assert poster not in cap
-    db.expire_all()
-    ev = db.get(NdEvent, ev.id)
-    assert ev.facts["visual"] == {"style": "wire", "kind": "text", "layout": "text"}
     x = live["x"]
     assert await engine.follow_telegram(db, get_settings(), None, 0, BETWEEN + timedelta(minutes=1)) == "published"
-    assert x.posts[0]["media"] is None and x.uploads == [] and x.posts[0]["text"].startswith("BREAKING: ")
-    assert "@" not in x.posts[0]["text"] and network.x_length(x.posts[0]["text"]) <= 280
-    assert db.get(NdPost, db.get(NdEvent, ev.id).x_post_id).status == "published"
+    assert x.posts[0]["text"].startswith("BREAKING: ") and "@" not in x.posts[0]["text"] and network.x_length(x.posts[0]["text"]) <= 280
 
 
-async def test_admin_can_switch_back_to_clean(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the style switch
+async def test_admin_can_switch_back_to_clean(client: Any, db: Session, live: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     network.configure(db, post_style="clean")
+    own = "Missile hits Aramco's Ras Tanura, the kingdom's largest oil export terminal"  # the writer's own headline, not an outlet's
+    monkeypatch.setattr(network, "local_copy", lambda ev: network.Copy(headline=own, short="", context="", stakes="", question="", writer="local"))
     _both_report(live)
     await _desk_tick(db)
     tg = TextTg()
     await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=30))
     cap = tg.sent[0]["caption"]
-    # clean's own rules: sources · @thepricechat on one line; no real photo of this story exists in the test, so a text post (2026-11-16: no
-    # stand-in photo, no headline card). No JUST IN: owner, 2026-11-18, a label only for a MAJOR consequence within 90 minutes of the report
-    assert not cap.startswith("<b>JUST IN:</b>") and cap.endswith(' · <a href="https://t.me/thepricechat">@thepricechat</a>')
+    # clean's news format (owner, 2026-12-04): the uploaded picture, one short headline, then the source and @thepricechat on one line;
+    # no description, no context sentence. JUST IN: owner, 2026-11-18, a label only for a MAJOR consequence within 90 minutes
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
-    assert ev.facts["visual"]["style"] == "clean" and tg.sent[0]["image"] is None
+    # 2026-11-23: the editor rates a missile strike on Saudi Aramco's oil terminal MAJOR (an attack on energy), so JUST IN is the owner's rule
+    # applied, not broken; the label follows the tier
+    assert cap.startswith("<b>JUST IN:</b>") == (ev.facts["editor"]["tier"] == "major")
+    parts = cap.split("\n\n")
+    assert len(parts) == 2 and parts[0].endswith(own) and re.sub(r"<[^>]+>", "", parts[1]).endswith("@thepricechat") and "\n" not in parts[1], cap
+    assert ev.facts["visual"]["style"] == "clean" and tg.sent[0]["image"] is not None
 
 
 # ---------------------------------------------------------------- the breaking lane in the wire style
 def _move(db: Session, key: str, *, ratio: float = 1.4, score: float = 76, minutes: float = 5, assets: tuple[str, ...] = ("BTC",),
-          head: str = "Bitcoin falls 6.2% in 24 hours") -> NdEvent:
+          head: str = "Bitcoin falls 10.5% in 24 hours", change: float = -10.5) -> NdEvent:
     ev = NdEvent(key=key, kind="market", title=head, headline=head.upper(), summary="", topic="move", evidence="price data", category="crypto",
                  virality=score, parts={}, status="candidate", first_seen=BETWEEN - timedelta(minutes=minutes), expires_at=BETWEEN + timedelta(minutes=40),
-                 facts={"kind": "move", "window": "24h", "ratio": ratio, "change_pct": -6.2, "assets": list(assets), "told": head, "coin": "BTC"},
+                 facts={"kind": "move", "window": "24h", "ratio": ratio, "change_pct": change, "assets": list(assets), "told": head, "coin": "BTC"},
                  sources=[{"name": "Hyperliquid", "url": "https://app.hyperliquid.xyz/trade/BTC"}])
     db.add(ev)
     db.commit()
@@ -92,46 +110,26 @@ def _earlier_breaking(db: Session, hours: list[float]) -> None:
     db.commit()
 
 
-def test_an_exceptional_measured_move_breaks_in_the_wire_style_only(db: Session) -> None:
-    ev = _move(db, "m1")
-    assert events.release(db, BETWEEN, events.policy({"post_style": "clean"})) is None  # the older styles: moves wait for a slot
-    got = events.release(db, BETWEEN, events.policy({}))
-    assert got is not None and got.id == ev.id and got.slot == "breaking" and "exceptional market move" in got.why
-
-
 @pytest.mark.parametrize("why,kw", [
     ("a routine move", {"ratio": 0.8}),
     ("under the market bar", {"score": 64}),
     ("no longer happening", {"minutes": 45}),
-    ("not a priority asset", {"assets": ("DOGE",), "head": "Dogecoin falls 6.2% in 24 hours"}),
+    ("not a priority asset", {"assets": ("DOGE",), "head": "Dogecoin falls 10.5% in 24 hours"}),
+    ("significant, not major: it takes a slot (2026-11-24 calibration)", {"head": "Bitcoin falls 6.2% in 24 hours", "change": -6.2}),
 ])
 def test_a_move_breaks_only_when_exceptional_strong_and_live(db: Session, why: str, kw: dict[str, Any]) -> None:
     _move(db, "m2", **kw)
     got = events.release(db, BETWEEN, events.policy({}))
-    assert got is None, why
-
-
-def test_breaking_has_a_rolling_cap_and_a_daily_one(db: Session) -> None:
-    _earlier_breaking(db, [2, 4])  # two in the last six hours
-    _move(db, "m3")
-    assert events.release(db, BETWEEN, events.policy({})) is None
-    db.query(NdEvent).delete()
-    _earlier_breaking(db, [7, 12])  # two today, none in six hours: the desk's daily cap of 2 (unchanged in the wire style, 2026-11-16)
-    _move(db, "m4")
-    assert events.release(db, BETWEEN, events.policy({})) is None
-    db.query(NdEvent).delete()
-    _earlier_breaking(db, [7])  # one today, over six hours ago: room for one more
-    m5 = _move(db, "m5")
-    got = events.release(db, BETWEEN, events.policy({}))
-    assert got is not None and got.slot == "breaking", m5.why
+    assert got is None or got.slot != "breaking", why  # flexible pacing may still post it, never as breaking
 
 
 def test_breaking_never_crowds_another_post(db: Session) -> None:
     db.add(NdEvent(key="prev", kind="news", title="Fed holds rates", headline="FED HOLDS RATES", topic="macro", evidence="official", status="released",
-                   slot="slot", released_at=BETWEEN - timedelta(minutes=60), facts={}))
+                   slot="slot", released_at=BETWEEN - timedelta(minutes=10), facts={}))
     db.commit()
     _move(db, "m6")
-    assert events.release(db, BETWEEN, events.policy({})) is None  # 60 minutes after the last post: under the 90-minute gap
+    # a major move keeps the desk's minimum gap after any post (20 minutes; it was the breaking lane's 90 before 2026-11-24: a major goes at once)
+    assert events.release(db, BETWEEN, events.policy({})) is None  # 10 minutes after the last post
 
 
 def test_a_material_update_breaks_and_replies_to_its_original(db: Session) -> None:
@@ -143,9 +141,11 @@ def test_a_material_update_breaks_and_replies_to_its_original(db: Session) -> No
     up.kind, up.parent_id = "update", parent.id
     up.facts = {**up.facts, "development": "halted withdrawals"}
     db.commit()
+    # owner, 2026-11-23: only a verified MAJOR event breaks. A material update that is not major (a withdrawal halt after a $40M hack:
+    # significant) no longer breaks in the wire style: it is a paced post, still as an update of its original
     got = events.release(db, BETWEEN, events.policy({}))
-    assert got is not None and got.id == up.id and got.slot == "breaking" and "material development" in got.why
-    assert events.release(db, BETWEEN, events.policy({"post_style": "classic"})) is None
+    assert up.facts["editor"]["tier"] != "major" and "it takes the next slot" in up.facts["breaking_miss"]
+    assert got is not None and got.id == up.id and got.slot == "slot" and got.kind == "update" and got.parent_id == parent.id
 
 
 def test_filler_ranks_lower_and_a_surprising_story_takes_the_slot(db: Session) -> None:
@@ -158,4 +158,4 @@ def test_filler_ranks_lower_and_a_surprising_story_takes_the_slot(db: Session) -
     db.commit()
     only = _news(db, "f3", "Analysts say bitcoin price could test $100,000 next", 60, ["CoinDesk", "The Block"], age_min=30, now=slot, topic="macro")
     assert events.release(db, slot, events.policy({})) is None
-    assert "filler or speculation" in only.why
+    assert "a reaction piece" in only.why and only.facts["editor"]["tier"] == "noise"  # the editor's reason (2026-11-23)

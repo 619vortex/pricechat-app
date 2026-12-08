@@ -7,6 +7,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, Float, ForeignKey, Index, Inte
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime, utcnow
+from app.telegram import destinations
 
 
 class TsSettings(IdMixin, TimestampMixin, Base):
@@ -17,9 +18,9 @@ class TsSettings(IdMixin, TimestampMixin, Base):
     scanner_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     auto_publish: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)  # off: admin approves each
     paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)  # global stop for new signals
-    publish_chat: Mapped[str] = mapped_column(String(64), default="@botpricechat", server_default="@botpricechat", nullable=False)
+    publish_chat: Mapped[str] = mapped_column(String(64), default=destinations.SIGNALS, server_default=destinations.SIGNALS, nullable=False)
     # the main community chat: signal OPEN / CLOSED notices go here too, at the same time as the signal group ("" = off)
-    main_chat: Mapped[str] = mapped_column(String(64), default="@thepricechat", server_default="@thepricechat", nullable=False)
+    main_chat: Mapped[str] = mapped_column(String(64), default=destinations.COMMUNITY, server_default=destinations.COMMUNITY, nullable=False)
     timeframe: Mapped[str] = mapped_column(String(4), default="1h", server_default="1h", nullable=False)
     universe_size: Mapped[int] = mapped_column(Integer, default=20, server_default="20", nullable=False)
     min_volume_usd: Mapped[float] = mapped_column(Float, default=50_000_000, server_default="50000000", nullable=False)

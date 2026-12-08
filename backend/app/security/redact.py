@@ -18,13 +18,18 @@ _WORD = re.compile(r"[A-Za-z]+")
 
 @functools.cache
 def _bip39() -> frozenset[str]:
-    from importlib import resources
+    """The BIP-39 English word list, read where eth_account is installed WITHOUT importing it: importing the package loads
+    compiled extensions (bitarray), and a blocked or broken one used to make this list silently empty (or raise)."""
+    import importlib.util
+    from pathlib import Path
 
     try:
-        text = resources.files("eth_account.hdaccount").joinpath("wordlist/english.txt").read_text(encoding="utf-8")
+        spec = importlib.util.find_spec("eth_account")
+        if spec is None or not spec.origin:
+            return frozenset()
+        text = (Path(spec.origin).parent / "hdaccount" / "wordlist" / "english.txt").read_text(encoding="utf-8")
         return frozenset(w.strip() for w in text.split() if w.strip())
-    except (FileNotFoundError, ImportError, OSError):  # ImportError, not only ModuleNotFoundError: a blocked or broken native
-        # dependency of eth_account (bitarray) raised out of this logging filter and failed the caller's log line
+    except (FileNotFoundError, ImportError, OSError, ValueError):
         return frozenset()
 
 

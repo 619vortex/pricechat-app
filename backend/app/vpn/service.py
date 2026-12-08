@@ -24,6 +24,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db.singleton import get_or_create
 from app.config.settings import get_settings
 from app.db.base import utcnow
 from app.members import notify
@@ -31,7 +32,7 @@ from app.members.catalog import ensure_catalog
 from app.models.members import Entitlement, Member, MemberEntitlement
 from app.models.vpn import VpnAccount, VpnBrowser, VpnDevice, VpnPayment, VpnServer, VpnSettings
 from app.security.secrets import protect, unprotect
-from app.vpn import billing, health, keys, node, reviewer, trial_guard
+from app.vpn import billing, community, health, keys, node, reviewer, trial_guard
 
 OFFLINE_AFTER = 2  # checks in a row that couldn't reach a server's agent before it's marked offline (one could be a blip)
 
@@ -60,6 +61,11 @@ PAID_UNAVAILABLE = "Your free trial has ended. The $9.99 plan isn't available ye
 # the apps show `reason` as it is and can't take a payment, so once paying is possible the end of a trial or paid time says where to pay
 TRIAL_ENDED = "Your free trial has ended. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
 TIME_ENDED = "Your Kiwi VPN time has run out. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
+# free for the community (app/vpn/community.py): what a Passport outside it is told, by where it stands
+COMMUNITY_LINK = "Free Kiwi VPN is for Price Chat community members: link Telegram in your Passport and join {group}."
+COMMUNITY_JOIN = "Free Kiwi VPN is for Price Chat community members: join {group} with the Telegram account linked to your Passport."
+COMMUNITY_CHECKING = "Checking your community membership…"
+COMMUNITY_PASSPORT = "Free Kiwi VPN is for Price Chat community members. Sign in with a Kiwi Passport linked to Telegram."
 KEEP_LAPSED = timedelta(days=30)
 Who = Member | VpnAccount
 
@@ -89,19 +95,14 @@ def agent_token(server: VpnServer) -> str:
 
 
 def settings(db: Session) -> VpnSettings:
-    row = db.get(VpnSettings, 1)
-    if row is None:
-        row = VpnSettings(id=1, **SETTINGS_DEFAULTS)
-        db.add(row)
-        db.flush()
-    return row
+    return get_or_create(db, VpnSettings, lambda: VpnSettings(id=1, **SETTINGS_DEFAULTS))
 
 
 def settings_out(s: VpnSettings) -> dict[str, Any]:
     return {"enabled": s.enabled, "payments_enabled": s.payments_enabled, "payments_public": payments_public(), "trial_enabled": s.trial_enabled, "max_devices": s.max_devices, "monthly_cap_gb": s.monthly_cap_gb,
             "trial_one_per_identity": s.trial_one_per_identity, "trial_min_account_age_hours": s.trial_min_account_age_hours, "trial_min_xp": s.trial_min_xp,
             "trial_per_ip_day": s.trial_per_ip_day, "trial_per_network_day": s.trial_per_network_day, "sync_enforce_limits": s.sync_enforce_limits,
-            "count_pc_once": s.count_pc_once, "trial_guard_mode": s.trial_guard_mode}
+            "count_pc_once": s.count_pc_once, "trial_guard_mode": s.trial_guard_mode, "free_scope": community.scope()}
 
 
 def _entitlement(db: Session) -> Entitlement | None:
@@ -117,6 +118,7 @@ class Rules:
     grants: dict[int, MemberEntitlement] | None = None  # member id -> the VPN grant, for the members being checked
     people: dict[int, Member] | None = None
     free: bool = False  # payments are off: nobody needs paid time
+    community: dict[int, str] | None = None  # member id -> community.standing, while free goes to community members only
 
 
 def account_of(db: Session, who: Who) -> VpnAccount:
@@ -137,7 +139,9 @@ def rules(db: Session, member_ids: list[int] | None = None) -> Rules:
         grants = {} if ent is None else {g.member_id: g for g in db.scalars(select(MemberEntitlement).where(
             MemberEntitlement.entitlement_id == ent.id, MemberEntitlement.member_id.in_(member_ids)))}
     people = {m.id: m for m in db.scalars(select(Member).where(Member.id.in_(member_ids)))} if member_ids else ({} if member_ids is not None else None)
-    return Rules(ent, grants, people, free=is_free(settings(db)))
+    free = is_free(settings(db))
+    standing = community.standing(db, sorted(people)) if free and community_only() and people is not None else None  # the cache: no Telegram call
+    return Rules(ent, grants, people, free=free, community=standing)
 
 
 def access(db: Session, acct: VpnAccount, r: Rules | None = None, now: datetime | None = None) -> str:
@@ -154,7 +158,7 @@ def access(db: Session, acct: VpnAccount, r: Rules | None = None, now: datetime 
         return "active" if reviewer.in_time(now) else "blocked"
     if is_tester(acct, now):
         return "active"
-    if acct.is_owner or (r.free if r is not None else is_free(settings(db))):
+    if acct.is_owner or _free_for(db, member, r):
         return "active"
     if is_royal(member):
         return "active"
@@ -172,6 +176,38 @@ def access(db: Session, acct: VpnAccount, r: Rules | None = None, now: datetime 
         if grant is not None and (grant.expires_at is None or _aware(grant.expires_at) > now):
             return "active"
     return "lapsed"
+
+
+def community_only() -> bool:
+    """While it's free, is it free only for the community (VPN_FREE_SCOPE=community, the default)?"""
+    return community.scope() == "community"
+
+
+def community_standing(db: Session, member: Member | None, r: Rules | None = None) -> str:
+    if member is None:
+        return community.NO_TELEGRAM
+    if r is not None and r.community is not None and member.id in r.community:
+        return r.community[member.id]
+    return community.standing(db, [member.id])[member.id]
+
+
+def _free_for(db: Session, member: Member | None, r: Rules | None) -> bool:
+    """Free access right now: payments and the trial off, and with the community scope a Passport whose linked Telegram account is
+    in the group (from the cache). An anonymous key never gets free access in that scope."""
+    if not (r.free if r is not None else is_free(settings(db))):
+        return False
+    if not community_only():
+        return True
+    return member is not None and community_standing(db, member, r) == community.MEMBER
+
+
+def community_reason(db: Session, acct: VpnAccount) -> str:
+    member = _member_of(db, acct)
+    if member is None:
+        return COMMUNITY_PASSPORT
+    where = (community.join_url() or community.group()).removeprefix("https://")
+    st = community_standing(db, member)
+    return COMMUNITY_CHECKING if st == community.CHECKING else COMMUNITY_JOIN.format(group=where) if st == community.NOT_MEMBER else COMMUNITY_LINK.format(group=where)
 
 
 def is_free(s: VpnSettings) -> bool:
@@ -199,6 +235,8 @@ def can_pay(s: VpnSettings, acct: VpnAccount | None = None, preview: bool = Fals
 
 def no_access_reason(db: Session, acct: VpnAccount) -> str:
     s = settings(db)
+    if is_free(s) and community_only():
+        return community_reason(db, acct)
     if s.trial_enabled and acct.member_id is not None and acct.trial_started_at is None:
         member = _member_of(db, acct)
         why = _trial_guards(db, member, s) if member is not None and s.trial_guard_mode == "enforce" else []
@@ -236,7 +274,7 @@ def plan_out(db: Session, acct: VpnAccount, s: VpnSettings, state: str, now: dat
             return dated("tester", _aware(acct.tester_until))
         if is_royal(member):
             return {"kind": "royal", "until": None, "days_left": None}
-        if is_free(s):
+        if is_free(s) and (not community_only() or community_standing(db, member) == community.MEMBER):
             return {"kind": "free", "until": None, "days_left": None}
         if paid is not None and paid > now:
             return dated("paid", paid)
@@ -573,6 +611,9 @@ def overview(db: Session, who: Who, preview: bool = False) -> dict[str, Any]:
     out["royal"] = is_royal(member)
     why = trial_unavailable(db, acct, s, preview)
     out["trial"] = {"available": why is None, "days": TRIAL_DAYS, "code": why[0] if why else None, "reason": why[1] if why else None}
+    # free for the community: where this Passport stands (the page's link / join buttons), from the cache
+    out["community"] = ({"status": community_standing(db, member), "join_url": community.join_url()}
+                        if is_free(s) and community_only() and member is not None else None)
     db.commit()  # first call seeds the settings row
     return out
 

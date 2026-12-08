@@ -70,7 +70,6 @@ class X:
 @pytest.fixture
 def live(db: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Production's setup: six slots, the desk live on X, Telegram on with a channel; the outside world faked."""
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     program(db).updates_channel = "@Pricechatupdates"
     lane.settings_row(db).enabled = True
     desk = engine.settings_row(db)
@@ -113,10 +112,10 @@ def _gpu_online(client: Any, db: Session) -> BmWorker:
 async def _desk_tick(db: Session) -> None:
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, BETWEEN)
-    await events.decide(db, BETWEEN, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, BETWEEN, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
 
 
-async def test_a_world_monitor_event_breaks_on_telegram_and_x_at_once_as_text(client: Any, db: Session, live: dict[str, Any]) -> None:
+async def test_a_world_monitor_event_without_a_picture_is_held_on_telegram_and_on_x(client: Any, db: Session, live: dict[str, Any]) -> None:
     w = _gpu_online(client, db)
     # 1. detection: two World Monitor-catalog publishers report the same major event, 20 and 12 minutes ago
     _both_report(live)
@@ -129,29 +128,32 @@ async def test_a_world_monitor_event_breaks_on_telegram_and_x_at_once_as_text(cl
     # 3. no GPU job (owner, 2026-11-19: no AI picture stands in for a missile strike) and so no wait for one
     assert db.scalars(select(NdRenderJob).where(NdRenderJob.event_id == ev.id)).first() is None
     tg = live["tg"]
-    # 4. publication at once: Telegram as clean text (no dated photograph of the strike exists), then X the same, no approval step
+    # 4. no dated photograph of the strike exists and no chart fits. Owner, 2026-12-04 (URGENT): "Article previews are NOT acceptable as
+    # images ... If a suitable, permitted standalone image is unavailable, skip the story": nothing goes to Telegram, neither the
+    # article's link preview nor the words alone; the story is held for the Terminal
     sent = await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(seconds=5))
-    assert sent["sent"] == 501 and len(tg.sent) == 1 and tg.sent[0]["image"] is None
-    assert "<b>" in tg.sent[0]["caption"] and "Sources: DW · The National" in tg.sent[0]["caption"]  # feed links: named, not linked
+    assert not sent["sent"] and tg.sent == []
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert ev.tg_status == "delivered" and ev.facts["visual"]["kind"] == "text"
+    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held" and not ev.tg_message_id
     x = live["x"]
+    # owner, 2026-12-04 (mandatory): no image, no publication, breaking news included. No verified photo and no chart for X -> held, never words alone
     result = await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(minutes=1))
-    assert result == "published" and len(x.posts) == 1 and not x.posts[0]["media"] and x.uploads == []
+    assert result == "rejected" and x.posts == [] and x.uploads == []
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     post = db.get(NdPost, ev.x_post_id)
-    assert ev.x_status == "published" and post.priority == "breaking" and post.x_id
+    assert ev.x_status == "skipped" and post.status == "rejected" and "No picture" in (post.error or "") and not post.x_id
     # strict dedup: the same event again (reworded, a later report) never posts again on either platform
     live["feeds"]["items"][DW["url"]].append(_report(DW, "Saudi Ras Tanura oil terminal hit by missile strike", 5, "Aramco's Ras Tanura terminal was hit, officials said."))
     await _desk_tick(db)
     await lane.tick(db, get_settings(), tg, BETWEEN + timedelta(minutes=3))
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(minutes=3))
-    assert len(tg.sent) == 1 and len(x.posts) == 1
-    assert len(list(db.scalars(select(NdTelegramPost.id).where(NdTelegramPost.status == "sent")))) <= 1
+    assert tg.sent == [] and x.posts == []
+    assert len(list(db.scalars(select(NdTelegramPost.id).where(NdTelegramPost.status == "sent")))) == 0
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is not about pictures
 async def test_with_the_gpu_pc_offline_breaking_news_goes_at_once_with_the_desks_own_picture(client: Any, db: Session, live: dict[str, Any]) -> None:
     _both_report(live)
     await _desk_tick(db)
@@ -177,16 +179,16 @@ async def test_talk_about_a_strike_never_breaks(client: Any, db: Session, live: 
     assert db.scalar(select(NdEvent.id).where(NdEvent.status == "released")) is None
 
 
-async def test_scheduled_slots_still_post_and_get_qwen(client: Any, db: Session, live: dict[str, Any]) -> None:
+async def test_paced_posts_still_get_qwen(client: Any, db: Session, live: dict[str, Any]) -> None:
     w = _gpu_online(client, db)
-    at = SLOT + timedelta(minutes=2)  # the 04:00 Dubai slot is open
+    at = SLOT + timedelta(minutes=2)
     rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at - timedelta(seconds=20))
-    title = "Missile strike hits Saudi Aramco oil terminal at Ras Tanura"
+    title = "Russian drone attack on Odesa kills three"  # significant, not major: a paced ("slot") post, not breaking
     live["feeds"]["items"] = {DW["url"]: [{**_report(DW, title, 0, SAYS_DW), "at": at - timedelta(minutes=30)}],
                               NATIONAL["url"]: [{**_report(NATIONAL, title + ", officials say", 0, SAYS_NATIONAL), "at": at - timedelta(minutes=25)}]}
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     assert ev.slot == "slot"
     job = db.scalars(select(NdRenderJob).where(NdRenderJob.event_id == ev.id)).one()

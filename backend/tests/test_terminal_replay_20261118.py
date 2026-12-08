@@ -53,9 +53,10 @@ def _feed(live: dict[str, Any], a: str, b: str, says: str, first: int = 14) -> N
 async def _desk(db: Session, at: Any) -> None:
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
+    await events.decide(db, at, quotes={}, categories=desk.categories or {}, desk_state=desk.state)
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication on X; this test is about speed and dedup through the whole pipeline
 @pytest.mark.parametrize("case,a,b,says", REPLAYS, ids=[r[0] for r in REPLAYS])
 async def test_replay_major_event_through_the_whole_pipeline(case: str, a: str, b: str, says: str, client: Any, db: Session, live: dict[str, Any]) -> None:
     _closed_lane(db)
@@ -64,13 +65,13 @@ async def test_replay_major_event_through_the_whole_pipeline(case: str, a: str, 
     await _desk(db, BETWEEN)
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released", NdEvent.key.notlike("story:past%"))).first()
     assert ev is not None, [(e.title, e.status, e.why) for e in db.scalars(select(NdEvent).where(NdEvent.key.notlike("story:past%")))]
-    assert ev.slot == "breaking" and "major breaking" in ev.why, ev.why
+    assert ev.slot == "breaking" and "breaking (major" in ev.why and ev.facts["editor"]["tier"] == "major", ev.why  # the editor's tier (2026-11-23)
     tg_at = BETWEEN + timedelta(seconds=20)
     sent = await lane.tick(db, get_settings(), live["tg"], tg_at)
     assert sent.get("sent"), sent
     x_at = BETWEEN + timedelta(seconds=50)
     result = await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, x_at)
-    assert result == "published", result
+    assert result == "published", result  # with its picture (owner, 2026-12-04: no words-alone release any more)
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     assert ev.tg_status == "delivered" and ev.x_status == "published"
@@ -90,6 +91,7 @@ async def test_replay_major_event_through_the_whole_pipeline(case: str, a: str, 
     assert len(list(db.scalars(select(NdTelegramPost.id).where(NdTelegramPost.status == "sent")))) <= 1
 
 
+@pytest.mark.usefixtures("x_stand_in_picture")  # owner, 2026-12-04: no image, no publication on X; this test is about X going on its own
 async def test_x_posts_on_its_own_when_telegram_refuses_its_caption(client: Any, db: Session, live: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     """Production #649/#658/#662/#667: Telegram's final check refused the caption and X skipped too. Now X posts its own checked text, once."""
     _feed(live, *REPLAYS[0][1:])
@@ -103,8 +105,9 @@ async def test_x_posts_on_its_own_when_telegram_refuses_its_caption(client: Any,
     await lane.tick(db, get_settings(), live["tg"], BETWEEN + timedelta(seconds=20))
     db.expire_all()
     assert db.get(NdEvent, ev.id).tg_status == "skipped" and live["tg"].sent == []
+    # owner, 2026-12-04: with its picture (never words alone)
     result = await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(seconds=50))
-    assert result == "published" and len(live["x"].posts) == 1
+    assert result == "published" and len(live["x"].posts) == 1 and live["x"].posts[0]["media"]
     assert "qeshm" in live["x"].posts[0]["text"].lower()
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, BETWEEN + timedelta(minutes=2))
     assert len(live["x"].posts) == 1  # once

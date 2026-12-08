@@ -1,4 +1,4 @@
-"""GPU pictures wired into live posting (app/newsdesk/render_queue + visual + telegram): model per slot kind, prerender before a slot,
+"""GPU pictures wired into live posting (app/newsdesk/render_queue + visual + telegram): model per release kind,
 the post holds for its background only while the PC is online and inside the deadline, the cinematic format when a background is ready,
 the Admin switch, and the headline's casing on the picture."""
 import asyncio
@@ -50,18 +50,6 @@ def test_charts_never_wait_for_a_background(client: TestClient, db: Session) -> 
     assert rq.on_release(db, ev, utcnow()) is None
 
 
-def test_prerender_paints_the_likely_stories_before_the_slot(client: TestClient, db: Session) -> None:
-    _online(client)
-    now = utcnow()
-    evs = [_event(db, f"Story number {i} about oil") for i in range(5)]
-    assert rq.prerender(db, now, now + timedelta(hours=2), evs) == 0  # too early
-    assert rq.prerender(db, now, now + timedelta(minutes=10), evs) == rq.PRERENDER_TOP
-    assert rq.prerender(db, now, now + timedelta(minutes=10), evs) == 0  # once per story
-    # released while its prerender is still queued: no second job, the deadline stretches to the post's wait
-    job = rq.on_release(db, evs[0], now)
-    assert db.query(NdRenderJob).filter(NdRenderJob.event_id == evs[0].id).count() == 1 and job.payload["model"] == "qwen"
-
-
 def test_a_ready_background_is_never_published_as_the_news_picture(client: TestClient, db: Session) -> None:
     h = _online(client)
     ev = _event(db, "Oil tanker traffic through Hormuz falls as Iran war drags on")
@@ -76,7 +64,7 @@ def test_a_ready_background_is_never_published_as_the_news_picture(client: TestC
     assert rq.waiting(db, ev, utcnow()) is False
     data, meta = asyncio.run(visual.for_event(ev, db=db, now=utcnow()))
     # owner, 2026-11-19 ("no fabricated documentary scenes ... or misleading AI visuals"): the painted tanker is never the news picture
-    assert data == b"" and meta["kind"] == "text" and meta["editor"]["was"] == "cinematic"
+    assert data == b"" and meta["kind"] == "text" and not meta.get("ai_illustration") and not meta.get("render_job")
     ev.facts = {**(ev.facts or {}), "visual": meta}
     again, meta2 = asyncio.run(visual.for_event(ev, db=db))
     assert again == b"" and meta2["kind"] == "text"  # X follows Telegram: text too

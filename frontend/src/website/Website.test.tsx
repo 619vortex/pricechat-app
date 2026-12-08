@@ -73,10 +73,17 @@ describe("homepage", () => {
     expect(container.textContent).not.toMatch(/placeholder|lorem/i);
     // the nav only links to places that exist
     const nav = within(container.querySelector(".site-nav")!);
-    expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual(["Latest", "About", "Open Packs"]);
+    expect(nav.getAllByRole("link").map((a) => a.textContent)).toEqual(["Videos", "Passport"]);  // About lives in the footer
     // Telegram has no link yet, so it is not offered
     expect(container.querySelector(".site-join-telegram")).toBeNull();
     expect(container.querySelector<HTMLAnchorElement>(".site-join-x")!.href).toBe("https://x.com/pricechat");
+  });
+
+  it("links Predictions in the header only once it is live", async () => {
+    serve({ "/api/website/home": baseHome({ predictions: true }) });
+    const { container } = await renderSite(<Website />);
+    const nav = within(container.querySelector(".site-nav")!);
+    expect(nav.getByRole("link", { name: "Predictions" }).getAttribute("href")).toBe("/predictions");
   });
 
   it("shows franchise sections, trending topics and category links once real data exists", async () => {
@@ -152,13 +159,13 @@ describe("brand and community", () => {
     expect(perk.querySelector("a")!.getAttribute("href")).toBe("/vpn");
   });
 
-  it("puts the sign-up and the market in the first viewport, inside the hero (audit UX-3)", async () => {
+  it("puts the sign-up in the first viewport, inside the hero (audit UX-3)", async () => {
     serve({ "/api/website/home": baseHome() });
     const { container } = await renderSite(<Website />);
     const actions = container.querySelector("#top .site-hero-actions")!;
     const links = [...actions.querySelectorAll<HTMLAnchorElement>("a")];
     expect(links.map((a) => [a.textContent!.replace("→", "").trim(), a.getAttribute("href")])).toEqual([
-      ["Get your free Kiwi Passport", "/join"], ["Explore the Pokémon market", "/pokemon"],
+      ["Get your free Kiwi Passport", "/join"],
     ]);
   });
 

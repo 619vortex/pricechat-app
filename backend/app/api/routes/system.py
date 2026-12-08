@@ -117,19 +117,19 @@ def delete_qa_member(db: DbSession, runtime: Runtime) -> dict[str, Any]:
 
     from app.members import service as members
     from app.models.members import Member
-    from app.models.portfolio import PokemonHolding, PokemonHoldingPhoto, PokemonPortfolio
-    from app.portfolio import photos
+    from app.brand_manager.store import MediaStore
+    from app.models.portfolio import PokemonHolding, PokemonHoldingPhoto, PokemonPortfolio  # retired feature: rows kept for history, QA's removed
 
     m = db.scalar(select(Member).where(Member.username_key == QA_USERNAME))
     if m is None:
         return {"deleted": False}
-    store = photos.Storage(runtime.settings)
+    store = MediaStore(runtime.settings)  # the same private bucket the retired portfolio photos lived in
     gone = 0
     for ph in db.scalars(select(PokemonHoldingPhoto).join(PokemonHolding, PokemonHolding.id == PokemonHoldingPhoto.holding_id)
                          .join(PokemonPortfolio, PokemonPortfolio.id == PokemonHolding.portfolio_id).where(PokemonPortfolio.member_id == m.id)):
         for k in (ph.key, ph.thumb_key):
             try:
-                store.delete(k)
+                store.delete_unprefixed(k)
                 gone += 1
             except Exception:  # noqa: BLE001
                 pass
@@ -158,7 +158,7 @@ def _delete_qa_market(db: Any, store: Any, member_id: int) -> int:
     for ph in db.scalars(select(MarketPhoto).where(MarketPhoto.item_id.in_(items or [0]))):
         for k in (ph.key, ph.thumb_key):
             try:
-                store.delete(k)
+                store.delete_unprefixed(k)
                 gone += 1
             except Exception:  # noqa: BLE001
                 pass

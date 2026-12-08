@@ -381,7 +381,31 @@ def test_kiwi_migrations_follow_productions_trending_revision(tmp_path: Path) ->
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(alembic_config())
-    assert script.get_heads() == ["0119_vpn_review_seats"]  # 0119: Kiwi VPN store-review seats (one column)
+    assert script.get_heads() == ["0150_growth_center"]  # 0150: Growth Center, measurement only (additive, 2026-12-07); 0149: GUMMY/BAKED activity log, hashed ids (additive, 2026-12-04); 0148: reader learning (additive, 2026-12-03); 0147: Community AI consent (additive, 2026-12-03); 0146: Telegram Pulse (additive, 2026-12-03); 0145: one team per person (additive, 2026-12-02); 0144: the Tamagotchi League (additive, 2026-12-02); 0143: daily care goals ledger (additive, 2026-12-02); 0142: BAKED (additive, 2026-12-02); 0141: GUMMY Life Support (additive, 2026-12-02); 0140: Admin › Finance (additive, 2026-12-02); 0139: GUMMY Welcome (additive, 2026-12-01); 0138: Kiwi Reconnect (additive, 2026-12-01); 0137: Research Desk (additive, 2026-12-01); 0136: catalysts (additive, 2026-12-01); 0135: knowledge graph (additive, 2026-12-01); 0134: Viral Radar (additive, 2026-12-01); 0133: radar early signals (additive, 2026-12-01); 0132: radar claims (additive, 2026-12-01); 0131: Intelligence Radar (additive, 2026-12-01); 0130: Terminal original findings (additive, 2026-11-30)
+    assert script.get_revision("0150_growth_center").down_revision == "0149_gg_activity"
+    assert script.get_revision("0149_gg_activity").down_revision == "0148_reader_readings"
+    assert script.get_revision("0141_gummy_life").down_revision == "0140_finance"
+    assert script.get_revision("0140_finance").down_revision == "0139_gummy_welcome"
+    assert script.get_revision("0139_gummy_welcome").down_revision == "0138_kiwi_reconnect"
+    assert script.get_revision("0138_kiwi_reconnect").down_revision == "0137_radar_research"
+    assert script.get_revision("0130_terminal_findings").down_revision == "0129_editor_intelligence"
+    assert script.get_revision("0131_intel_radar").down_revision == "0130_terminal_findings"
+    assert script.get_revision("0132_radar_claims").down_revision == "0131_intel_radar"
+    assert script.get_revision("0133_radar_early").down_revision == "0132_radar_claims"
+    assert script.get_revision("0134_radar_viral").down_revision == "0133_radar_early"
+    assert script.get_revision("0135_radar_graph").down_revision == "0134_radar_viral"
+    assert script.get_revision("0136_radar_catalysts").down_revision == "0135_radar_graph"
+    assert script.get_revision("0137_radar_research").down_revision == "0136_radar_catalysts"
+    assert script.get_revision("0129_editor_intelligence").down_revision == "0128_ai_editor"
+    assert script.get_revision("0128_ai_editor").down_revision == "0127_terminal_benchmark"
+    assert script.get_revision("0127_terminal_benchmark").down_revision == "0126_predictions_community"
+    assert script.get_revision("0126_predictions_community").down_revision == "0125_predictions"
+    assert script.get_revision("0125_predictions").down_revision == "0124_growth_originals"
+    assert script.get_revision("0124_growth_originals").down_revision == "0123_market_memory"
+    assert script.get_revision("0123_market_memory").down_revision == "0122_intel_shadow_gate"
+    assert script.get_revision("0122_intel_shadow_gate").down_revision == "0121_intel_channel"
+    assert script.get_revision("0121_intel_channel").down_revision == "0120_trending_text_ok"
+    assert script.get_revision("0120_trending_text_ok").down_revision == "0119_vpn_review_seats"
     assert script.get_revision("0119_vpn_review_seats").down_revision == "0118_nd_editor"
     assert script.get_revision("0118_nd_editor").down_revision == "0117_nd_validation"
     assert script.get_revision("0117_nd_validation").down_revision == "0116_vpn_trial_guards"
@@ -411,7 +435,7 @@ def test_kiwi_migrations_follow_productions_trending_revision(tmp_path: Path) ->
         values = {c["name"]: (now if "DATE" in str(c["type"]).upper() else 0) for c in cols}
         conn.execute(text(f"INSERT INTO tt_settings (id{''.join(', ' + k for k in values)}) VALUES (1{''.join(', :' + k for k in values)})"), values)
     to("head")
-    assert tables() - before == kiwi | {"nd_validation", "nd_feedback", "nd_storylines"}  # 0117-0118 (News Desk validation, feedback, story memory) follows the Kiwi migrations
+    assert tables() - before == kiwi | {"nd_validation", "nd_feedback", "nd_storylines"} | {"ai_usage", "intel_workers", "intel_jobs", "intel_shadow"} | {"mm_series", "gr_drafts"} | {"pred_questions", "pred_votes", "pred_tg_users"} | {"tb_posts", "ed_decisions", "ed_signals", "ed_lessons"} | {"tm_findings"} | {"rd_items", "rd_entities", "rd_mentions", "rd_threads", "rd_narratives", "rd_contradictions", "rd_claims", "rd_early", "rd_viral", "rd_edges", "rd_catalysts", "rd_research"} | {"kr_settings", "kr_optouts", "kr_member_status", "kr_tags"} | {"gw_events", "gw_optouts", "sol_wallets", "sol_wallet_challenges"} | {"fin_costs", "fin_wallets"} | {"gg_players"} | {"bk_players"} | {"gg_rewards", "tg_ad_users"} | {"gg_league"} | {"gg_teams"} | {"pl_state", "pl_subscribers", "pl_posts", "pl_candidates", "pl_decisions"} | {"tg_ai_consents", "tg_ai_consent_events"} | {"nd_reader_readings", "nd_reader_imports"} | {"gg_activity"} | {"gc_links", "gc_joins", "gc_visits", "gc_visitors", "gc_salts", "gc_signups", "gc_lessons"}  # 0150 Growth Center (measurement only); 0149 GUMMY/BAKED activity log; 0148 reader learning; 0147 community AI consent; 0146 Telegram Pulse; 0145 one team per person; 0144 the Tamagotchi League; 0143 daily goals and ads onboarding; 0142 BAKED; 0141 GUMMY Life; 0140 Finance; 0139 GUMMY Welcome; 0137 Research Desk; 0136 catalysts; 0135 knowledge graph; 0134 Viral Radar; 0133 radar early signals; 0132 radar claims; 0131 Intelligence Radar; 0130 Terminal findings; 0129 editor intelligence; 0125 Predictions; 0127 Terminal benchmark; 0128 AI editor; 0117-0118 (News Desk validation, feedback, story memory) follows the Kiwi migrations; 0121-0122 the intel engine
     to("0114_trending_topics", down=True)
     assert tables() == before
     with engine.connect() as conn:

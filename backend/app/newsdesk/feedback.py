@@ -2,8 +2,8 @@
 Store feedback against actual events and publishing decisions").
 
 A verdict is stored against the real target (a News Desk event or a Terminal / Trending topic) with a snapshot of what the desk had
-decided and published at that moment: the gate's decision, score and reason, where it went out, the picture, and the AI editor's shadow
-verdict if it has one. That snapshot is what the AI editor's evaluation and the gate's tuning are measured against later. Clicking the
+decided and published at that moment: the gate's decision, score and reason, where it went out and the picture. That snapshot is what
+the gate's tuning and post performance are measured against later. Clicking the
 same verdict again removes it. Feedback never changes a post or a decision by itself.
 """
 from __future__ import annotations
@@ -31,7 +31,6 @@ def _event_snapshot(db: Session, e: NdEvent) -> dict[str, Any]:
     f = e.facts or {}
     visual = f.get("visual") or {}
     cand = db.scalar(select(NdValidation).where(NdValidation.kind == "candidate", NdValidation.ref == str(e.id)))
-    chief = db.scalar(select(NdValidation).where(NdValidation.kind == "chief", NdValidation.ref == f"event:{e.id}"))
     c = cand.data if cand is not None else {}
     return {
         "kind": "event", "id": e.id, "title": e.title, "headline": e.headline, "status": e.status, "why": (e.why or "")[:300],
@@ -41,7 +40,6 @@ def _event_snapshot(db: Session, e: NdEvent) -> dict[str, Any]:
         if visual.get("kind") == "photo" else ({"kind": visual.get("kind")} if visual else None),
         "gate": {"decision": c.get("decision"), "interest": c.get("interest"), "why": str(c.get("why") or "")[:300],
                  "release": (c.get("gate") or {}).get("decision")} if c else None,
-        "chief": {k: (chief.data or {}).get(k) for k in ("status", "verdict", "why_care", "scores")} if chief is not None else None,
     }
 
 
@@ -107,19 +105,19 @@ def current(db: Session, target: str) -> dict[str, Any]:
 
 
 def summary(db: Session, now: datetime | None = None, days: int = 30) -> dict[str, Any]:
-    """Counts, and the stories behind each, for Terminal › Settings › Validation and the AI editor's evaluation."""
+    """Counts, and the stories behind each, for Terminal › Settings › Validation."""
     now = now or utcnow()
     rows = list(db.scalars(select(NdFeedback).where(NdFeedback.created_at >= now - timedelta(days=days)).order_by(NdFeedback.id.desc())))
     n = Counter(r.verdict for r in rows)
     return {"counts": {k: n.get(k, 0) for k in VERDICTS}, "labels": VERDICTS,
             "rows": [{"target": r.target, "verdict": r.verdict, "title": (r.snapshot or {}).get("headline") or (r.snapshot or {}).get("title"),
                       "published": (r.snapshot or {}).get("published"), "gate": ((r.snapshot or {}).get("gate") or {}).get("decision"),
-                      "chief": ((r.snapshot or {}).get("chief") or {}).get("verdict"), "at": r.created_at.isoformat() if r.created_at else None}
+                      "at": r.created_at.isoformat() if r.created_at else None}
                      for r in rows[:30]]}
 
 
 def labels(db: Session) -> dict[str, set[str]]:
-    """{target: {verdicts}}: the owner's labels, for the AI editor's evaluation."""
+    """{target: {verdicts}}: the owner's labels (app/newsdesk/performance)."""
     out: dict[str, set[str]] = {}
     for r in db.scalars(select(NdFeedback)):
         out.setdefault(r.target, set()).add(r.verdict)

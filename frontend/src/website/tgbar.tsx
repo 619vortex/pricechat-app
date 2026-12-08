@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TelegramActivity } from "./members";
 import { playSound } from "./sound";
 import { TelegramButton } from "./community";
+import { COMMUNITY_URL } from "../telegram";
 
 /** Telegram chatter (a row of the Kiwi Passport's Daily Missions): how many messages you've sent in the Price Chat Telegram and
  * today's chat XP against the daily cap. The XP is already on your account (the server counts each real message): when
@@ -91,6 +92,7 @@ export function TelegramBar({ t, row = false }: { t: TelegramActivity | null | u
         <small>{t.messages_today} today · {today} / {cap} XP{today >= cap ? " · max for today ✓" : ""}</small>
       </span>
       <span className="tgb-count" aria-live="polite"><span key={shown} className="tgb-num">{shown.toLocaleString("en-GB")}</span><small>messages</small></span>
+      {row && <a className="tgb-go" href={COMMUNITY_URL} target="_blank" rel="noopener noreferrer">Open chat</a>}
       {gained && glow && <span className="tgb-conv" aria-hidden>{gained.m} 💬 → 🥝</span>}
       {pop && <span className="tgb-pop" role="status">{pop}</span>}
     </div>

@@ -15,12 +15,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db.singleton import get_or_create
 from app.config.settings import Settings
 from app.connectors.x import XRuntime
-from app.connectors.x.errors import XAuthError, XCreditsError, XError, XForbiddenError, XRateLimitError, XUnavailableError
 from app.db.base import utcnow
 from app.models.newsdesk import NdEvent, NdPost, NdSettings, NdStory
-from app.newsdesk import brief, chaos, checks, engagement, events, incidents, livedata, moves, sources, writer
+from app.newsdesk import brief, chaos, checks, engagement, events, gate, incidents, livedata, moves, sources, writer, xsend
 
 logger = logging.getLogger(__name__)
 
@@ -46,19 +46,12 @@ KEYWORDS: dict[str, dict[str, float]] = {
 # --- settings ------------------------------------------------------------------------------------------------------
 
 
-X_FORMAT = "visual"  # owner, 2026-11-09: X posts carry the same picture as Telegram, the headline and the source. "classic" = text only
-
-
 def settings_row(db: Session) -> NdSettings:
-    row = db.get(NdSettings, 1)
-    if row is None:
-        row = NdSettings(id=1, categories={c: True for c in sources.CATEGORIES}, feeds=sources.DEFAULT_FEEDS, watchlist=sources.DEFAULT_WATCHLIST, state={})
-        db.add(row)
-        db.flush()
-    return row
+    return get_or_create(db, NdSettings, lambda: NdSettings(id=1, categories={c: True for c in sources.CATEGORIES}, feeds=sources.DEFAULT_FEEDS,
+                                                            watchlist=sources.DEFAULT_WATCHLIST, state={}))
 
 
-STOPPED = "stopped"
+STOPPED = xsend.STOPPED  # "stopped"
 
 
 def emergency_stop(db: Session) -> str:
@@ -73,6 +66,18 @@ def emergency_stop(db: Session) -> str:
     if s is not None and (s.pause_reason or "") == network.EMERGENCY:
         return network.EMERGENCY
     return ""
+
+
+PAUSED = "Automatic posting is paused in the Terminal"
+
+
+def automation_paused(db: Session) -> str:
+    """Owner, 2026-12-05 ("one global automation pause"): the Terminal's pause holds every AUTOMATIC lane (News Desk, Telegram, the market
+    lane, Trending), not just the desk's run. The owner's own publishing is never held by it; the emergency stop is still stronger."""
+    from app.models.trending import TtSettings
+
+    t = db.get(TtSettings, 1)
+    return PAUSED if t is not None and (t.state or {}).get("terminal_paused") else ""
 
 
 def blocked_reason(s: NdSettings, now: datetime) -> str | None:
@@ -100,8 +105,53 @@ def classify(title: str, summary: str, default: str | None) -> tuple[str | None,
     return best or None, min(strength, 4.0) if best else 0.0
 
 
+def official_source(feed: dict[str, Any]) -> bool:
+    """A primary source's own feed (tier 0: central banks, regulators, governments, official bodies), whose items skip the keyword filter."""
+    try:
+        return int(feed.get("tier", 2)) == 0
+    except (TypeError, ValueError):
+        return False
+
+
 def score_story(tier: int, strength: float, others: int, age_hours: float) -> float:
     return round({0: 3.0, 1: 2.0}.get(tier, 1.0) + strength + min(others, 2) - min(age_hours / 12, 2.0), 2)
+
+
+# A feed failing read after read rests (2026-11-24: The Guardian's three feeds failed every tick for a day, one log line each tick): after
+# FEED_REST_AFTER failures in a row it is read again only after FEED_REST_FIRST, doubling up to FEED_REST_MAX, so a recovery is still seen
+# within the hour. Admin keeps showing the problem; the owner hears once, from the watchdog (app/observability.dead_feeds).
+FEED_REST_AFTER = 3
+FEED_REST_FIRST = timedelta(minutes=10)
+FEED_REST_MAX = timedelta(hours=1)
+
+
+def feed_rest(fails: int) -> timedelta:
+    """How long a feed with `fails` failures in a row rests: FEED_REST_FIRST doubling up to FEED_REST_MAX. The doubling is capped
+    BEFORE it is multiplied (2026-11-29: a feed with a few dozen failures made 10 min x 2**n overflow timedelta, and the
+    OverflowError took down every News Desk tick and the Telegram lane with it)."""
+    steps = max(0, fails - FEED_REST_AFTER)
+    cap = max(0, int(FEED_REST_MAX / FEED_REST_FIRST).bit_length())  # enough doublings to reach the maximum
+    return min(FEED_REST_MAX, FEED_REST_FIRST * 2 ** min(steps, cap))
+
+
+def feed_resting(prev: dict[str, Any], now: datetime) -> bool:
+    """Skip this feed this tick? Only after FEED_REST_AFTER failures in a row, and only until its rest is over. A malformed health
+    record (not a dict, a non-number fail count, an unreadable time) counts as no record: the feed is simply read."""
+    if not isinstance(prev, dict):
+        return False
+    try:
+        fails = int(prev.get("fails") or 0)
+    except (TypeError, ValueError):
+        return False
+    checked = prev.get("checked")
+    if fails < FEED_REST_AFTER or not checked:
+        return False
+    try:
+        last = datetime.fromisoformat(str(checked))
+    except (TypeError, ValueError):
+        return False
+    last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
+    return now - last < feed_rest(fails)
 
 
 async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: datetime) -> dict[str, Any]:
@@ -117,24 +167,46 @@ async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: da
     feeds = sources.feeds_for(s.feeds or [], s.state or {})
     gate = asyncio.Semaphore(8)  # fetched in parallel (35+ feeds; one slow site never holds up the tick), stored in list order below
 
-    async def fetch(feed: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
-        async with gate:
-            return await sources.fetch_feed(client, feed)
+    async def fetch(feed: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None] | None:
+        # one feed's problem (a malformed health record, a parser bug) is that feed's problem: it never takes the tick down
+        try:
+            if feed_resting(before_health.get(feed["url"]) or {}, now):
+                return None
+            async with gate:
+                return await sources.fetch_feed(client, feed)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("newsdesk: feed %s isolated this tick (%s)", feed.get("name") or feed.get("url"), type(e).__name__)
+            return [], f"error: {type(e).__name__}"
 
     fetched = await asyncio.gather(*(fetch(f) for f in feeds))
-    for feed, (items, problem) in zip(feeds, fetched):
+    started, resting, recovered = [], [], []  # logged once each, not every tick
+    for feed, got in zip(feeds, fetched):
+        prev = before_health.get(feed["url"]) or {}
+        if got is None:  # resting (feed_resting): its last answer stands, unread
+            health[feed["url"]] = {**prev, "name": feed["name"], "tier": feed.get("tier", 2), "via": feed.get("via"), "new": 0, "resting": True}
+            problems[feed["url"]] = prev.get("problem") or "failing"
+            continue
+        items, problem = got
         newest = max((it["at"] for it in items if it.get("at")), default=None)
-        if not problem and newest is not None and now - (newest if newest.tzinfo else newest.replace(tzinfo=now.tzinfo)) > sources.STALE_AFTER:
+        if not problem and newest is not None and now - (newest if newest.tzinfo else newest.replace(tzinfo=now.tzinfo)) > sources.stale_after(feed):
             problem = f"stale: newest item {newest:%d %b %Y}"
         elif not problem and not items:
             problem = "no items"
         if problem:
             problems[feed["url"]] = problem
         before = fresh
-        prev = before_health.get(feed["url"]) or {}
+        fails = int(prev.get("fails") or 0) + 1 if problem else 0
         health[feed["url"]] = {"name": feed["name"], "tier": feed.get("tier", 2), "items": len(items), "newest": newest.isoformat() if newest else None, "problem": problem,
-                               "via": feed.get("via"), "fails": int(prev.get("fails") or 0) + 1 if problem else 0,
-                               "last_ok": now.isoformat() if not problem else prev.get("last_ok")}
+                               "via": feed.get("via"), "fails": fails, "checked": now.isoformat(),
+                               "last_ok": now.isoformat() if not problem else prev.get("last_ok"),
+                               "failing_since": (prev.get("failing_since") or now.isoformat()) if problem else None}
+        label = f"{feed['name']}: {problem}"
+        if problem and fails == 1:
+            started.append(label)
+        elif problem and fails == FEED_REST_AFTER:
+            resting.append(label)
+        elif not problem and int(prev.get("fails") or 0) >= FEED_REST_AFTER:
+            recovered.append(feed["name"])
         for it in sources.recent(items, now):
             if it["link"] in seen:
                 continue
@@ -156,6 +228,11 @@ async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: da
                 kind, _ = intel.impact_class(title, it.get("summary", ""), [], {})
                 if kind is not None:
                     category, strength = ("stocks" if kind in ("markets", "corporate") else "crypto" if kind == "hack" else "politics"), 2.5
+            if category is None and official_source(feed):
+                # owner, 2026-12-04: a primary source's own announcement (a central bank, regulator, government) is stored even without a market
+                # keyword (7 days had stored no Fed, SEC, CFTC or White House Actions item while those feeds were live). Every later editorial
+                # gate still applies; only this topical filter is skipped.
+                category, strength = feed.get("category") or "economics", 0.0
             if category is None:
                 continue
             if inc is not None:
@@ -172,8 +249,13 @@ async def collect(db: Session, s: NdSettings, client: httpx.AsyncClient, now: da
     db.commit()
     for line in incident_stored[:10]:  # production evidence: when an incident story first reached the desk (Admin › Trending shows the rest)
         logger.info("newsdesk: incident story stored: %s", line)
-    if problems:
-        logger.info("newsdesk: feed problems: %s", "; ".join(f"{health[u]['name']}: {p}" for u, p in problems.items()))
+    if started:
+        logger.info("newsdesk: feed problems: %s", "; ".join(started))
+    if resting:
+        logger.info("newsdesk: feeds failing %d reads in a row, now read at most every %d-%d min until they answer: %s", FEED_REST_AFTER,
+                    FEED_REST_FIRST.seconds // 60, FEED_REST_MAX.seconds // 60, "; ".join(resting))
+    if recovered:
+        logger.info("newsdesk: feeds answering again: %s", ", ".join(recovered))
     return {"new_stories": fresh, "feed_problems": problems, "feed_health": health}
 
 
@@ -422,6 +504,9 @@ async def plan_news(db: Session, s: NdSettings, settings: Settings, posts: list[
 # --- the shared desk's events, delivered to X -----------------------------------------------------------------------
 
 
+# X's own daily limit never drops a regular release below this (the six Dubai slots of the old schedule, plus one for yesterday's same slot
+# inside a rolling 24 h). Only used when X writes its own text, i.e. when it isn't following Telegram.
+SLOT_X_FLOOR = 7
 X_STATUS = {"dry_run": "dry_run", "published": "published", "uncertain": "uncertain", "failed": "failed", "queued": "queued", "publishing": "queued", "expired": "missed", "rejected": "skipped"}
 
 
@@ -432,7 +517,7 @@ def _sync(ev: NdEvent, post: NdPost) -> None:
 async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRuntime | None, agent_id: int, now: datetime, transport: Any = None) -> str | None:
     """The next released event X still owes: written for X, checked, queued and sent (or recorded, in dry run). X's own failures stay X's:
     Telegram's delivery of the same event is untouched. Returns the publish result, or None if there was nothing to send."""
-    if emergency_stop(db):
+    if gate.stop_reason(db, "newsdesk"):  # the publish gate's stop and pause: nothing is written while either is on
         return None
     posts = _recent_posts(db, now)
     for ev in events.pending(db, "x", now):
@@ -469,17 +554,22 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         if not following and not (s.categories or {}).get(ev.category, True):
             events.mark(ev, "x", "skipped", f"the {ev.category} category is off on X")
             continue
+        if ev.kind in ("news", "update") and str(getattr(settings, "terminal_x_news_rules", "off")) == "live":
+            from app.newsdesk import tgformat  # owner, 2026-11-30 (hippo, X 2127434375599939631): financial relevance on X too
+
+            if (why_x := tgformat.news_problem(None, ev, now)):  # no repeat check here: X keeps its own (newsworthy.told)
+                events.mark(ev, "x", "skipped", f"financial relevance: {why_x}")
+                logger.info("newsdesk: event %s not for X: %s", ev.id, why_x)
+                db.commit()
+                continue
         cap = 10**6 if following else s.target_per_day + s.max_breaking_per_day  # following: Telegram's limits already decided it
-        if ev.slot == "slot" and not following:  # the six scheduled slots are the plan: X's older 3-4 a day setting doesn't drop them
-            cap = max(cap, len(events.policy(s.state or {}).slot_hours) + 1)  # +1: yesterday's same slot can still be inside a rolling 24 h
+        if (ev.facts or {}).get("major") or (ev.facts or {}).get("market_major"):
+            cap = 10**6  # owner, 2026-11-24: no daily count on genuinely major news (the X spend guards still apply at the send)
+        if ev.slot == "slot" and not following:  # X's older 3-4 a day setting doesn't drop a regular release (written for the six slots)
+            cap = max(cap, SLOT_X_FLOOR)
         sent = int(db.scalar(select(func.count()).select_from(NdEvent).where(NdEvent.x_status.in_(("dry_run", "published", "uncertain")), NdEvent.released_at >= now - timedelta(days=1))) or 0)
         if sent >= cap:
             events.mark(ev, "x", "skipped", f"X's own daily limit ({cap})")
-            continue
-        covered = _trend_covered(db, ev, now)
-        if covered:  # Trending Topics already tweeted this story: one story, one post on X (app/trending/coordinate)
-            events.mark(ev, "x", "skipped", covered)
-            db.commit()
             continue
         # owner, 2026-11-20: X re-reads the live price too, right before it writes (production: X's own-text path posted a 2h15m-old silver
         # figure that Telegram had refused). New figures drop Telegram's caption, so X then writes its own headline from the fresh ones
@@ -502,8 +592,21 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         named = list(dict.fromkeys(x["name"] for x in ev.sources or []))[:2]
         shown = [next(x for x in ev.sources if x["name"] == n) for n in named]
         text, links, source_text, named = x_words(ev, b, shown, named, package=not own)
+        # the publish gate (app/newsdesk/gate): X's words pass the same accuracy (claim) gate as Telegram's caption, its own words and the
+        # words it follows Telegram with alike (owner, 2026-12-05: figures, people, accusations, quotes); the stop and the pause again
+        from app.newsdesk import moveline, network
+
+        verdict = gate.may_publish(db, lane="newsdesk", platform="x", now=now, text=text,
+                                   source_text=f"{source_text} {network.source_text_of(ev, [])} {moveline.rounded_figures(ev)}")
+        if not verdict and verdict.check in (gate.STOP, gate.PAUSED):
+            return None
+        if not verdict:
+            events.mark(ev, "x", "skipped", f"failed the accuracy check: {verdict.reason}"[:300])
+            logger.info("newsdesk: event %s not posted on X: its text failed the accuracy check: %s", ev.id, verdict.reason)
+            db.commit()
+            continue
         urgent = ev.label == brief.BREAKING or ev.slot in ("extra", "breaking")
-        market_kind = ev.kind in ("market", "recap") or bool(f.get("symbol"))
+        market_kind = ev.kind == "market" or bool(f.get("symbol"))
         post = enqueue(db, posts, kind="market" if market_kind else "news", category=ev.category or "viral", priority="breaking" if urgent else "scheduled", text=text, key=f"event:{ev.id}",
                        score=round(ev.virality / 10, 2), facts={"event_id": ev.id, "title": ev.title, "headline": ev.headline, "topic": ev.topic, "label": ev.label, "virality": ev.virality,
                                                                  "evidence": ev.evidence, "slot": ev.slot, "price_check": f.get("price_check", ""), "symbol": f.get("symbol"),
@@ -556,28 +659,30 @@ def x_words(ev: NdEvent, b: Any, shown: list[dict[str, Any]], named: list[str], 
     from app.newsdesk import network
 
     f = ev.facts or {}
+    from app.newsdesk import moveline
+
+    one = moveline.desk_line(ev, "x")  # owner, 2026-12-03: a price move is one sentence on X too, also when X writes from fresh figures
+    if one:
+        return checks.one_cashtag(one), [], f"{f.get('told') or ev.title} {ev.headline} {' '.join(b.tickers)} {moveline.rounded_figures(ev)}", []
     pkg = network.stored(ev) if package else None
     if pkg and pkg.get("x_text"):
         links = [str(x.get("url")) for x in pkg.get("links") or [] if x.get("url")]
         names = [str(x.get("name")) for x in pkg.get("links") or [] if x.get("kind") != "pricechat" and x.get("name")] or named
         return checks.one_cashtag(str(pkg["x_text"])), links, network.source_text_of(ev), names  # X: one cashtag (403 otherwise)
-    if X_FORMAT == "visual":  # the owner's format: the same picture as Telegram, the headline, a small source credit
-        from app.newsdesk import visual
+    # the owner's format (2026-11-09): the same picture as Telegram, the headline, a small source credit
+    from app.newsdesk import visual
 
-        text = visual.x_text(visual.post_headline(ev), visual.source_name(ev))
-        note = network.data_note(ev)
-        if note:  # a measured market post keeps its reference and "Market data:" line on X too (Telegram 203's missing levels, X side)
-            head, src = visual.post_headline(ev), visual.source_name(ev)
-            for n in dict.fromkeys([note, network._sentences(note)[-1]]):
-                candidate = f"{head}\n\n{n}\n\nSource: {src}"
-                if network.x_length(candidate) <= network.X_LIMIT:
-                    text = candidate
-                    break
-        told = f"{f.get('told') or ev.title} {ev.headline} {note} {' '.join(b.tickers)}"
-        return checks.one_cashtag(text), [], told, named
-    else:
-        text = (f.get("x_text") or "") if ev.kind == "recap" else brief.x_text(ev.headline, shown, b, ev.key)  # the market check is written for X when made
-    return checks.one_cashtag(text), [], f"{f.get('told') or ev.title} {ev.headline} {' '.join(b.tickers)}", named
+    text = visual.x_text(visual.post_headline(ev), visual.source_name(ev))
+    note = network.data_note(ev)
+    if note:  # a measured market post keeps its reference and "Market data:" line on X too (Telegram 203's missing levels, X side)
+        head, src = visual.post_headline(ev), visual.source_name(ev)
+        for n in dict.fromkeys([note, network._sentences(note)[-1]]):
+            candidate = f"{head}\n\n{n}\n\nSource: {src}"
+            if network.x_length(candidate) <= network.X_LIMIT:
+                text = candidate
+                break
+    told = f"{f.get('told') or ev.title} {ev.headline} {note} {' '.join(b.tickers)}"
+    return checks.one_cashtag(text), [], told, named
 
 
 # --- publish ------------------------------------------------------------------------------------------------------
@@ -624,18 +729,12 @@ def expire(db: Session, now: datetime) -> int:
     return int(n or 0) + int(n2 or 0)
 
 
-def _claim(db: Session, post: NdPost) -> bool:
-    done = db.execute(update(NdPost).where(NdPost.id == post.id, NdPost.status == "queued").values(status="publishing", attempts=NdPost.attempts + 1, updated_at=utcnow()))
-    db.commit()
-    return done.rowcount == 1
-
-
 HTTP_OF = {"x_auth": "401", "x_forbidden": "403", "x_not_found": "404", "x_bad_request": "400", "x_rate_limited": "429", "x_usage_capped": "429", "x_no_credit": "402",
            "x_unavailable": "5xx/network", "x_budget": "local budget", "x_not_configured": "not connected"}
 STAGE_TEXT = {"permit": "the safety guard", "image": "making the picture", "upload": "the picture upload", "post": "the post"}
 
 
-def _x_error(stage: str, e: Exception) -> str:
+def _x_error(stage: str, e: BaseException) -> str:
     """What Admin shows: where it failed, X's status and error code, and X's own words."""
     code = str(getattr(e, "code", "") or "")
     http = HTTP_OF.get(code)
@@ -654,9 +753,26 @@ def _note_x(s: NdSettings, post: NdPost, now: datetime, *, ok: bool, outcome: st
     s.state = state
 
 
+async def _x_picture(db: Session, post: NdPost) -> bytes:
+    """The post's picture on X: the event's licensed photo or chart from the Visual Editor (the same picture rules as Telegram). b"" = none:
+    owner, 2026-12-04 (mandatory), no image, no publication, so publish() sends nothing."""
+    event_id = (post.facts or {}).get("event_id")
+    ev = db.get(NdEvent, event_id) if event_id else None
+    if ev is None:
+        return b""
+    from app.newsdesk import visual
+
+    image, meta = await visual.for_event(ev, db=db, platform="x")
+    if isinstance((post.facts or {}).get("viral"), dict):  # what the post actually carried, for what engagement learns
+        post.facts = {**post.facts, "viral": {**post.facts["viral"], "format": str(meta.get("kind") or "")}}
+    ev.facts = {**(ev.facts or {}), "visual": meta if image else {**(meta or {}), "kind": "held"}}
+    return image or b""
+
+
 def _editorial_hold(db: Session, post: NdPost, now: datetime | None = None) -> str:
     """Why an event's post must not go out after all, or "": the story still clears the editorial bar and every outlet behind it reports this
-    same event (app/newsdesk/quality). Posts that aren't an event's (manual, test) are the owner's own."""
+    same event (app/newsdesk/quality). Posts that aren't an event's (manual, test) are the owner's own. Whether it already went out is the
+    publish gate's repeat guard, asked when X takes the event up (events.pending -> gate.repeat_problem)."""
     from app.newsdesk import quality
 
     event_id = (post.facts or {}).get("event_id")
@@ -666,10 +782,7 @@ def _editorial_hold(db: Session, post: NdPost, now: datetime | None = None) -> s
     rows = [db.get(NdStory, i) for i in ((ev.facts or {}).get("story_ids") or [])[:6]]
     # the caption was written from the rows that tell this event (telegram.stories_of leaves the others out): check those
     _, kept = quality.split_off_story(ev, [r for r in rows if r is not None])
-    problems = quality.event_problems(ev, kept)
-    if now is not None and (told := quality.already_posted(db, ev, now)):
-        problems.append(told)
-    return "; ".join(problems)
+    return "; ".join(quality.event_problems(ev, kept))
 
 
 def _stale_market(db: Session, post: NdPost, now: datetime) -> str:
@@ -679,140 +792,139 @@ def _stale_market(db: Session, post: NdPost, now: datetime) -> str:
     return livedata.problem(ev, now) if ev is not None else ""
 
 
-async def publish(db: Session, s: NdSettings, post: NdPost, settings: Settings, runtime: XRuntime | None, agent_id: int, now: datetime, *, force_live: bool = False) -> str:
-    """Send one post, or record what a dry run would have sent. Returns its final status. One post's failure never raises: it is recorded on the
-    post (and in the desk's x_last_error) so the next tick goes on. force_live: the owner's one test post, sent even while the desk is in dry run."""
-    from app.social.guard import ActionRequest, SocialActionGuard
-    from app.models.enums import Platform, SocialAction
+class _DeskX(xsend.Lane):
+    """The News Desk's X lane for the one X sender (app/newsdesk/xsend): its last checks, its dry run, and what it does when X fails."""
 
-    if emergency_stop(db):  # nothing goes out under the emergency stop: not a queued post, not the owner's test post
-        logger.warning("newsdesk: post %s not sent: %s", post.id, emergency_stop(db))
+    guard_outcome, guard_reason = "news", "news desk"
+
+    def __init__(self, s: NdSettings, settings: Settings, post: NdPost, now: datetime, force_live: bool) -> None:
+        self.s, self.settings, self.now, self.force_live = s, settings, now, force_live
+        # no event's automatic post under the Terminal's pause; the owner's own posts (manual, the test post) only under the stop
+        self.gate_lane = "newsdesk" if (post.facts or {}).get("event_id") and not force_live else "owner"
+
+    @property
+    def live(self) -> bool:  # type: ignore[override]
+        return self.s.mode == "live" or self.force_live
+
+    def not_sent(self, db: Session, post: NdPost, verdict: gate.Verdict) -> str:
+        logger.warning("newsdesk: post %s not sent: %s", post.id, verdict.reason)
         return STOPPED
-    if not _claim(db, post):
-        return "already claimed"
-    db.refresh(post)
-    if checks.cashtag_count(post.text) > checks.X_MAX_CASHTAGS:  # X answers 403 to an API post with more than one cashtag
-        post.text = checks.one_cashtag(post.text)
-        db.commit()
-    stale = _stale_market(db, post, now) if not force_live else ""
-    if stale:  # owner, 2026-11-20: the post waited (a retry, a pause) and its figures are no longer current: it is written again from fresh ones
-        post.status, post.error = "expired", f"stale market data: {stale}"[:500]
-        ev = db.get(NdEvent, (post.facts or {}).get("event_id"))
-        if ev is not None:
-            ev.x_status, ev.x_post_id, ev.x_note = "pending", None, f"re-reading the live price: {stale}"[:300]
-        db.commit()
-        logger.info("newsdesk: post %s not sent with stale figures (%s): X writes it again from a fresh price", post.id, stale)
-        return STALE
-    held = _editorial_hold(db, post, now)
-    if held and not force_live:  # the final editorial check (owner, 2026-11-16), in dry run too: what would never go out is never recorded as sent
-        post.status, post.error = "rejected", f"Final editorial check: {held}"
-        db.commit()
-        logger.info("newsdesk: post %s held by the final editorial check: %s", post.id, held)
-        return "rejected"
-    if s.mode != "live" and not force_live:
-        post.status, post.published_at = "dry_run", now
+
+    def after_claim(self, db: Session, post: NdPost) -> str | None:
+        now = self.now
+        if checks.cashtag_count(post.text) > checks.X_MAX_CASHTAGS:  # X answers 403 to an API post with more than one cashtag
+            post.text = checks.one_cashtag(post.text)
+            db.commit()
+        stale = _stale_market(db, post, now) if not self.force_live else ""
+        if stale:  # owner, 2026-11-20: the post waited (a retry, a pause) and its figures are no longer current: it is written again from fresh ones
+            post.status, post.error = "expired", f"stale market data: {stale}"[:500]
+            ev = db.get(NdEvent, (post.facts or {}).get("event_id"))
+            if ev is not None:
+                ev.x_status, ev.x_post_id, ev.x_note = "pending", None, f"re-reading the live price: {stale}"[:300]
+            db.commit()
+            logger.info("newsdesk: post %s not sent with stale figures (%s): X writes it again from a fresh price", post.id, stale)
+            return STALE
+        held = _editorial_hold(db, post, now)
+        if held and not self.force_live:  # the final editorial check (owner, 2026-11-16), in dry run too: what would never go out is never recorded as sent
+            post.status, post.error = "rejected", f"Final editorial check: {held}"
+            db.commit()
+            logger.info("newsdesk: post %s held by the final editorial check: %s", post.id, held)
+            return "rejected"
+        return None
+
+    def dry_run(self, db: Session, post: NdPost) -> str:
+        post.status, post.published_at = "dry_run", self.now
         db.commit()
         logger.info("newsdesk DRY RUN [%s/%s score %.1f]: %s", post.priority, post.category, post.score, post.text.replace("\n", " / "))
         return "dry_run"
-    guard = SocialActionGuard(db, agent_id, settings)
-    req = ActionRequest(Platform.X, SocialAction.POST, text=post.text)
-    problem = guard.news_problem(req)
-    if problem:
+
+    def guard_blocked(self, db: Session, post: NdPost, problem: str) -> str:
         post.status, post.error = "queued", problem
-        s.paused_until, s.pause_reason = now + timedelta(minutes=30), f"X guard: {problem}"
-        _note_x(s, post, now, ok=False, outcome="blocked", message=problem, stage="permit")
+        self.s.paused_until, self.s.pause_reason = self.now + timedelta(minutes=30), f"X guard: {problem}"
+        _note_x(self.s, post, self.now, ok=False, outcome="blocked", message=problem, stage="permit")
         db.commit()
         return "blocked"
-    from app.social.x_service import make_x_client
 
-    client = make_x_client(db, settings, runtime)  # type: ignore[arg-type]
-    stage = "permit"
-    media = None
-    picture: bytes | None = None
-    try:
-        event_id = (post.facts or {}).get("event_id")
-        if X_FORMAT == "visual" and event_id:
-            from app.newsdesk import visual
+    async def picture(self, db: Session, post: NdPost) -> tuple[bytes, str]:
+        image = await _x_picture(db, post)
+        return image, ("no licensed photo or chart for this story" if (post.facts or {}).get("event_id") else "a desk post with no picture")
 
-            ev = db.get(NdEvent, event_id)
-            if ev is not None:
-                stage = "image"
-                image, meta = await visual.for_event(ev, db=db, platform="x")
-                ev.facts = {**(ev.facts or {}), "visual": meta}
-                if image:  # the wire style's text-only post (b"") goes without a picture, as on Telegram
-                    stage = "permit"
-                    upload_permit = guard.issue_news_permit(req)  # permits are single use (guard.require_permit): the upload and the post each need one
-                    stage = "upload"
-                    media = [await client.upload_image(image, permit=upload_permit)]
-                    picture = image
-        stage = "permit"
-        permit = guard.issue_news_permit(req)
-        stage = "post"
-        data = await client.create_post(post.text, permit=permit, media_ids=media)
-    except XUnavailableError as e:
-        if "in time" in str(e) and stage == "post":
-            post.status, post.error = "uncertain", "X didn't answer in time: it may have posted. Check X before resending."
-        else:
-            _retry(post, _x_error(stage, e), now)
-        _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
+    def no_picture(self, db: Session, post: NdPost, why: str) -> str:
+        post.status, post.error = "rejected", f"No picture: {why} (owner, 2026-12-04: no image, no publication)"[:300]
+        ev = db.get(NdEvent, (post.facts or {}).get("event_id")) if (post.facts or {}).get("event_id") else None
+        if ev is not None:
+            ev.x_status, ev.x_note = "held", "no picture: no licensed photo or chart"
+        db.commit()
+        logger.info("newsdesk: X post %s not sent: no picture (%s)", post.id, why)
+        return "rejected"
+
+    async def failed(self, db: Session, post: NdPost, f: xsend.Failure) -> str:
+        s, now, stage, e = self.s, self.now, f.stage, f.error
+        if f.kind == xsend.NO_ID:
+            post.status, post.error = "uncertain", "X answered without confirming a post id"
+            _note_x(s, post, now, ok=False, outcome="uncertain", message=post.error, stage="post")
+        elif f.kind == xsend.UNAVAILABLE:
+            if f.timed_out and stage == "post":
+                post.status, post.error = "uncertain", "X didn't answer in time: it may have posted. Check X before resending."
+            else:
+                _retry(post, _x_error(stage, e), now)
+            _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
+        elif f.kind == xsend.REFUSED:
+            post.status, post.error = "queued", _x_error(stage, e)
+            s.paused_until, s.pause_reason = now + timedelta(hours=6), f"X refused the desk: {_x_error(stage, e)[:200]}"
+            _note_x(s, post, now, ok=False, outcome="paused", message=_x_error(stage, e), stage=stage)
+            db.commit()
+            logger.warning("newsdesk: paused: X refused it at %s (%s): %s", stage, type(e).__name__, str(e)[:200])
+            return "paused"
+        elif f.kind == xsend.RATE_LIMITED:
+            _retry(post, _x_error(stage, e), now, minutes=30)
+            _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
+        elif f.kind == xsend.X_ERROR:
+            post.status, post.error = "failed", _x_error(stage, e)
+            _note_x(s, post, now, ok=False, outcome="failed", message=post.error, stage=stage)
+            db.commit()
+            logger.warning("newsdesk: X post %s failed: %s", post.id, post.error)
+            return "failed"
+        else:  # a bug or an odd answer must not leave the post "publishing" and fail every tick (2026-11-09/10)
+            sent = stage == "post" and not isinstance(e, PermissionError)  # require_permit refuses before any request is made
+            post.status = "uncertain" if sent else "failed"
+            post.error = (_x_error(stage, e) + (" It may have reached X: check before resending." if sent else " Nothing was posted."))[:300]  # type: ignore[arg-type]
+            _note_x(s, post, now, ok=False, outcome=post.status, message=post.error, stage=stage)
+            db.commit()
+            logger.error("newsdesk: X post %s stopped at %s", post.id, stage, exc_info=e)
+            return post.status
         db.commit()
         return post.status
-    except (XCreditsError, XAuthError, XForbiddenError) as e:
-        post.status, post.error = "queued", _x_error(stage, e)
-        s.paused_until, s.pause_reason = now + timedelta(hours=6), f"X refused the desk: {_x_error(stage, e)[:200]}"
-        _note_x(s, post, now, ok=False, outcome="paused", message=_x_error(stage, e), stage=stage)
-        db.commit()
-        logger.warning("newsdesk: paused: X refused it at %s (%s): %s", stage, type(e).__name__, str(e)[:200])
-        return "paused"
-    except XRateLimitError as e:
-        _retry(post, _x_error(stage, e), now, minutes=30)
-        _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
-        db.commit()
-        return post.status
-    except XError as e:
-        post.status, post.error = "failed", _x_error(stage, e)
-        _note_x(s, post, now, ok=False, outcome="failed", message=post.error, stage=stage)
-        db.commit()
-        logger.warning("newsdesk: X post %s failed: %s", post.id, post.error)
-        return "failed"
-    except Exception as e:  # noqa: BLE001 - a bug or an odd answer must not leave the post "publishing" and fail every tick (2026-11-09/10)
-        sent = stage == "post" and not isinstance(e, PermissionError)  # require_permit refuses before any request is made
-        post.status = "uncertain" if sent else "failed"
-        post.error = (_x_error(stage, e) + (" It may have reached X: check before resending." if sent else " Nothing was posted."))[:300]
-        _note_x(s, post, now, ok=False, outcome=post.status, message=post.error, stage=stage)
-        db.commit()
-        logger.exception("newsdesk: X post %s stopped at %s", post.id, stage)
-        return post.status
-    finally:
-        await client.aclose()
-    x_id = str(data.get("id") or "")
-    if not x_id:
-        post.status, post.error = "uncertain", "X answered without confirming a post id"
-        _note_x(s, post, now, ok=False, outcome="uncertain", message=post.error, stage="post")
-        db.commit()
-        return post.status
-    post.status, post.x_id, post.published_at, post.error = "published", x_id, now, None
-    guard.record_attempt(req, None, None, "news", reason="news desk", external_id=x_id)
-    _note_x(s, post, now, ok=True, outcome="published")
-    db.commit()
-    ev_id = (post.facts or {}).get("event_id")
-    ev_row = db.get(events.NdEvent, ev_id) if ev_id else None
-    lat = events.latency(ev_row, now) if ev_row is not None else {}
-    logger.info("newsdesk published %s (post %s, event %s, picture %s; event -> X %s min, first seen -> X %s min)", x_id, post.id, ev_id, "yes" if media else "no",
-                lat.get("event_to_release_min"), lat.get("detect_to_release_min"))
-    if picture and ev_row is not None:  # audited at once (app/newsdesk/validation); observes only
-        from app.newsdesk import validation
 
-        validation.record_image(db, "x", x_id, ev_row, picture, (ev_row.facts or {}).get("visual") or {}, f"https://x.com/i/status/{x_id}")
+    async def published(self, db: Session, post: NdPost, x_id: str, picture: bytes) -> None:
+        now, settings = self.now, self.settings
+        _note_x(self.s, post, now, ok=True, outcome="published")
         db.commit()
-        await validation.second_look(db, "x", x_id, picture, ev_row.headline or ev_row.title or "", (ev_row.facts or {}).get("visual") or {},
-                                     settings=settings)  # optional; vision is off: nothing runs
-    from app.newsdesk import memory  # the story's memory across every lane
+        ev_id = (post.facts or {}).get("event_id")
+        ev_row = db.get(events.NdEvent, ev_id) if ev_id else None
+        lat = events.latency(ev_row, now) if ev_row is not None else {}
+        logger.info("newsdesk published %s (post %s, event %s, picture %s; event -> X %s min, first seen -> X %s min)", x_id, post.id, ev_id, "yes" if picture else "no",
+                    lat.get("event_to_release_min"), lat.get("detect_to_release_min"))
+        if picture and ev_row is not None:  # audited at once (app/newsdesk/validation); observes only
+            from app.newsdesk import validation
 
-    memory.remember(db, "x-newsdesk", x_id, (ev_row.title or ev_row.headline) if ev_row is not None else (post.text or "").split("\n")[0],
-                    (ev_row.summary or "") if ev_row is not None else "", now)
-    db.commit()
-    return "published"
+            validation.record_image(db, "x", x_id, ev_row, picture, (ev_row.facts or {}).get("visual") or {}, f"https://x.com/i/status/{x_id}")
+            db.commit()
+            await validation.second_look(db, "x", x_id, picture, ev_row.headline or ev_row.title or "", (ev_row.facts or {}).get("visual") or {},
+                                         settings=settings)  # optional; vision is off: nothing runs
+        from app.newsdesk import memory  # the story's memory across every lane
+
+        memory.remember(db, "x-newsdesk", x_id, (ev_row.title or ev_row.headline) if ev_row is not None else (post.text or "").split("\n")[0],
+                        (ev_row.summary or "") if ev_row is not None else "", now)
+        db.commit()
+
+
+async def publish(db: Session, s: NdSettings, post: NdPost, settings: Settings, runtime: XRuntime | None, agent_id: int, now: datetime, *, force_live: bool = False) -> str:
+    """Send one post, or record what a dry run would have sent, through the one X sender (app/newsdesk/xsend: the publish gate's stop and
+    pause, the claim, the dry run, the guard, the picture, X, the outcome). Returns its final status. One post's failure never raises: it is
+    recorded on the post (and in the desk's x_last_error) so the next tick goes on. force_live: the owner's one test post, sent even while
+    the desk is in dry run (never under the emergency stop)."""
+    return await xsend.send(db, post, _DeskX(s, settings, post, now, force_live), settings, runtime, agent_id, now)
 
 
 def _learn_casing(db: Session, now: datetime) -> None:
@@ -856,17 +968,13 @@ async def tick(db: Session, settings: Settings, runtime: XRuntime | None, agent_
     _learn_casing(db, now)
     posts = _recent_posts(db, now)
     # the shared desk decides for X and Telegram alike; the daily market table is X-only and off unless Admin turns it on (state.snapshot)
-    decided = await events.decide(db, now, quotes=quotes, watchlist=s.watchlist or [], categories=s.categories or {}, market=market, second_opinion=sources.second_opinion,
-                                  desk_state=s.state or {})
+    decided = await events.decide(db, now, quotes=quotes, categories=s.categories or {}, desk_state=s.state or {})
     made_snap = snapshot(db, s, quotes, posts, now) if (s.state or {}).get("snapshot") else 0
     db.commit()
-    await events.alert_slots(db, now, events.policy(s.state or {}))
+    await events.alert_slots(db, now)
     from app.newsdesk import validation
 
     await validation.tick(db, now, settings=settings)  # flags to the owner at once; the report at 30 candidates
-    from app.newsdesk import chief
-
-    await chief.tick(db, now, settings=settings)  # the AI editor's shadow review: does nothing unless the owner switched it on
     result = None
     if why is None:
         result = await deliver_x(db, s, settings, runtime, agent_id, now, transport)
@@ -935,6 +1043,8 @@ def settings_out(s: NdSettings) -> dict[str, Any]:
             "market_pause": events.MARKET_PAUSE_DEFAULT if (s.state or {}).get("market_pause") is None else bool((s.state or {}).get("market_pause")),
             "market_pause_reason": (s.state or {}).get("market_pause_reason") or ("not resumed by the owner since the 2026-11-21 deploy"
                                                                                   if (s.state or {}).get("market_pause") is None and events.MARKET_PAUSE_DEFAULT else None),
+            "liq_pause": bool((s.state or {}).get("liq_pause")), "liq_pause_reason": (s.state or {}).get("liq_pause_reason"),
+            "class_pause": dict((s.state or {}).get("class_pause") or {}), "pause_migrated": (s.state or {}).get("pause_migrated"),
             "held_figures": list((s.state or {}).get("anomalies") or [])[-10:]}
 
 
@@ -961,7 +1071,7 @@ def overview(db: Session, settings: Settings) -> dict[str, Any]:
             "writer": "model" if credentials.resolve("anthropic_api_key", settings) and settings.newsdesk_model else "headlines",
             "today": {"published": _sent(db, s, day_ago), "breaking": _sent(db, s, day_ago, "breaking"), "target": s.target_per_day},
             "cost": {"per_post_usd": plain, "posted_30d": sent_30, "estimate_30d_usd": round(sent_30 * plain, 2), "budget": budget.limits(), "x_spend_today_usd": budget.today()["cost"], "x_spend_month_usd": budget.month()["cost"]},
-            "queue": rows("queued", limit=30), "published": rows("published", "dry_run", limit=50), "problems": rows("failed", "uncertain", limit=20), "desk": events.overview(db, now, s.state or {}),
+            "queue": rows("queued", limit=30), "published": rows("published", "dry_run", limit=50), "problems": rows("failed", "uncertain", limit=20), "desk": events.overview(db, now),
             "x_lane": x_lane(db, s, now)}
 
 

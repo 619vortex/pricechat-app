@@ -5,7 +5,8 @@
 export type NavIconKey = "overview" | "content" | "publishing" | "terminal" | "community" | "system";
 /** `kind` (sections that have a one-page hub): "hub" is the section's page; "panel" is shown on the hub, folded, and its old address
  *  opens the hub with that panel open (`panel` names it); "tool" is a full screen of its own, one click from the hub, with a back link. */
-export interface NavPage { to: string; label: string; about: string; match?: string[]; kind?: "hub" | "panel" | "tool"; panel?: string }
+/** `sidebar`: also listed in the sidebar, indented under its section (owner, 2026-11-29: the Invite Manager as its own tab under Community). */
+export interface NavPage { to: string; label: string; about: string; match?: string[]; kind?: "hub" | "panel" | "tool"; panel?: string; sidebar?: boolean }
 /** `hub`: the section is one page (its first page) with no tabs; its other pages are panels on it or tools one click away. */
 export interface NavArea { key: string; label: string; short: string; icon: NavIconKey; pages: NavPage[]; todo?: string[]; hub?: boolean }
 
@@ -34,6 +35,8 @@ export const AREAS: NavArea[] = [
     pages: [
       { to: "/publishing", label: "Publishing", about: "Where things go out: X, signals, YouTube and the public website.", kind: "hub" },
       { to: "/x", label: "X / Twitter", about: "Your X account: what's being said, post ideas and replies waiting for approval.", kind: "tool" },
+      { to: "/x/originals", label: "Originals", about: "Original findings computed from Price Chat's own market data, with their graphic and proof. Approve, edit, regenerate or reject; nothing is posted automatically.", kind: "tool" },
+      { to: "/telegram-pulse", label: "Telegram Pulse", about: "What is trending across Trending Topics, Radar, the News Desk and your /pulse submissions: verified, in scope, staged, with our own draft. Shadow shows what would be published; nothing publishes on its own.", kind: "tool" },
       { to: "/trading-os", label: "Signals", about: "The signal scanner: signals waiting for your OK, open and past signals, and the switches that control them.", kind: "tool" },
       { to: "/youtube", label: "YouTube", about: "Your YouTube channel and new videos.", kind: "panel", panel: "youtube" },
       { to: "/website", label: "Website", about: "What the public website shows.", kind: "panel", panel: "website" },
@@ -51,16 +54,26 @@ export const AREAS: NavArea[] = [
   {
     key: "community", label: "Community", short: "Community", icon: "community", todo: ["bot_access", "knight", "vip", "workers"], hub: true,
     pages: [
-      { to: "/community", label: "Community", about: "Members and what they ask for, Telegram, invites, Telegram trading and the Pokémon market.", kind: "hub" },
+      { to: "/community", label: "Community", about: "Members and what they ask for, Telegram, Growth (the Invite Manager) and Telegram trading.", kind: "hub" },
       { to: "/members", label: "Members", about: "Everyone with a Kiwi Passport: their rank, XP and linked accounts.", kind: "tool" },
+      { to: "/reconnect", label: "Kiwi Reconnect", about: "Twice a day, one quiet member is tagged once in the group with a friendly question: settings, history, returns.", kind: "tool" },
+      { to: "/predictions", label: "Predictions", about: "Free daily and weekly Bitcoin calls for Predictor XP: calls, votes, settlement, cancel and resolve.", kind: "tool" },
       { to: "/telegram", label: "Telegram", about: "What people are talking about in your Telegram chats.", match: ["/telegram/"], kind: "tool" },
       { to: "/telegram-trading", label: "Telegram trading", about: "Members trading on Hyperliquid from the Telegram bot: mainnet switch, emergency stop, referral codes.", kind: "tool" },
-      { to: "/pokemon", label: "Pokémon Market", about: "Card prices, the marketplace and the vault.", match: ["/pokemon/"], kind: "tool" },
       { to: "/rank-rewards", label: "Rank rewards", about: "What each Kiwi rank unlocks, and reward claims waiting for you.", kind: "panel", panel: "rewards" },
       { to: "/trading-bot", label: "VIP bot access", about: "Who asked to join the VIP trading bot, and the rules to get in.", kind: "panel", panel: "vip" },
       { to: "/workers", label: "Workers", about: "Paid helpers who invite people, and their reports.", kind: "panel", panel: "workers" },
-      { to: "/invite-bot/send", label: "Send invites", about: "Invite people to the Telegram group.", kind: "panel", panel: "invites" },
-      { to: "/invite-bot", label: "Invite bot", about: "How the invite bot works and its limits.", kind: "panel", panel: "invites" },
+      // owner, 2026-11-29: the Price Chat Invite Manager (desktop app on the PC) has its own tab; it replaces the old server-side Invite Bot
+      // in the menu (/invite-bot and /invite-bot/send open it)
+      // owner, 2026-11-29: named "Growth"; /invite-manager and /invite-bot open it
+      { to: "/growth", label: "Growth", about: "Your Price Chat Invite Manager from the PC: Telegram accounts, groups, members, invitations and conversations.",
+        match: ["/growth/", "/invite-manager", "/invite-bot"], kind: "tool", sidebar: true },
+      // owner, 2026-12-07: Growth Center in measurement-only mode (never posts): acquisition per named invite link, funnel, lessons
+      { to: "/growth-center", label: "Growth Center", about: "Measurement only: where members come from (one invite link per source), whether they stay, and lessons with before/after verdicts.", kind: "tool", sidebar: true },
+      // owner, 2026-12-02: "an admin panel called GUMMY Brain": GUMMY's memories, decisions, upcoming actions, AI drafts, overrides
+      { to: "/gummy-brain", label: "GUMMY Brain", about: "GUMMY's memory, today's decisions, what he does next, what the PC wrote for him, and your overrides. Nothing here posts.", kind: "tool", sidebar: true },
+      { to: "/telegram-ads", label: "Telegram Ads", about: "Campaign links into the GUMMY and BAKED welcome in the bot, what those people did next, and what each one cost.", kind: "tool", sidebar: true },
+      { to: "/baked-brain", label: "BAKED Brain", about: "BAKED's own switches, launch check, players, comedy results and memory, separate from GUMMY's. Nothing here posts.", kind: "tool", sidebar: true },
     ],
   },
   {
@@ -71,6 +84,11 @@ export const AREAS: NavArea[] = [
       { to: "/api-keys", label: "API keys", about: "Passwords and keys for the services Price Chat connects to.", kind: "panel", panel: "apikeys" },
       { to: "/activity", label: "Activity log", about: "Everything Price Chat did, newest first.", kind: "panel", panel: "activity" },
       { to: "/kalshi", label: "Kalshi bot", about: "Your Kalshi prediction-market bot on your PC: balance, fee curve and the markets it watches. Read-only.", kind: "panel", panel: "kalshi" },
+      // owner, 2026-11-30: "add VORTEX to the admin panel": the home AI on its own page
+      // owner, 2026-12-02: "we need Finance in admin panel": every running cost and the wallets, its own tab under System
+      { to: "/finance", label: "Finance", about: "Every running cost (Railway, Vercel, Hetzner, AI, X, subscriptions), the monthly run-rate, renewals and the project's Solana wallets. Nothing here moves money.", kind: "tool", sidebar: true },
+      { to: "/vortex", label: "Vortex", about: "Your home AI: whether it's connected, ask it something, the trade checks and committee calls it answered, its settings and token.", kind: "tool", sidebar: true },
+      { to: "/intelligence", label: "Intelligence (shadow)", about: "The Terminal Intelligence Engine in shadow: AI decisions next to the lanes', disagreements, possible missed stories, latency, the PC worker and AI spend. Read-only: nothing is published by AI.", kind: "tool" },
       { to: "/vpn", label: "Kiwi VPN", about: "Who can use it, whether it costs anything, servers and devices.", kind: "tool" },
       { to: "/realm", label: "Realm (test)", about: "Play Vortex Realm, the Warrior Kiwi game, to test it. Members play it in Passport → Realm.", kind: "tool" },
     ],

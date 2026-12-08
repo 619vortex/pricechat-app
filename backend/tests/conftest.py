@@ -15,6 +15,7 @@ os.environ["TELEGRAM_LISTEN_SECONDS"] = "0"  # tests run one batch per pass (the
 os.environ["MODEL_TIER_FAST"] = "fast-model"
 os.environ["MODEL_TIER_STRONG"] = "strong-model"
 os.environ["SCHEDULER_ENABLED"] = "false"
+os.environ["OWNER_ALERT_DIGEST"] = "false"  # alerts immediate in tests; test_reliability_20261129 turns the digest on
 os.environ["SCHEDULER_DISABLED_JOBS"] = ""  # this machine's .env may switch jobs off (production runs them): tests see every job
 os.environ["SCHEDULER_ONLY_JOBS"] = ""
 os.environ["GOOGLE_MEMBER_CLIENT_ID"] = ""  # tests configure the sign-in client themselves
@@ -29,14 +30,8 @@ os.environ["PORTFOLIO_BUCKET"] = ""
 os.environ["PORTFOLIO_UPLOAD_DIR"] = tempfile.mkdtemp(prefix="pricechat-uploads-")
 os.environ["TIMEZONE"] = "UTC"
 os.environ["SECRETS_FILE"] = str(Path(tempfile.mkdtemp(prefix="pricechat-secrets-")) / "secrets.dpapi")
-from app.providers.pokemon.pricecharting import PriceChartingProvider  # noqa: E402
-
-PriceChartingProvider.min_interval = 0.0  # no real API in tests: no pacing
-os.environ["SCRYDEX_CACHE_DIR"] = tempfile.mkdtemp(prefix="pricechat-scrydex-")
-os.environ["TCGDEX_CACHE_DIR"] = tempfile.mkdtemp(prefix="pricechat-tcgdex-")  # tests never touch the real cache
-for _k in ("X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET", "PSA_API_KEY", "PSA_API_TOKEN",
-           "EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "PRICECHARTING_API_KEY", "POKEMONTCG_API_KEY", "GEMRATE_API_KEY",
-           "SCRYDEX_API_KEY", "SCRYDEX_TEAM_ID", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"):  # never real keys in tests
+for _k in ("X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET",
+           "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"):  # never real keys in tests
     os.environ[_k] = ""
 
 import hashlib  # noqa: E402
@@ -195,6 +190,24 @@ def reset_database() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_chart_buttons() -> None:
+    """/chart remembers each chart's Full Analysis and recent presses (module state, app.tradingos.bot): every test starts clean."""
+    from app.tradingos import bot
+
+    bot.reset_chart_state()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_ollama_backoff() -> Iterator[None]:
+    """app.providers.ollama remembers an unreachable server for 10 minutes (module state): every test starts and ends clean."""
+    from app.providers import ollama
+
+    ollama.reset_backoff()
+    yield
+    ollama.reset_backoff()
+
+
+@pytest.fixture(autouse=True)
 def _one_fake_market_for_both_networks(monkeypatch: pytest.MonkeyPatch) -> None:
     """TEST FIXTURE: tests never read Hyperliquid's testnet. TESTNET accounts see the same (usually fake) market as mainnet,
     unless a test installs its own testnet market (monkeypatch market.testnet)."""
@@ -205,7 +218,7 @@ def _one_fake_market_for_both_networks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_live_photo_search(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """TEST FIXTURE: News Desk tests never search Wikimedia Commons or Openverse. A test that wants photos stubs photos.discover itself;
+    """TEST FIXTURE: News Desk tests never search Wikimedia Commons, Wikidata or Openverse. A test that wants photos stubs photos.discover itself;
     tests/test_newsdesk_photos.py tests discover() with its own mocked transport."""
     if request.module.__name__.endswith("test_newsdesk_photos"):
         return
@@ -215,6 +228,7 @@ def _no_live_photo_search(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
         return []
 
     monkeypatch.setattr(photos, "discover", none)
+    monkeypatch.setattr(photos, "wikidata_portraits", none)  # nor Wikidata (a person's portrait): tests that want one stub it
     from app.newsdesk import datapost
 
     async def no_prices(*_: object, **__: object) -> dict[str, object]:
@@ -255,9 +269,9 @@ def _fresh_database() -> Iterator[None]:
 
     rate_limit.reset_for_tests()
     health._cache["body"] = None
-    from app.pokemon import history
+    from app.services import cache as history
 
-    history.invalidate()  # computed market rows never outlive the database they were built from
+    history.invalidate()  # cached values never outlive the database they were built from
     reset_database()
     Path(os.environ["SECRETS_FILE"]).unlink(missing_ok=True)  # no saved secrets leak between tests
     yield
@@ -376,39 +390,129 @@ def connect_x_user(db: Session) -> None:
     db.commit()
 
 
-@pytest.fixture(autouse=True)
-def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The News Desk's older tests were written for the 3-4 a day windows plan; production runs the six Dubai slots (2026-11-09), which
-    tests/test_newsdesk_slots.py covers. Tests that want the slots set events.DEFAULT_SCHEDULE themselves."""
-    from app.newsdesk import recap as _recap
+def stub_x_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST HELPER: every X post of the News Desk gets a stand-in picture, for tests about words, timing or gates rather than pictures
+    (owner, 2026-12-04: no image, no publication; tests/test_editorial_restore_20261204.py covers the rule itself)."""
+    from app.connectors.x.client import XClient
+    from app.newsdesk import engine as nd_engine
 
-    async def _no_xyz(name: str, transport: object = None) -> None:  # the trade.xyz second source is live data: never in tests
+    async def stand_in(db: object, post: object) -> bytes:
+        return b"\x89PNG\r\n\x1a\n stand-in"
+
+    async def stand_in_upload(self: object, data: bytes, *, permit: object) -> str:  # tests/fakes.FakeX has no media endpoint
+        return "stand-in-media"
+
+    monkeypatch.setattr(nd_engine, "_x_picture", stand_in)
+    monkeypatch.setattr(XClient, "upload_image", stand_in_upload)
+
+
+def stub_tg_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST HELPER: every Telegram message of the News Desk gets a stand-in uploaded picture (a made-up licensed photo: nothing is read or
+    drawn), for tests about evidence, words, timing or delivery rather than pictures (owner, 2026-12-04: no image, no publication; article
+    previews are not pictures). The picture rule itself is covered by tests/test_lane_pictures_20261204.py and the visual tests; a test
+    marked tg_no_picture opts out."""
+    import io
+
+    from PIL import Image
+
+    from app.newsdesk import telegram as nd_telegram, visual
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 36), (40, 90, 160)).save(buf, "PNG")  # PNG: the tests' fake Telegram checks the bytes it is sent
+
+    async def stand_in_photo(ev: object, **kw: object) -> tuple[bytes, dict[str, object]]:
+        return buf.getvalue(), {"style": "clean", "kind": "photo", "layout": "photo", "credit_line": "Photo: Test / Wikimedia Commons (CC BY 4.0)",
+                                "url": f"https://upload.wikimedia.org/stand-in-{abs(hash(getattr(ev, 'key', '') or id(ev)))}.jpg"}
+
+    monkeypatch.setattr(visual, "for_event", stand_in_photo)
+
+    real = nd_telegram.compose
+
+    async def with_picture(*a: object, **k: object) -> object:
+        message, reason = await real(*a, **k)
+        if message is not None and not message.get("card"):
+            message = {**message, "card": b"\x89PNG\r\n\x1a\n stand-in"}
+        return message, reason
+
+    monkeypatch.setattr(nd_telegram, "compose", with_picture)
+
+
+def stub_story_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST HELPER: a story the Visual Editor finds no picture for gets a small stand-in licensed photograph (made up: nothing is read), for
+    tests about words, gates, timing or delivery rather than pictures. Owner, 2026-12-04: no image, no publication, and an article's link
+    preview is not a picture, so without this such a test's story would (rightly) be held. A real picture (a chart, a library photo) is
+    kept. The picture rules themselves: tests/test_lane_pictures_20261204.py, tests/test_newsdesk_pictures_20261123.py."""
+    import io
+
+    from PIL import Image
+
+    from app.newsdesk import visual
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 36), (40, 90, 160)).save(buf, "PNG")  # PNG: the tests' fake Telegram checks the bytes it is sent
+    real = visual.for_event
+
+    async def with_photo(ev: object, **kw: object) -> tuple[bytes, dict[str, object]]:
+        image, meta = await real(ev, **kw)
+        if image:
+            return image, meta
+        return buf.getvalue(), {"style": (meta or {}).get("style", ""), "kind": "photo", "layout": "photo", "url": f"https://upload.wikimedia.org/stand-in-{abs(hash(getattr(ev, 'key', '') or id(ev)))}.jpg",
+                                "credit_line": "Photo: Test / Wikimedia Commons (CC BY 4.0)"}
+
+    monkeypatch.setattr(visual, "for_event", with_photo)
+
+
+@pytest.fixture(autouse=True)
+def _no_emblems(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The emblem library (app/newsdesk/emblems, owner 2026-12-04) reads Commons: off in tests, so the older picture tests keep checking what
+    they were written for. A test marked real_emblem gets it (tests/test_owner_format_20261204.py)."""
+    if request.node.get_closest_marker("real_emblem"):
+        return
+    from app.newsdesk import emblems
+
+    async def none(*a: object, **k: object) -> None:
         return None
 
-    monkeypatch.setattr(_recap, "xyz_change", _no_xyz)
-    if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_collect", "test_x_social", "test_brand_publishing_safety"):
-        from app.newsdesk import events
+    monkeypatch.setattr(emblems, "picture", none)
 
+
+@pytest.fixture
+def stand_in_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt-in: a story with no picture gets a stand-in licensed photo (see stub_story_photo)."""
+    stub_story_photo(monkeypatch)
+
+
+@pytest.fixture
+def x_stand_in_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt-in: X posts carry a stand-in picture (see stub_x_picture)."""
+    stub_x_picture(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Offline stand-ins for the News Desk's older tests (feeds, formats, pictures). Every test runs the desk's one schedule, flexible
+    pacing (events, 2026-12-04)."""
+    from app.newsdesk import lanepictures as _lanepictures
+
+    class _OfflineCandles:  # the lanes' V4 charts read Hyperliquid: never from a test unless the test supplies its own reader
+        def candles(self, *a: object, **k: object) -> list[object]:
+            return []
+
+    monkeypatch.setattr(_lanepictures, "default_reader", lambda: _OfflineCandles())
+    if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_collect", "test_x_social", "test_brand_publishing_safety"):
         from app.newsdesk import sources
 
-        monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "windows")
         monkeypatch.setattr(sources, "EXTRA_FEEDS", [])  # their fake web answers only the feeds they set
         monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
+        monkeypatch.setattr(sources, "COMPLIANT_FEEDS", [])  # official feeds are read under every policy since 2026-11-29
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_collect", "test_x_social",
                                                   "test_brand_publishing_safety", "test_newsdesk_slots", "test_tg_rules_hotfix"):
-        from app.newsdesk import engine as nd_engine, recap as nd_recap, telegram as nd_telegram
-
-        # written for the earlier text format (card + summary, written market brief); tests/test_newsdesk_visual.py covers the picture format
-        monkeypatch.setattr(nd_telegram, "FORMAT", "classic")
-        monkeypatch.setattr(nd_engine, "X_FORMAT", "classic")
-        monkeypatch.setattr(nd_recap, "VISUAL", False)
-    if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_slots", "test_newsdesk_visual",
-                                                  "test_newsdesk_editorial", "test_x_follows_telegram", "test_newsdesk_x_live"):
-        from app.newsdesk import events as nd_events
-
-        # the market-check fallback is off in production (owner, 2026-11-10: skip, never fill); tests/test_newsdesk_hardblock.py covers that.
-        # The older tests use it to make market posts, so they keep it on.
-        monkeypatch.setattr(nd_events, "RECAP_FALLBACK", True)
+        if not request.node.get_closest_marker("x_no_picture"):
+            # owner, 2026-12-04: no image, no publication on X. These tests check the desk's gates and delivery, not pictures: each X post
+            # carries a stand-in picture (tests/test_editorial_restore_20261204.py and the visual tests cover the picture rule itself)
+            stub_x_picture(monkeypatch)
+        if not request.node.get_closest_marker("tg_no_picture"):
+            stub_tg_picture(monkeypatch)  # the same for Telegram
     if request.module.__name__.split(".")[-1] != "test_x_follows_telegram":
         from app.newsdesk import events as nd_events
 
@@ -428,12 +532,14 @@ def _vpn_payments_public(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
 
 
 @pytest.fixture(autouse=True)
-def _classic_post_style(monkeypatch: pytest.MonkeyPatch) -> None:
-    """TEST FIXTURE: the News Desk's older tests are about the classic layout (still Admin's rollback); the clean style's own tests
-    (test_newsdesk_clean*.py) set network.DEFAULT_STYLE = "clean"."""
-    from app.newsdesk import network
+def _vpn_free_for_everyone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE: the Kiwi VPN tests written before free access went to community members only (VPN_FREE_SCOPE, default community)
+    are about free for every Passport. tests/test_vpn_community_20261201.py tests the default itself."""
+    if request.module.__name__.endswith("test_vpn_community_20261201"):
+        return
+    from app.config.settings import get_settings
 
-    monkeypatch.setattr(network, "DEFAULT_STYLE", "classic")
+    monkeypatch.setattr(get_settings(), "vpn_free_scope", "everyone", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -463,6 +569,28 @@ def _no_second_market_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_stock_quote_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE: the market lane's stock check (marketlane.fetch_stock_quote, Yahoo) is never read over the network in tests: unreadable
+    means not confirmed, so a stock perp is worded as the perpetual. Tests of a confirmed move set their own."""
+    from app.newsdesk import marketlane
+
+    async def unreadable(_symbol: str) -> None:
+        return None
+
+    monkeypatch.setattr(marketlane, "fetch_stock_quote", unreadable)
+
+
+@pytest.fixture(autouse=True)
+def _no_liquidation_market_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE: a liquidation hour's market context (OKX's same contract, then Hyperliquid) is never read over the network in tests:
+    unreadable, so only the ceilings and the history rule apply. Tests of the market rule pass their own fetch or set these."""
+    from app.brand_manager import sources as bm_sources
+
+    monkeypatch.setattr(bm_sources, "venue_hour_market", lambda *_a, **_k: None)
+    monkeypatch.setattr(bm_sources, "hour_market", lambda *_a, **_k: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_learned_casing(monkeypatch: pytest.MonkeyPatch) -> None:
     """TEST FIXTURE: the casing vocabulary the desk learns from its feeds (app/newsdesk/wire.learn_vocabulary) starts empty in every test."""
     from app.newsdesk import wire
@@ -484,3 +612,68 @@ def _no_library_network(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.newsdesk import datapost
 
     datapost._last.clear()
+    from app.newsdesk import photos
+
+    monkeypatch.setattr(photos, "_openverse", {"until": 0.0, "why": ""})  # one test's Openverse failure never pauses it for the next
+
+
+@pytest.fixture(autouse=True)
+def _trending_pictures_offline(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE: Trending Topics' picture step (app/trending/engine.picture_for) runs the News Desk's Visual Editor, which reads
+    Commons and publishers. Tests never touch the network: a trend gets a small made-up licensed photo here. A test marked
+    real_trending_picture supplies its own (the hold and the owner's override: tests/test_trending_pictures_20261123.py)."""
+    if request.node.get_closest_marker("real_trending_picture"):
+        return
+    import io
+
+    from PIL import Image
+
+    from app.trending import engine as trending
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 36), (40, 90, 160)).save(buf, "JPEG")
+
+    async def offline(db: object, post: object, topic: object, now: object) -> tuple[bytes, dict[str, object]]:
+        return buf.getvalue(), {"kind": "photo", "credit_line": "Photo: Test / Wikimedia Commons (CC BY 4.0)"}
+
+    monkeypatch.setattr(trending, "picture_for", offline)
+
+
+@pytest.fixture(autouse=True)
+def _no_article_previews(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE: the source article's preview check (app/newsdesk/preview) reads publishers' pages; tests never touch the network. As
+    most real articles do, an https source offers a large preview picture here (made up: no page is read), so a story with no licensed
+    photo goes out with its article's preview. A test marked real_preview supplies its own pages instead (the hold for review, the
+    refusals: tests/test_newsdesk_pictures_20261123.py)."""
+    if request.node.get_closest_marker("real_preview"):
+        return
+    from app.newsdesk import preview
+
+    async def offline(url: str, transport: object = None) -> "preview.Preview":
+        if not url.startswith("https://"):
+            return preview.Preview(url, False, "not an https link")
+        return preview.Preview(url, True, "", url.rstrip("/") + "/og.jpg", 1200, 630, preview.site_of(url), "")
+
+    monkeypatch.setattr(preview, "check", offline)
+
+
+@pytest.fixture(autouse=True)
+def _no_random_costumes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GUMMY's game: the 1-in-25 costume would make toasts random in tests (tests/test_baked_20261202.py covers it)."""
+    from app.gummy_game import fun
+
+    monkeypatch.setattr(fun, "COSTUME_ODDS", 10**9)
+
+
+@pytest.fixture
+def all_consented(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TEST FIXTURE for the community AI features' own tests (written before the consent gate, 2026-12-03): every member counts as having
+    consented in every chat and COMMUNITY_AI_REUSE is on, so those tests keep checking what the features do. The gate itself is tested
+    without this fixture (tests/test_community_ai_consent_20261203.py)."""
+    from sqlalchemy import true
+
+    from app.community import ai_consent
+
+    monkeypatch.setattr(ai_consent, "clause", lambda M=None: true())
+    monkeypatch.setattr(ai_consent, "allowed", lambda db, messages: [m for m in messages])
+    monkeypatch.setattr(ai_consent, "reuse_on", lambda settings=None: True)

@@ -136,4 +136,52 @@ describe("News Desk: X publishing", () => {
     expect(posts[0]).toMatch(/\/x\/newsdesk\/test-post .*"event_id":3,"confirm":true/);
     expect(screen.getByRole("link", { name: "open on X" }).getAttribute("href")).toBe("https://x.com/i/status/42");
   });
+  // Terminal › Settings (2026-12-08: five tabs): each tab shows only its own cards, and none repeats the top bar's automation switch or stop
+  it("in Settings › General: go live and resume, never the automation switch or the emergency stop", async () => {
+    serve(desk({ pause_reason: "X refused a post" }));
+    render(<NewsDesk part="general" />);
+    await settle();
+    expect(screen.getByRole("button", { name: "Go live" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Turn automation/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Emergency stop/ })).toBeNull();
+    expect(screen.queryByLabelText(/Posts a day/)).toBeNull();
+    expect(screen.queryByText(/^Upcoming/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("PUT /api/x/newsdesk/settings") && c.includes('"resume":true'))).toBe(true);
+  });
+
+  it("in Settings › Limits: the daily ceilings save through the same settings call", async () => {
+    serve(desk());
+    render(<NewsDesk part="limits" />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Go live" })).toBeNull();
+    expect(screen.queryByLabelText("Politics")).toBeNull();
+    const perDay = screen.getByLabelText(/Posts a day/);
+    fireEvent.change(perDay, { target: { value: "10" } });
+    fireEvent.blur(perDay);
+    await settle();
+    expect(calls.some((c) => c.startsWith("PUT /api/x/newsdesk/settings") && c.includes('"target_per_day":10'))).toBe(true);
+    fireEvent.change(screen.getByLabelText(/Breaking sensitivity/), { target: { value: "high" } });
+    await settle();
+    expect(calls.some((c) => c.includes('"sensitivity":"high"'))).toBe(true);
+  });
+
+  it("in Settings › Sources: categories and feeds; in Diagnostics: the queue", async () => {
+    serve(desk());
+    const { unmount } = render(<NewsDesk part="sources" />);
+    await settle();
+    expect(screen.queryByLabelText(/Posts a day/)).toBeNull();
+    expect(screen.getByText(/Sources \(1\) and tickers \(1\)/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Politics"));
+    await settle();
+    expect(calls.some((c) => c.startsWith("PUT") && c.includes('"politics":false'))).toBe(true);
+    unmount();
+    render(<NewsDesk part="diagnostics" />);
+    await settle();
+    expect(screen.queryByLabelText("Politics")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await settle();
+    expect(calls.some((c) => c.includes("POST") && c.includes("/x/newsdesk/posts/1/reject"))).toBe(true);
+  });
 });

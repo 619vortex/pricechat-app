@@ -71,6 +71,9 @@ def _f(v: Any) -> float:
         return 0.0
 
 
+CANDLES_MIN = 260  # the longest the /chart and /signal paths ask for (201 + a margin): one request serves them all
+
+
 class MarketData:
     def __init__(self, url: str = API, transport: httpx.BaseTransport | None = None, timeout: float = 15.0) -> None:
         self.url = url
@@ -143,14 +146,24 @@ class MarketData:
             raise MarketError(f"Interval must be one of {', '.join(INTERVALS)}.")
         coin = self.market(coin).coin  # validates and normalises the name
 
-        def fetch() -> list[Candle]:
+        # owner, 2026-12-05 (/chart speed): one request per coin and interval, at least CANDLES_MIN long, serves every smaller count from the
+        # same cache (the chart's 140 and the signal rules' 201 were two identical requests before)
+        want = max(count, CANDLES_MIN)
+        key = f"candles:{coin}:{interval}"
+        with self._lock:
+            hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < TTL["candles"] and hit[1][0] >= count:
+            out = hit[1][1][-count:]
+        else:
             end = int(time.time() * 1000)
-            start = end - INTERVALS[interval] * 1000 * (count + 2)
+            start = end - INTERVALS[interval] * 1000 * (want + 2)
             rows = self._post({"type": "candleSnapshot", "req": {"coin": coin, "interval": interval, "startTime": start, "endTime": end}})
             if not isinstance(rows, list):
                 raise MarketError("Unexpected candles answer from Hyperliquid.")
-            return [Candle(int(r["t"]), _f(r["o"]), _f(r["h"]), _f(r["l"]), _f(r["c"]), _f(r["v"])) for r in rows][-count:]
-        _, out = self._cached(f"candles:{coin}:{interval}:{count}", TTL["candles"], fetch)
+            got = [Candle(int(r["t"]), _f(r["o"]), _f(r["h"]), _f(r["l"]), _f(r["c"]), _f(r["v"])) for r in rows][-want:]
+            with self._lock:
+                self._cache[key] = (time.time(), (want, got))
+            out = got[-count:]
         if not out:
             raise MarketError(f"No {interval} candles for {coin}.")
         return out

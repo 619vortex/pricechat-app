@@ -54,6 +54,9 @@ def _active_topic_ids(db) -> set[int]:  # type: ignore[no-untyped-def]
     return set(db.scalars(select(CommunityTopic.id).where(CommunityTopic.status == TopicStatus.ACTIVE)))
 
 
+_STATUS_SAID: list[str] = []  # the last "terminal status" line logged by newsdesk.daily_report
+
+
 def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
     s = runtime.settings
     tuning = CommunityTuning.from_settings(s)
@@ -114,7 +117,23 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         pending = db.scalar(select(func.count()).select_from(TelegramMessage).where(TelegramMessage.processed_at.is_(None)))
         if not pending:
             return {"processed": 0}
-        report = await process_pending(db, runtime.router(db), runtime.embedder, tuning)
+        embedder = runtime.embedder
+        if s.community_embedder == "pc":  # 2026-11-30: Community Radar on the PC AI worker, after every other job
+            from app.community.pc_embedder import PcEmbeddingsPending, PcQueueEmbedder
+
+            embedder = PcQueueEmbedder(db, s)
+            try:
+                report = await process_pending(db, runtime.router(db), embedder, tuning)
+            except PcEmbeddingsPending as e:
+                db.rollback()  # the batch stays unprocessed and is tried again once the PC has answered
+                raise JobSkipped(str(e)) from None
+            from app.community.pc_embedder import forget
+
+            if embedder.answered:  # the vectors are saved with the messages: the ~17 KB jobs that carried them aren't needed any more
+                forget(db, embedder.answered)
+                db.commit()
+        else:
+            report = await process_pending(db, runtime.router(db), embedder, tuning)
         if report.notes and report.classifier == "rules":
             ActivityLogger(db).log("community_processing_degraded", report.notes[0])
         if report.processed:
@@ -129,8 +148,15 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         questions = refresh_question_stats(db)
         db.commit()  # statistics are saved even if naming below fails
         router = runtime.router(db)
-        named = await name_topics(db, router)
-        worded = await canonicalise_questions(db, router)
+        from app.providers.errors import ProviderError
+
+        try:
+            named = await name_topics(db, router)
+            worded = await canonicalise_questions(db, router)
+        except ProviderError as e:  # 2026-11-30: no chat model in production: topics keep their keyword names, the statistics stand
+            db.rollback()
+            named, worded = 0, 0
+            logger.info("community topics: naming skipped (%s)", type(e).__name__)
         db.commit()
         newly_active = len(_active_topic_ids(db) - active_before)
         if newly_active or named or worded:
@@ -315,7 +341,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         if s.telegram_configured and not bot._menu_set:  # the "/" command menu, once per process
             menu_client = make_client(s, runtime.telegram.transport)
             try:
-                await bot.ensure_menu(menu_client)
+                await bot.ensure_menu(menu_client, ctx.db)  # per group: @thepricechat, GUMMY's and BAKED's (2026-12-08)
             except Exception:  # noqa: BLE001 - cosmetic; retried next run
                 pass
             finally:
@@ -385,6 +411,57 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 errors += 1
         return {"auto_entries": auto, "paper_tracked": paper, "reconciled": reconciled, "reconcile_errors": errors}
 
+    async def earn_gummy(ctx: JobContext) -> dict[str, Any]:
+        """pricechat.live/earn/gummy: one DEX Screener read and one chart point a minute (no data is ever simulated)."""
+        from app.earn import gummy_market
+
+        return await gummy_market.tick(ctx.db, ctx.now)
+
+    async def earn_gummy_trades(ctx: JobContext) -> dict[str, Any]:
+        from app.earn import gummy_trades
+
+        if not s.gummy_trades_chat.strip() or not s.telegram_configured:
+            return {"skipped": "off"}
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return await gummy_trades.run(ctx.db, client, s)
+        finally:
+            await client.aclose()
+
+    async def earn_baked(ctx: JobContext) -> dict[str, Any]:
+        from app.earn import gummy_market
+        from app.gummy_game import characters
+
+        with characters.use("baked"):
+            return await gummy_market.tick(ctx.db, ctx.now)
+
+    async def earn_baked_trades(ctx: JobContext) -> dict[str, Any]:
+        from app.earn import gummy_trades
+        from app.gummy_game import characters
+
+        if not s.baked_trades_chat.strip() or not s.telegram_configured:
+            return {"skipped": "off"}
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            with characters.use("baked"):
+                return await gummy_trades.run(ctx.db, client, s)
+        finally:
+            await client.aclose()
+
+    async def baked_life_tick(ctx: JobContext) -> dict[str, Any]:
+        from app.gummy_game import characters, preflight
+        from app.gummy_game import service as game
+
+        client = make_client(s, runtime.telegram.transport) if s.telegram_configured else None
+        try:
+            with characters.use("baked"):
+                if client is not None:
+                    await preflight.ensure(ctx.db, client, s)  # the launch check, kept fresh (live posts nothing until it passes)
+                return await game.tick_job(ctx.db, client, s)
+        finally:
+            if client is not None:
+                await client.aclose()
+
     async def affiliate_snapshot(ctx: JobContext) -> dict[str, Any]:
         """Hyperliquid affiliate wallet: store the current referral numbers (Hyperliquid keeps no history for us)."""
         import asyncio
@@ -411,6 +488,11 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
     specs = [
         JobSpec("workers.verify", "Worker invites: verification", "Verify Telegram invites submitted by workers and count engagement", 300,
                 workers_verify, initial_delay_seconds=150, timeout_seconds=600),
+        JobSpec("earn.gummy", "GUMMY page: market sampler", "Read GUMMY's live DEX figures and keep one price point a minute (24 h)", 60,
+                earn_gummy, initial_delay_seconds=45, timeout_seconds=30),
+        JobSpec("earn.gummy_trades", "GUMMY buys and sells: announcements", "Every minute: new GUMMY swaps on Solana (the fee payer paid or "
+                "received SOL/USDC for GUMMY) posted in GUMMY_TRADES_CHAT, from GUMMY_TRADES_MIN_USD up, at most 6 a minute. Off while the chat is empty",
+                60, earn_gummy_trades, initial_delay_seconds=55, timeout_seconds=55),
         JobSpec("tradingbot.affiliate", "Hyperliquid affiliate snapshot", "Record the referral wallet's referrals, volume and rewards (hourly)", 3600,
                 affiliate_snapshot, initial_delay_seconds=120, timeout_seconds=300),
         JobSpec("tradingos.scan", "Trading OS: market scan", "Scan Hyperliquid markets for signals (deterministic rules)", 900, tradingos_scan,
@@ -505,7 +587,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
             out = await lane.tick(ctx.db, s, client, ctx.now)
         finally:
             await client.aclose()
-        if out.get("sent"):  # Telegram just posted: X posts the same event now, not on its own tick minutes later
+        if out.get("sent") and not out.get("telegram_only"):  # Telegram just posted: X posts the same event now, not on its own tick minutes later
             from app.newsdesk import engine as desk
 
             try:
@@ -514,9 +596,240 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 out["x"] = f"X follows on its own tick ({type(e).__name__})"
         return out
 
+    async def approved_retractions(ctx: JobContext) -> dict[str, Any]:
+        """Owner-approved deletions (ND_APPROVED_RETRACTIONS): Admin's Corrections path run in production, audited (app/newsdesk/corrections)."""
+        from app.newsdesk import corrections
+
+        if not (s.nd_approved_retractions or "").strip():
+            raise JobSkipped("no approved retractions")
+        return await corrections.run_approved(ctx.db, s.nd_approved_retractions, settings=s, x_runtime=runtime.x)
+
+    async def radar_pass(ctx: JobContext) -> dict[str, Any]:
+        """Terminal Intelligence Radar (app/radar, owner 2026-12-01): remember, thread, contradictions, narratives; AI on the PC only, after the
+        AI editor. Internal: never publishes, never writes the editor's tables."""
+        import asyncio
+
+        from app.radar import engine
+
+        if s.radar_mode == "off":
+            raise JobSkipped("RADAR_MODE is off")
+        return await asyncio.to_thread(engine.tick, ctx.db, ctx.now, s)  # the daily report has its own job now (newsdesk.daily_report)
+
+    async def daily_report(ctx: JobContext) -> dict[str, Any]:
+        """Owner, 2026-12-05 ("restore daily reports"): the owner's two 08:00 UTC Telegram reports in a job of their own. They used to run
+        inside the radar and AI-editor passes, so with those jobs disabled neither report was ever sent. Each is sent once a day (its own
+        sent-marker). The editor's report is run here only while the editor job itself is off (it shares the editor's state)."""
+        from app.terminal import dailyops
+
+        out: dict[str, Any] = {}
+        try:  # owner, 2026-12-05: the Terminal's "why nothing is publishing", in the log too, whenever it changes
+            from app.terminal import ops
+
+            q = ops.quiet(ctx.db, ctx.now, s)
+            nx = q.get("next") or {}
+            line = (f"last Telegram post {q['last_post_min']} min ago; lane: {q['why'] or 'no reason recorded'}; next: "
+                    + (f"#{nx['id']} score {nx['score']} \"{nx['headline'][:90]}\" blocked by: {nx['blocker'][:160]}" if nx else "no story waiting or rated")
+                    + f"; lost 24h: {len(q['lost'])}")
+            if not _STATUS_SAID or _STATUS_SAID[0] != line:
+                _STATUS_SAID[:] = [line]
+                logger.info("terminal status: %s", line)
+        except Exception as e:  # noqa: BLE001 - a status line never stops the reports
+            ctx.db.rollback()
+            logger.warning("terminal status: unavailable (%s)", type(e).__name__)
+        try:  # owner, 2026-12-06: Market Battles watched on the server (posted, pinned, settled, re-read, results), alerts once each
+            from app.terminal import battlewatch
+
+            out["battles"] = await battlewatch.watch(ctx.db, ctx.now, s)
+        except Exception as e:  # noqa: BLE001 - the watch never stops the reports
+            ctx.db.rollback()
+            out["battles"] = f"failed: {type(e).__name__}"
+            logger.warning("battlewatch failed (%s)", type(e).__name__)
+        try:
+            out["ops"] = await dailyops.tick(ctx.db, ctx.now, s)
+        except Exception as e:  # noqa: BLE001 - one report never stops the other
+            ctx.db.rollback()
+            out["ops"] = f"failed: {type(e).__name__}"
+        if "newsdesk.editor" in s.jobs_off(["newsdesk.editor"]):
+            try:
+                from app.terminal import edreport, editor as ed
+
+                st, state = ed._state(ctx.db, ctx.now)
+                out["editor"] = await edreport.tick(ctx.db, ctx.now, s, state)
+                ed._save(st, state, ctx.now)
+                ctx.db.commit()
+            except Exception as e:  # noqa: BLE001
+                ctx.db.rollback()
+                out["editor"] = f"failed: {type(e).__name__}"
+        return out
+
+    async def radar_catalysts(ctx: JobContext) -> dict[str, Any]:
+        """The Catalyst Radar's official calendars (app/radar/catalysts.refresh): the Fed's FOMC calendar and the BEA's release dates, free
+        public pages, every 6 hours; only with RADAR_MODE=shadow."""
+        import httpx
+
+        from app.radar import catalysts
+
+        if s.radar_mode == "off":
+            raise JobSkipped("RADAR_MODE is off")
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            return await catalysts.refresh(ctx.db, ctx.now, client)
+
+    async def viral_discovery(ctx: JobContext) -> dict[str, Any]:
+        """The Viral Radar's discovery reads (app/radar/viral.discover): only with RADAR_MODE=shadow and VIRAL_RADAR_READS=on, inside its own
+        daily cap, the account's X budget and the posting reserve."""
+        from app.radar import viral
+        from app.social.x_service import make_x_client
+
+        if s.radar_mode == "off" or s.viral_radar_reads != "on":
+            raise JobSkipped("Viral Radar reads are off")
+        return await viral.discover(ctx.db, ctx.now, s, make_x_client(ctx.db, s, runtime.x))
+
+    async def findings_pass(ctx: JobContext) -> dict[str, Any]:
+        """Terminal original findings (app/terminal/findings): collect, settle the originality score, the owner's daily digest."""
+        import asyncio
+
+        from app.terminal import findings
+
+        if s.terminal_findings != "on":
+            raise JobSkipped("TERMINAL_FINDINGS is off")
+        out = await asyncio.to_thread(findings.tick, ctx.db, ctx.now)
+        out["settled"] = findings.settle_exclusive(ctx.db, ctx.now)
+        out["digest"] = await findings.daily_digest(ctx.db, s, ctx.now)
+        try:  # 2026-11-30: the daily X follower-acquisition numbers to the owner (stored data only, no X read)
+            from app.social import x_conversion
+
+            out["x_growth"] = await x_conversion.send_daily(ctx.db, s, ctx.now)
+        except Exception as e:  # noqa: BLE001 - never stops the findings pass
+            out["x_growth"] = f"failed: {type(e).__name__}"
+        return out
+
+    async def reader_learning(ctx: JobContext) -> dict[str, Any]:
+        """Reader learning (app/newsdesk/readers): lessons from the owner's imported Telegram Statistics, re-checked daily. No reads, no AI."""
+        if s.editor_reader_learning == "off":
+            raise JobSkipped("EDITOR_READER_LEARNING is off")
+        from app.newsdesk import readers
+
+        out = readers.learn(ctx.db, ctx.now, s)
+        ctx.db.commit()
+        return out
+
+    async def x_learning_report(ctx: JobContext) -> dict[str, Any]:
+        """X engagement learning: read-only, stored snapshots only (no X reads, no AI calls)."""
+        if s.x_learning_report != "on":
+            raise JobSkipped("X_LEARNING_REPORT is off")
+        from app.social import x_learning
+
+        return x_learning.run(ctx.db)
+
+    async def x_conversion_report(ctx: JobContext) -> dict[str, Any]:
+        """The X follower-conversion audit (app/social/x_conversion), logged as JSON lines. Read only."""
+        from app.social import x_conversion
+
+        if s.x_conversion_report != "on":
+            raise JobSkipped("X_CONVERSION_REPORT is off")
+        payload: dict[str, Any] = {"report": x_conversion.report(ctx.db, 30, ctx.now)}
+        from app.social import x_engagement
+
+        payload["engagement"] = x_engagement.engagement_summary(ctx.db, ctx.now, 30)  # 2026-11-30: likes without replies, commenters
+        try:
+            payload["profile"] = await x_conversion.profile(ctx.db, s, runtime.x)
+        except Exception as e:  # noqa: BLE001 - the report stands without the profile read
+            payload["profile"] = f"not read: {type(e).__name__}: {str(e)[:160]}"
+        return {"logged_parts": x_conversion.log_report(payload)}
+
+    async def x_engagement(ctx: JobContext) -> dict[str, Any]:
+        """Replies to our X posts (read only) and, during the engagement test, drafted replies for approval (app/social/x_engagement)."""
+        from app.social import x_engagement as xe
+
+        if s.x_engagement_read != "on" and s.x_engagement_test != "on":
+            raise JobSkipped("X_ENGAGEMENT_READ and X_ENGAGEMENT_TEST are off")
+        out: dict[str, Any] = {"read": await xe.read_comments(ctx.db, s, runtime.x)}
+        if s.x_engagement_test == "on":
+            out["drafts"] = xe.draft_replies(ctx.db, s, ctx.now)
+        from app.models.newsdesk import NdSettings
+        from app.social import x_conversion
+
+        st = ctx.db.get(NdSettings, 1)
+        day = ctx.now.date().isoformat()
+        if st is not None and (st.state or {}).get("x_engagement_logged") != day:  # once a day: the audit, readable in the logs
+            x_conversion.log_report({"engagement": xe.engagement_summary(ctx.db, ctx.now, 30), "read": out["read"]})
+            st.state = {**(st.state or {}), "x_engagement_logged": day}
+            ctx.db.commit()
+        logger.info("x engagement pass: %s", {k: v for k, v in out.items()})
+        return out
+
+    async def market_lane(ctx: JobContext) -> dict[str, Any]:
+        from app.newsdesk import marketlane
+
+        if marketlane.mode(s) == "off":
+            raise JobSkipped("market alerts are off (TERMINAL_MARKET_ALERTS / TERMINAL_MARKET_FIRST)")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram bot token not set")
+        client = make_client(s)
+        try:
+            return await marketlane.tick(ctx.db, s, client, ctx.now)
+        finally:
+            await client.aclose()
+
+    async def benchmark(ctx: JobContext) -> dict[str, Any]:
+        from app.terminal import benchmark as bench
+
+        if s.terminal_benchmark == "off":
+            raise JobSkipped("TERMINAL_BENCHMARK is off")
+        return await bench.tick(ctx.db, ctx.now)
+
+    async def pulse(ctx: JobContext) -> dict[str, Any]:
+        from app.pulse import engine as pulse_engine
+        from app.pulse import modes as pulse_modes
+
+        if pulse_modes.mode(s) == "off":
+            raise JobSkipped("PULSE_MODE is off")
+        return await pulse_engine.tick(ctx.db, s, ctx.now)  # no Telegram client: shadow and approval never send from here
+
+    async def pulse_metrics(ctx: JobContext) -> dict[str, Any]:
+        from app.pulse import metrics as pulse_m
+        from app.pulse import modes as pulse_modes
+
+        if not pulse_modes.own_metrics(s):
+            raise JobSkipped("PULSE_OWN_METRICS is off (until the Telegram terms question is clarified)")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram bot token not set")
+        client = make_client(s)
+        try:
+            return await pulse_m.tick(ctx.db, s, client, ctx.now, runtime.telegram_account)
+        finally:
+            await client.aclose()
+
+    async def editor(ctx: JobContext) -> dict[str, Any]:
+        from app.terminal import editor as ed
+
+        if s.terminal_editor == "off":
+            raise JobSkipped("TERMINAL_EDITOR is off")
+        if not s.intel_enabled:
+            raise JobSkipped("INTEL_ENABLED is off: no model can decide")
+        from app.terminal import edpublish
+
+        client = None
+        if edpublish.switch(s) == "telegram" and s.telegram_configured:  # only ever built when the owner armed the pipeline (still 7-day locked)
+            client = make_client(s)
+        try:
+            return await ed.tick(ctx.db, ctx.now, s, client)
+        finally:
+            if client is not None:
+                await client.aclose()
+
+    async def editor_signals(ctx: JobContext) -> dict[str, Any]:
+        from app.terminal import signals
+
+        if s.terminal_editor == "off":
+            raise JobSkipped("TERMINAL_EDITOR is off")
+        return await signals.tick(ctx.db, ctx.now)
+
     async def newsdesk_metrics(ctx: JobContext) -> dict[str, Any]:
         from app.newsdesk import engine as desk
 
+        if s.x_perf_history_enabled:  # newsdesk.x_history reads these posts at 1 h / 6 h / 24 h / 72 h / 7 d and keeps nd_posts.metrics current
+            raise JobSkipped("Covered by X performance history (newsdesk.x_history); X_PERF_HISTORY_ENABLED=false brings this daily read back")
         return await desk.collect_metrics(ctx.db, s, runtime.x, ctx.now)
 
     async def trending_tick(ctx: JobContext) -> dict[str, Any]:
@@ -527,7 +840,25 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
     async def trending_metrics(ctx: JobContext) -> dict[str, Any]:
         from app.trending import engine as trending
 
+        if s.x_perf_history_enabled:  # newsdesk.x_history keeps tt_posts.metrics current
+            raise JobSkipped("Covered by X performance history (newsdesk.x_history); X_PERF_HISTORY_ENABLED=false brings this daily read back")
         return await trending.collect_metrics(ctx.db, s, runtime.x, ctx.now)
+
+    async def x_history(ctx: JobContext) -> dict[str, Any]:
+        from app.social import x_history as xh
+
+        out = await xh.collect(ctx.db, s, runtime.x, ctx.now)
+        if out.get("skipped"):
+            raise JobSkipped(out["skipped"])
+        return out
+
+    async def x_followers(ctx: JobContext) -> dict[str, Any]:
+        from app.social import x_history as xh
+
+        out = await xh.snapshot_followers(ctx.db, s, runtime.x, ctx.now)
+        if out.get("skipped"):
+            raise JobSkipped(out["skipped"])
+        return out
 
     async def x_opps(ctx: JobContext) -> dict[str, Any]:
         agent_id = get_agent_config(ctx.db).id
@@ -639,6 +970,46 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 s.job_newsdesk_seconds, newsdesk_tick, initial_delay_seconds=120, timeout_seconds=240),
         JobSpec("newsdesk.telegram", "News Desk: Telegram", "Post verified crypto stories to the announcement channel through the Price Chat bot, within its limits (Admin › X › News Desk)",
                 s.job_newsdesk_telegram_seconds, newsdesk_telegram, initial_delay_seconds=60, timeout_seconds=150),
+        # the Terminal's market lane (app/newsdesk/marketlane): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
+        JobSpec("newsdesk.retractions", "News Desk: approved retractions", "Owner-approved deletions of published posts, through Corrections (audited)",
+                120, approved_retractions, initial_delay_seconds=45, timeout_seconds=120),
+        JobSpec("newsdesk.findings", "Terminal: original findings", "Unexplained moves, records, anomalies, divergences, flow, narratives and Growth originals into one approval queue; Community Radar (internal)",
+                300, findings_pass, initial_delay_seconds=120, timeout_seconds=240),
+        # the Intelligence Radar (app/radar): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change; RADAR_MODE gates it
+        JobSpec("newsdesk.radar", "Terminal: Intelligence Radar", "Remembers what Terminal sees (180 days, compact metadata), threads developing stories, finds narratives and contradictions, compares with the benchmark desks; AI on the owner's PC only, after the AI editor. Never publishes",
+                300, radar_pass, initial_delay_seconds=150, timeout_seconds=240),
+        JobSpec("newsdesk.radar_catalysts", "Terminal: Catalyst Radar calendars", "The Federal Reserve's FOMC calendar and the BEA's release dates (free official pages), every 6 hours; only with RADAR_MODE=shadow",
+                21600, radar_catalysts, initial_delay_seconds=240, timeout_seconds=90),
+        JobSpec("newsdesk.viral_discovery", "Terminal: Viral Radar discovery", "Targeted X searches only on the radar's most valuable live subjects (max 3 a day, top 3 authors, a same-day re-read of the leader): off until the owner turns on VIRAL_RADAR_READS; own caps ($0.50/day, $8/month), $10 of the month kept for the X experiment and posting, the posting reserve",
+                3600, viral_discovery, initial_delay_seconds=300, timeout_seconds=120),
+        JobSpec("newsdesk.reader_learning", "Readers: what they enjoy", "Lessons from the Telegram Statistics numbers you import (Terminal › AI Editor › "
+                "Readers): posts compared at equal age within their week, each lesson kept only while it would have ranked newer posts better; "
+                "shadow reports only, live adds a small ranking preference (EDITOR_READER_LEARNING). Nothing read, nothing spent",
+                86400, reader_learning, initial_delay_seconds=300, timeout_seconds=120),
+        JobSpec("newsdesk.x_learning", "X: engagement learning", "What gets engagement on Price Chat's X posts (topic, headline, names, "
+                "discussion, records, picture, time) at equal ages, distribution vs content, and the AI editor's shadow pattern weights. "
+                "Stored snapshots only, nothing spent, publishing unchanged", 86400, x_learning_report, initial_delay_seconds=240, timeout_seconds=300),
+        JobSpec("newsdesk.x_conversion_report", "X: follower-conversion audit", "Impressions, profile visits and follows by content type, logged (read only)",
+                21600, x_conversion_report, initial_delay_seconds=150, timeout_seconds=180),
+        JobSpec("newsdesk.x_engagement", "X: replies and engagement", "Replies to Price Chat's X posts (read only); drafted answers for approval during the engagement test",
+                1800, x_engagement, initial_delay_seconds=200, timeout_seconds=180),
+        JobSpec("newsdesk.market_lane", "Terminal: market lane", "Verified market moves to Telegram as they happen (Hyperliquid prices; off until TERMINAL_MARKET_FIRST is preview or live)",
+                s.job_market_lane_seconds, market_lane, initial_delay_seconds=90, timeout_seconds=150),
+        # the Terminal benchmark (app/terminal/benchmark): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs it with no env change
+        JobSpec("newsdesk.benchmark", "Terminal: benchmark", "Other news desks' public Telegram posts compared with ours: missed stories, delays, stories we broke first (reads t.me public previews only; off until TERMINAL_BENCHMARK=on)",
+                s.job_benchmark_seconds, benchmark, initial_delay_seconds=150, timeout_seconds=120),
+        # Telegram Pulse (app/pulse): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs them with no env change; PULSE_MODE and
+        # PULSE_OWN_METRICS gate them (both off by default)
+        JobSpec("newsdesk.pulse", "Telegram Pulse", "Trending Topics, Radar early themes, News Desk events the Terminal skipped and your /pulse submissions as one ranking: scope, verification (2 independent outlets or a primary source), our own draft through every gate and an adaptive limit. Shadow records what WOULD be published; approval waits for you. Never publishes on its own (off until PULSE_MODE)",
+                s.job_pulse_seconds, pulse, initial_delay_seconds=260, timeout_seconds=180),
+        JobSpec("newsdesk.pulse_metrics", "Telegram Pulse: own channel", "Our channel's subscriber count (hourly), reaction totals, views when PULSE_OWN_VIEWS, snapshots at 1/6/24/72 h (off until PULSE_OWN_METRICS)",
+                s.job_pulse_metrics_seconds, pulse_metrics, initial_delay_seconds=280, timeout_seconds=120),
+        JobSpec("newsdesk.daily_report", "Terminal: daily reports", "The owner's two daily Telegram reports at 08:00 UTC (operations and editorial), each once a day; never publishes",
+                600, daily_report, initial_delay_seconds=320, timeout_seconds=120),
+        JobSpec("newsdesk.editor", "Terminal: AI editor (shadow)", "The model decides which stories are worth publishing; deterministic checks verify; records what it would publish and when (never posts; off until TERMINAL_EDITOR=shadow)",
+                s.job_editor_seconds, editor, initial_delay_seconds=200, timeout_seconds=50),
+        JobSpec("newsdesk.editor_signals", "Terminal: AI editor primary signals", "SEC 8-K filings, exchange announcements and listings (OKX, Bybit, Upbit, Binance, Coinbase, Hyperliquid) and market moves, anomalies, records and cross-asset patterns from the market lane's readings, fed to the AI editor (never posts; off until TERMINAL_EDITOR=shadow)",
+                s.job_signals_seconds, editor_signals, initial_delay_seconds=230, timeout_seconds=90),
         JobSpec("newsdesk.metrics", "News Desk: post metrics", "Read impressions, likes and reposts of the last 3 days' posts (X charges per post read)",
                 86400, newsdesk_metrics, initial_delay_seconds=1800, timeout_seconds=120),
         # Trending Topics: under the newsdesk. prefix so production's SCHEDULER_ONLY_JOBS (which lists newsdesk.) runs it with no env change
@@ -646,6 +1017,11 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 s.job_trending_seconds, trending_tick, initial_delay_seconds=240, timeout_seconds=180),
         JobSpec("newsdesk.trending_metrics", "Trending Topics: post metrics", "Read impressions, likes, reposts and replies of the last 3 days' trend posts (owned reads)",
                 86400, trending_metrics, initial_delay_seconds=2400, timeout_seconds=120),
+        # X performance history (app/social/x_history): under newsdesk. so production's SCHEDULER_ONLY_JOBS runs them with no env change
+        JobSpec("newsdesk.x_history", "X performance history", "Metrics curve of every Price Chat X post at ~1 h, 6 h, 24 h, 72 h and 7 d (owned reads, 100 posts a request; never spends the posting reserve)",
+                s.job_x_history_seconds, x_history, initial_delay_seconds=420, timeout_seconds=180),
+        JobSpec("newsdesk.x_followers", "X followers (hourly)", "Price Chat's X followers, following and post count once an hour for the growth dashboard (one account read)",
+                s.job_x_followers_seconds, x_followers, initial_delay_seconds=480, timeout_seconds=60),
         JobSpec("x.own", "X: Price Chat's own posts", "Read Price Chat's own new X posts for Read & Earn (one incremental request, budgeted)",
                 s.job_x_own_seconds, x_own, initial_delay_seconds=90, timeout_seconds=120),
         JobSpec("x.opportunities", "X opportunities", "Find X posts where Price Chat could add value (suggestions only)", s.job_x_opportunities_seconds, x_opps, initial_delay_seconds=360),
@@ -658,116 +1034,6 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         JobSpec("growth.snapshots", "Growth snapshots", "Record Telegram member and message counts for the growth dashboard (free API)",
                 TELEGRAM_SNAPSHOT_SECONDS, growth_snapshots, initial_delay_seconds=150, timeout_seconds=120),
     ]
-
-    # --- Pokémon Vintage Market Cap ------------------------------------------------------------------------------
-    async def pokemon_snapshot(ctx: JobContext) -> dict[str, Any]:
-        import asyncio
-
-        from sqlalchemy import func as sa_func
-
-        from app.models.pokemon import PokemonPopulation, PokemonSale
-        from app.pokemon import service as pokemon
-
-        if not (ctx.db.scalar(select(sa_func.count()).select_from(PokemonSale)) or ctx.db.scalar(select(sa_func.count()).select_from(PokemonPopulation))):
-            raise JobSkipped("No Pokémon sales or population data yet (Pokémon › Data sources)")
-        return {"snapshots": await asyncio.to_thread(pokemon.snapshot, ctx.db, ctx.now)}  # off the event loop: the API keeps answering
-
-    async def pokemon_sync(ctx: JobContext) -> dict[str, Any]:
-        """Licensed provider syncs (eBay listings / sold items if granted, PriceCharting reference prices). Each provider on its own."""
-        from app.pokemon.sync import sync_all
-        from app.providers.pokemon import PROVIDERS
-
-        if not any(PROVIDERS[k](s).status()[0] for k in ("ebay", "pricecharting")):
-            raise JobSkipped("No eBay or PriceCharting credentials (Pokémon › Data sources). Manual imports work without them.")
-        out = await sync_all(ctx.db, s, getattr(runtime, "pokemon_transport", None))
-        # a provider that failed must not hide behind the job's "success": name it in the result and the log
-        problems = {k: (v.get("error") or v.get("skipped")) for k, v in out.items() if isinstance(v, dict) and (v.get("error") or v.get("skipped"))}
-        if problems:
-            logger.warning("Pokémon sync: some providers did not sync: %s", "; ".join(f"{k}: {v}" for k, v in problems.items())[:500])
-        return {**out, "problems": problems}
-
-    async def pokemon_pulse(ctx: JobContext) -> dict[str, Any]:
-        """Market Pulse sidebar: one budget-checked X recent search, only when an admin enabled auto-refresh."""
-        from app.pokemon import pulse
-        from app.security.credentials import x_credentials
-        from app.social.x_service import make_x_client
-
-        if not pulse.config(ctx.db).enabled:
-            raise JobSkipped("Market Pulse auto-refresh is off (Pokémon Market › Market Pulse ⚙)")
-        if not x_credentials(s).app_only:
-            raise JobSkipped("X is not connected")
-        client = make_x_client(ctx.db, s, runtime.x)
-        try:
-            out = await pulse.refresh(ctx.db, client, ctx.now, force=True)
-        finally:
-            await client.aclose()
-        if not out.get("ok"):
-            raise JobSkipped(str(out.get("error")))
-        return out
-
-    async def pokemon_catalog(ctx: JobContext) -> dict[str, Any]:
-        """Whole catalogue from Scrydex, refreshed weekly: each hourly run does the sets that are due (a few dozen at most)."""
-        from app.pokemon import bulk
-        from app.providers.pokemon import PROVIDERS
-
-        if not PROVIDERS["scrydex"](s).status()[0]:
-            raise JobSkipped("Scrydex isn't connected (Pokémon › Data sources)")
-        out = await bulk.sync(ctx.db, s, max_sets=s.pokemon_catalog_sets_per_run, transport=getattr(runtime, "pokemon_transport", None),
-                              max_requests=s.pokemon_catalog_requests_per_run)
-        if not out["summary"]["sets"] and not out["error"]:
-            raise JobSkipped("Every set was refreshed in the last 7 days")
-        return out["summary"]
-
-    async def pokemon_warm(ctx: JobContext) -> dict[str, Any]:
-        """Keep the market's PSA 10 rows (the homepage) computed, so no visitor waits for the ~50k-card build: refresh-ahead,
-        each run rebuilds them (and the other 15-minute values) before they expire, visitors keep the current ones meanwhile."""
-        import asyncio
-
-        from app.pokemon import market
-
-        # seconds of CPU: in a worker thread, so the event loop (every API request, the job timeout) keeps running meanwhile
-        return {"rows": await asyncio.to_thread(market.warm, ctx.db, ctx.now, s)}
-
-    async def pokemon_market_expire(ctx: JobContext) -> dict[str, Any]:
-        """Card Marketplace: testnet payments waiting for confirmations are checked again (read-only chain calls, only when
-        the testnet is on); unpaid reservations past their time go back on sale; expired offers close."""
-        from app.market import service as market_service
-
-        rechecked = market_service.recheck_pending(ctx.db, s)
-        return {**market_service.expire(ctx.db, ctx.now), "testnet_rechecked": rechecked}
-
-    async def pokemon_exchange(ctx: JobContext) -> dict[str, Any]:
-        """Paper Exchange (paper trading only): the reference oracle every 15 min, the simulated market maker re-quotes
-        every minute, members' equity snapshot once a day. Light: a few queries per market, no API calls."""
-        from sqlalchemy import func, select
-
-        from app.exchange import ledger as ex_ledger, maker as ex_maker, oracle as ex_oracle, views as ex_views
-        from app.models.exchange import ExEquitySnapshot, ExMarket
-
-        if not s.exchange_enabled:
-            raise JobSkipped("The Paper Exchange is retired (EXCHANGE_ENABLED is off); its data is kept")
-        ex_ledger.ensure_markets(ctx.db)
-        out: dict[str, Any] = {}
-        oldest = ctx.db.scalar(select(func.min(ExMarket.ref_at)))
-        if oldest is None or (ctx.now - oldest).total_seconds() >= 900:
-            out["oracle"] = ex_oracle.refresh_all(ctx.db, ctx.now)
-        out["maker"] = {k: v.get("placed", 0) for k, v in ex_maker.requote_all(ctx.db, ctx.now).items()}
-        from app.exchange import perps as ex_perps
-
-        out["perps"] = {k: {"placed": v["placed"], "funding": (v["funding"] or {}).get("rate_ppm"), "unwound": v["unwound"]}
-                        for k, v in ex_perps.tick(ctx.db, ctx.now).items()}
-        if ctx.db.scalar(select(ExEquitySnapshot.id).where(ExEquitySnapshot.day == ctx.now.date()).limit(1)) is None:
-            out["equity_snapshots"] = ex_views.snapshot_equity(ctx.db, ctx.now)
-        return out
-
-    async def pokemon_exchange_auto(ctx: JobContext) -> dict[str, Any]:
-        """Paper Exchange: the owner's SIMULATED AUTO-TRADER (off by default; labelled SIM). One settings read when off."""
-        from app.exchange import auto as ex_auto, maker as ex_maker
-
-        pruned = ex_maker.prune(ctx.db, ctx.now)  # always: the maker's dead quotes must never fill the volume again
-        if not s.exchange_enabled:
-            return {"retired": True, "pruned_quotes": pruned}
-        return {**ex_auto.tick(ctx.db, ctx.now), "pruned_quotes": pruned}
 
     async def brand_tick(ctx: JobContext) -> dict[str, Any]:
         """Brand Manager: plans, publishes and measures for every brand with AUTO on (light: no AI, no rendering here)."""
@@ -872,72 +1138,12 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         finally:
             await tg.aclose()
 
-    async def vault_sync(ctx: JobContext) -> dict[str, Any]:
-        """Price Chat Vault: each enabled eBay seller's listings through the Browse API (budgeted), so the storefront's
-        prices and availability stay within eBay's 6-hour freshness rule."""
-        from sqlalchemy import select as _select
-
-        from app.models.vault import VaultSource
-        from app.providers.pokemon import PROVIDERS
-        from app.vault import service as vault_service
-        from app.vault.sync import sync_ebay_seller
-
-        vault_service.ensure_sources(ctx.db, s)
-        if not PROVIDERS["ebay"](s).status()[0]:
-            raise JobSkipped("eBay isn't connected (Pokémon › Data sources: add the eBay App ID and Cert ID)")
-        out = {}
-        for src in ctx.db.scalars(_select(VaultSource).where(VaultSource.kind == "ebay_seller", VaultSource.enabled.is_(True))).all():
-            r = await sync_ebay_seller(ctx.db, s, src, transport=getattr(runtime, "pokemon_transport", None), now=ctx.now)
-            out[src.key] = {k: r.get(k) for k in ("status", "seen", "new", "eligible", "ended", "calls")}
-        return out
-
     async def invites_poll(ctx: JobContext) -> dict[str, Any]:
         """Invite Bot: read new messages in approved groups and private chats (activity, opt-ins, opt-outs). Sends nothing."""
         from app.invites import service as invites_service
 
         out = await invites_service.poll(ctx.db, s)
         return {**out, "auto_started": invites_service.maybe_auto_send(ctx.db, s)}  # Auto mode: send to whoever just asked
-
-    async def pokemon_portfolios(ctx: JobContext) -> dict[str, Any]:
-        """Pokémon Portfolio: fetch current Scrydex prices (incl. raw conditions) for held cards that have none yet (capped
-        credits), then re-price every portfolio and record today's snapshot. Batched: bounded memory."""
-        from sqlalchemy import select as sel
-
-        from app.models.portfolio import PokemonHolding
-        from app.pokemon import scrydex_sync
-        from app.portfolio import service as portfolio
-
-        from app.portfolio import prices
-
-        missing = sorted(set(ctx.db.scalars(sel(PokemonHolding.card_id).where(
-            PokemonHolding.removed_at.is_(None), (PokemonHolding.value_reason.in_(list(prices.NEEDS_FETCH))) | (PokemonHolding.value_source == "none")))))
-        fetched: dict[str, int] = {}
-        for cid in missing[:100]:  # at most 100 cards a run; each at most once a day (prices.ensure remembers)
-            r = await prices.ensure(ctx.db, s, cid, None, getattr(runtime, "pokemon_transport", None))
-            fetched[r] = fetched.get(r, 0) + 1
-        return {"fetched": fetched, **portfolio.refresh_all(ctx.db, ctx.now)}
-
-    async def pokemon_top100(ctx: JobContext) -> dict[str, Any]:
-        """Reassess Top 100 eligibility after data refreshes; fetch Scrydex history for near-misses (capped credits); snapshot."""
-        from app.pokemon import top100
-        from app.providers.pokemon import PROVIDERS
-
-        import asyncio
-
-        improved = None
-        if PROVIDERS["scrydex"](s).status()[0]:
-            improved = await top100.improve(ctx.db, s, transport=getattr(runtime, "pokemon_transport", None))
-        return {"improve": improved, **await asyncio.to_thread(top100.record, ctx.db, ctx.now)}  # may rebuild the 50k rows: off the loop
-
-    async def pokemon_sales(ctx: JobContext) -> dict[str, Any]:
-        """Weekly: the last 10 days of Scrydex sold listings for the Top 100 and its nearest candidates -> verified sales."""
-        from app.pokemon import scrydex_sales
-        from app.providers.pokemon import PROVIDERS
-
-        if not PROVIDERS["scrydex"](s).status()[0]:
-            raise JobSkipped("Scrydex isn't connected (Pokémon › Data sources)")
-        out = await scrydex_sales.sync(ctx.db, s, days=10, transport=getattr(runtime, "pokemon_transport", None), max_requests=s.ebay_cards_per_sync + 50)
-        return out["summary"]
 
     def _backup_target(ctx: JobContext) -> None:
         url = ctx.db.get_bind().url
@@ -995,7 +1201,11 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         from app import alerts
 
         await alerts.discover_owner_chat(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)  # no chat set: find it (30 min)
-        return await alerts.check_brand_accounts(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        out = await alerts.check_brand_accounts(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        out["invite_manager"] = await alerts.check_invite_manager(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        # the daily health digest (2026-11-29): the repetitive alerts of the last day in one message, from 05:00 UTC
+        out["digest"] = await alerts.send_digest(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
+        return out
 
     async def system_retention(ctx: JobContext) -> dict[str, Any]:
         """Delete rows past their retention window from tables that only grow (app/retention.py)."""
@@ -1019,6 +1229,27 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         out = await asyncio.to_thread(vpn.sync_all, ctx.db, ctx.now)
         # the owner hears once when a server goes offline / comes back / passes 90% of its capacity
         return {**out, **await alerts.check_vpn_servers(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)}
+
+    async def vpn_community(ctx: JobContext) -> dict[str, Any]:
+        """Kiwi VPN free for the community (app/vpn/community.py): refreshes the cached "is this Passport's Telegram in the group"
+        answer for members with devices, so the 5-minute sync never asks Telegram itself."""
+        from app.vpn import community
+        from app.vpn import service as vpn
+
+        if not vpn.community_only():
+            raise JobSkipped("VPN_FREE_SCOPE is everyone: no membership to check")
+        if not vpn.settings(ctx.db).enabled:
+            raise JobSkipped("Kiwi VPN is closed (Admin › Kiwi VPN)")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram is not configured")
+        pairs = community.due(ctx.db, ctx.now)
+        if not pairs:
+            return {"checked": 0, "in": 0, "out": 0, "errors": 0}
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return await community.check(ctx.db, client, pairs, ctx.now)
+        finally:
+            await client.aclose()
 
     async def vpn_reconcile(ctx: JobContext) -> dict[str, Any]:
         """Kiwi VPN: a lost webhook mustn't lose a payment (app/vpn/billing.py). Does nothing until there are keys and an unfinished payment."""
@@ -1055,6 +1286,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 3600, vpn_reminders, initial_delay_seconds=400, timeout_seconds=240),
         JobSpec("vpn.sync", "Kiwi VPN: server sync", "Every 5 min: reads each VPN server's agent (online, handshakes, this month's bytes), re-adds members' missing peers, removes peers nobody owns and revokes devices of members who no longer qualify (rank dropped, banned). No traffic logs",
                 300, vpn_sync, initial_delay_seconds=100, timeout_seconds=240),
+        JobSpec("vpn.community", "Kiwi VPN: community check", "Every 10 min, while free access is for community members (VPN_FREE_SCOPE=community): asks Telegram whether each member with Kiwi VPN devices is still in the community group, once every 6 hours each (getChatMember on their own linked Telegram id only; no member list is read or kept). The sync uses the stored answer. Telegram down: the last answer stays",
+                600, vpn_community, initial_delay_seconds=80, timeout_seconds=240),
         JobSpec("system.alerts", "Owner alerts", "Every 10 min: tells the owner on Telegram (Settings › Background jobs › Owner alerts) when a Brand Manager TikTok account is expired or disconnected while AUTO is on, or Brand Manager stops publishing by itself (AUTO blocked or failing, videos past their posting time, failed sends); failing jobs are reported as they happen",
                 600, system_alerts, initial_delay_seconds=240, timeout_seconds=60),
         JobSpec("system.backup", "Nightly database backup", "Daily: a consistent copy of the whole database, integrity-checked, gzip-compressed into the private storage bucket (separate from the server's volume); the newest 14 are kept",
@@ -1063,20 +1296,13 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 3600, system_backup_check, initial_delay_seconds=1200, timeout_seconds=120),
         JobSpec("system.restore_test", "Weekly backup restore test", "Weekly: downloads the newest database backup into a temporary folder, gunzips it, runs SQLite's full integrity check, reads its migration version and counts members and Kiwi VPN rows; the owner hears on Telegram if it fails. Never opens the live database",
                 7 * 86400, system_restore_test, initial_delay_seconds=5400, timeout_seconds=1800, retry_failed_seconds=86400),
-        JobSpec("system.retention", "Data retention", "Daily: deletes old rows from tables that only grow (Brand Manager log and metrics, referral clicks, skipped /signal ideas, finished price alerts, activity log, expired member sessions, read notifications, card-scan records, Pokémon sync run logs, Exchange oracle history thinned to a day's last, usage tallies), at most 5,000 per table a run; anything still in use or counted in all-time stats is kept (app/retention.py)",
+        JobSpec("system.retention", "Data retention", "Daily: deletes old rows from tables that only grow (Brand Manager log and metrics, referral clicks, skipped /signal ideas, finished price alerts, activity log, expired member sessions, read notifications, usage tallies), at most 5,000 per table a run; anything still in use or counted in all-time stats, and the retired Pokémon features' history, is kept (app/retention.py)",
                 86400, system_retention, initial_delay_seconds=1500, timeout_seconds=600),
-        JobSpec("pokemon.sales", "Pokémon verified sales (Scrydex sold listings)", "Weekly: completed sales of the Top 100 and nearby cards, each matched to the exact card + grade (~150 credits)",
-                7 * 86400, pokemon_sales, initial_delay_seconds=2400, timeout_seconds=900),
-        JobSpec("pokemon.top100", "Pokémon Top 100 assessment", "Every 6 h: re-checks every vintage card's PSA 10 data quality, fills missing Scrydex history for the closest candidates (capped credits) and snapshots the Top 100",
-                21600, pokemon_top100, initial_delay_seconds=1800, timeout_seconds=900),
-        JobSpec("pokemon.portfolios", "Pokémon Portfolio valuations", "Every 6 h: re-prices every portfolio from the market's data, fetches prices for held cards that have none (≤100 credits), records today's value snapshot",
-                21600, pokemon_portfolios, initial_delay_seconds=900, timeout_seconds=900),
-        JobSpec("pokemon.market_expire", "Card Marketplace expiries", "Every 2 min: releases unpaid reservations and closes expired offers",
-                120, pokemon_market_expire, initial_delay_seconds=60, timeout_seconds=120),
         JobSpec("brand.tick", "Brand Manager automation", "Every minute: plans TikTok videos for the next posting slots (topic discovery + research), queues them for the AI workers, sends finished videos to TikTok through the authorized flow, checks TikTok's processing status, collects analytics every 6 h",
                 s.bm_tick_seconds, brand_tick, initial_delay_seconds=75, timeout_seconds=170),
         JobSpec("tradingos.lunch_bot", "Earn › Arbitrage › Lunch Bot (paper)", "Every minute: reads pump.fun's newest launches and their bonding curves on Solana, paper-buys launches with early momentum and closes them at graduation, target, stop or timeout at real on-chain prices; every 10 runs measures the curve-to-pool price gap of recent graduations. Never signs or sends a transaction",
-                60, lunch_bot, initial_delay_seconds=90, timeout_seconds=55),
+                60, lunch_bot, initial_delay_seconds=90, timeout_seconds=55,
+                own_lane=True),  # its own loop: its DB work runs in a thread, and behind the one-at-a-time lane it starved
         JobSpec("tradingos.autodelete", "Trading OS: main-chat tidy-up", "Every minute: deletes the bot's own messages in the main chat a few minutes after they were sent (Admin › Trading OS; 0 = off). Bot Chat and private chats are never touched",
                 60, autodelete, initial_delay_seconds=50, timeout_seconds=50),
         JobSpec("tradingos.vortex_expire", "Trading OS: Vortex trade-check expiry", "Every 20 s: a /help <trade> check Vortex hasn't answered within 60 s gets the bot's own assessment instead (a late answer from Vortex is then ignored)",
@@ -1091,25 +1317,140 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 600, funding_alerts, initial_delay_seconds=240, timeout_seconds=120),
         JobSpec("brand.trends", "Brand Manager trend scan", "Every 30 min: reads today's headlines from crypto and finance outlets (CoinDesk, Cointelegraph, Decrypt, The Block, CNBC, MarketWatch, FT, BBC Business) and CoinGecko's most-searched coins, and counts which words are new or rising against the past 7 days, for Content Studio's topics and scripts",
                 1800, brand_trends, initial_delay_seconds=120, timeout_seconds=120),
-        JobSpec("vault.sync", "Price Chat Vault: eBay seller sync", "Every 3 h: reads each approved seller's Japanese fixed-price listings through eBay's Browse API (within a daily call budget), classifies vintage cards for review, and re-checks approved listings' price and availability",
-                s.vault_sync_seconds, vault_sync, initial_delay_seconds=180, timeout_seconds=600),
-        JobSpec("pokemon.exchange", "Pokémon Paper Exchange", "Every minute: the simulated market maker re-quotes spot and perps around the reference, perp funding hourly, liquidations and the insurance fund's unwind; the reference oracle every 15 min; members' equity snapshot daily (paper trading only, no API calls)",
-                60, pokemon_exchange, initial_delay_seconds=45, timeout_seconds=55),
-        JobSpec("pokemon.exchange.auto", "Exchange auto-trader", "Every 15 s while the owner has it on: moves each card's simulated price path and the labelled SIMULATED AUTO-TRADER takes a few of the maker's quotes so charts form (paper trading only; off by default)",
-                15, pokemon_exchange_auto, initial_delay_seconds=30, timeout_seconds=14),
         JobSpec("invites.poll", "Invite Bot monitor", "Every 3 min: reads approved groups and private chats for activity, opt-ins and opt-outs; in Auto mode starts sending to people who asked",
                 180, invites_poll, initial_delay_seconds=90, timeout_seconds=170),
-        JobSpec("pokemon.warm", "Pokémon market cache", "Every 10 min: keeps the market homepage's rows computed (no API calls)",
-                600, pokemon_warm, initial_delay_seconds=20, timeout_seconds=300),
-        JobSpec("pokemon.catalog", "Pokémon catalogue refresh (Scrydex)", "Hourly: refreshes the sets whose prices are older than 7 days (all English + Japanese cards, ~480 credits a week)",
-                s.job_pokemon_catalog_seconds, pokemon_catalog, initial_delay_seconds=1200, timeout_seconds=900),
-        JobSpec("pokemon.pulse", "Pokémon Market Pulse (X)", "Every ~15 min when enabled: one budget-checked X search for card-market posts (sidebar only, never prices)",
-                s.job_pokemon_pulse_seconds, pokemon_pulse, initial_delay_seconds=300, timeout_seconds=60),
-        JobSpec("pokemon.snapshot", "Pokémon price snapshots", "Once a day: each card + grade's market price, confidence, population, est. market cap and volume (Price Chat's own history)",
-                s.job_pokemon_snapshot_seconds, pokemon_snapshot, initial_delay_seconds=600, timeout_seconds=300),
-        JobSpec("pokemon.sync", "Pokémon data sync", "Import sales / prices / population from connected, licensed Pokémon data providers",
-                s.job_pokemon_sync_seconds, pokemon_sync, initial_delay_seconds=900, timeout_seconds=600),
     ]
+    if s.intel_enabled:  # Terminal Intelligence Engine channel: OFF by default, and then not even registered (docs/intelligence/)
+        async def intel_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.intel import router as intel_router
+
+            out = await intel_router.tick(ctx.db, ctx.now, s)
+            if s.intel_shadow_enabled:  # the semantic gate's shadow rows whose analysis landed (app/intel/gate): never changes a post
+                from app.intel import gate
+
+                out = {**out, "shadow": gate.refresh(ctx.db, ctx.now, s)}
+            return out
+
+        specs.append(JobSpec("intel.tick", "Intelligence: PC/cloud router", "Expire the PC worker's leases and answer what it didn't (Claude under the daily AI cap, else today's rules). Analysis only: never publishes",
+                             s.intel_tick_seconds, intel_tick, initial_delay_seconds=30, timeout_seconds=300))
+    elif s.intel_shadow_enabled:  # shadow only: analyses queued while intel was on still land on their rows
+        async def intel_shadow(ctx: JobContext) -> dict[str, Any]:
+            from app.intel import gate
+
+            return gate.refresh(ctx.db, ctx.now, s)
+
+        specs.append(JobSpec("intel.shadow", "Intelligence: semantic gate shadow", "Fills in what the shared semantic gate would have decided for the candidates both lanes judged, from finished analyses. Shadow only: never publishes, holds or rejects",
+                             300, intel_shadow, initial_delay_seconds=60, timeout_seconds=120))
+    if s.growth_collect_enabled:  # Growth Engine G0 Market Memory: OFF by default, and then not even registered (docs/growth/)
+        async def growth_collect(ctx: JobContext) -> dict[str, Any]:
+            import asyncio
+
+            from app.growth import collectors
+
+            return await asyncio.to_thread(collectors.collect, ctx.db, settings=s)
+
+        specs.append(JobSpec("growth.collect", "Growth Engine: Market Memory", "Every 6 h: stores complete daily values from public, licence-cleared sources (Hyperliquid candles and funding, alternative.me Fear & Greed), rolls up the open-interest snapshots before their 35-day pruning and computes breadth. Idempotent; sources not cleared never run in production. Never publishes",
+                             21600, growth_collect, initial_delay_seconds=600, timeout_seconds=3600, retry_failed_seconds=1800))
+    if s.growth_enabled:  # Growth Engine G1 Originals queue: OFF by default
+        async def growth_originals(ctx: JobContext) -> dict[str, Any]:
+            import asyncio
+
+            from app.growth import drafts
+
+            from app.growth import performance
+
+            out: dict[str, Any] = {"writer": drafts.apply_writer_results(ctx.db)}
+            linked = performance.auto_link(ctx.db, ctx.now)  # G3: approved Originals the owner has posted, matched to their X post (no X read)
+            if linked:
+                out["linked"] = linked
+            # once a day after 02:00 UTC, and once more on the day a new detector set (drafts.GENERATOR) is deployed
+            if ctx.trigger == "manual" or (ctx.now.hour >= 2 and not drafts.generated_today(ctx.db, ctx.now)):
+                out["generated"] = await asyncio.to_thread(drafts.generate, ctx.db, settings=s, now=ctx.now)
+            return out
+
+        specs.append(JobSpec("growth.originals", "Growth Engine: Originals drafts", "Hourly: once a day (after 02:00 UTC) runs the detectors over Market Memory and queues the best findings as drafts in Admin › X › Originals, with their numbers, calculation and chart; applies the writer's wording when it passes the figures gate. Approval only marks a draft approved: never publishes",
+                             3600, growth_originals, initial_delay_seconds=1500, timeout_seconds=900))  # after growth.collect (600 s) has stored today
+    if s.predictions_mode != "off":  # Price Chat Predictions (app/predictions): not even registered while the feature flag is off
+        async def predictions_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.predictions import engine
+
+            client = make_client(s, runtime.telegram.transport) if s.telegram_configured else None
+            try:
+                return await engine.tick(ctx.db, s, client, ctx.now)
+            finally:
+                if client is not None:
+                    await client.aclose()
+
+        specs.append(JobSpec("predictions.tick", "Price Chat Predictions", "Every minute: opens the daily (13:30 UTC) and weekly (Monday) "
+                             "Bitcoin calls and posts them, keeps the vote count current, locks them, settles them from two matching reads of the "
+                             "Hyperliquid daily close and writes Predictor XP (never rank or money XP). PREDICTIONS_MODE preview posts to the test chat only",
+                             60, predictions_tick, initial_delay_seconds=90, timeout_seconds=240))
+    if s.kiwi_reconnect_mode != "off":  # Kiwi Reconnect (app/community/reconnect.py): not even registered while off
+        async def reconnect_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.community import reconnect
+
+            client = make_client(s, runtime.telegram.transport) if s.telegram_configured else None
+            try:
+                return await reconnect.tick(ctx.db, s, client, ctx.now)
+            finally:
+                if client is not None:
+                    await client.aclose()
+
+        specs.append(JobSpec("community.reconnect", "Kiwi Reconnect", "Every 5 minutes: at two random times a day inside the owner's windows, "
+                             "picks one member of the community group who took part before but has been quiet for 14+ days and tags them once with "
+                             "a friendly question (shadow: drafts only). Never the same person within 60 days; never a DM or a follow-up; opt-out "
+                             "by button or /reconnect_off. Tracks replies and returns for 7 days",
+                             300, reconnect_tick, initial_delay_seconds=240, timeout_seconds=120))
+    if s.growth_center_mode == "on":  # Growth Center, measurement only (app/growth_center): not even registered while off
+        async def growth_center_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.growth_center import service as gc
+
+            return gc.tick(ctx.db, ctx.now)  # no Telegram client: this job cannot send anything
+
+        specs.append(JobSpec("growth_center.tick", "Growth Center (measurement only)", "Every hour: forgets yesterday's website visitor keys "
+                             "and their salt, refreshes the lessons drawn from first-party numbers (fixed rules, no AI) and gives the before/after "
+                             "verdict of lessons marked as applied. Never sends a message; never changes XP, ranks, rewards or money",
+                             3600, growth_center_tick, initial_delay_seconds=300, timeout_seconds=300))
+    if s.gummy_life_mode != "off":  # GUMMY Life Support (app/gummy_game): not even registered while off
+        async def gummy_life_tick(ctx: JobContext) -> dict[str, Any]:
+            from app.gummy_game import service as gummy_life
+
+            client = make_client(s, runtime.telegram.transport) if s.telegram_configured else None
+            try:
+                return await gummy_life.tick_job(ctx.db, client, s)
+            finally:
+                if client is not None:
+                    await client.aclose()
+
+        specs.append(JobSpec("community.gummy_life", "GUMMY Life Support", "Every minute: time passes for the community's shared GUMMY "
+                             "(hunger, mood, random events, the daily boss and mission; nothing happens 00:00-07:00 Dubai) and the one game "
+                             "message in the group is brought up to date. Never posts a new message",
+                             60, gummy_life_tick, initial_delay_seconds=75, timeout_seconds=50))
+    if s.baked_life_mode != "off":  # BAKED (the same game, his own state): not even registered while off. "earn." jobs run on production
+        specs.append(JobSpec("earn.baked", "BAKED page: market sampler", "Read BAKED's live DEX figures and keep one price point a minute (24 h)", 60,
+                             earn_baked, initial_delay_seconds=50, timeout_seconds=30))
+        specs.append(JobSpec("earn.baked_trades", "BAKED buys and sells: reactions", "Every minute: new BAKED swaps on Solana with his reaction, in "
+                             "BAKED_TRADES_CHAT; more than 3 in a minute become one message. Off while the chat is empty or the launch check hasn't passed",
+                             60, earn_baked_trades, initial_delay_seconds=85, timeout_seconds=55))
+        specs.append(JobSpec("earn.baked_life", "BAKED: the game", "Every minute: time passes for the community's BAKED, his story, his game message. "
+                             "Live posts nothing until the launch check (token, market, Telegram rights) passes", 60, baked_life_tick,
+                             initial_delay_seconds=100, timeout_seconds=55))
+    if s.gummy_welcome_mode != "off":  # GUMMY Welcome payouts (app/members/gummy_welcome.py): not even registered while off
+        async def gummy_payouts(ctx: JobContext) -> dict[str, Any]:
+            import asyncio as _aio
+
+            from app.alerts import notify_owner
+            from app.members import gummy_welcome
+
+            out = await _aio.to_thread(gummy_welcome.payouts, ctx.db, s)
+            for text in out.pop("alerts", []):
+                await notify_owner(ctx.db, "gummy_welcome.payouts", text, settings=s)
+            return out
+
+        specs.append(JobSpec("community.gummy_welcome", "GUMMY welcome payouts", "Every 2 minutes, only once distribution is activated: "
+                             "confirms sent payouts, approves clean claims (flagged ones wait in Admin), and sends 100 GUMMY from the campaign "
+                             "wallet to each approved claim's verified wallet, within the daily cap. Recorded before sending, so never paid twice",
+                             120, gummy_payouts, initial_delay_seconds=150, timeout_seconds=110))
     for spec in specs:
         spec.describe = JOB_SUMMARIES.get(spec.name)
     return specs

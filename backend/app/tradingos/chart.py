@@ -152,7 +152,7 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
                  zones: list[dict[str, Any]] | None = None, walls: list[dict[str, Any]] | None = None,
                  twap: list[dict[str, Any]] | None = None, sources: list[str] | None = None, source: str = "Hyperliquid",
                  levels: tuple[float | None, float | None] | None = None, plan: Any = None, change: float | None = None,
-                 marks: list[tuple[float, str, bool]] | None = None) -> bytes:
+                 marks: list[tuple[float, str, bool]] | None = None, terminal: bool = False, status: str | None = None) -> bytes:
     """Candles with EMA 20/50 (+ EMA 100/200 with `ma`, Bollinger Bands with `bb`), an order-book depth profile on the right
     (`depth`), and stacked panels below: volume, RSI, MACD, funding (hourly rates, ms), open interest (ms, USD), CVD
     (cvd: structure.cvd()), aggregated OI (aggoi: structure.open_interest()) and reported liquidations (liq). On the price
@@ -161,7 +161,12 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
     Indicators are computed over all the candles given and the last `show` are drawn. Large text for phone screens.
     Always: the last price as a tagged line on the axis. With `levels` (support, resistance) dashed level lines, with `plan`
     (signals.Watch) the entry zone, stop and target on the right (TP1 and TP2 when the plan has a tp2), with `change` the
-    24h move as a coloured badge, with `marks` (price, label, long?) dashed trigger lines: a /signal WAIT card's levels."""
+    24h move as a coloured badge, with `marks` (price, label, long?) dashed trigger lines: a /signal WAIT card's levels.
+    `terminal` (/chart, owner 2026-12-05: "compact, premium mobile-first market terminal"): a taller price panel with wider
+    candles, support / resistance tagged on the price axis (never overlapping each other or the last price), and the plan
+    drawn by what it is: an active signal (`plan.full`) as solid shaded entry / stop / target zones under a LONG or SHORT
+    badge; a watch idea as dashed outlines only, muted, under a WATCH badge (no shading: it is not a setup). `status`
+    ("LONG" / "SHORT" active, "WATCH", "WAIT") names the badge; a WAIT with no idea gets a plain WAIT badge."""
     from app.tradingos import indicators as ind
 
     if len(candles) < 2:
@@ -171,8 +176,8 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
     vis = candles[-show:]
     off = len(candles) - len(vis)
     w = 1600 if wide else 1200
-    price_h = 560 if wide else 520
-    top_pad, gap, foot = 92, 14, 46
+    price_h = (640 if wide else 600) if terminal else (560 if wide else 520)
+    top_pad, gap, foot = (100 if terminal else 92), 14, 46
     foot += 22 * len(sources or [])
     h = top_pad + price_h + sum(PANEL_H[k] + gap for k, _ in panels) + foot
     img = Image.new("RGB", (w, h), BG)
@@ -212,8 +217,11 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
 
     if ax.log:
         d.text((w - PAD_R + 8, py0 - 30), "LOG SCALE", fill=MUTED, font=_font(14))
+    axis_tags = _axis_tags(vis[-1], levels, lo, hi, y, py0, py1) if terminal else []
     for p in ax.ticks(6):
         d.line([(x0, y(p)), (xr + depth_w, y(p))], fill=GRID)
+        if any(abs(y(p) - at) < 24 for at, *_ in axis_tags):  # a tag sits there: the tick's number would show half-covered
+            continue
         d.text((w - PAD_R + 8, y(p) - 9), fmt_price(p), fill=MUTED, font=_font(17))
     if heat:  # recorded resting liquidity: each snapshot paints its bins until the next one (at most 6 minutes)
         layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -232,15 +240,18 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
     if bands:
         for k, width in ((1, 2), (2, 2), (0, 1)):
             _line(d, [(cx(i), y(b[k]) if b else None) for i, b in enumerate(bands)], BB_C, width)
-    wm = _font(96 if wide else 80)  # a faint mark behind the candles
-    d.text(((x0 + x1) / 2, (py0 + py1) / 2), "PRICE CHAT", fill=(16, 21, 19), font=wm, anchor="mm")
+    if not terminal:  # (terminal: a translucent wordmark over the candles, drawn after them)
+        wm = _font(96 if wide else 80)  # a faint mark behind the candles
+        d.text(((x0 + x1) / 2, (py0 + py1) / 2), "PRICE CHAT", fill=(16, 21, 19), font=wm, anchor="mm")
     if not heat and not volume_panel(panels):  # a light volume profile along the bottom of the price panel
         vmax = max((c.v for c in vis), default=0) or 1.0
         for i, c in enumerate(vis):
             vh = (py1 - py0) * 0.14 * c.v / vmax
             d.rectangle([cx(i) - step * 0.31, py1 - vh, cx(i) + step * 0.31, py1], fill=(16, 52, 38) if c.c >= c.o else (60, 24, 24))
     plan_x = x1 + 4
-    if plan is not None:  # entry zone, stop and target over the last part of the chart
+    if plan is not None and terminal:
+        d = _terminal_zones(img, d, plan, plan_x, xr, y, w, h)
+    elif plan is not None:  # entry zone, stop and target over the last part of the chart
         layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         ld = ImageDraw.Draw(layer)
         e_lo, e_hi = min(plan.entry), max(plan.entry)
@@ -251,7 +262,12 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
                      [plan_x, min(y(plan.stop), y(e_hi)), xr, max(y(plan.stop), y(e_hi))], fill=(*STOP, 34))
         d = _blend(img, layer)
     tags: list[tuple[tuple[float, float], str, tuple[int, int, int]]] = []  # labels drawn last, over the candles
-    if levels:  # support / resistance as dashed lines, labelled on the left
+    if levels and terminal:  # support / resistance: dashed lines, their tags on the price axis (_axis_tags)
+        for px_, colour in ((levels[0], LEVEL_S), (levels[1], LEVEL_R)):
+            if px_ and lo <= px_ <= hi:
+                for xx in range(int(x0), int(xr), 18):
+                    d.line([(xx, y(px_)), (xx + 10, y(px_))], fill=colour, width=2)
+    elif levels:  # support / resistance as dashed lines, labelled on the left
         for px_, colour, name in ((levels[0], LEVEL_S, "S"), (levels[1], LEVEL_R, "R")):
             if px_ and lo <= px_ <= hi:
                 for xx in range(int(x0), int(xr), 16):
@@ -263,10 +279,11 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
             for xx in range(int(x0), int(xr), 22):
                 d.line([(xx, y(px_)), (xx + 12, y(px_))], fill=colour, width=2)
             tags.append(((xr - 8 - d.textlength(f"{name} {fmt_price(px_)}", font=_font(17)), y(px_) - 22), f"{name} {fmt_price(px_)}", colour))
-    body = max(1.0, step * 0.62)
+    body = max(1.0, step * (0.7 if terminal else 0.62))
+    wick = 2 if terminal and step >= 10 else 1
     for i, c in enumerate(vis):
         colour = UP if c.c >= c.o else DOWN
-        d.line([(cx(i), y(c.h)), (cx(i), y(c.l))], fill=colour, width=1)
+        d.line([(cx(i), y(c.h)), (cx(i), y(c.l))], fill=colour, width=wick)
         top, bot = y(max(c.o, c.c)), y(min(c.o, c.c))
         d.rectangle([cx(i) - body / 2, top, cx(i) + body / 2, max(bot, top + 1)], fill=colour)
     legend: list[tuple[str, tuple[int, int, int]]] = []
@@ -422,7 +439,10 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
             d.text((w - PAD_R + 8, sy(vlo) - 9), _usd(vlo), fill=MUTED, font=_font(14))
         yy += ph + gap
 
-    if plan is not None:  # the plan's prices, tagged on the right of the zone
+    if terminal:
+        _terminal_plan_labels(d, plan, plan_x, xr, y, py0, py1)
+        _badge(d, xr, 70, plan, status)
+    elif plan is not None:  # the plan's prices, tagged on the right of the zone
         two = getattr(plan, "tp2", None)
         rows = ((plan.target, TARGET, "TP1"), (two, TARGET, "TP2"), (sum(plan.entry) / 2, ENTRY, "ENTRY"), (plan.stop, STOP, "SL")) if two else \
             ((plan.target, TARGET, "TARGET"), (sum(plan.entry) / 2, ENTRY, "ENTRY"), (plan.stop, STOP, "STOP"))
@@ -438,8 +458,16 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
     yl = y(last.c)
     for xx in range(int(x0), int(xr), 10):  # the last price: a dotted line and a filled tag on the axis
         d.line([(xx, yl), (xx + 4, yl)], fill=tag_c, width=1)
-    d.rectangle([w - PAD_R + 2, yl - 13, w - 6, yl + 13], fill=tag_c)
-    d.text((w - PAD_R + 8, yl), fmt_price(last.c), fill=BG, font=_font(17), anchor="lm")
+    if terminal:
+        for at, text, colour, filled in axis_tags:  # last price filled, support / resistance outlined, spaced apart
+            if filled:
+                d.rectangle([w - PAD_R + 2, at - 13, w - 6, at + 13], fill=colour)
+            else:
+                d.rectangle([w - PAD_R + 2, at - 13, w - 6, at + 13], fill=BG, outline=colour, width=2)
+            d.text((w - PAD_R + 8, at), text, fill=BG if filled else colour, font=_font(16), anchor="lm")
+    else:
+        d.rectangle([w - PAD_R + 2, yl - 13, w - 6, yl + 13], fill=tag_c)
+        d.text((w - PAD_R + 8, yl), fmt_price(last.c), fill=BG, font=_font(17), anchor="lm")
     tf = _font(32)
     d.text((PAD_L, 14), title, fill=TEXT, font=tf)
     if change is not None:  # the 24h move as a coloured badge after the title
@@ -456,7 +484,120 @@ def render_study(candles: list[Candle], title: str, subtitle: str, *, show: int,
     stamp = datetime.fromtimestamp(vis[-1].t / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     for i, line in enumerate(sources or []):  # what each structure layer is and where it came from, on the picture itself
         d.text((PAD_L, h - 32 - 22 * (len(sources or []) - i)), line, fill=MUTED, font=_font(15))
-    d.text((PAD_L, h - 32), f"Candles: {source} · {stamp} · Price Chat", fill=MUTED, font=_font(15))
+    if terminal:  # subtle branding: a small wordmark in the footer, bottom right, never over the candles
+        d.text((PAD_L, h - 32), f"Candles: {source} · {stamp}", fill=MUTED, font=_font(15))
+        d.text((w - 20, h - 33), "PRICE CHAT", fill=(120, 132, 128), font=_font(15), anchor="ra")
+    else:
+        d.text((PAD_L, h - 32), f"Candles: {source} · {stamp} · Price Chat", fill=MUTED, font=_font(15))
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- /chart terminal style (render_study(terminal=True))
+WATCH_C, WAIT_C = (214, 170, 80), (150, 158, 154)  # muted amber for a watch idea, grey for WAIT
+
+
+def _spread(want: list[float], lo: float, hi: float, gap: float) -> list[float]:
+    """Y positions as close as possible to `want` (sorted top to bottom) with at least `gap` between neighbours, inside
+    [lo, hi]: labels that never overlap."""
+    out: list[float] = []
+    for v in want:
+        out.append(max(v, out[-1] + gap) if out else max(v, lo))
+    if out and out[-1] > hi:  # pushed past the bottom: shift the run back up
+        out[-1] = hi
+        for i in range(len(out) - 2, -1, -1):
+            out[i] = min(out[i], out[i + 1] - gap)
+    return out
+
+
+def _axis_tags(last: Candle, levels: tuple[float | None, float | None] | None, lo: float, hi: float, y: Any, py0: float,
+               py1: float) -> list[tuple[float, str, tuple[int, int, int], bool]]:
+    """The price-axis tags (y, text, colour, filled): the last price (filled) and support / resistance (outlined, "S 60,812"),
+    spaced so none overlaps another."""
+    tags: list[tuple[float, str, tuple[int, int, int], bool]] = [(y(last.c), fmt_price(last.c), UP if last.c >= last.o else DOWN, True)]
+    for px_, colour, name in ((levels or (None, None))[0], LEVEL_S, "S"), ((levels or (None, None))[1], LEVEL_R, "R"):
+        if px_ and lo <= px_ <= hi:
+            tags.append((y(px_), f"{name} {_short_px(px_)}", colour, False))
+    tags.sort(key=lambda t: t[0])
+    ys = _spread([t[0] for t in tags], py0 + 14, py1 - 14, 30)
+    return [(yy, *t[1:]) for yy, t in zip(ys, tags)]
+
+
+def _short_px(v: float) -> str:
+    """60,812 · 23.41 · 0.8123: an axis tag keeps to the width of the axis."""
+    from app.tradingos.signalcard import px
+
+    return px(v)
+
+
+def _dashed_h(d: ImageDraw.ImageDraw, xa: float, xb: float, yy: float, colour: tuple[int, int, int], width: int = 2, dash: int = 9, gap: int = 7) -> None:
+    for xx in range(int(xa), int(xb), dash + gap):
+        d.line([(xx, yy), (min(xx + dash, xb), yy)], fill=colour, width=width)
+
+
+def _dashed_v(d: ImageDraw.ImageDraw, xx: float, ya: float, yb: float, colour: tuple[int, int, int], width: int = 2) -> None:
+    for yy in range(int(min(ya, yb)), int(max(ya, yb)), 16):
+        d.line([(xx, yy), (xx, min(yy + 9, max(ya, yb)))], fill=colour, width=width)
+
+
+def _terminal_zones(img: Image.Image, d: ImageDraw.ImageDraw, plan: Any, xa: float, xb: float, y: Any, w: int, h: int) -> ImageDraw.ImageDraw:
+    """An active signal: solid shaded entry, reward and risk zones. A watch idea: dashed outlines only, no shading."""
+    e_lo, e_hi = min(plan.entry), max(plan.entry)
+    long_ = plan.side == "LONG"
+    near_t, near_s = (e_hi, e_lo) if long_ else (e_lo, e_hi)  # the zone edge each leg starts from
+    if getattr(plan, "full", False):
+        layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ld = ImageDraw.Draw(layer)
+        ld.rectangle([xa, min(y(plan.target), y(near_t)), xb, max(y(plan.target), y(near_t))], fill=(*TARGET, 46))
+        ld.rectangle([xa, min(y(plan.stop), y(near_s)), xb, max(y(plan.stop), y(near_s))], fill=(*STOP, 46))
+        ld.rectangle([xa, y(e_hi), xb, y(e_lo)], fill=(*ENTRY, 96))
+        d = _blend(img, layer)
+        for px_, colour in ((plan.target, TARGET), (plan.stop, STOP), (e_lo, ENTRY), (e_hi, ENTRY)):
+            d.line([(xa, y(px_)), (xb, y(px_))], fill=colour, width=2)
+        return d
+    for px_ in (e_lo, e_hi):  # the idea's entry zone as a dashed box, stop and target as dashed lines, all muted
+        _dashed_h(d, xa, xb, y(px_), WATCH_C)
+    _dashed_v(d, xa, y(e_lo), y(e_hi), WATCH_C)
+    _dashed_v(d, xb - 1, y(e_lo), y(e_hi), WATCH_C)
+    _dashed_h(d, xa, xb, y(plan.target), (60, 140, 105))
+    _dashed_h(d, xa, xb, y(plan.stop), (150, 75, 75))
+    return d
+
+
+def _terminal_plan_labels(d: ImageDraw.ImageDraw, plan: Any, xa: float, xb: float, y: Any, py0: float, py1: float) -> None:
+    """The plan's prices in the zone column, spaced so they never overlap (ENTRY is the zone's middle: the reference entry)."""
+    if plan is None:
+        return
+    full = bool(getattr(plan, "full", False))
+    rows = [(plan.target, TARGET if full else (90, 190, 140), "TARGET"), (sum(plan.entry) / 2, ENTRY if full else WATCH_C, "ENTRY"),
+            (plan.stop, STOP if full else (210, 110, 110), "STOP")]
+    rows.sort(key=lambda r: y(r[0]))
+    ys = _spread([y(r[0]) - 11 for r in rows], py0 + 2, py1 - 24, 26)
+    f = _font(15)
+    for (px_, colour, name), at in zip(rows, ys):
+        text = f"{name} {_short_px(px_)}"
+        x = xa + 10
+        d.rectangle([x - 3, at - 1, x + d.textlength(text, font=f) + 3, at + 18], fill=BG)
+        d.text((x, at), text, fill=colour, font=f)
+
+
+def _badge(d: ImageDraw.ImageDraw, right: float, cy: float, plan: Any, status: str | None) -> None:
+    """Top right of the price panel: LONG / SHORT (filled: an active signal), WATCH (outlined amber: an idea, not a signal)
+    or WAIT (outlined grey)."""
+    status = status or ("WATCH" if plan is not None and not getattr(plan, "full", False) else (plan.side if plan is not None else "WAIT"))
+    f = _font(19)
+    if status in ("LONG", "SHORT"):
+        text, colour, filled = f"{status} · ACTIVE SIGNAL", UP if status == "LONG" else DOWN, True
+    elif status == "WATCH" and plan is not None:
+        text, colour, filled = f"WATCH · {plan.side} idea", WATCH_C, False
+    else:
+        text, colour, filled = "WAIT · no signal", WAIT_C, False
+    tw = d.textlength(text, font=f)
+    box = [right - tw - 24, cy - 15, right, cy + 15]
+    if filled:
+        d.rounded_rectangle(box, radius=8, fill=colour)
+        d.text((right - 12, cy), text, fill=BG, font=f, anchor="rm")
+    else:
+        d.rounded_rectangle(box, radius=8, fill=BG, outline=colour, width=2)
+        d.text((right - 12, cy), text, fill=colour, font=f, anchor="rm")

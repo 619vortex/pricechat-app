@@ -193,6 +193,7 @@ def sees(monkeypatch: pytest.MonkeyPatch) -> list[str]:
                 "what": "the subject, clearly"}
 
     monkeypatch.setattr(editor, "vision", vision)
+    monkeypatch.setattr(editor, "can_look", lambda settings=None: True)  # switched on and keyed: searched photos may be looked at
     return looked
 
 
@@ -217,7 +218,8 @@ async def test_a_controversy_shows_its_public_figure_only_in_a_neutral_photo(mon
     monkeypatch.setattr(photos, "fetch", fetch)
     _, meta = await clean.picture(ev("Nvidia hires Wachtell Lipton to investigate CEO Jensen Huang's affair"), now=AT)
     assert calls[0]["terms"] == ["Jensen Huang"] and calls[0]["sensitive"] is False  # the subject's own search
-    assert meta["title"] == "File:Jensen Huang at Computex 2025.jpg" and meta["layout"] == "photo"  # neutral, not the courtroom one
+    # neutral, not the courtroom one; a tall photo of the person is shown whole (clean-posts-v2), never cropped to a wide frame
+    assert meta["title"] == "File:Jensen Huang at Computex 2025.jpg" and meta["layout"] == "portrait"
     calls.clear()
     await clean.picture(ev("John Smith charged with fraud at Ohio exchange"), now=AT)
     assert all(c["sensitive"] for c in calls) and not any(c["terms"] == ["John Smith"] for c in calls)  # a private person: never
@@ -248,8 +250,9 @@ async def test_a_data_post_keeps_its_comparison_card() -> None:
 def test_style_setting_defaults_to_clean_and_can_go_back(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")
     assert network.state(db)["post_style"] == "clean"
-    assert network.configure(db, post_style="classic")["post_style"] == "classic"
-    assert network.configure(db, post_style="poster")["post_style"] == "classic"  # only the two known styles
+    assert network.configure(db, post_style="wire")["post_style"] == "wire"
+    assert network.configure(db, post_style="poster")["post_style"] == "wire"  # only the known styles
+    assert network.configure(db, post_style="classic")["post_style"] == "clean"  # the retired classic layout is clean (2026-12-08)
     assert network.configure(db, post_style="clean")["post_style"] == "clean"
 
 
@@ -332,7 +335,7 @@ def test_the_published_binance_story_caption_carries_no_bnb() -> None:
     assert "$BNB" not in clean.x_caption(c, LINKS, prefix="BREAKING:")
 
 
-def test_classic_brief_tickers_follow_the_same_rule() -> None:
+def test_the_desks_brief_tickers_follow_the_same_rule() -> None:
     from app.newsdesk import brief
 
     assert brief.tickers("US seizes $1.2B of North Korea's stolen Binance crypto") == []
