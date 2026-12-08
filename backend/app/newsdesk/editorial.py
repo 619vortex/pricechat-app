@@ -90,7 +90,7 @@ def names_in(title: str) -> set[str]:
 
 # --- types ---------------------------------------------------------------------------------------------------------
 
-FAMILY = {"hack": "incident", "scam": "incident", "failure": "incident", "move": "market", "liquidations": "market", "whale": "market", "recap": "market",
+FAMILY = {"hack": "incident", "scam": "incident", "failure": "incident", "move": "market", "liquidations": "market", "whale": "market",
           "controversy": "controversy", "macro": "macro", "etf": "flows", "flows": "flows", "geopolitics": "geopolitics", "regulation": "regulation",
           "corporate": "corporate", "structure": "structure"}
 WINDOW = {"market": timedelta(hours=24), "incident": timedelta(hours=72)}
@@ -153,15 +153,13 @@ def signature(ev: Any) -> dict[str, Any]:
     topic = ev.topic or ""
     text = f"{ev.title or ''} {ev.headline or ''}"
     kind = ev.kind or "news"
-    if kind in ("recap", "market") or (kind != "update" and topic in ("move", "liquidations")):
+    if kind == "market" or (kind != "update" and topic in ("move", "liquidations")):
         typ = "market"
     else:
         typ = FAMILY.get(topic, "news")
     subjects: set[str] = set()
     if typ == "market":
-        own = [*(f.get("assets") or []), *(f.get("recap_assets") or [])]
-        if f.get("name") and kind == "recap":
-            own.append(str(f["name"]))
+        own = list(f.get("assets") or [])
         subjects |= {canon(a) for a in own if a}
         if kind in ("news", "update") or not subjects:
             subjects |= assets_in(ev.title or ev.headline or "")
@@ -322,21 +320,6 @@ def delivery_gate(db: Any, ev: Any, now: datetime, platform: str | None = None) 
         # owner, 2026-11-23 (one decision pipeline): whether a story is worth a post is decided once, at release (app/newsdesk/importance).
         # Judging it again here with a different rule refused 8 released events on both platforms in a week, their slots used and nothing sent.
     return ""
-
-
-def record_skip(db: Any, now: datetime, entry: dict[str, Any]) -> None:
-    """A candidate the desk turned away as a repeat without making an event of it (the no-story market check): kept in the desk's state
-    (last 100) for the story history, so both platforms' record shows it."""
-    from app.models.newsdesk import NdSettings
-
-    row = db.get(NdSettings, 1)
-    if row is None:
-        return
-    skips = list((row.state or {}).get("story_skips") or [])
-    key = (entry.get("slot"), entry.get("subject"))
-    if any((x.get("slot"), x.get("subject")) == key for x in skips):
-        return
-    row.state = {**(row.state or {}), "story_skips": [*skips, {**entry, "at": now.isoformat()}][-100:]}
 
 
 def related(sig: dict[str, Any], old: dict[str, Any], age: timedelta) -> bool:

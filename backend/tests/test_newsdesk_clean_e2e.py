@@ -18,7 +18,7 @@ from app.newsdesk import telegram as lane
 from tests.test_newsdesk_breaking_e2e import DW, NATIONAL, SAYS_DW, SAYS_NATIONAL, _gpu_online, live  # noqa: F401 - the fixture
 from tests.test_newsdesk_clean import photo
 from tests.test_newsdesk_editorial import SLOT
-from tests.test_newsdesk_network_e2e import DW_URL, NAT_URL
+from tests.test_newsdesk_network_e2e import DW_URL, NAT_URL, as_paced
 from tests.test_newsdesk_render_queue import _picture
 
 TITLE = "Missile strike hits Saudi Aramco oil terminal at Ras Tanura"
@@ -40,7 +40,7 @@ async def _release_and_render(client: Any, db: Session, live: dict[str, Any]) ->
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
     await events.decide(db, at, quotes={}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False)
-    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
+    ev = as_paced(db, at)
     got = rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at + timedelta(seconds=5))
     rq.complete(db, got["id"], w, _picture(7), {"model": "Qwen/Qwen-Image-2512", "seconds": 73.0, "ocr": {"checked": True, "found": []},
                                                 "copy": {"draft": DRAFT, "ok": True, "problems": [], "model": "gpt-oss:20b", "seconds": 41.0}},

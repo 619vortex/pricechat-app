@@ -132,7 +132,7 @@ def brief(ev: Any) -> Brief:
         places = list(checks.places_in(head))
     except Exception:  # noqa: BLE001
         places = []
-    if kind in ("market", "recap"):
+    if kind == "market":
         f = getattr(ev, "facts", None) or {}
         return Brief("move", str(f.get("name") or f.get("coin") or ""), text=head, year=year, places=places)
     if kind == "data":

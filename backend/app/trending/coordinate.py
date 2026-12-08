@@ -165,17 +165,6 @@ def cap_problem(db: Session, s: TtSettings, now: datetime, *, incident: bool = F
     return None
 
 
-def next_slot(db: Session, now: datetime) -> datetime | None:
-    from app.newsdesk import events
-
-    nd = db.get(NdSettings, 1)
-    try:
-        times = events.slot_times(now, events.policy((nd.state if nd else None) or {}), back_hours=2)
-    except Exception:  # noqa: BLE001 - the News Desk's plan is advisory here
-        return None
-    return next((t for t in times if t > now), None)
-
-
 def spacing_problem(db: Session, s: TtSettings, now: datetime, *, incident: bool = False, fast: bool = False) -> str | None:
     gap = timedelta(minutes=min(s.newsdesk_gap_minutes, FAST_NEWSDESK_GAP_MINUTES) if fast else s.newsdesk_gap_minutes)
     statuses = _sent_statuses(db, s)
@@ -189,20 +178,10 @@ def spacing_problem(db: Session, s: TtSettings, now: datetime, *, incident: bool
     last_ev = _aware(db.scalar(select(func.max(NdEvent.released_at)).where(NdEvent.status == "released")), now)
     if last_ev is not None and now - last_ev < gap:
         return f"spacing: the News Desk released an event {int((now - last_ev).total_seconds() // 60)} min ago"
-    from app.newsdesk import events
-
-    nd = db.get(NdSettings, 1)
-    try:
-        times = events.slot_times(now, events.policy((nd.state if nd else None) or {}), back_hours=2)
-    except Exception:  # noqa: BLE001
-        times = []
-    near = [t for t in times if abs((t - now).total_seconds()) < gap.total_seconds()]
-    if near and not fast:  # a verified breaking event doesn't wait for a routine slot
-        return f"spacing: a News Desk slot is at {near[0]:%H:%M} UTC"
+    # the News Desk paces flexibly (no fixed slot times since 2026-12-04), so spacing is measured from its actual posts and releases above
     return None
 
 
 def summary(db: Session, s: TtSettings, now: datetime) -> dict[str, Any]:
-    nxt = next_slot(db, now)
-    return {"posts_24h": x_posts_today(db, s, now), "shared_cap": s.shared_daily_cap, "next_newsdesk_slot": nxt.isoformat() if nxt else None,
+    return {"posts_24h": x_posts_today(db, s, now), "shared_cap": s.shared_daily_cap,
             "desk_blocked": desk_blocked(db, now, s), "newsdesk_x_mode": "live" if newsdesk_live(db) else "dry_run", "x_live": x_live(db, s), "spacing": spacing_problem(db, s, now), "cap": cap_problem(db, s, now)}

@@ -38,7 +38,7 @@ def test_the_slot_goes_to_the_story_both_platforms_can_carry(db: Session, rules:
 def test_a_refused_story_alone_leaves_the_slot_open(db: Session, rules: None) -> None:
     bad = _news(db, "bad", GOSSIP, 43, OUT, age_min=5 * 60, peak=67)
     assert events.release(db, NOW, events.policy({})) is None
-    assert bad.status == "candidate" and events.slot_filled(db, SLOT, events.policy({})) is None
+    assert bad.status == "candidate"
     late = _news(db, "late", OIL, 60, OUT, now=NOW)
     assert events.release(db, NOW + timedelta(minutes=5), events.policy({})) is late  # the same slot, once a real story arrives
 
@@ -47,7 +47,7 @@ def test_a_refused_story_alone_leaves_the_slot_open(db: Session, rules: None) ->
 def test_a_platform_without_the_rules_still_gets_the_story(db: Session, rules: None, monkeypatch: pytest.MonkeyPatch, off: str) -> None:
     monkeypatch.setattr(get_settings(), off, "off")
     monkeypatch.setattr(tgformat, "news_problem", lambda db, ev, now, major="": "outside the channel's news scope (test)")  # one platform refuses
-    ev = _news(db, "z", CEASEFIRE, 43, OUT, age_min=5 * 60, peak=67)
+    ev = _news(db, "z", CEASEFIRE, 43, OUT, age_min=30, peak=67)  # fresh: flexible pacing refuses a five-hour-old story
     assert events.release(db, NOW, events.policy({})) is ev
 
 

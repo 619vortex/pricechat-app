@@ -28,7 +28,7 @@ const state = (over: Partial<Trending["settings"]> = {}, top: Partial<Trending> 
     reddit: { name: "Reddit", status: "unavailable", problem: "needs setup: add REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET", items: 0 },
     x_trends: { name: "X trends", status: "unavailable", plan: true, problem: "not available on your X plan (X answered 403)", items: 0 } },
   usage: { requests: { google: 2 }, cost_usd: {} }, topics: [TOPIC], queue: [POST], held: [HELD], published: [DONE],
-  coordination: { posts_24h: { newsdesk: 5, trending: 1, total: 6 }, shared_cap: 20, next_newsdesk_slot: "2026-11-14T12:00:00Z", desk_blocked: null, spacing: null, cap: null, newsdesk_x_mode: "dry_run", x_live: false },
+  coordination: { posts_24h: { newsdesk: 5, trending: 1, total: 6 }, shared_cap: 20, desk_blocked: null, spacing: null, cap: null, newsdesk_x_mode: "dry_run", x_live: false },
   learning: { measured_posts: 1, learning: false, needs: 5, weights: {}, totals: { impression_count: 1200, like_count: 40, retweet_count: 6, reply_count: 3 }, bounds: [0.8, 1.2],
     per_category: { crypto: { posts: 1, impressions: 1200, likes: 40, reposts: 6, replies: 3, rate: 0.0508 } } },
   writer: "rules", x: { configured: true, can_write: true, status: "connected", last_ok: null, last_error: null }, cost: { per_post_usd: 0.015, x_trends_per_request_usd: 0.01, x_post_read_usd: 0.005 }, ...top,

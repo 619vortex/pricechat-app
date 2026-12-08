@@ -166,12 +166,6 @@ async def compose(settings: Settings, ev: NdEvent, transport: Any = None, *, db:
     f = ev.facts or {}
     if FORMAT == "visual":
         return await compose_visual(ev, s, now, transport, db=db, settings=settings)
-    if ev.kind == "recap":  # the market check is written and checked when it's made (app/newsdesk/recap): text only, no card
-        if not f.get("telegram_html"):
-            return None, "the market check has no Telegram text"
-        return {"headline": ev.headline, "summary": "", "html": f["telegram_html"], "plain": f.get("telegram_plain") or "", "sources": ev.sources or [], "writer": "recap", "card": None,
-                "choice": {}, "link": f"event:{ev.id}", "title": ev.title, "source": "Price Chat", "fingerprint": checks.fingerprint(f"{ev.headline} {ev.key}"),
-                "label": ev.label, "evidence": ev.evidence}, ""
     recent = _recent_choices(s)
     b = events.brief_of(ev, now)
     f = ev.facts or {}
@@ -256,7 +250,7 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
     head = visual.post_headline(ev)
     src = visual.source_name(ev)
     plain = f"{head}\n\nSource: {src}"
-    style = network.post_style(desk_state) if ev.kind != "recap" else ""
+    style = network.post_style(desk_state)
     wire_html = ""
     if style == "wire" and pkg is None:  # the wire fallback: the outlet's headline in sentence case and its source, nothing else
         from app.newsdesk import wire
@@ -311,7 +305,7 @@ async def compose_visual(ev: NdEvent, s: NdTelegramSettings | None, now: datetim
     final_plain = pkg.telegram_plain if pkg is not None else plain
     from app.newsdesk import moveline
 
-    told_all = f"{network.source_text_of(ev, rows if ev.kind != 'recap' else [])} {f.get('told') or ''} {ev.title} {ev.summary} {moveline.rounded_figures(ev)}"
+    told_all = f"{network.source_text_of(ev, rows)} {f.get('told') or ''} {ev.title} {ev.summary} {moveline.rounded_figures(ev)}"
     problems = checks.final_gate(final_plain, told_all, str(meta.get("symbol") or ""), wire=style == "wire")
     from app.newsdesk import quality
 
@@ -533,7 +527,7 @@ async def tick(db: Session, settings: Settings, client: Any, now: datetime | Non
     if (paused := engine.automation_paused(db)):  # the Terminal's pause: nothing automatic, and no taking over the paused desk's decisions
         return done(skipped=paused)
     await _decide_if_desk_is_not(db, now, transport, quotes)
-    await events.alert_slots(db, now, events.policy(engine.settings_row(db).state or {}))
+    await events.alert_slots(db, now)
     handle = channel_handle(db)
     if not handle:
         return done(skipped="No announcement channel is set")

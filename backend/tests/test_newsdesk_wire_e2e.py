@@ -21,7 +21,6 @@ from tests.test_newsdesk_hardblock import _news
 @pytest.fixture(autouse=True)
 def _wire(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(network, "DEFAULT_STYLE", "wire")
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     monkeypatch.setattr(lane, "FORMAT", "visual")
     events._alerted.clear()
 
@@ -114,7 +113,9 @@ def _earlier_breaking(db: Session, hours: list[float]) -> None:
 
 def test_an_exceptional_measured_move_breaks_in_the_wire_style_only(db: Session) -> None:
     ev = _move(db, "m1")
-    assert events.release(db, BETWEEN, events.policy({"post_style": "clean"})) is None  # the older styles: moves wait for a slot
+    older = events.release(db, BETWEEN, events.policy({"post_style": "clean"}))
+    assert older is None or older.slot != "breaking"  # the older styles: a move is paced, never breaking
+    db.rollback()
     got = events.release(db, BETWEEN, events.policy({}))
     assert got is not None and got.id == ev.id and got.slot == "breaking" and "exceptional market move" in got.why
 
@@ -129,7 +130,7 @@ def test_an_exceptional_measured_move_breaks_in_the_wire_style_only(db: Session)
 def test_a_move_breaks_only_when_exceptional_strong_and_live(db: Session, why: str, kw: dict[str, Any]) -> None:
     _move(db, "m2", **kw)
     got = events.release(db, BETWEEN, events.policy({}))
-    assert got is None, why
+    assert got is None or got.slot != "breaking", why  # flexible pacing may still post it, never as breaking
 
 
 def test_a_major_move_has_no_daily_or_rolling_cap(db: Session) -> None:
@@ -172,13 +173,10 @@ def test_a_material_update_breaks_and_replies_to_its_original(db: Session) -> No
     up.kind, up.parent_id = "update", parent.id
     up.facts = {**up.facts, "development": "halted withdrawals"}
     db.commit()
-    # owner, 2026-11-23: only a verified MAJOR event breaks between slots. A material update that is not major (a withdrawal halt after a
-    # $40M hack: significant) no longer breaks in the wire style: it takes the next slot, still as an update of its original
-    assert events.release(db, BETWEEN, events.policy({})) is None
+    # owner, 2026-11-23: only a verified MAJOR event breaks. A material update that is not major (a withdrawal halt after a $40M hack:
+    # significant) no longer breaks in the wire style: it is a paced post, still as an update of its original
+    got = events.release(db, BETWEEN, events.policy({}))
     assert up.facts["editor"]["tier"] != "major" and "it takes the next slot" in up.facts["breaking_miss"]
-    db.commit()
-    nxt = events.next_slot(BETWEEN, events.policy({})) + timedelta(minutes=1)
-    got = events.release(db, nxt, events.policy({}))
     assert got is not None and got.id == up.id and got.slot == "slot" and got.kind == "update" and got.parent_id == parent.id
 
 

@@ -508,6 +508,9 @@ async def plan_news(db: Session, s: NdSettings, settings: Settings, posts: list[
 # --- the shared desk's events, delivered to X -----------------------------------------------------------------------
 
 
+# X's own daily limit never drops a regular release below this (the six Dubai slots of the old schedule, plus one for yesterday's same slot
+# inside a rolling 24 h). Only used when X writes its own text, i.e. when it isn't following Telegram.
+SLOT_X_FLOOR = 7
 X_STATUS = {"dry_run": "dry_run", "published": "published", "uncertain": "uncertain", "failed": "failed", "queued": "queued", "publishing": "queued", "expired": "missed", "rejected": "skipped"}
 
 
@@ -566,8 +569,8 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         cap = 10**6 if following else s.target_per_day + s.max_breaking_per_day  # following: Telegram's limits already decided it
         if (ev.facts or {}).get("major") or (ev.facts or {}).get("market_major"):
             cap = 10**6  # owner, 2026-11-24: no daily count on genuinely major news (the X spend guards still apply at the send)
-        if ev.slot == "slot" and not following:  # the six scheduled slots are the plan: X's older 3-4 a day setting doesn't drop them
-            cap = max(cap, len(events.policy(s.state or {}).slot_hours) + 1)  # +1: yesterday's same slot can still be inside a rolling 24 h
+        if ev.slot == "slot" and not following:  # X's older 3-4 a day setting doesn't drop a regular release (written for the six slots)
+            cap = max(cap, SLOT_X_FLOOR)
         sent = int(db.scalar(select(func.count()).select_from(NdEvent).where(NdEvent.x_status.in_(("dry_run", "published", "uncertain")), NdEvent.released_at >= now - timedelta(days=1))) or 0)
         if sent >= cap:
             events.mark(ev, "x", "skipped", f"X's own daily limit ({cap})")
@@ -607,7 +610,7 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
                 db.commit()
                 continue
         urgent = ev.label == brief.BREAKING or ev.slot in ("extra", "breaking")
-        market_kind = ev.kind in ("market", "recap") or bool(f.get("symbol"))
+        market_kind = ev.kind == "market" or bool(f.get("symbol"))
         post = enqueue(db, posts, kind="market" if market_kind else "news", category=ev.category or "viral", priority="breaking" if urgent else "scheduled", text=text, key=f"event:{ev.id}",
                        score=round(ev.virality / 10, 2), facts={"event_id": ev.id, "title": ev.title, "headline": ev.headline, "topic": ev.topic, "label": ev.label, "virality": ev.virality,
                                                                  "evidence": ev.evidence, "slot": ev.slot, "price_check": f.get("price_check", ""), "symbol": f.get("symbol"),
@@ -685,7 +688,7 @@ def x_words(ev: NdEvent, b: Any, shown: list[dict[str, Any]], named: list[str], 
         told = f"{f.get('told') or ev.title} {ev.headline} {note} {' '.join(b.tickers)}"
         return checks.one_cashtag(text), [], told, named
     else:
-        text = (f.get("x_text") or "") if ev.kind == "recap" else brief.x_text(ev.headline, shown, b, ev.key)  # the market check is written for X when made
+        text = brief.x_text(ev.headline, shown, b, ev.key)
     return checks.one_cashtag(text), [], f"{f.get('told') or ev.title} {ev.headline} {' '.join(b.tickers)}", named
 
 
@@ -992,7 +995,7 @@ async def tick(db: Session, settings: Settings, runtime: XRuntime | None, agent_
                                   desk_state=s.state or {})
     made_snap = snapshot(db, s, quotes, posts, now) if (s.state or {}).get("snapshot") else 0
     db.commit()
-    await events.alert_slots(db, now, events.policy(s.state or {}))
+    await events.alert_slots(db, now)
     from app.newsdesk import validation
 
     await validation.tick(db, now, settings=settings)  # flags to the owner at once; the report at 30 candidates
@@ -1095,7 +1098,7 @@ def overview(db: Session, settings: Settings) -> dict[str, Any]:
             "writer": "model" if credentials.resolve("anthropic_api_key", settings) and settings.newsdesk_model else "headlines",
             "today": {"published": _sent(db, s, day_ago), "breaking": _sent(db, s, day_ago, "breaking"), "target": s.target_per_day},
             "cost": {"per_post_usd": plain, "posted_30d": sent_30, "estimate_30d_usd": round(sent_30 * plain, 2), "budget": budget.limits(), "x_spend_today_usd": budget.today()["cost"], "x_spend_month_usd": budget.month()["cost"]},
-            "queue": rows("queued", limit=30), "published": rows("published", "dry_run", limit=50), "problems": rows("failed", "uncertain", limit=20), "desk": events.overview(db, now, s.state or {}),
+            "queue": rows("queued", limit=30), "published": rows("published", "dry_run", limit=50), "problems": rows("failed", "uncertain", limit=20), "desk": events.overview(db, now),
             "x_lane": x_lane(db, s, now)}
 
 

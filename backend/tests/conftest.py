@@ -449,17 +449,6 @@ def stub_story_photo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _six_slots(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Production paces news flexibly since 2026-12-04 (events.FLOW). The slot tests were written for the six-slot plan, which stays
-    available: they keep it. A test marked flow gets flexible pacing (tests/test_flow_pacing_20261204.py)."""
-    if request.node.get_closest_marker("flow"):
-        return
-    from app.newsdesk import events
-
-    monkeypatch.setattr(events, "FLOW", False)
-
-
-@pytest.fixture(autouse=True)
 def _no_emblems(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """The emblem library (app/newsdesk/emblems, owner 2026-12-04) reads Commons: off in tests, so the older picture tests keep checking what
     they were written for. A test marked real_emblem gets it (tests/test_owner_format_20261204.py)."""
@@ -487,14 +476,8 @@ def x_stand_in_picture(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The News Desk's older tests were written for the 3-4 a day windows plan; production runs the six Dubai slots (2026-11-09), which
-    tests/test_newsdesk_slots.py covers. Tests that want the slots set events.DEFAULT_SCHEDULE themselves."""
-    from app.newsdesk import recap as _recap
-
-    async def _no_xyz(name: str, transport: object = None) -> None:  # the trade.xyz second source is live data: never in tests
-        return None
-
-    monkeypatch.setattr(_recap, "xyz_change", _no_xyz)
+    """Offline stand-ins for the News Desk's older tests (feeds, formats, pictures). Every test runs the desk's one schedule, flexible
+    pacing (events, 2026-12-04)."""
     from app.newsdesk import lanepictures as _lanepictures
 
     class _OfflineCandles:  # the lanes' V4 charts read Hyperliquid: never from a test unless the test supplies its own reader
@@ -503,35 +486,24 @@ def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(_lanepictures, "default_reader", lambda: _OfflineCandles())
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_collect", "test_x_social", "test_brand_publishing_safety"):
-        from app.newsdesk import events
-
         from app.newsdesk import sources
 
-        monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "windows")
         monkeypatch.setattr(sources, "EXTRA_FEEDS", [])  # their fake web answers only the feeds they set
         monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
         monkeypatch.setattr(sources, "COMPLIANT_FEEDS", [])  # official feeds are read under every policy since 2026-11-29
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_collect", "test_x_social",
                                                   "test_brand_publishing_safety", "test_newsdesk_slots", "test_tg_rules_hotfix"):
-        from app.newsdesk import engine as nd_engine, recap as nd_recap, telegram as nd_telegram
+        from app.newsdesk import engine as nd_engine, telegram as nd_telegram
 
         # written for the earlier text format (card + summary, written market brief); tests/test_newsdesk_visual.py covers the picture format
         monkeypatch.setattr(nd_telegram, "FORMAT", "classic")
         monkeypatch.setattr(nd_engine, "X_FORMAT", "classic")
-        monkeypatch.setattr(nd_recap, "VISUAL", False)
         if not request.node.get_closest_marker("x_no_picture"):
             # owner, 2026-12-04: no image, no publication on X. These tests check the desk's gates and delivery, not pictures: each X post
             # carries a stand-in picture (tests/test_editorial_restore_20261204.py and the visual tests cover the picture rule itself)
             stub_x_picture(monkeypatch)
         if not request.node.get_closest_marker("tg_no_picture"):
             stub_tg_picture(monkeypatch)  # the same for Telegram (the classic format has no picture of its own)
-    if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_slots", "test_newsdesk_visual",
-                                                  "test_newsdesk_editorial", "test_x_follows_telegram", "test_newsdesk_x_live"):
-        from app.newsdesk import events as nd_events
-
-        # the market-check fallback is off in production (owner, 2026-11-10: skip, never fill); tests/test_newsdesk_hardblock.py covers that.
-        # The older tests use it to make market posts, so they keep it on.
-        monkeypatch.setattr(nd_events, "RECAP_FALLBACK", True)
     if request.module.__name__.split(".")[-1] != "test_x_follows_telegram":
         from app.newsdesk import events as nd_events
 

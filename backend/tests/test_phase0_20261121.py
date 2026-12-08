@@ -344,7 +344,7 @@ def test_the_watchdog_names_feeds_dead_for_a_day(db: Session) -> None:
 async def test_the_watchdog_runs_the_desks_delivery_alerts_even_while_telegram_is_off(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     called: list[datetime] = []
 
-    async def alert_slots(db_: Session, now: datetime, p: Any) -> int:
+    async def alert_slots(db_: Session, now: datetime) -> int:
         called.append(now)
         return 1
 

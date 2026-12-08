@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.config.settings import get_settings
 from app.members.referrals import program
 from app.models.newsdesk import NdEvent
-from app.newsdesk import engine, events, recap, sources, telegram as lane, visual
+from app.newsdesk import engine, events, sources, telegram as lane, visual
 
 from tests.test_newsdesk_telegram import Tg as _Tg, verified
 
@@ -62,19 +62,16 @@ class FakeHL:
         return [Candle(t0 + i * 900_000, prev + (mark - prev) * i / 96 + wig(i)) for i in range(97)]
 
 
-HAMMERED = FakeHL({"BTC": (73900.0, 75900.0), "ETH": (2094.0, 2407.0), "HYPE": (72.5, 75.0), "SOL": (85.6, 88.0)})  # ETH -13.0%: exceptional
 ROUTINE = FakeHL({"BTC": (73900.0, 75900.0), "ETH": (2094.0, 2240.0), "HYPE": (72.5, 75.0), "SOL": (85.6, 88.0)})  # ETH -6.5%: under its 8% line
 QUIET = FakeHL({"BTC": (75100.0, 75000.0), "ETH": (2240.0, 2236.0), "HYPE": (75.0, 74.6), "SOL": (88.0, 87.9)})
 
 
 @pytest.fixture(autouse=True)
 def _visual(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
     monkeypatch.setattr(lane, "FORMAT", "visual")
     monkeypatch.setattr(engine, "X_FORMAT", "visual")
-    monkeypatch.setattr(recap, "VISUAL", True)
     events._alerted.clear()
     program(db).updates_channel = "@Pricechatupdates"
     db.commit()
@@ -195,24 +192,7 @@ async def test_a_major_breaking_story_gets_no_artwork_standing_in_for_a_photo(mo
     assert data == b"" and meta["kind"] == "text" and meta["editor"]["was"] == "artwork"
 
 
-# --- the slots, end to end ---------------------------------------------------------------------------------------------
-
-
-async def test_a_slot_without_a_story_posts_the_biggest_real_move_as_a_chart_on_telegram_and_x(db: Session) -> None:
-    now = SLOT + timedelta(minutes=1)
-    await decide(db, now, HAMMERED)
-    ev = db.scalar(select(NdEvent).where(NdEvent.status == "released"))
-    assert ev is not None and ev.kind == "recap" and visual.post_headline(ev) == "ETHEREUM TUMBLES 13.0% IN 24 HOURS"
-    tg = Tg()
-    out = await lane.tick(db, get_settings(), tg, now, quotes={})
-    sent = tg.sent[0]
-    assert out["sent"] == 144 and sent["card"] is True
-    assert sent["text"] == "<b>ETHEREUM TUMBLES 13.0% IN 24 HOURS</b>\n\n<i>Source: Hyperliquid</i>"  # nothing else
-    desk = engine.settings_row(db)
-    await engine.deliver_x(db, desk, get_settings(), None, 0, now)
-    db.refresh(ev)
-    post = db.get(__import__("app.models.newsdesk", fromlist=["NdPost"]).NdPost, ev.x_post_id)
-    assert ev.x_status == "dry_run" and post.text == "ETHEREUM TUMBLES 13.0% IN 24 HOURS\n\nSource: Hyperliquid"
+# --- end to end -------------------------------------------------------------------------------------------------------
 
 
 async def test_a_quiet_market_and_no_story_means_no_post_rather_than_filler(db: Session) -> None:
@@ -220,7 +200,7 @@ async def test_a_quiet_market_and_no_story_means_no_post_rather_than_filler(db: 
     assert db.scalar(select(NdEvent).where(NdEvent.status == "released")) is None
 
 
-async def test_a_routine_move_is_not_news_and_the_slot_stays_empty(db: Session) -> None:
+async def test_a_routine_move_is_not_news_and_nothing_goes(db: Session) -> None:
     await decide(db, SLOT + timedelta(minutes=1), ROUTINE)  # Ethereum -6.5% in 24 h: posted twice on 2026-11-09 as a "brief"; under its 8% line
     assert db.scalar(select(NdEvent).where(NdEvent.status == "released")) is None
 

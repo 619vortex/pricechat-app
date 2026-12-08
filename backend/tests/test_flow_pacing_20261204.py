@@ -1,11 +1,10 @@
 """Owner, 2026-12-04 (recovery phase 2): "Stop making important news wait four hours. Publish significant verified stories when they happen.
-Use flexible pacing for ordinary news rather than rigid slots." (app/newsdesk/events: FLOW, _release_flow)"""
+Use flexible pacing for ordinary news rather than rigid slots." (app/newsdesk/events: _release_flow, the only schedule since 2026-12-08)"""
 
 from __future__ import annotations
 
 from datetime import timedelta
 
-import pytest
 from sqlalchemy.orm import Session
 
 from app.newsdesk import events
@@ -22,19 +21,12 @@ def _two(db: Session, now) -> tuple:
     return a, b
 
 
-@pytest.mark.flow
-def test_production_paces_news_flexibly() -> None:
-    assert events.FLOW is True and events.sched(events.policy({})) == "flow"
-
-
-@pytest.mark.flow
 def test_a_verified_story_goes_between_the_old_slots(db: Session) -> None:
     _two(db, BETWEEN)
     first = events.release(db, BETWEEN, events.policy({}))
     assert first is not None and first.status == events.RELEASED
 
 
-@pytest.mark.flow
 def test_the_next_story_waits_for_its_spacing_then_goes(db: Session) -> None:
     _two(db, BETWEEN)
     first = events.release(db, BETWEEN, events.policy({}))
@@ -45,6 +37,3 @@ def test_the_next_story_waits_for_its_spacing_then_goes(db: Session) -> None:
     assert second is not None and second.id != first.id
 
 
-def test_the_six_slot_plan_still_waits_for_its_slot(db: Session) -> None:
-    _two(db, BETWEEN)
-    assert events.release(db, BETWEEN, events.policy({})) is None  # FLOW off (conftest): the 08:00 Dubai slot

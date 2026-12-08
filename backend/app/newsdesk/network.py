@@ -121,7 +121,7 @@ def links_for(ev: Any, rows: list[Any] | None = None, *, limit: int = MAX_LINKS)
     out: list[Link] = []
     seen_names: set[str] = set()
     seen_urls: set[str] = set()
-    market = getattr(ev, "kind", "") in ("market", "recap") or bool(f.get("symbol"))
+    market = getattr(ev, "kind", "") == "market" or bool(f.get("symbol"))
     for name, raw, title in cands:
         url = clean_url(raw)
         if not name or not url or name.lower() in seen_names or url in seen_urls:
@@ -160,7 +160,7 @@ def verification(ev: Any) -> str:
     evidence = getattr(ev, "evidence", "") or ""
     outs = outlets_of(ev)
     kind = getattr(ev, "kind", "")
-    if kind in ("market", "recap") or evidence == "price data":
+    if kind == "market" or evidence == "price data":
         src = str((ev.facts or {}).get("data_source") or (outs[0] if outs else "exchange data"))
         return f"Measured on our price data ({src})"
     if evidence == "official":
@@ -175,7 +175,7 @@ def verification(ev: Any) -> str:
 def is_original(ev: Any) -> bool:
     """A story the desk verified itself (two or more independent outlets, an official source, or our own price data): it leads under the
     PRICE CHAT NEWS byline. A single attributed outlet's story stays credited to that outlet in the byline."""
-    return (getattr(ev, "evidence", "") in ("official", "two outlets", "price data") or getattr(ev, "kind", "") in ("market", "recap")) and len(outlets_of(ev)) != 1 \
+    return (getattr(ev, "evidence", "") in ("official", "two outlets", "price data") or getattr(ev, "kind", "") == "market") and len(outlets_of(ev)) != 1 \
         or getattr(ev, "evidence", "") == "official"
 
 
@@ -591,7 +591,7 @@ async def _write(settings: Any, ev: Any, rows: list[Any] | None = None, transpor
             return drafted
         rejected = [f"local: {p}" for p in problems]
         logger.info("newsdesk network: local copy refused for event %s: %s", getattr(ev, "id", None), "; ".join(problems))
-    if settings is not None and getattr(ev, "kind", "") not in ("recap",):
+    if settings is not None:
         drafted = await model_copy(settings, ev, rows or [], transport)
         if drafted is not None:
             drafted.headline = sentence_case(drafted.headline, named)

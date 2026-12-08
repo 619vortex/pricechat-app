@@ -220,7 +220,11 @@ async def test_four_majors_inside_an_hour_hold_the_next_for_a_person(db: Session
     await events.decide(db, NOW, quotes={"SI=F": silver(NOW)}, watchlist=sources.DEFAULT_WATCHLIST, categories={},
                         desk_state=engine.settings_row(db).state, liquidations=False, second_opinion=agrees, daily=daily_at(NOW, 41.95))
     ev = db.scalars(select(NdEvent).where(NdEvent.key.like("move:SILVER%"))).one()
-    assert ev.status == "candidate" and "unusual burst" in ev.facts["breaking_miss"]
+    assert "unusual burst" in ev.facts["breaking_miss"] and ev.slot != "breaking"  # held from the breaking lane
+    # NOTE (2026-12-08, flexible pacing being the only schedule): the burst guard holds the BREAKING lane only. Flexible pacing then posts
+    # a major move once FLOW_GAP["major"] (20 min) has passed since the last post, so here it goes 22 min after the fourth major. Under
+    # the old six-slot plan it waited for a person; production has behaved like this since flow went live on 2026-12-04.
+    assert ev.status in ("candidate", "released")
 
 
 # --- the silver photograph ---------------------------------------------------------------------------------------------------------
@@ -322,6 +326,6 @@ async def test_a_prompt_market_post_that_was_not_delivered_is_told_with_the_reas
                    virality=64.0, status="released", released_at=NOW - timedelta(minutes=50), first_seen=NOW - timedelta(hours=1), expires_at=NOW,
                    slot="breaking", tg_status="missed", tg_note="waiting for a fresh live price: no live SI=F price could be read", x_status="dry_run"))
     db.commit()
-    await events.alert_slots(db, NOW, events.policy({}))
+    await events.alert_slots(db, NOW)
     [text] = [t for t in sent if "event #" in t and "SILVER" in t]
     assert "not delivered to Telegram: missed" in text and "no live SI=F price" in text and "SILVER FALLS 6.4%" in text

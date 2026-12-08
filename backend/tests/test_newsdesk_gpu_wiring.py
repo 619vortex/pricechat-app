@@ -1,4 +1,4 @@
-"""GPU pictures wired into live posting (app/newsdesk/render_queue + visual + telegram): model per slot kind, prerender before a slot,
+"""GPU pictures wired into live posting (app/newsdesk/render_queue + visual + telegram): model per release kind,
 the post holds for its background only while the PC is online and inside the deadline, the cinematic format when a background is ready,
 the Admin switch, and the headline's casing on the picture."""
 import asyncio
@@ -48,18 +48,6 @@ def test_charts_never_wait_for_a_background(client: TestClient, db: Session) -> 
     ev = _event(db)
     ev.kind = "market"
     assert rq.on_release(db, ev, utcnow()) is None
-
-
-def test_prerender_paints_the_likely_stories_before_the_slot(client: TestClient, db: Session) -> None:
-    _online(client)
-    now = utcnow()
-    evs = [_event(db, f"Story number {i} about oil") for i in range(5)]
-    assert rq.prerender(db, now, now + timedelta(hours=2), evs) == 0  # too early
-    assert rq.prerender(db, now, now + timedelta(minutes=10), evs) == rq.PRERENDER_TOP
-    assert rq.prerender(db, now, now + timedelta(minutes=10), evs) == 0  # once per story
-    # released while its prerender is still queued: no second job, the deadline stretches to the post's wait
-    job = rq.on_release(db, evs[0], now)
-    assert db.query(NdRenderJob).filter(NdRenderJob.event_id == evs[0].id).count() == 1 and job.payload["model"] == "qwen"
 
 
 def test_a_ready_background_is_never_published_as_the_news_picture(client: TestClient, db: Session) -> None:

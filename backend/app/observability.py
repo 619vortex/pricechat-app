@@ -268,7 +268,7 @@ async def newsdesk_delivery_alerts(db: Session, now: datetime, settings: Any = N
         s = db.get(NdSettings, 1)
         if s is None:
             return 0
-        return await events.alert_slots(db, now, events.policy(s.state or {}))
+        return await events.alert_slots(db, now)
     except Exception as e:  # noqa: BLE001 - a monitor never breaks the watchdog
         db.rollback()
         logger.warning("watchdog: News Desk delivery alerts failed (%s)", type(e).__name__)

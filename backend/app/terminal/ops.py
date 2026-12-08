@@ -52,19 +52,13 @@ def last_published(db: Session) -> dict[str, Any]:
 
 
 def next_slot(db: Session, now: datetime) -> dict[str, Any]:
-    """The next scheduled slot, and the one open now (its post not out yet). A slot with nothing worth posting stays empty by design."""
+    """When the next post goes: flexible pacing has no fixed times (a story goes when it is ready), unless the desk is stopped."""
     from app.models.newsdesk import NdSettings
-    from app.newsdesk import events
 
     s = db.get(NdSettings, 1)
     if s is None or s.kill_switch or not s.automation:
         return {"at": None, "dubai": None, "open": None, "stopped": "emergency stop" if s is not None and s.kill_switch else "automation is off"}
-    p = events.policy(s.state or {})
-    if events.sched(p) != "slots":  # owner, 2026-12-05: flexible pacing is the normal state, not a stop
-        return {"at": None, "dubai": None, "open": None, "stopped": None, "flow": True}
-    sc = events.schedule(db, now, p)
-    open_ = next((x["dubai"] for x in sc["slots"] if x["state"] == "open"), None)
-    return {"at": sc["next_slot"], "dubai": sc["next_slot_dubai"], "open": open_, "stopped": None}
+    return {"at": None, "dubai": None, "open": None, "stopped": None, "flow": True}  # owner, 2026-12-05: flexible pacing is the normal state
 
 
 def _lane(name: str, state: str, why: str, **extra: Any) -> dict[str, Any]:
