@@ -68,7 +68,8 @@ def test_every_old_mute_is_lifted_once(db: Session) -> None:
     assert run(mod.lift_all_mutes(db, c)) == 2
     assert sorted(c.restricted) == [(MEMBER, 0, True), (30_003, 0, True)]
     rows = list(db.scalars(select(TgStrike)))
-    assert all(r.cleared and not r.permanent for r in rows)
+    assert all(not r.cleared and not r.permanent for r in rows)  # the mutes end, the warnings stay (QA 12-08: /strikes survives a restart)
+    assert mod.strikes(db, CHAT, MEMBER) == 2 and mod.strikes(db, CHAT, 30_003) == 1
     assert all(r.muted_until is None or r.muted_until <= utcnow() for r in rows)
     assert run(mod.lift_all_mutes(db, c)) == 0  # nothing left to lift
 

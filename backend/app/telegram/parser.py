@@ -61,6 +61,18 @@ class ParsedMessage:
     as_channel: bool = False
     # the text of the message this one replies to (its caption for a photo): "/enter" reads the signal card being replied to
     reply_text: str = ""
+    # the addresses behind hidden links ("click here" with a text_link entity): the link rule reads them like visible links
+    link_urls: tuple[str, ...] = ()
+
+
+def _hidden_links(msg: dict[str, Any]) -> tuple[str, ...]:
+    """The url of every text_link entity, in the text or the caption."""
+    out = []
+    for key in ("entities", "caption_entities"):
+        for e in msg.get(key) or ():
+            if isinstance(e, dict) and e.get("type") == "text_link" and isinstance(e.get("url"), str) and e["url"].strip():
+                out.append(e["url"].strip()[:500])
+    return tuple(out[:20])
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,4 +187,5 @@ def parse_update(update: dict[str, Any]) -> ParsedMessage | MembershipChange | N
         as_group=bool(sender_chat.get("id")) and sender_chat.get("id") == chat_id,
         as_channel=bool(sender_chat.get("id")) and sender_chat.get("id") != chat_id and not auto,
         reply_text=str(reply.get("text") or reply.get("caption") or "")[:2000],
+        link_urls=_hidden_links(msg),
     )
