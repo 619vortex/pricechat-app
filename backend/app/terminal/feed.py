@@ -302,10 +302,14 @@ async def draft(db: Session, settings: Settings, t: TtTopic, text: str | None) -
 async def publish_now(db: Session, settings: Settings, runtime: Any, agent_id: int, t: TtTopic, text: str | None) -> dict[str, Any]:
     """The owner's one-click publish: their decision replaces Trending's automatic line, daily limit and spacing; every stop, the one-story
     rule, the facts gate and the editorial bar still apply. In dry run it is recorded, not sent."""
+    from app.newsdesk import gate
+
     s = engine.settings_row(db)
     now = utcnow()
-    if _term(t).get("rumor"):  # owner, 2026-12-05: checked on the server too, not only by the greyed-out button
-        raise ValueError("Not published: this story is unverified. Wait for a reliable outlet or an official source.")
+    # the publish gate (app/newsdesk/gate): the emergency stop, and never a rumour (owner, 2026-12-05: checked on the server too, not only
+    # by the greyed-out button); the owner's own publish is never held by the Terminal's pause
+    if not (verdict := gate.may_publish(db, lane="owner", platform="x", now=now, rumour=bool(_term(t).get("rumor")))):
+        raise ValueError(_not("Not published", verdict))
     if (why := coordinate.desk_blocked(db, now, s)) is not None:
         raise ValueError(f"Not published: {why}.")
     post = await draft(db, settings, t, text)
@@ -620,22 +624,31 @@ def _tg_text(text: str, sources: list[dict[str, Any]]) -> str:
     return body + (f"\n\n<a href=\"{html.escape(url, quote=True)}\">Source</a>" if url else "")
 
 
+def _not(prefix: str, verdict: Any) -> str:
+    """The publish gate's refusal, in the Terminal's words ("Not sent: the News Desk emergency stop is on.")."""
+    from app.newsdesk import gate
+
+    why = verdict.reason
+    if verdict.check == gate.STOP:
+        why = f"the News Desk {why[0].lower()}{why[1:]}"
+    return f"{prefix}: {why}."
+
+
 async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: str | None, *, client: Any = None, text_ok: bool = False,
                            transport: Any = None) -> dict[str, Any]:
     """The owner's one-click Telegram send of a Terminal story, through the channel lane's own sender: never a rumour, never with an emergency
     stop on or the lane paused, the same words checks as X, one send per story (its unique link), and not when the News Desk already has it."""
     from app.members.telegram_missions import channel_handle
     from app.models.newsdesk import NdTelegramPost
-    from app.newsdesk import checks
+    from app.newsdesk import checks, gate
     from app.newsdesk import telegram as lane
 
     now = utcnow()
     term = _term(t)
-    if term.get("rumor"):
-        raise ValueError("Not sent: this story is unverified. Wait for a reliable outlet or an official source.")
-    nd = db.get(NdSettings, 1)
-    if nd is not None and nd.kill_switch:
-        raise ValueError("Not sent: the News Desk emergency stop is on.")
+    # the publish gate (app/newsdesk/gate): never a rumour, never under the emergency stop; the owner's own send is never held by the
+    # Terminal's pause
+    if not (verdict := gate.may_publish(db, lane="owner", platform="telegram", now=now, rumour=bool(term.get("rumor")))):
+        raise ValueError(_not("Not sent", verdict))
     tg = lane.settings_row(db)
     if not tg.enabled:
         raise ValueError("Not sent: the Telegram news lane is turned off (Settings › News Desk).")
@@ -645,15 +658,7 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
     if db.scalar(select(NdTelegramPost).where(NdTelegramPost.story_link == link)) is not None:
         raise ValueError("Already sent to Telegram.")
     titles = [t.title] + [str(x.get("title") or "") for x in (t.sources or [])[:4]]
-    for e in db.scalars(select(NdEvent).where(NdEvent.created_at >= now - timedelta(hours=48), NdEvent.tg_status.in_(("delivered", "publishing", "uncertain")))):
-        if any(coordinate.same_story(a, b) for a in titles for b in (e.title, e.headline) if a and b):
-            raise ValueError(f"Not sent: the News Desk already posted this story on Telegram (event {e.id}).")
-    for p in db.scalars(select(NdTelegramPost).where(NdTelegramPost.created_at >= now - timedelta(hours=48), NdTelegramPost.status.in_(lane.COUNTED))):
-        if any(coordinate.same_story(a, b) for a in titles for b in (p.title, p.headline) if a and b):
-            raise ValueError("Not sent: this story is already on the Telegram channel.")
-    from app.newsdesk import newsworthy
-
-    if (rep := newsworthy.repeat_of(t.title, "", newsworthy.told(db, now, platform="telegram", skip_topic=t.id), now)):
+    if (rep := gate.topic_repeat(db, titles, now, topic_id=t.id)):  # the publish gate's Telegram repeat guard for a Terminal story
         raise ValueError(f"Not sent: {rep}.")
     post = await draft(db, settings, t, text)
     if post.status == "held":
@@ -677,7 +682,7 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
     if image and pmeta.get("style") == "clean":
         message["html"], message["plain"] = clean.with_credit(message["html"], message["plain"], pmeta)
     preview_url = ""  # owner, 2026-12-04 (URGENT): an article's link preview is not a picture
-    if not image:  # owner, 2026-12-04 (mandatory): no image, no publication; the Terminal's button included
+    if gate.picture_problem(image):  # the publish gate's picture rule (owner, 2026-12-04, mandatory): the Terminal's button included
         raise ValueError("Not sent: no licensed photo or chart passed the Visual Editor. Every post needs an uploaded picture (owner, "
                          "2026-12-04; article previews don't count): try Regenerate in the picture panel, or choose another story.")
     message.update({"card": image, "preview": ""})
@@ -690,12 +695,13 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
         rights, problem = await lane.bot_rights(client, handle)
         if rights is None:
             raise ValueError(f"Not sent: {problem}")
-        sent = await lane.send(db, tg, client, message, handle, rights, now)
+        sent = await lane.send(db, tg, client, message, handle, rights, now)  # the publish gate again, at the send
     finally:
         if own:
             await client.aclose()
     if sent is None:
-        raise ValueError(f"Not sent: {(tg.state or {}).get('problem') or 'Telegram did not confirm the message'}.")
+        why = message["refused"].reason if message.get("refused") is not None else ""
+        raise ValueError(f"Not sent: {why or (tg.state or {}).get('problem') or 'Telegram did not confirm the message'}.")
     picture = {"kind": "photo" if image else "link_preview" if preview_url else "text", "page": pmeta.get("page") or "", "licence": pmeta.get("licence") or "",
                "source": pictures.source_label(pmeta) if (image or preview_url) else "none (the owner sent the words alone)",
                "credit": pmeta.get("credit_line") or pmeta.get("credit") or ""}

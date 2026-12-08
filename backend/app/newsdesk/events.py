@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.models.newsdesk import NdEvent, NdStory
 from app.newsdesk import brief, chaos, checks, editorial, engagement, headline, livedata, moves, newsworthy, quality, safety, sources, urgency, virality
-from app.newsdesk import importance
+from app.newsdesk import gate, importance
 
 logger = logging.getLogger(__name__)
 
@@ -916,10 +916,13 @@ def release(db: Session, now: datetime, p: Policy = POLICY) -> NdEvent | None:
 
 def memory(db: Session, ev: NdEvent, covered: list[editorial.Covered], now: datetime) -> str:
     """THE repeat check (owner, 2026-11-23: one decision pipeline): is this event already out, on any lane, with nothing materially new?
-    One question, asked once per pass, with three detectors behind it, strictest first: the story signature against released events
-    (editorial.repeat_verdict, which knows a material development), what the channel actually delivered this week (quality.already_posted,
-    by story identity), and the event family across every lane (newsworthy.repeat_of: Telegram, X, Trending, the Terminal). Returns the
-    reason ("" when it is new). A repeat is folded away for good (status superseded)."""
+    One question, asked once at release for every candidate (review) and every major market move (_release_market_major); after the
+    release only the publish gate's per-platform guard (gate.repeat_problem) is asked again. Four detectors behind it, strictest first: the
+    story signature against released events (editorial.repeat_verdict, which knows a material development), what the channel actually
+    delivered this week (quality.already_posted, by story identity), the event family across every lane (newsworthy.repeat_of: Telegram,
+    X, Trending, the Terminal; same figure, same death toll), and one incident told in other words (_same_incident, which turns a material
+    development into an update that replies to the original). Returns the reason ("" when it is new). A repeat is folded away for good
+    (status superseded)."""
     if _repeat(ev, covered, now):
         return ev.why or "a repeat of a story already out"
     told = quality.already_posted(db, ev, now)
@@ -1207,11 +1210,7 @@ def _newsworthy(db: Session, ev: NdEvent, label: str, now: datetime) -> tuple[st
     lane (Telegram, X, Trending, released events)? Returns (why not, or "", the label it may carry). A slot is never filled for its own
     sake: when nothing passes, the slot stays empty. BREAKING / JUST IN only for a MAJOR consequence within 90 minutes of the first report."""
     title = ev.title or ev.headline or ""
-    if ev.kind not in ("news", "update"):
-        if ev.kind == "market":
-            rep = newsworthy.repeat_of(title, ev.summary or "", newsworthy.told(db, now, skip_event=ev.id, platform="telegram"), now)
-            if rep:
-                return f"not published: {rep}", label
+    if ev.kind not in ("news", "update"):  # a market move's repeat check is the release's own (memory), run before this
         return "", label
     # a release goes to both platforms: it is a repeat when the channel already carried the event (X then skips it on its own if X did)
     a = newsworthy.judge(db, title, ev.summary or "", now, age_min=_age(ev, now), skip_event=ev.id, platform="telegram", outlets=len(outlets_of(ev)))
@@ -1293,7 +1292,7 @@ def _release_market_major(db: Session, now: datetime, p: Policy, out: list[NdEve
         if same is not None:
             ev.why = f"this asset went out at {_utc(same.released_at, now):%H:%M} UTC (#{same.id}): a deeper move is an update, not a new post"
             continue
-        if _repeat(ev, covered, now) or _blocked(ev):
+        if _blocked(ev) or memory(db, ev, covered, now):  # the one repeat check, as for every other release (review)
             continue
         # owner, 2026-11-23: diversity never holds a major or significant market move (it only ranks): no hard hold here
         label = virality.label_for(int(ev.virality), topic=ev.topic, strong=True, age_minutes=_age(ev, now), risk=False)
@@ -1717,7 +1716,8 @@ def pending(db: Session, platform: str, now: datetime) -> list[NdEvent]:
         limit = POLICY.deliver_market if ev.kind == "market" or (ev.facts or {}).get("symbol") else POLICY.deliver_news
         if platform == "x" and X_FOLLOWS_TELEGRAM and ev.tg_status in ("delivered", "uncertain"):
             limit += X_AFTER_TELEGRAM  # Telegram posted it near the end of its window: X still follows
-        problem = too_old_to_deliver(ev, now) or editorial.delivery_gate(db, ev, now, platform)  # the story history and the owner's block, on every platform, every time
+        # the owner's block and the per-platform repeat guard of the publish gate (app/newsdesk/gate), on every platform, every time
+        problem = too_old_to_deliver(ev, now) or gate.repeat_problem(db, ev, now, platform)
         if problem:
             mark(ev, platform, "skipped", problem)
             logger.info("newsdesk events: %s won't deliver #%s: %s", platform, ev.id, problem)
