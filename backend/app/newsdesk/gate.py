@@ -12,12 +12,15 @@ It returns a Verdict: ok, or the first rule that refused and why. Next to it, th
 Who calls it:
   - Telegram (telegram.send): every channel send (News Desk news, the market lane, a market statistic, the Terminal's button, Pulse, the
     AI editor, findings) runs stop, the pause for automatic lanes, the picture and, for News Desk news, the claim gate on the final caption;
-  - X (engine.deliver_x / engine.publish): the claim gate on the X text (following Telegram or its own), stop and pause at the send, the
-    picture where X makes it (picture_problem);
+  - X: both X lanes send through the one X sender (app/newsdesk/xsend), which asks may_publish at the send (stop; the pause for the
+    News Desk's event posts; the claim gate when the lane passes the text's sources) and the picture rule (picture_problem). The News Desk
+    runs the claim gate on its X text (following Telegram or its own) in engine.deliver_x, before the post is queued;
   - the repeat guard (repeat_problem) is asked for each released event when a platform takes it up (events.pending), before any picture
     is made; the Terminal's Telegram button asks it for its story too (topic_repeat);
-  - Trending's X sender (app/trending/engine.publish) uses the stop and picture rules from here; its words go through Trending's own gate.
-Lane-specific counting (Telegram's daily ceiling and spacing, X's caps and spend, the market lane's budget) stays in each lane.
+  - Trending (app/trending/engine.publish) is not an automatic lane here: only the stop holds it; its words go through Trending's own gate
+    (app/trending/gates, which includes the claim gate with the wire rules) right before every send, so it hands the X sender no source text.
+Lane-specific counting (Telegram's daily ceiling and spacing, X's caps, the market lane's budget) stays in each lane; X's spend is counted
+by the X client, one budget for both X lanes.
 """
 
 from __future__ import annotations

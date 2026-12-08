@@ -18,10 +18,9 @@ from sqlalchemy.orm import Session
 from app.db.singleton import get_or_create
 from app.config.settings import Settings
 from app.connectors.x import XRuntime
-from app.connectors.x.errors import XAuthError, XCreditsError, XError, XForbiddenError, XRateLimitError, XUnavailableError
 from app.db.base import utcnow
 from app.models.newsdesk import NdEvent, NdPost, NdSettings, NdStory
-from app.newsdesk import brief, chaos, checks, engagement, events, gate, incidents, livedata, moves, sources, writer
+from app.newsdesk import brief, chaos, checks, engagement, events, gate, incidents, livedata, moves, sources, writer, xsend
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +51,7 @@ def settings_row(db: Session) -> NdSettings:
                                                             watchlist=sources.DEFAULT_WATCHLIST, state={}))
 
 
-STOPPED = "stopped"
+STOPPED = xsend.STOPPED  # "stopped"
 
 
 def emergency_stop(db: Session) -> str:
@@ -730,18 +729,12 @@ def expire(db: Session, now: datetime) -> int:
     return int(n or 0) + int(n2 or 0)
 
 
-def _claim(db: Session, post: NdPost) -> bool:
-    done = db.execute(update(NdPost).where(NdPost.id == post.id, NdPost.status == "queued").values(status="publishing", attempts=NdPost.attempts + 1, updated_at=utcnow()))
-    db.commit()
-    return done.rowcount == 1
-
-
 HTTP_OF = {"x_auth": "401", "x_forbidden": "403", "x_not_found": "404", "x_bad_request": "400", "x_rate_limited": "429", "x_usage_capped": "429", "x_no_credit": "402",
            "x_unavailable": "5xx/network", "x_budget": "local budget", "x_not_configured": "not connected"}
 STAGE_TEXT = {"permit": "the safety guard", "image": "making the picture", "upload": "the picture upload", "post": "the post"}
 
 
-def _x_error(stage: str, e: Exception) -> str:
+def _x_error(stage: str, e: BaseException) -> str:
     """What Admin shows: where it failed, X's status and error code, and X's own words."""
     code = str(getattr(e, "code", "") or "")
     http = HTTP_OF.get(code)
@@ -776,10 +769,6 @@ async def _x_picture(db: Session, post: NdPost) -> bytes:
     return image or b""
 
 
-class NoXPicture(Exception):
-    """An X post with no picture (owner, 2026-12-04: no image, no publication). Raised before any request to X is made."""
-
-
 def _editorial_hold(db: Session, post: NdPost, now: datetime | None = None) -> str:
     """Why an event's post must not go out after all, or "": the story still clears the editorial bar and every outlet behind it reports this
     same event (app/newsdesk/quality). Posts that aren't an event's (manual, test) are the owner's own. Whether it already went out is the
@@ -803,145 +792,139 @@ def _stale_market(db: Session, post: NdPost, now: datetime) -> str:
     return livedata.problem(ev, now) if ev is not None else ""
 
 
-async def publish(db: Session, s: NdSettings, post: NdPost, settings: Settings, runtime: XRuntime | None, agent_id: int, now: datetime, *, force_live: bool = False) -> str:
-    """Send one post, or record what a dry run would have sent. Returns its final status. One post's failure never raises: it is recorded on the
-    post (and in the desk's x_last_error) so the next tick goes on. force_live: the owner's one test post, sent even while the desk is in dry run."""
-    from app.social.guard import ActionRequest, SocialActionGuard
-    from app.models.enums import Platform, SocialAction
+class _DeskX(xsend.Lane):
+    """The News Desk's X lane for the one X sender (app/newsdesk/xsend): its last checks, its dry run, and what it does when X fails."""
 
-    # the publish gate (app/newsdesk/gate): nothing goes out under the emergency stop (not a queued post, not the owner's test post), and
-    # no event's automatic post under the Terminal's pause
-    lane = "newsdesk" if (post.facts or {}).get("event_id") and not force_live else "owner"
-    if not (held := gate.may_publish(db, lane=lane, platform="x", now=now)):
-        logger.warning("newsdesk: post %s not sent: %s", post.id, held.reason)
+    guard_outcome, guard_reason = "news", "news desk"
+
+    def __init__(self, s: NdSettings, settings: Settings, post: NdPost, now: datetime, force_live: bool) -> None:
+        self.s, self.settings, self.now, self.force_live = s, settings, now, force_live
+        # no event's automatic post under the Terminal's pause; the owner's own posts (manual, the test post) only under the stop
+        self.gate_lane = "newsdesk" if (post.facts or {}).get("event_id") and not force_live else "owner"
+
+    @property
+    def live(self) -> bool:  # type: ignore[override]
+        return self.s.mode == "live" or self.force_live
+
+    def not_sent(self, db: Session, post: NdPost, verdict: gate.Verdict) -> str:
+        logger.warning("newsdesk: post %s not sent: %s", post.id, verdict.reason)
         return STOPPED
-    if not _claim(db, post):
-        return "already claimed"
-    db.refresh(post)
-    if checks.cashtag_count(post.text) > checks.X_MAX_CASHTAGS:  # X answers 403 to an API post with more than one cashtag
-        post.text = checks.one_cashtag(post.text)
-        db.commit()
-    stale = _stale_market(db, post, now) if not force_live else ""
-    if stale:  # owner, 2026-11-20: the post waited (a retry, a pause) and its figures are no longer current: it is written again from fresh ones
-        post.status, post.error = "expired", f"stale market data: {stale}"[:500]
-        ev = db.get(NdEvent, (post.facts or {}).get("event_id"))
-        if ev is not None:
-            ev.x_status, ev.x_post_id, ev.x_note = "pending", None, f"re-reading the live price: {stale}"[:300]
-        db.commit()
-        logger.info("newsdesk: post %s not sent with stale figures (%s): X writes it again from a fresh price", post.id, stale)
-        return STALE
-    held = _editorial_hold(db, post, now)
-    if held and not force_live:  # the final editorial check (owner, 2026-11-16), in dry run too: what would never go out is never recorded as sent
-        post.status, post.error = "rejected", f"Final editorial check: {held}"
-        db.commit()
-        logger.info("newsdesk: post %s held by the final editorial check: %s", post.id, held)
-        return "rejected"
-    if s.mode != "live" and not force_live:
-        post.status, post.published_at = "dry_run", now
+
+    def after_claim(self, db: Session, post: NdPost) -> str | None:
+        now = self.now
+        if checks.cashtag_count(post.text) > checks.X_MAX_CASHTAGS:  # X answers 403 to an API post with more than one cashtag
+            post.text = checks.one_cashtag(post.text)
+            db.commit()
+        stale = _stale_market(db, post, now) if not self.force_live else ""
+        if stale:  # owner, 2026-11-20: the post waited (a retry, a pause) and its figures are no longer current: it is written again from fresh ones
+            post.status, post.error = "expired", f"stale market data: {stale}"[:500]
+            ev = db.get(NdEvent, (post.facts or {}).get("event_id"))
+            if ev is not None:
+                ev.x_status, ev.x_post_id, ev.x_note = "pending", None, f"re-reading the live price: {stale}"[:300]
+            db.commit()
+            logger.info("newsdesk: post %s not sent with stale figures (%s): X writes it again from a fresh price", post.id, stale)
+            return STALE
+        held = _editorial_hold(db, post, now)
+        if held and not self.force_live:  # the final editorial check (owner, 2026-11-16), in dry run too: what would never go out is never recorded as sent
+            post.status, post.error = "rejected", f"Final editorial check: {held}"
+            db.commit()
+            logger.info("newsdesk: post %s held by the final editorial check: %s", post.id, held)
+            return "rejected"
+        return None
+
+    def dry_run(self, db: Session, post: NdPost) -> str:
+        post.status, post.published_at = "dry_run", self.now
         db.commit()
         logger.info("newsdesk DRY RUN [%s/%s score %.1f]: %s", post.priority, post.category, post.score, post.text.replace("\n", " / "))
         return "dry_run"
-    guard = SocialActionGuard(db, agent_id, settings)
-    req = ActionRequest(Platform.X, SocialAction.POST, text=post.text)
-    problem = guard.news_problem(req)
-    if problem:
+
+    def guard_blocked(self, db: Session, post: NdPost, problem: str) -> str:
         post.status, post.error = "queued", problem
-        s.paused_until, s.pause_reason = now + timedelta(minutes=30), f"X guard: {problem}"
-        _note_x(s, post, now, ok=False, outcome="blocked", message=problem, stage="permit")
+        self.s.paused_until, self.s.pause_reason = self.now + timedelta(minutes=30), f"X guard: {problem}"
+        _note_x(self.s, post, self.now, ok=False, outcome="blocked", message=problem, stage="permit")
         db.commit()
         return "blocked"
-    from app.social.x_service import make_x_client
 
-    client = make_x_client(db, settings, runtime)  # type: ignore[arg-type]
-    stage = "permit"
-    media = None
-    picture: bytes | None = None
-    try:
-        stage = "image"
+    async def picture(self, db: Session, post: NdPost) -> tuple[bytes, str]:
         image = await _x_picture(db, post)
-        if gate.picture_problem(image):  # the publish gate's picture rule (owner, 2026-12-04, mandatory): none, nothing is sent
-            raise NoXPicture(str(((post.facts or {}).get("event_id") and "no licensed photo or chart for this story") or "a desk post with no picture"))
-        stage = "permit"
-        upload_permit = guard.issue_news_permit(req)  # permits are single use (guard.require_permit): the upload and the post each need one
-        stage = "upload"
-        media = [await client.upload_image(image, permit=upload_permit)]
-        picture = image
-        stage = "permit"
-        permit = guard.issue_news_permit(req)
-        stage = "post"
-        data = await client.create_post(post.text, permit=permit, media_ids=media)
-    except NoXPicture as e:
-        post.status, post.error = "rejected", f"No picture: {e} (owner, 2026-12-04: no image, no publication)"[:300]
+        return image, ("no licensed photo or chart for this story" if (post.facts or {}).get("event_id") else "a desk post with no picture")
+
+    def no_picture(self, db: Session, post: NdPost, why: str) -> str:
+        post.status, post.error = "rejected", f"No picture: {why} (owner, 2026-12-04: no image, no publication)"[:300]
         ev = db.get(NdEvent, (post.facts or {}).get("event_id")) if (post.facts or {}).get("event_id") else None
         if ev is not None:
             ev.x_status, ev.x_note = "held", "no picture: no licensed photo or chart"
         db.commit()
-        logger.info("newsdesk: X post %s not sent: no picture (%s)", post.id, e)
+        logger.info("newsdesk: X post %s not sent: no picture (%s)", post.id, why)
         return "rejected"
-    except XUnavailableError as e:
-        if "in time" in str(e) and stage == "post":
-            post.status, post.error = "uncertain", "X didn't answer in time: it may have posted. Check X before resending."
-        else:
-            _retry(post, _x_error(stage, e), now)
-        _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
-        db.commit()
-        return post.status
-    except (XCreditsError, XAuthError, XForbiddenError) as e:
-        post.status, post.error = "queued", _x_error(stage, e)
-        s.paused_until, s.pause_reason = now + timedelta(hours=6), f"X refused the desk: {_x_error(stage, e)[:200]}"
-        _note_x(s, post, now, ok=False, outcome="paused", message=_x_error(stage, e), stage=stage)
-        db.commit()
-        logger.warning("newsdesk: paused: X refused it at %s (%s): %s", stage, type(e).__name__, str(e)[:200])
-        return "paused"
-    except XRateLimitError as e:
-        _retry(post, _x_error(stage, e), now, minutes=30)
-        _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
-        db.commit()
-        return post.status
-    except XError as e:
-        post.status, post.error = "failed", _x_error(stage, e)
-        _note_x(s, post, now, ok=False, outcome="failed", message=post.error, stage=stage)
-        db.commit()
-        logger.warning("newsdesk: X post %s failed: %s", post.id, post.error)
-        return "failed"
-    except Exception as e:  # noqa: BLE001 - a bug or an odd answer must not leave the post "publishing" and fail every tick (2026-11-09/10)
-        sent = stage == "post" and not isinstance(e, PermissionError)  # require_permit refuses before any request is made
-        post.status = "uncertain" if sent else "failed"
-        post.error = (_x_error(stage, e) + (" It may have reached X: check before resending." if sent else " Nothing was posted."))[:300]
-        _note_x(s, post, now, ok=False, outcome=post.status, message=post.error, stage=stage)
-        db.commit()
-        logger.exception("newsdesk: X post %s stopped at %s", post.id, stage)
-        return post.status
-    finally:
-        await client.aclose()
-    x_id = str(data.get("id") or "")
-    if not x_id:
-        post.status, post.error = "uncertain", "X answered without confirming a post id"
-        _note_x(s, post, now, ok=False, outcome="uncertain", message=post.error, stage="post")
-        db.commit()
-        return post.status
-    post.status, post.x_id, post.published_at, post.error = "published", x_id, now, None
-    guard.record_attempt(req, None, None, "news", reason="news desk", external_id=x_id)
-    _note_x(s, post, now, ok=True, outcome="published")
-    db.commit()
-    ev_id = (post.facts or {}).get("event_id")
-    ev_row = db.get(events.NdEvent, ev_id) if ev_id else None
-    lat = events.latency(ev_row, now) if ev_row is not None else {}
-    logger.info("newsdesk published %s (post %s, event %s, picture %s; event -> X %s min, first seen -> X %s min)", x_id, post.id, ev_id, "yes" if media else "no",
-                lat.get("event_to_release_min"), lat.get("detect_to_release_min"))
-    if picture and ev_row is not None:  # audited at once (app/newsdesk/validation); observes only
-        from app.newsdesk import validation
 
-        validation.record_image(db, "x", x_id, ev_row, picture, (ev_row.facts or {}).get("visual") or {}, f"https://x.com/i/status/{x_id}")
+    async def failed(self, db: Session, post: NdPost, f: xsend.Failure) -> str:
+        s, now, stage, e = self.s, self.now, f.stage, f.error
+        if f.kind == xsend.NO_ID:
+            post.status, post.error = "uncertain", "X answered without confirming a post id"
+            _note_x(s, post, now, ok=False, outcome="uncertain", message=post.error, stage="post")
+        elif f.kind == xsend.UNAVAILABLE:
+            if f.timed_out and stage == "post":
+                post.status, post.error = "uncertain", "X didn't answer in time: it may have posted. Check X before resending."
+            else:
+                _retry(post, _x_error(stage, e), now)
+            _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
+        elif f.kind == xsend.REFUSED:
+            post.status, post.error = "queued", _x_error(stage, e)
+            s.paused_until, s.pause_reason = now + timedelta(hours=6), f"X refused the desk: {_x_error(stage, e)[:200]}"
+            _note_x(s, post, now, ok=False, outcome="paused", message=_x_error(stage, e), stage=stage)
+            db.commit()
+            logger.warning("newsdesk: paused: X refused it at %s (%s): %s", stage, type(e).__name__, str(e)[:200])
+            return "paused"
+        elif f.kind == xsend.RATE_LIMITED:
+            _retry(post, _x_error(stage, e), now, minutes=30)
+            _note_x(s, post, now, ok=False, outcome=post.status, message=_x_error(stage, e), stage=stage)
+        elif f.kind == xsend.X_ERROR:
+            post.status, post.error = "failed", _x_error(stage, e)
+            _note_x(s, post, now, ok=False, outcome="failed", message=post.error, stage=stage)
+            db.commit()
+            logger.warning("newsdesk: X post %s failed: %s", post.id, post.error)
+            return "failed"
+        else:  # a bug or an odd answer must not leave the post "publishing" and fail every tick (2026-11-09/10)
+            sent = stage == "post" and not isinstance(e, PermissionError)  # require_permit refuses before any request is made
+            post.status = "uncertain" if sent else "failed"
+            post.error = (_x_error(stage, e) + (" It may have reached X: check before resending." if sent else " Nothing was posted."))[:300]  # type: ignore[arg-type]
+            _note_x(s, post, now, ok=False, outcome=post.status, message=post.error, stage=stage)
+            db.commit()
+            logger.error("newsdesk: X post %s stopped at %s", post.id, stage, exc_info=e)
+            return post.status
         db.commit()
-        await validation.second_look(db, "x", x_id, picture, ev_row.headline or ev_row.title or "", (ev_row.facts or {}).get("visual") or {},
-                                     settings=settings)  # optional; vision is off: nothing runs
-    from app.newsdesk import memory  # the story's memory across every lane
+        return post.status
 
-    memory.remember(db, "x-newsdesk", x_id, (ev_row.title or ev_row.headline) if ev_row is not None else (post.text or "").split("\n")[0],
-                    (ev_row.summary or "") if ev_row is not None else "", now)
-    db.commit()
-    return "published"
+    async def published(self, db: Session, post: NdPost, x_id: str, picture: bytes) -> None:
+        now, settings = self.now, self.settings
+        _note_x(self.s, post, now, ok=True, outcome="published")
+        db.commit()
+        ev_id = (post.facts or {}).get("event_id")
+        ev_row = db.get(events.NdEvent, ev_id) if ev_id else None
+        lat = events.latency(ev_row, now) if ev_row is not None else {}
+        logger.info("newsdesk published %s (post %s, event %s, picture %s; event -> X %s min, first seen -> X %s min)", x_id, post.id, ev_id, "yes" if picture else "no",
+                    lat.get("event_to_release_min"), lat.get("detect_to_release_min"))
+        if picture and ev_row is not None:  # audited at once (app/newsdesk/validation); observes only
+            from app.newsdesk import validation
+
+            validation.record_image(db, "x", x_id, ev_row, picture, (ev_row.facts or {}).get("visual") or {}, f"https://x.com/i/status/{x_id}")
+            db.commit()
+            await validation.second_look(db, "x", x_id, picture, ev_row.headline or ev_row.title or "", (ev_row.facts or {}).get("visual") or {},
+                                         settings=settings)  # optional; vision is off: nothing runs
+        from app.newsdesk import memory  # the story's memory across every lane
+
+        memory.remember(db, "x-newsdesk", x_id, (ev_row.title or ev_row.headline) if ev_row is not None else (post.text or "").split("\n")[0],
+                        (ev_row.summary or "") if ev_row is not None else "", now)
+        db.commit()
+
+
+async def publish(db: Session, s: NdSettings, post: NdPost, settings: Settings, runtime: XRuntime | None, agent_id: int, now: datetime, *, force_live: bool = False) -> str:
+    """Send one post, or record what a dry run would have sent, through the one X sender (app/newsdesk/xsend: the publish gate's stop and
+    pause, the claim, the dry run, the guard, the picture, X, the outcome). Returns its final status. One post's failure never raises: it is
+    recorded on the post (and in the desk's x_last_error) so the next tick goes on. force_live: the owner's one test post, sent even while
+    the desk is in dry run (never under the emergency stop)."""
+    return await xsend.send(db, post, _DeskX(s, settings, post, now, force_live), settings, runtime, agent_id, now)
 
 
 def _learn_casing(db: Session, now: datetime) -> None:
