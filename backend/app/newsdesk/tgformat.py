@@ -126,8 +126,7 @@ def news_problem(db: Session | None, ev: NdEvent, now: datetime, major: str = ""
         sc = scope.classify(ev.headline or ev.title or "", ev.summary or "")
         if not sc["ok"]:
             return f"outside the channel's news scope ({ev.category or 'news'}): {sc['reason']}"
-    if db is not None and (rep := repeat_of(db, ev.headline or ev.title or "", now)):
-        return rep
+    # a story already on the channel (repeat_of, 7 days) is the publish gate's per-platform repeat guard (app/newsdesk/gate.repeat_problem)
     return ""
 
 
@@ -260,7 +259,7 @@ def substitute(db: Session, now: datetime, exclude: set[int] | None = None) -> N
     the best verified financial story the desk is holding takes its place on Telegram (only Telegram: its X status is never touched, so X
     keeps deciding for itself): a candidate from the last 4 hours, financial (crypto, stocks, commodities, economics, markets), two outlets or
     an official source, the desk's score at least SUBSTITUTE_MIN, not judged weak or a repeat, and not refused by the story history."""
-    from app.newsdesk import editorial
+    from app.newsdesk import gate
 
     rows = db.scalars(select(NdEvent).where(NdEvent.status == "candidate", NdEvent.kind == "news", NdEvent.tg_status == "pending",
                                             NdEvent.first_seen >= now - SUBSTITUTE_AGE, NdEvent.category.in_(sorted(FINANCIAL)))
@@ -272,7 +271,7 @@ def substitute(db: Session, now: datetime, exclude: set[int] | None = None) -> N
             continue
         if any(w in (ev.why or "").lower() for w in WEAK):
             continue
-        if news_problem(db, ev, now) or editorial.delivery_gate(db, ev, now, "telegram"):
+        if news_problem(db, ev, now) or gate.repeat_problem(db, ev, now, "telegram"):
             continue
         return ev
     return None

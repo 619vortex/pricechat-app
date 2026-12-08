@@ -56,6 +56,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
 from app.models.newsdesk import NdEvent, NdTelegramPost, NdTelegramSettings
+from app.newsdesk import gate
 from app.newsdesk.markethours import NEW_YORK, US_HOLIDAYS
 
 logger = logging.getLogger(__name__)
@@ -1014,8 +1015,6 @@ def posts_24h(db: Session, now: datetime) -> int:
 
 async def tick(db: Session, settings: Any, client: Any, now: datetime | None = None, *, reader: Any = None,
                sleep: Callable[[float], Any] = asyncio.sleep) -> dict[str, Any]:
-    from app.newsdesk import engine
-
     now = now or utcnow()
     m = mode(settings)
     out: dict[str, Any] = {"mode": m, "sent": []}
@@ -1029,7 +1028,7 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
     except Exception as e:  # noqa: BLE001 - the sweeper never stops the lane
         db.rollback()
         logger.warning("market lane: stuck-event sweep failed (%s)", type(e).__name__)
-    if (stop := engine.emergency_stop(db)) or (stop := engine.automation_paused(db)):  # the Terminal's pause holds this lane too (owner, 12-05)
+    if (stop := gate.stop_reason(db, "market-lane")):  # the publish gate's stop, and the Terminal's pause holds this lane too (owner, 12-05)
         out["skipped"] = stop
         return out
     reader = reader or Reader()
@@ -1198,11 +1197,10 @@ async def _deliver(db: Session, client: Any, state: dict[str, Any], ev: NdEvent,
     send that fails marks the event 'failed' and backs the lane off (_delivery_failed); a send Telegram may have taken is 'uncertain',
     counted as posted and never resent; a delivered post clears the failure."""
     from app import alerts
-    from app.newsdesk import engine
     from app.newsdesk import telegram as tgl
 
-    if engine.emergency_stop(db):
-        tgl_mark(ev, "held", "emergency stop")
+    if (held := gate.may_publish(db, lane="market-lane", platform="telegram", now=now)).check:  # the publish gate's stop and pause
+        tgl_mark(ev, "held", "emergency stop" if held.check == gate.STOP else held.reason)
         db.commit()
         return None
     if not channel:
@@ -1243,7 +1241,7 @@ async def _deliver(db: Session, client: Any, state: dict[str, Any], ev: NdEvent,
                "fingerprint": f"lane:{ev.key}"[:64], "writer": writer, "card": png, "label": ev.label, "evidence": ev.evidence}
     err = ""
     try:
-        post = await tgl.send(db, s, client, message, handle, rights, now)
+        post = await tgl.send(db, s, client, message, handle, rights, now, lane="market-lane")  # the publish gate again, at the send
     except Exception as e:  # noqa: BLE001
         db.rollback()
         post, err = None, f"send failed ({type(e).__name__}: {str(e)[:160]})"
@@ -1257,11 +1255,12 @@ async def _deliver(db: Session, client: Any, state: dict[str, Any], ev: NdEvent,
             _delivery_failed(state, now, why, rights=False)
             _log(state, now, "uncertain", **log, event=ev.id, why=why)
             return {"event": ev.id, "uncertain": True}
-        if engine.emergency_stop(db):
-            tgl_mark(ev, "held", "emergency stop")
+        refused = message.get("refused")
+        if refused is not None and refused.check in (gate.STOP, gate.PAUSED):  # switched on during this pass
+            tgl_mark(ev, "held", "emergency stop" if refused.check == gate.STOP else refused.reason)
             db.commit()
             return None
-        why = err or (s.state or {}).get("problem") or "not delivered"
+        why = err or (refused.reason if refused is not None else "") or (s.state or {}).get("problem") or "not delivered"
         tgl_mark(ev, "failed", why)
         db.commit()
         _delivery_failed(state, now, why, rights=False, event=ev.id, retry_key=retry_key)
@@ -1611,12 +1610,11 @@ async def approve_stat(db: Session, settings: Any, client: Any, ev: NdEvent, now
     """The owner approved a statistic: re-read the closes, recompute, post only if it still says the same."""
     from app import alerts
     from app.members.telegram_missions import channel_handle
-    from app.newsdesk import engine
     from app.newsdesk import telegram as tgl
 
     if ev.status != "lane_stat" or ev.tg_status not in ("approval", "held"):
         return {"ok": False, "why": f"not waiting for approval ({ev.tg_status})"}
-    if (stop := engine.emergency_stop(db)):
+    if (stop := gate.stop_reason(db)):  # the owner's approval: the emergency stop holds it, the Terminal's pause doesn't
         return {"ok": False, "why": stop}
     inst = INSTRUMENTS.get(str((ev.facts or {}).get("asset")))
     st = (ev.facts or {}).get("stat") or {}

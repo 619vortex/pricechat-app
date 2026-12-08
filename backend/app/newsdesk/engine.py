@@ -21,7 +21,7 @@ from app.connectors.x import XRuntime
 from app.connectors.x.errors import XAuthError, XCreditsError, XError, XForbiddenError, XRateLimitError, XUnavailableError
 from app.db.base import utcnow
 from app.models.newsdesk import NdEvent, NdPost, NdSettings, NdStory
-from app.newsdesk import brief, chaos, checks, engagement, events, incidents, livedata, moves, sources, writer
+from app.newsdesk import brief, chaos, checks, engagement, events, gate, incidents, livedata, moves, sources, writer
 
 logger = logging.getLogger(__name__)
 
@@ -518,7 +518,7 @@ def _sync(ev: NdEvent, post: NdPost) -> None:
 async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRuntime | None, agent_id: int, now: datetime, transport: Any = None) -> str | None:
     """The next released event X still owes: written for X, checked, queued and sent (or recorded, in dry run). X's own failures stay X's:
     Telegram's delivery of the same event is untouched. Returns the publish result, or None if there was nothing to send."""
-    if emergency_stop(db):
+    if gate.stop_reason(db, "newsdesk"):  # the publish gate's stop and pause: nothing is written while either is on
         return None
     posts = _recent_posts(db, now)
     for ev in events.pending(db, "x", now):
@@ -572,11 +572,6 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         if sent >= cap:
             events.mark(ev, "x", "skipped", f"X's own daily limit ({cap})")
             continue
-        covered = _trend_covered(db, ev, now)
-        if covered:  # Trending Topics already tweeted this story: one story, one post on X (app/trending/coordinate)
-            events.mark(ev, "x", "skipped", covered)
-            db.commit()
-            continue
         # owner, 2026-11-20: X re-reads the live price too, right before it writes (production: X's own-text path posted a 2h15m-old silver
         # figure that Telegram had refused). New figures drop Telegram's caption, so X then writes its own headline from the fresh ones
         state, detail = await livedata.refresh(db, ev, now, transport=transport)
@@ -598,14 +593,19 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
         named = list(dict.fromkeys(x["name"] for x in ev.sources or []))[:2]
         shown = [next(x for x in ev.sources if x["name"] == n) for n in named]
         text, links, source_text, named = x_words(ev, b, shown, named, package=not own)
-        if own:  # owner, 2026-12-05: X's own words pass the same accuracy (claim) gate as Telegram's caption: figures, people, accusations, quotes
-            from app.newsdesk import moveline, network
+        # the publish gate (app/newsdesk/gate): X's words pass the same accuracy (claim) gate as Telegram's caption, its own words and the
+        # words it follows Telegram with alike (owner, 2026-12-05: figures, people, accusations, quotes); the stop and the pause again
+        from app.newsdesk import moveline, network
 
-            if (claim := checks.final_gate(text, f"{source_text} {network.source_text_of(ev, [])} {moveline.rounded_figures(ev)}")):
-                events.mark(ev, "x", "skipped", f"failed the accuracy check: {'; '.join(claim)}"[:300])
-                logger.info("newsdesk: event %s not posted on X: its own text failed the accuracy check: %s", ev.id, "; ".join(claim))
-                db.commit()
-                continue
+        verdict = gate.may_publish(db, lane="newsdesk", platform="x", now=now, text=text,
+                                   source_text=f"{source_text} {network.source_text_of(ev, [])} {moveline.rounded_figures(ev)}")
+        if not verdict and verdict.check in (gate.STOP, gate.PAUSED):
+            return None
+        if not verdict:
+            events.mark(ev, "x", "skipped", f"failed the accuracy check: {verdict.reason}"[:300])
+            logger.info("newsdesk: event %s not posted on X: its text failed the accuracy check: %s", ev.id, verdict.reason)
+            db.commit()
+            continue
         urgent = ev.label == brief.BREAKING or ev.slot in ("extra", "breaking")
         market_kind = ev.kind == "market" or bool(f.get("symbol"))
         post = enqueue(db, posts, kind="market" if market_kind else "news", category=ev.category or "viral", priority="breaking" if urgent else "scheduled", text=text, key=f"event:{ev.id}",
@@ -782,7 +782,8 @@ class NoXPicture(Exception):
 
 def _editorial_hold(db: Session, post: NdPost, now: datetime | None = None) -> str:
     """Why an event's post must not go out after all, or "": the story still clears the editorial bar and every outlet behind it reports this
-    same event (app/newsdesk/quality). Posts that aren't an event's (manual, test) are the owner's own."""
+    same event (app/newsdesk/quality). Posts that aren't an event's (manual, test) are the owner's own. Whether it already went out is the
+    publish gate's repeat guard, asked when X takes the event up (events.pending -> gate.repeat_problem)."""
     from app.newsdesk import quality
 
     event_id = (post.facts or {}).get("event_id")
@@ -792,10 +793,7 @@ def _editorial_hold(db: Session, post: NdPost, now: datetime | None = None) -> s
     rows = [db.get(NdStory, i) for i in ((ev.facts or {}).get("story_ids") or [])[:6]]
     # the caption was written from the rows that tell this event (telegram.stories_of leaves the others out): check those
     _, kept = quality.split_off_story(ev, [r for r in rows if r is not None])
-    problems = quality.event_problems(ev, kept)
-    if now is not None and (told := quality.already_posted(db, ev, now)):
-        problems.append(told)
-    return "; ".join(problems)
+    return "; ".join(quality.event_problems(ev, kept))
 
 
 def _stale_market(db: Session, post: NdPost, now: datetime) -> str:
@@ -811,8 +809,11 @@ async def publish(db: Session, s: NdSettings, post: NdPost, settings: Settings, 
     from app.social.guard import ActionRequest, SocialActionGuard
     from app.models.enums import Platform, SocialAction
 
-    if emergency_stop(db):  # nothing goes out under the emergency stop: not a queued post, not the owner's test post
-        logger.warning("newsdesk: post %s not sent: %s", post.id, emergency_stop(db))
+    # the publish gate (app/newsdesk/gate): nothing goes out under the emergency stop (not a queued post, not the owner's test post), and
+    # no event's automatic post under the Terminal's pause
+    lane = "newsdesk" if (post.facts or {}).get("event_id") and not force_live else "owner"
+    if not (held := gate.may_publish(db, lane=lane, platform="x", now=now)):
+        logger.warning("newsdesk: post %s not sent: %s", post.id, held.reason)
         return STOPPED
     if not _claim(db, post):
         return "already claimed"
@@ -858,14 +859,13 @@ async def publish(db: Session, s: NdSettings, post: NdPost, settings: Settings, 
     try:
         stage = "image"
         image = await _x_picture(db, post)
-        if image:
-            stage = "permit"
-            upload_permit = guard.issue_news_permit(req)  # permits are single use (guard.require_permit): the upload and the post each need one
-            stage = "upload"
-            media = [await client.upload_image(image, permit=upload_permit)]
-            picture = image
-        if not media:  # owner, 2026-12-04 (mandatory): every news post on X carries its picture; none, nothing is sent
+        if gate.picture_problem(image):  # the publish gate's picture rule (owner, 2026-12-04, mandatory): none, nothing is sent
             raise NoXPicture(str(((post.facts or {}).get("event_id") and "no licensed photo or chart for this story") or "a desk post with no picture"))
+        stage = "permit"
+        upload_permit = guard.issue_news_permit(req)  # permits are single use (guard.require_permit): the upload and the post each need one
+        stage = "upload"
+        media = [await client.upload_image(image, permit=upload_permit)]
+        picture = image
         stage = "permit"
         permit = guard.issue_news_permit(req)
         stage = "post"

@@ -681,9 +681,10 @@ async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, 
     from app.models.enums import Platform, SocialAction
     from app.social.guard import ActionRequest, SocialActionGuard
     from app.social.x_service import make_x_client
-    from app.newsdesk.engine import STOPPED, emergency_stop
+    from app.newsdesk import gate
+    from app.newsdesk.engine import STOPPED
 
-    stop = emergency_stop(db)
+    stop = gate.stop_reason(db, "trending")  # the publish gate's stop (app/newsdesk/gate); Trending's own approval mode is the pause
     if stop:  # the moment of sending, as the News Desk's X and Telegram lanes: a stop switched on after the post was queued still holds it
         post.note = f"Not sent: {stop}"[:500]  # still queued (never claimed, never marked sent): it goes when the stop is lifted, if still fresh
         db.commit()
@@ -719,7 +720,7 @@ async def publish(db: Session, s: TtSettings, post: TtPost, settings: Settings, 
     # (app/newsdesk/lanepictures: a V4 chart for a move, else the Visual Editor's licensed photograph). A link alone does not count (owner,
     # 2026-12-04: "A link alone does not qualify"): X's link card is the publisher's, and it may show nothing. Never the words alone.
     image, meta = await picture_for(db, post, topic, now)
-    if not image:
+    if gate.picture_problem(image):  # the publish gate's picture rule
         post.status, post.hold_reason = "held", f"{NO_PICTURE}: {meta.get('why') or 'no licensed picture passed the Visual Editor'}"[:500]
         post.note = "No picture: try the picture again (Regenerate in the Terminal), or skip it"
         db.commit()
