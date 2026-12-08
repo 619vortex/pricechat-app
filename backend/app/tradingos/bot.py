@@ -25,8 +25,7 @@ from app.tradingos import alerts, chart, market, performance, readout, signals, 
 logger = logging.getLogger(__name__)
 
 SITE = "https://pricechat.live"
-# /help (bot declutter, 2026-12-01): short and grouped, the most used first; the trading commands are one more tap away
-# (/help trading). Was 49 lines. Admin tools aren't listed (admins know them; the bot never mutes since 2026-11-10).
+# /help (bot declutter, 2026-12-01): short and grouped, the most used first. Was 49 lines. Admin tools aren't listed (admins know them; the bot never mutes since 2026-11-10).
 HELP = """🥝 <b>Price Chat bot</b> · what can I do?
 
 <b>Market data</b>
@@ -46,14 +45,34 @@ fc btc · chart + timeframe buttons
 /committee BTC 4h · /debate ETH · /research SOL
 /risk BTC · /committee status
 
+<b>Market Battles</b>
+/predict · today's battle · /stats · /leaderboard
+
 <b>Alerts and ideas</b>
 /alert BTC 85000 · /alerts (in my DMs)
 /idea BTC long tp 72000 inv 64000 why · /ideas
 
-<b>Trading bot</b> · /help trading
-
 Coins: BTC · $BTC · BTCUSDT · 0x… (+ bybit, okx, spot, dex)
-/kiwi · /rules · /vpn · Not financial advice."""
+/kiwi · /rules · /vpn · /aiwithdraw (no AI on your messages)
+Open trades: /positions · /close · /pause · Not financial advice."""
+# QA 2026-12-08 (owner: "hide trading promotion and trading commands from the main menus, while preserving access to existing
+# positions, withdrawals and safety controls"): /help has no trading section and no Hyperliquid pitch any more; one line keeps
+# positions, close and pause findable for whoever already trades. The trading commands still work when typed, and "/help
+# trading" still answers (HELP_TRADING): it just isn't advertised.
+# GUMMY's and BAKED's own groups get their own short /help (owner: "simplify menus separately for Price Chat, GUMMY and BAKED").
+HELP_GAME = {
+    "gummy": """🍬 <b>GUMMY</b> · what can I do here?
+
+/gummy · see GUMMY and take care of him
+/league · GUMMY VS BAKED, this week's score
+/rules · the group rules
+/aiwithdraw · keep your messages out of AI""",
+    "baked": """💚 <b>BAKED</b> · what can I do here?
+
+/baked · see BAKED and take care of him
+/league · GUMMY VS BAKED, this week's score
+/rules · the group rules""",  # nothing said in BAKED's group is read or stored (ingestion), so no /aiwithdraw here
+}
 HELP_TRADING = """🤖 <b>Trading bot</b> (paper first: nothing trades without your Confirm)
 
 <b>Account</b>
@@ -241,34 +260,40 @@ def welcome_group(names: list[str], bot_username: str) -> tuple[str, list[list[d
     return text, [[{"text": "▶ Start the bot", "url": f"https://t.me/{bot_username}?start=welcome"}]]
 
 
-def onboarding(db: Session, m: Member | None) -> tuple[str, list[list[dict[str, str]]]]:
-    """The private /start: how it works in one line, then THIS member's own setup (Passport, rank, mode, API wallet, AUTO) and
-    the next step. Bot declutter (2026-12-01): 15-20 lines down to about 7, the setup on one line."""
-    how = "<b>How it works:</b> tap ENTER on a signal in @botpricechat, I DM you a preview, and nothing trades until you Confirm. You start in PAPER (no real money)."
-    site = [{"text": "Open my trading terminal", "url": f"{SITE}/earn"}]
-    if m is None:
-        return (f"👋 <b>Price Chat trading bot</b>\n{how}\n\n<b>Start:</b> link this Telegram to your free Kiwi Passport, then send "
-                f"/start again. /help shows everything I do.\n\n{SAFETY_SHORT}", [[{"text": "Link my Kiwi Passport", "url": f"{SITE}/passport"}]])
-    from app.tradingbot.service import rank_info, settings as earn_settings
+def _trader_line(db: Session, m: Member) -> str:
+    """For a member who already trades (a held position or AUTO on): one line that keeps their positions, close and pause in
+    reach. Everyone else: '' (trading isn't promoted any more, QA 2026-12-08). Reads only: no trading account is created."""
+    from sqlalchemy import func
 
-    rk = rank_info(db, m, earn_settings(db))
-    acc = _acc(db, m)
-    agent = acc.mainnet_approved_at and "mainnet" or acc.testnet_approved_at and "testnet"
-    auto = (f"on until {acc.auto_until:%d %b %H:%M} UTC" if acc.auto_until else "on") if acc.auto_enabled else "off"
-    mode = {"PAPER": "PAPER (simulated)", "LIVE": "LIVE (real money)"}.get(acc.mode, f"{acc.mode} (test funds)")
-    setup = " · ".join([f"Rank {rk['current']['level']}" + ("" if rk["ok"] else f" (trading at {rk['required']['level']})"),
-                        mode, f"API wallet {agent or 'not yet'}", f"AUTO {auto}" + (" · NEW TRADES STOPPED" if acc.paused else "")])
-    btn = [site]
-    if not rk["ok"]:
-        nxt = "<b>Next:</b> level up your Kiwi to unlock trading."
-        btn = [[{"text": "Level up my Kiwi", "url": f"{SITE}/passport"}]]
-    elif not acc.auto_enabled and not agent:
-        nxt = "<b>Next:</b> tap ENTER on the next signal to try it in PAPER."
-    elif not acc.auto_enabled:
-        nxt = "<b>Next:</b> tap ENTER on signals, or turn on AUTO in your terminal."
-    else:
-        nxt = f"<b>Next:</b> sit back: AUTO trades new signals in {acc.mode}. /trades to follow, /pause to stop."
-    return "\n".join([f"👋 <b>Hi {esc(m.username)}</b>", how, "", f"<b>Your setup</b>  {setup}", nxt, "", SAFETY_SHORT]), btn
+    from app.models.trading import TrAccount, TrPosition
+    from app.tradingos.execution import HELD_STATES
+
+    acc = db.scalar(select(TrAccount).where(TrAccount.member_id == m.id))
+    if acc is None:
+        return ""
+    held = int(db.scalar(select(func.count()).select_from(TrPosition).where(TrPosition.account_id == acc.id,
+                                                                             TrPosition.status.in_(HELD_STATES))) or 0)
+    if not held and not acc.auto_enabled:
+        return ""
+    bits = ([f"{held} open position{'' if held == 1 else 's'}"] if held else []) + (["AUTO on"] if acc.auto_enabled else [])
+    bits += ["NEW TRADES STOPPED"] if acc.paused else []
+    return f"<b>Your trades</b>  {' · '.join(bits)}\n/positions · /close · /pause"
+
+
+def onboarding(db: Session, m: Member | None) -> tuple[str, list[list[dict[str, str]]]]:
+    """The private /start. QA 2026-12-08 (owner: hide trading promotion): what the bot does for everyone (market tools,
+    Market Battles, the Kiwi Passport), no Hyperliquid pitch and no "tap ENTER on a signal". A member who already trades
+    gets one line with their positions, close and pause (those always work)."""
+    tools = ("/price BTC · /chart BTC 1h · /signal · /alert BTC 85000\n"
+             "⚔️ Market Battles: /predict · /stats · /leaderboard\n/help shows everything I do.")
+    if m is None:
+        return (f"👋 <b>Price Chat bot</b> · prices, charts and Market Battles from @thepricechat\n\n{tools}\n\n"
+                f"<b>Your Kiwi Passport:</b> link this Telegram to your free Passport for XP and rewards.\n\n{SAFETY_SHORT}",
+                [[{"text": "Link my Kiwi Passport", "url": f"{SITE}/passport"}]])
+    trades = _trader_line(db, m)
+    return ("\n".join([f"👋 <b>Hi {esc(m.username)}</b> · prices, charts and Market Battles from @thepricechat", "", tools,
+                       *(["", trades] if trades else []), "", SAFETY_SHORT]),
+            [[{"text": "Open my Kiwi Passport", "url": f"{SITE}/passport"}]])
 
 
 def _is_main_chat(db: Session, chat_id: int, chat_username: str | None) -> bool:
@@ -633,7 +658,7 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
                           chat_username: str | None = None, author: str | None = None, throttle: bool = False) -> None:
     raw = client
     parts0 = text.strip().split()
-    pitched = parts0 and parts0[0].split("@")[0].lower() in ("/start", "/help", "/connect")  # they pitch the referral themselves
+    pitched = parts0 and parts0[0].split("@")[0].lower() in ("/start", "/help", "/connect")  # the channel alone under these (no referral link: 2026-12-08)
     client = _Footed(client, CHANNEL_FOOTER if pitched else footer(db))
     db.commit()  # (a first run creates settings rows): no write transaction waits on Telegram or an exchange below
     parts = text.strip().split()
@@ -656,7 +681,19 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
         if not group:  # in groups an unknown command is usually another bot's: stay quiet
             await client.send_message(chat_id, f"🤔 I don't know {esc(cmd)} yet. /help lists what I do.", html=True)
         return
-    if cmd == "/start" and not group:  # the private welcome: how it works + this member's own setup and next step
+    if group and cmd in ("/help", "/rules", "/start") and len(parts) == 1:
+        # QA 2026-12-08: /help and /rules sent 16 times gave 16 long replies. In a group each answers at most once a minute
+        # per chat (the listener's calls only: throttle=True); a repeat inside the minute is ignored, the first is still above.
+        if throttle and _repeat_in_chat(chat_id, "/rules" if cmd == "/rules" else "/help"):
+            return
+        game = game_group(db, chat_id, chat_username)
+        if game:  # GUMMY's and BAKED's own groups: their own short help, the rules, and no Price Chat footer or trading link
+            from app.telegram.moderation import RULES_TEXT
+
+            out = RULES_TEXT.replace("Price Chat group rules", "Group rules") if cmd == "/rules" else HELP_GAME[game]
+            await raw.send_message(chat_id, out, html=True, reply_to=reply_to)
+            return
+    if cmd == "/start" and not group:  # the private welcome: what the bot does, and an existing trader's own positions line
         starter = member_for(db, user_id)
         if starter is not None:
             from app.tradingbot.service import bot_started
@@ -665,11 +702,7 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
                 bot_started(db, starter)  # the website's Telegram step turns done on its own
             except Exception:  # noqa: BLE001 - never blocks the welcome
                 db.rollback()
-        text_, btns = onboarding(db, starter)
-        ref = tracked_url(db, "start")
-        if ref:  # the Hyperliquid sign-up: pitched first, and a button of its own
-            text_ = signup_block(db, "start") + text_
-            btns = [*(btns or []), [{"text": "🎁 Sign up on Hyperliquid · 4% off fees", "url": ref}]]
+        text_, btns = onboarding(db, starter)  # no Hyperliquid pitch or sign-up button any more (owner, 2026-12-08)
         await client.send_message(chat_id, text_, btns, html=True)
         return
     committee = cmd in COMMITTEE or (cmd == "/risk" and len(parts) > 1)  # "/risk BTC": the committee; "/risk": your limits
@@ -683,7 +716,7 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
         what = "Alerts are set" if cmd in alerts.COMMANDS else "Account commands work"
         await client.send_message(chat_id, f"{what} privately: t.me/{name}", reply_to=reply_to)
         return
-    if cmd == "/help" and len(parts) > 1 and parts[1].lower() in ("trading", "trade", "bot"):  # the trading commands, one tap away
+    if cmd == "/help" and len(parts) > 1 and parts[1].lower() in ("trading", "trade", "bot"):  # the trading commands (still answered, not advertised)
         await client.send_message(chat_id, HELP_TRADING, html=True, reply_to=reply_to)
         return
     if cmd == "/help" and len(parts) > 1 and await _trade_check(db, client, chat_id, user_id, text, reply_to):
@@ -722,6 +755,45 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
     if reply:
         await client.send_message(chat_id, reply, html=True, reply_to=reply_to)
     logger.info("Bot answered %s in %s chat %s", "fc" if brief else cmd, "a group" if group else "a private", chat_id if group else "-")
+
+
+HELP_GAP_SECONDS = 60
+_HELP_SHOWN: dict[tuple[int, str], float] = {}  # (chat, "/help" or "/rules") -> when it was last answered there (monotonic)
+
+
+def _repeat_in_chat(chat_id: int, what: str, now: float | None = None) -> bool:
+    """True when `what` (/help or /rules) was already answered in this chat less than HELP_GAP_SECONDS ago."""
+    now = time.monotonic() if now is None else now
+    key = (int(chat_id), what)
+    if now - _HELP_SHOWN.get(key, float("-inf")) < HELP_GAP_SECONDS:
+        logger.info("Repeated %s in a group ignored (once per %ss per chat)", what, HELP_GAP_SECONDS)
+        return True
+    if len(_HELP_SHOWN) > 1_000:  # bounded: forgetting only means one more answer
+        _HELP_SHOWN.clear()
+    _HELP_SHOWN[key] = now
+    return False
+
+
+def game_group(db: Session, chat_id: int | str, chat_username: str | None = None) -> str | None:
+    """'gummy' or 'baked' when this chat is GUMMY's or BAKED's own group: GUMMY_LIFE_CHAT / BAKED_LIFE_CHAT (an @username or an
+    id), or the chat his game message lives in. None anywhere else. GUMMY without a chat of his own lives in the Price Chat
+    group, which stays Price Chat's (its help, its menu)."""
+    from app.config.settings import get_settings
+    from app.gummy_game import characters
+    from app.models.exchange import ExSetting
+
+    s = get_settings()
+    uname = (chat_username or "").lstrip("@").lower()
+    for c in characters.ALL.values():
+        conf = str(getattr(s, f"{c.key}_life_chat", "") or "").strip()
+        if not conf:
+            continue
+        if conf == str(chat_id) or (uname and conf.lstrip("@").lower() == uname):
+            return c.key
+        row = db.get(ExSetting, c.state_key)
+        if row is not None and ((row.value or {}).get("msg") or {}).get("chat") == chat_id:
+            return c.key
+    return None
 
 
 async def _throttled(client: Any, chat_id: int, user_id: int, reply_to: int | None) -> bool:
@@ -799,10 +871,8 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
                    brief: bool = False) -> str | None:
     md = market.data()
     m = member_for(db, user_id)
-    if cmd in ("/start", "/help"):
-        if cmd == "/start" and m is None:
-            return f"{signup_block(db, 'start')}Link your Kiwi Passport: {SITE}/passport → Connect Telegram.\n\n{HELP}"
-        return signup_block(db, cmd.lstrip("/")) + HELP
+    if cmd in ("/start", "/help"):  # no Hyperliquid pitch at the top any more (owner, 2026-12-08: trading isn't promoted)
+        return HELP
     if cmd == "/rules":  # the group rules (app/telegram/moderation.py), for anyone, groups too
         from app.telegram.moderation import RULES_TEXT
 
@@ -1358,6 +1428,30 @@ async def _answer(client: Any, cq: dict[str, Any], uid: int, text: str, alert: b
             logger.warning("Button result not delivered (%s: %s)", type(exc).__name__, str(exc)[:160])
 
 
+EXPIRED = "This button has expired."
+
+
+async def _tell(db: Session, client: Any, cq: dict[str, Any], uid: int, text: str, group_text: str | None = None) -> None:
+    """A trade button's result, to the member privately. QA 2026-12-08: a member who never pressed Start confirmed a trade in a
+    group; Telegram refused the private message, so the trade happened and they saw nothing. Now, when the private message
+    fails for a button pressed in a group, the result goes to that group under the same message (group_text when the private
+    text holds more than the group already saw), with a hint to press Start. In a private chat a failure is raised as before."""
+    try:
+        await client.send_message(uid, text, html=True)
+        return
+    except Exception as exc:  # noqa: BLE001 - decided below
+        msg = cq.get("message") or {}
+        chat = msg.get("chat") or {}
+        if chat.get("type", "private") == "private" or chat.get("id") is None:
+            raise
+        logger.info("Trade result not sent privately (%s); posted in the group instead", type(exc).__name__)
+    from app.telegram.ingestion import get_bot_state
+
+    name = get_bot_state(db).bot_username or "cryptopricechatbot"
+    await client.send_message(chat["id"], f"{group_text or text}\n\nPress Start in t.me/{name} to get your trade results privately.",
+                              html=True, reply_to=msg.get("message_id"))
+
+
 async def _enter_from_group(db: Session, client: Any, chat_id: int, user_id: int, args: list[str], reply_to: int | None) -> None:
     """/enter replying to a signal card in a group: the preview goes to the member's private chat; the group hears only that."""
     from app.telegram.ingestion import get_bot_state
@@ -1415,7 +1509,7 @@ async def _handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None
             await _answer(client, cq, uid, "Connect your Kiwi Passport first.", alert=True)
             return
         await _answer(client, cq, uid, "Working…", dm=False)
-        await client.send_message(uid, await tgtrade.callback(db, client, m, uid, data), html=True)
+        await _tell(db, client, cq, uid, await tgtrade.callback(db, client, m, uid, data))
         return
     if data[:3] in ("cf:", "cx:", "cl:") and uid:
         await _trade_callback(db, client, cq, uid, data)
@@ -1440,11 +1534,14 @@ async def _handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None
         await alerts.callback(db, client, cq, uid, data)
         return
     if not data.startswith("sig:") or not uid:
+        # QA 2026-12-08: an unknown or stale button (an old keyboard, a retired game's) was never answered, so it kept spinning
+        await _answer(client, cq, uid, EXPIRED, dm=False)
         return
     try:
         _, sid, action = data.split(":")
         sig = db.get(TsSignal, int(sid))
     except ValueError:
+        await _answer(client, cq, uid, EXPIRED, dm=False)
         return
     if sig is None or action not in ("enter", "reject", "auto"):
         await _answer(client, cq, uid, "This signal isn't available.", dm=False)
@@ -1543,7 +1640,8 @@ async def _trade_callback(db: Session, client: Any, cq: dict[str, Any], uid: int
         if kind == "cl":
             await _answer(client, cq, uid, "Closing…", dm=False)
             pos = await asyncio.to_thread(execution.close_position, db, m, int(arg))
-            await client.send_message(uid, f"Closed #{pos.id} {esc(pos.coin)} · ${pos.realized_pnl:+,.2f}", html=True)
+            await _tell(db, client, cq, uid, f"Closed #{pos.id} {esc(pos.coin)} · ${pos.realized_pnl:+,.2f}",
+                        group_text=f"Closed #{pos.id} {esc(pos.coin)}.")  # the P&L only privately
             return
         await _answer(client, cq, uid, "Sending the order…", dm=False)  # a refused answer never stops the order or its result
         pos = await asyncio.to_thread(execution.confirm, db, m, arg)
@@ -1900,32 +1998,70 @@ async def announce(db: Session, client: Any, sig: TsSignal, before: str) -> bool
     return True
 
 
-MENU_PRIVATE = [("rules", "The group rules"), ("kiwi", "Your Kiwi Passport and rewards"), ("market", "One perp: price, funding, OI, e.g. /market BTC"), ("open", "Trade: /open BTC long 100 5x (preview first)"),
-                ("preview", "Mainnet order preview (read-only), e.g. /preview BTC long 50 3x"), ("mainnet", "Your mainnet readiness"),
-                ("balance", "Your balance"), ("orders", "Open orders"), ("settings", "Your trading limits and mode"),
-                ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
-                ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
-                ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("ta", "4H technical analysis, e.g. /ta BTC"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
-                ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),
-                ("research", "Full committee report, e.g. /research SOL"),
-                ("record", "How /signal ideas played out"), ("idea", "Share an idea: /idea BTC long tp 72000"), ("ideas", "Community ideas"), ("status", "Your account"),
-                ("positions", "Your bot and Hyperliquid positions"), ("pnl", "Your Hyperliquid P&L"), ("trades", "Your bot trades and results"),
-                ("risk", "Your limits · /risk BTC: committee risk review"), ("pause", "STOP NEW TRADES"), ("close", "Close a bot position"), ("connect", "Connect Hyperliquid"),
-                ("vpn", "Kiwi VPN: your devices and configs"), ("help", "All commands")]
-MENU_GROUP = [("rules", "The group rules"), ("kiwi", "Your Kiwi Passport and rewards"), ("gummy", "GUMMY Life Support: keep him alive together"), ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
-              ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
-              ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("ta", "4H technical analysis, e.g. /ta BTC"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
-              ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),
-              ("research", "Full committee report, e.g. /research SOL"), ("risk", "Committee risk review, e.g. /risk BTC"),
-              ("record", "How /signal ideas played out"), ("idea", "Share an idea: /idea BTC long tp 72000"), ("ideas", "Community ideas"), ("help", "All commands")]
+# The "/" menus (QA 2026-12-08, owner: "hide trading promotion and trading commands from the main menus" and "simplify menus
+# separately for Price Chat, GUMMY and BAKED"): short, one per place, only commands that answer there. Nothing here changes
+# what works: every trading, account and safety command (/positions /close /closeall /pause /orders...) still answers when
+# typed, and /help keeps positions, close and pause findable for whoever already trades.
+MENU_PRIVATE = [("price", "Price, e.g. /price BTC ETH SOL"), ("chart", "Chart, e.g. /chart BTC 1h"), ("signal", "Best setup now, or one coin: /signal DOGE"),
+                ("alert", "Price alert, e.g. /alert BTC 85000"), ("markets", "Market overview · /markets weekly"),
+                ("predict", "Today's Market Battle"), ("stats", "Your Market Battles record"), ("leaderboard", "This week's best players"),
+                ("kiwi", "Your Kiwi Passport and rewards"), ("aiwithdraw", "Keep your messages out of AI"), ("help", "All commands")]
+MENU_GROUP = [("price", "Price, e.g. /price BTC ETH SOL"), ("chart", "Chart, e.g. /chart BTC 1h"), ("ta", "4H technical analysis, e.g. /ta BTC"),
+              ("signal", "Best setup now, or one coin: /signal DOGE"), ("markets", "Market overview · /markets weekly"),
+              ("alert", "Price alerts (set in my DMs)"), ("predict", "Today's Market Battle"), ("stats", "Your Market Battles record"),
+              ("leaderboard", "This week's best players"), ("rules", "The group rules"), ("help", "All commands")]  # @thepricechat and other groups
+MENU_GAME = {"gummy": [("gummy", "See GUMMY and take care of him"), ("league", "GUMMY VS BAKED: this week's score"),
+                       ("rules", "The group rules"), ("help", "What I do here")],
+             "baked": [("baked", "See BAKED and take care of him"), ("league", "GUMMY VS BAKED: this week's score"),
+                       ("rules", "The group rules"), ("help", "What I do here")]}
 _menu_set = False
 
 
-async def ensure_menu(client: Any) -> None:
-    """Register the "/" command menus once per process (private chats: everything; groups: the public commands)."""
+def menu_chats(db: Session | None) -> list[tuple[list[tuple[str, str]], int | str]]:
+    """(menu, chat) for each group that gets a menu of its own: @thepricechat (the community group, as Admin knows it), and
+    GUMMY's and BAKED's groups (where each game message lives, else GUMMY_LIFE_CHAT / BAKED_LIFE_CHAT). A game that lives in
+    the community group (GUMMY without a chat of his own) adds nothing: that group keeps Price Chat's menu."""
+    if db is None:
+        return []
+    from app.config.settings import get_settings
+    from app.gummy_game import characters
+    from app.models.exchange import ExSetting
+
+    out: list[tuple[list[tuple[str, str]], int | str]] = []
+    try:
+        from app.community.reconnect import community_ids
+
+        community = community_ids(db)[0]
+    except Exception:  # noqa: BLE001 - unknown community: the all-groups menu covers it
+        community = None
+    if community:
+        out.append((MENU_GROUP, community))
+    s = get_settings()
+    for c in characters.ALL.values():
+        conf = str(getattr(s, f"{c.key}_life_chat", "") or "").strip()
+        if not conf:
+            continue
+        row = db.get(ExSetting, c.state_key)
+        chat = ((row.value or {}).get("msg") or {}).get("chat") if row is not None else None
+        chat = chat or (conf if conf.startswith("@") else int(conf) if conf.lstrip("-").isdigit() else None)
+        if chat and chat != community:
+            out.append((MENU_GAME[c.key], chat))
+    return out
+
+
+async def ensure_menu(client: Any, db: Session | None = None) -> None:
+    """Register the "/" command menus once per process: private chats, groups in general (Price Chat's), then one per group
+    (Telegram's chat scope wins over all_group_chats). A group the bot can't set a menu for (not a member yet) is skipped
+    and logged; the others still get theirs."""
     global _menu_set
     if _menu_set:
         return
     await client.set_commands(MENU_PRIVATE, "default")
+    await client.set_commands(MENU_PRIVATE, "all_private_chats")
     await client.set_commands(MENU_GROUP, "all_group_chats")
+    for menu, chat in menu_chats(db):
+        try:
+            await client.set_commands(menu, {"type": "chat", "chat_id": chat})
+        except Exception as exc:  # noqa: BLE001 - cosmetic: that group keeps the all-groups menu
+            logger.warning("Command menu not set for chat %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
     _menu_set = True

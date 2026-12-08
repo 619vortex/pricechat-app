@@ -345,7 +345,9 @@ class TelegramIngestor:
             # groups: only the allow-listed ones and the bot's own (signal group, VIP group); anywhere else the message is
             # discarded below like any other from a chat that isn't on the allow-list (TG-6)
             if ((fc or not group or is_ours(parsed.text, get_bot_state(self.db).bot_username)) and (not anonymous or word in PUBLIC)
-                    and (not group or self._answers_in(parsed.chat, sources) or (word in ("/baked", "/league") and self._bakeds_group(parsed.chat)))):
+                    and (not group or self._answers_in(parsed.chat, sources)
+                         or (word in ("/baked", "/league", "/help", "/rules") and self._bakeds_group(parsed.chat))
+                         or (word in ("/gummy", "/league", "/help", "/rules") and self._bakeds_group(parsed.chat, "gummy_life")))):  # game groups' menus (2026-12-08)
                 logger.info("Bot command received: %s in %s chat %s%s (update %s)", "fc" if fc else word, "a group" if group else "a private",
                             parsed.chat.chat_id if group else "-", " from an anonymous admin / the group" if anonymous else "", parsed.update_id)
                 said = (fc or parsed.text.strip())[:400]
@@ -597,11 +599,12 @@ class TelegramIngestor:
         except Exception:  # noqa: BLE001 - unknown means no
             return False
 
-    def _bakeds_group(self, chat: object) -> bool:
-        """/baked is answered in BAKED's own group even though it isn't on the allow-list (nothing else there is read or stored)."""
+    def _bakeds_group(self, chat: object, key: str = "baked_life") -> bool:
+        """/baked is answered in BAKED's own group even though it isn't on the allow-list (nothing else there is read or stored);
+        key="gummy_life": the same for GUMMY's own group, where his menu (/gummy, /league, /help, /rules) must answer too."""
         from app.models.exchange import ExSetting
 
-        row = self.db.get(ExSetting, "baked_life")
+        row = self.db.get(ExSetting, key)
         return row is not None and ((row.value or {}).get("msg") or {}).get("chat") == getattr(chat, "chat_id", None)
 
     def _signal_group(self) -> str:

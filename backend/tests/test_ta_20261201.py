@@ -112,7 +112,7 @@ def test_ta_usage_and_timeframe(db: Session, md: StudyMD) -> None:  # noqa: F811
 
 def test_ta_is_listed_and_throttled() -> None:
     assert "/ta" in bot.PUBLIC and "/ta" in bot.THROTTLED and "/ta" in bot.HEAVY and "/ta BTC" in bot.HELP
-    assert any(c == "ta" for c, _ in bot.MENU_GROUP) and any(c == "ta" for c, _ in bot.MENU_PRIVATE)
+    assert any(c == "ta" for c, _ in bot.MENU_GROUP)  # the private menu was cut to the essentials (2026-12-08); /ta is in /help
 
 
 def test_plain_ta_without_the_slash() -> None:
