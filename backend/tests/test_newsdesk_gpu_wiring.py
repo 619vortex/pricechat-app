@@ -76,7 +76,7 @@ def test_a_ready_background_is_never_published_as_the_news_picture(client: TestC
     assert rq.waiting(db, ev, utcnow()) is False
     data, meta = asyncio.run(visual.for_event(ev, db=db, now=utcnow()))
     # owner, 2026-11-19 ("no fabricated documentary scenes ... or misleading AI visuals"): the painted tanker is never the news picture
-    assert data == b"" and meta["kind"] == "text" and meta["editor"]["was"] == "cinematic"
+    assert data == b"" and meta["kind"] == "text" and not meta.get("ai_illustration") and not meta.get("render_job")
     ev.facts = {**(ev.facts or {}), "visual": meta}
     again, meta2 = asyncio.run(visual.for_event(ev, db=db))
     assert again == b"" and meta2["kind"] == "text"  # X follows Telegram: text too

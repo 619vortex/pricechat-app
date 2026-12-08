@@ -38,11 +38,11 @@ describe("Price Chat News switches", () => {
     await waitFor(() => expect(screen.getByText(/\$0\.015 per X post/)).toBeTruthy());
   });
 
-  it("shows Wire, Clean and Classic as three buttons, Clean the default, and switches only the style", async () => {
+  it("shows Wire and Clean as two buttons, Clean the default, and switches only the style", async () => {
     const { findByRole, getByRole, getByText } = within(render(<PostStyleSwitch />).container);
     const group = await findByRole("group", { name: "Post style" });
     const names = within(group).getAllByRole("button").map((b) => b.textContent);
-    expect(names).toEqual(["Wire", "Clean (default)", "Classic"]);
+    expect(names).toEqual(["Wire", "Clean (default)"]);
     expect(getByRole("button", { name: "Clean (default)" }).getAttribute("aria-pressed")).toBe("true");
     expect(getByText(/^Default: picture first/)).toBeTruthy();
     fireEvent.click(getByRole("button", { name: "Clean (default)" }));
@@ -51,16 +51,14 @@ describe("Price Chat News switches", () => {
     await waitFor(() => expect(getByRole("button", { name: "Wire" }).getAttribute("aria-pressed")).toBe("true"));
     expect(getByText(/^Opt-in: short factual headline/)).toBeTruthy();
     expect(JSON.parse(String(calls.find((c) => c.init?.method === "PUT")?.init?.body))).toEqual({ post_style: "wire" });
-    fireEvent.click(getByRole("button", { name: "Classic" }));
-    await waitFor(() => expect(getByRole("button", { name: "Classic" }).getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(getByRole("button", { name: "Clean (default)" }));
     await waitFor(() => expect(getByRole("button", { name: "Clean (default)" }).getAttribute("aria-pressed")).toBe("true"));
     const puts = calls.filter((c) => c.init?.method === "PUT").map((c) => JSON.parse(String(c.init?.body)));
-    expect(puts).toEqual([{ post_style: "wire" }, { post_style: "classic" }, { post_style: "clean" }]);
+    expect(puts).toEqual([{ post_style: "wire" }, { post_style: "clean" }]);
   });
 
   it("shows clean for a style it doesn't know, or when none is saved", async () => {
-    state = { ...state, post_style: "something-else" };
+    state = { ...state, post_style: "classic" }; // the retired Classic layout reads as Clean
     const { findByRole } = within(render(<PostStyleSwitch />).container);
     expect((await findByRole("button", { name: "Clean (default)" })).getAttribute("aria-pressed")).toBe("true");
   });

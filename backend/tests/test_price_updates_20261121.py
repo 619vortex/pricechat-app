@@ -209,7 +209,7 @@ async def test_post_203_as_telegram_and_x_send_it_now(db: Session, wall_street: 
     from app.newsdesk import network
     from app.newsdesk import telegram as lane
 
-    monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")  # production's style (tests default to classic: conftest._classic_post_style)
+    monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")  # production's style
 
     desk_running(db, T203, {})
     quotes = quotes_at(T203)
@@ -246,7 +246,7 @@ async def test_post_203_as_telegram_and_x_send_it_now(db: Session, wall_street: 
     assert ev.x_status == "dry_run" and "more than 4%" in x_text and "22,824.39" not in x_text  # owner, 2026-12-06: X says the same rounded move
 
 
-@pytest.mark.parametrize("style", ["clean", "wire", "classic"])
+@pytest.mark.parametrize("style", ["clean", "wire"])
 async def test_every_post_style_prints_the_levels_the_reference_and_the_market_data_line(db: Session, wall_street: list[str],
                                                                                          monkeypatch: pytest.MonkeyPatch, style: str,
                                                                                          stand_in_photo: None) -> None:

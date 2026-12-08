@@ -1,5 +1,5 @@
 """The wire style (owner, 2026-11-14: "a cleaner, faster Watcher Guru news style"). Network.post_style "wire", opt-in: the default stays
-"clean" (network.DEFAULT_STYLE) and Admin switches between Wire, Clean and Classic (network.STYLES) without a deploy.
+"clean" (network.DEFAULT_STYLE) and Admin switches between Wire and Clean (network.STYLES) without a deploy.
 
 Words: one short factual headline, usually one or two sentences, nothing else. A tag only when the story earns it (`tag_for`):
 - BREAKING:  major and market-moving (editorial.breaking_worthy, or an exceptional measured move / liquidation flush: editorial.exceptional),

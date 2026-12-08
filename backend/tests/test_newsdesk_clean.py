@@ -250,8 +250,9 @@ async def test_a_data_post_keeps_its_comparison_card() -> None:
 def test_style_setting_defaults_to_clean_and_can_go_back(db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")
     assert network.state(db)["post_style"] == "clean"
-    assert network.configure(db, post_style="classic")["post_style"] == "classic"
-    assert network.configure(db, post_style="poster")["post_style"] == "classic"  # only the two known styles
+    assert network.configure(db, post_style="wire")["post_style"] == "wire"
+    assert network.configure(db, post_style="poster")["post_style"] == "wire"  # only the known styles
+    assert network.configure(db, post_style="classic")["post_style"] == "clean"  # the retired classic layout is clean (2026-12-08)
     assert network.configure(db, post_style="clean")["post_style"] == "clean"
 
 
@@ -334,7 +335,7 @@ def test_the_published_binance_story_caption_carries_no_bnb() -> None:
     assert "$BNB" not in clean.x_caption(c, LINKS, prefix="BREAKING:")
 
 
-def test_classic_brief_tickers_follow_the_same_rule() -> None:
+def test_the_desks_brief_tickers_follow_the_same_rule() -> None:
     from app.newsdesk import brief
 
     assert brief.tickers("US seizes $1.2B of North Korea's stolen Binance crypto") == []

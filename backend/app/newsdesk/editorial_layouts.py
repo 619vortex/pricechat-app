@@ -1,8 +1,7 @@
 """Price Chat editorial picture formats (owner, 2026-11-10: "premium global financial media brand, not an automated RSS bot").
 
-Three formats, one design system, every word and figure drawn here from verified data (never by an image model):
+Two formats, one design system, every word and figure drawn here from verified data (never by an image model):
 
-  cinematic(...)   breaking and major news: a text-free background (the GPU PC's, or a licensed photo) under an editorial layout
   market_chart(...)  a real price series: the move, the range, a clean line with a log axis past one factor of phi (app.price_axis)
   data_board(...)  ranked comparisons: returns over a stated window, drawdowns, sector boards, with the method and dates printed
 
@@ -19,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 from app import price_axis
 
@@ -149,98 +148,7 @@ def footer(img: Image.Image, theme: Theme, sources: list[str], note: str = "", o
     d.text((W - M - f.getlength(site), y), site, font=sans(19, "SemiBold"), fill=mu)
 
 
-def pill(d: ImageDraw.ImageDraw, xy: tuple[int, int], text: str, colour: tuple[int, int, int], dark: bool = True) -> int:
-    f = sans(21, "Bold")
-    tw = tracked_len(text, f, 1.6)
-    x, y = xy
-    d.rounded_rectangle((x, y, x + tw + 28, y + 38), radius=6, fill=colour)
-    tracked(d, (x + 14, y + 6), text, f, (12, 12, 12) if dark else (255, 255, 255), 1.6)
-    return int(x + tw + 28)
-
-
 # --- format 1: cinematic -------------------------------------------------------------------------------------------------
-
-
-def _cover(bg: Image.Image) -> Image.Image:
-    s = max(W / bg.width, H / bg.height)
-    r = bg.resize((math.ceil(bg.width * s), math.ceil(bg.height * s)), Image.Resampling.LANCZOS)
-    x, y = (r.width - W) // 2, (r.height - H) // 2
-    return r.crop((x, y, x + W, y + H)).convert("RGB")
-
-
-def _grade(img: Image.Image) -> Image.Image:
-    img = ImageEnhance.Color(img).enhance(0.86)
-    return ImageEnhance.Contrast(img).enhance(1.06)
-
-
-def _scrim(img: Image.Image, layout: str) -> Image.Image:
-    """Darkens where the type sits so it reads at any background: a left-to-right ramp or a bottom ramp, plus a top band for the header."""
-    mask = Image.new("L", (W, H), 0)
-    px = mask.load()
-    for y in range(H):
-        top = max(0.0, 1 - y / 230) ** 0.8 * 205  # the header band
-        foot = max(0.0, (y - (H - 150)) / 150) ** 1.2 * 215  # the source line
-        for x in range(0, W, 4):
-            if layout == "left":
-                v = max(0.0, 1 - x / (W * 0.70)) ** 1.35 * 232
-            else:
-                v = max(0.0, (y - H * 0.38) / (H * 0.62)) ** 1.25 * 238
-            a = int(min(255, max(v, top, foot)))
-            for k in range(4):
-                if x + k < W:
-                    px[x + k, y] = a
-    dark = Image.new("RGB", (W, H), (6, 8, 12))
-    return Image.composite(dark, img, mask)
-
-
-def cinematic(background: Image.Image, *, headline: str, deck: str = "", kicker: str = "BREAKING", section: str = "breaking", sources: list[str],
-              when: datetime, layout: str = "lower", illustration: str = "", credit: str = "") -> tuple[bytes, dict[str, Any]]:
-    """The headline over a cinematic background. illustration: the model, for "Illustration: AI-generated (...)"; credit: a photo's credit."""
-    accent = SECTION_ACCENT.get(section, RED)
-    img = _scrim(_grade(_cover(background)), layout)
-    d = ImageDraw.Draw(img)
-    header(img, THEMES["ink"], section, when, accent, on_photo=True)
-    width = 980 if layout == "left" else 1240
-    font, lines = fit(headline, width, (84, 78, 72, 66, 60, 56), 3)
-    for narrower in (0.92, 0.85, 0.78):  # no lone word on the last line: a slightly narrower measure, same size, same line count
-        if len(lines) < 2 or len(lines[-1].split()) > 1:
-            break
-        again = wrap(headline, font, int(width * narrower))
-        if len(again) == len(lines):
-            lines = again
-    lh = int(font.size * 1.12)
-    deck_f = sans(30, "Regular")
-    deck_lines = wrap(deck, deck_f, width)[:2] if deck else []
-    block = 38 + 26 + len(lines) * lh + (18 + len(deck_lines) * 42 if deck_lines else 0)
-    y = (H - M - 70 - block) if layout == "lower" else (H - block) // 2 + 30
-    pill(d, (M, y), kicker, accent, dark=accent != RED)
-    y += 38 + 26
-    # a soft shadow under the type: it reads over any background (bright skies, banknotes, snow)
-    shadow = Image.new("L", (W, H), 0)
-    sd = ImageDraw.Draw(shadow)
-    yy = y
-    for ln in lines:
-        sd.text((M, yy + 3), ln, font=font, fill=255)
-        yy += lh
-    if deck_lines:
-        yy += 18
-        for ln in deck_lines:
-            sd.text((M, yy + 2), ln, font=deck_f, fill=255)
-            yy += 42
-    shadow = shadow.filter(ImageFilter.GaussianBlur(14)).point(lambda v: int(min(255, v * 2.2)))
-    img.paste(Image.new("RGB", (W, H), (0, 0, 0)), (0, 0), shadow)
-    d = ImageDraw.Draw(img)
-    for ln in lines:
-        d.text((M, y), ln, font=font, fill=(248, 248, 246))
-        y += lh
-    if deck_lines:
-        y += 18
-        for ln in deck_lines:
-            d.text((M, y), ln, font=deck_f, fill=(222, 226, 230))
-            y += 42
-    note = credit or (f"Illustration: AI-generated ({illustration}), not a photo of the event" if illustration else "")
-    footer(img, THEMES["ink"], sources, note, on_photo=True)
-    return _jpeg(img), {"format": "cinematic", "layout": layout, "lines": len(lines), "headline_px": font.size}
 
 
 # --- format 2: market chart ----------------------------------------------------------------------------------------------

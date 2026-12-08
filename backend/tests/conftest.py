@@ -407,10 +407,24 @@ def stub_x_picture(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def stub_tg_picture(monkeypatch: pytest.MonkeyPatch) -> None:
-    """TEST HELPER: every classic-format Telegram message of the News Desk gets a stand-in uploaded picture, for tests about evidence, words,
-    timing or delivery rather than pictures (owner, 2026-12-04: no image, no publication; article previews are not pictures). The picture
-    rule itself is covered by tests/test_lane_pictures_20261204.py and the visual tests; a test marked tg_no_picture opts out."""
-    from app.newsdesk import telegram as nd_telegram
+    """TEST HELPER: every Telegram message of the News Desk gets a stand-in uploaded picture (a made-up licensed photo: nothing is read or
+    drawn), for tests about evidence, words, timing or delivery rather than pictures (owner, 2026-12-04: no image, no publication; article
+    previews are not pictures). The picture rule itself is covered by tests/test_lane_pictures_20261204.py and the visual tests; a test
+    marked tg_no_picture opts out."""
+    import io
+
+    from PIL import Image
+
+    from app.newsdesk import telegram as nd_telegram, visual
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 36), (40, 90, 160)).save(buf, "PNG")  # PNG: the tests' fake Telegram checks the bytes it is sent
+
+    async def stand_in_photo(ev: object, **kw: object) -> tuple[bytes, dict[str, object]]:
+        return buf.getvalue(), {"style": "clean", "kind": "photo", "layout": "photo", "credit_line": "Photo: Test / Wikimedia Commons (CC BY 4.0)",
+                                "url": f"https://upload.wikimedia.org/stand-in-{abs(hash(getattr(ev, 'key', '') or id(ev)))}.jpg"}
+
+    monkeypatch.setattr(visual, "for_event", stand_in_photo)
 
     real = nd_telegram.compose
 
@@ -513,18 +527,16 @@ def _newsdesk_plan(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPat
         monkeypatch.setattr(sources, "COMPLIANT_FEEDS", [])  # official feeds are read under every policy since 2026-11-29
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_collect", "test_x_social",
                                                   "test_brand_publishing_safety", "test_newsdesk_slots", "test_tg_rules_hotfix"):
-        from app.newsdesk import engine as nd_engine, recap as nd_recap, telegram as nd_telegram
+        from app.newsdesk import recap as nd_recap
 
-        # written for the earlier text format (card + summary, written market brief); tests/test_newsdesk_visual.py covers the picture format
-        monkeypatch.setattr(nd_telegram, "FORMAT", "classic")
-        monkeypatch.setattr(nd_engine, "X_FORMAT", "classic")
+        # written for the written market brief; tests/test_newsdesk_visual.py covers the picture format
         monkeypatch.setattr(nd_recap, "VISUAL", False)
         if not request.node.get_closest_marker("x_no_picture"):
             # owner, 2026-12-04: no image, no publication on X. These tests check the desk's gates and delivery, not pictures: each X post
             # carries a stand-in picture (tests/test_editorial_restore_20261204.py and the visual tests cover the picture rule itself)
             stub_x_picture(monkeypatch)
         if not request.node.get_closest_marker("tg_no_picture"):
-            stub_tg_picture(monkeypatch)  # the same for Telegram (the classic format has no picture of its own)
+            stub_tg_picture(monkeypatch)  # the same for Telegram
     if request.module.__name__.split(".")[-1] in ("test_newsdesk", "test_newsdesk_events", "test_newsdesk_telegram", "test_newsdesk_slots", "test_newsdesk_visual",
                                                   "test_newsdesk_editorial", "test_x_follows_telegram", "test_newsdesk_x_live"):
         from app.newsdesk import events as nd_events
@@ -559,15 +571,6 @@ def _vpn_free_for_everyone(request: pytest.FixtureRequest, monkeypatch: pytest.M
     from app.config.settings import get_settings
 
     monkeypatch.setattr(get_settings(), "vpn_free_scope", "everyone", raising=False)
-
-
-@pytest.fixture(autouse=True)
-def _classic_post_style(monkeypatch: pytest.MonkeyPatch) -> None:
-    """TEST FIXTURE: the News Desk's older tests are about the classic layout (still Admin's rollback); the clean style's own tests
-    (test_newsdesk_clean*.py) set network.DEFAULT_STYLE = "clean"."""
-    from app.newsdesk import network
-
-    monkeypatch.setattr(network, "DEFAULT_STYLE", "classic")
 
 
 @pytest.fixture(autouse=True)

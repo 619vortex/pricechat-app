@@ -34,7 +34,6 @@ from app.newsdesk import checks
 logger = logging.getLogger(__name__)
 
 BYLINE = "PRICE CHAT NEWS"
-BRAND = "🥝 Price Chat News"
 X_LIMIT = 280
 X_URL_WEIGHT = 23  # X counts every link as 23 characters (t.co)
 TG_CAPTION_LIMIT = 1024  # a photo caption on Telegram
@@ -650,90 +649,6 @@ def x_length(text: str) -> int:
     return n
 
 
-def x_caption(c: Copy, links: list[Link], *, with_links: bool = True, breaking: bool = False, outlets: list[str] | None = None, kicker: str = "") -> str:
-    """A standalone X post: the headline, the context, a question now and then, the article. Parts are dropped from the least needed until
-    it fits: the second link, the question, the stakes, the second sentence of context."""
-    head = f"BREAKING: {c.headline}" if breaking and not c.headline.upper().startswith("BREAKING") else c.headline
-    if kicker:
-        head = f"{kicker}\n\n{head}"
-    ctx = _sentences(c.context)
-    use = [x for x in links if x.kind != "pricechat"][:2] if with_links else []
-    own = next((x for x in links if x.kind == "pricechat"), None) if with_links else None
-    if own is not None:
-        use = [own, *use[:1]]
-    names = [x.name for x in links if x.kind != "pricechat"] or list(outlets or [])  # no direct article: the outlets still credited by name
-    # the headline and at most one supporting sentence in every style (owner, 2026-11-16): no stakes line, no question on X
-    plans = [(ctx[:1], "", "", use), (ctx[:1], "", "", use[:1]), ([], "", "", use[:1]), ([], "", "", [])]
-    for sents, stakes, question, ls in plans:
-        blocks = [head]
-        if sents:
-            blocks.append(" ".join(sents))
-        if stakes:
-            blocks.append(stakes)
-        if question:
-            blocks.append(question)
-        if ls:
-            blocks.append("\n".join(f"{x.name}: {x.url}" if x.kind != "pricechat" else f"Full story: {x.url}" for x in ls))
-        elif names:
-            blocks.append(f"Via {' · '.join(names[:2])}")
-        text = "\n\n".join(blocks)
-        if x_length(text) <= X_LIMIT:
-            return text
-        if len(sents) == 1 and not stakes and not question and ls:  # one long sentence: shortened to fit rather than dropped
-            room = X_LIMIT - x_length("\n\n".join([head, *blocks[2:]])) - 2
-            if room >= 60:
-                blocks[1] = shorten(sents[0], room)
-                text = "\n\n".join(blocks)
-                if x_length(text) <= X_LIMIT:
-                    return text
-    return head[:X_LIMIT]
-
-
-def telegram_caption(c: Copy, links: list[Link], line: str, *, breaking: bool = False, outlets: list[str] | None = None, kicker: str = "") -> tuple[str, str]:
-    """(HTML, plain) for a Telegram photo caption: bold headline, context, why it matters, a question, the byline and clickable sources."""
-    from html import escape as _escape
-
-    def escape(t: str, quote: bool = False) -> str:  # text needs no quote escaping (Telegram shows &#x27; literally in some clients)
-        return _escape(t, quote=quote)
-
-    head = f"🔴 BREAKING: {c.headline}" if breaking else c.headline
-    html_parts = [f"<b>{escape(head)}</b>"]
-    plain_parts = [head]
-    if kicker:
-        mark = "🤯 " if kicker == "MARKETS GONE MAD" else "🔄 " if kicker.startswith("UPDATE") else ""
-        html_parts.insert(0, f"<b>{mark}{escape(kicker)}</b>")
-        plain_parts.insert(0, kicker)
-    if c.context:
-        html_parts.append(escape(c.context))
-        plain_parts.append(c.context)
-    if c.stakes:
-        html_parts.append(f"📊 <b>Why it matters:</b> {escape(c.stakes)}")
-        plain_parts.append(f"Why it matters: {c.stakes}")
-    if c.question:
-        html_parts.append(f"💬 {escape(c.question)}")
-        plain_parts.append(c.question)
-    sources = [x for x in links if x.kind != "pricechat"]
-    own = next((x for x in links if x.kind == "pricechat"), None)
-    if sources:
-        word = "Data" if all(x.kind == "data" for x in sources) else "Sources" if len(sources) > 1 else "Source"
-        html_parts.append(f"🔗 {word}: " + " · ".join(f'<a href="{escape(x.url, quote=True)}">{escape(x.name)}</a>' for x in sources))
-        plain_parts.append(f"{word}: " + " · ".join(x.name for x in sources))
-    elif outlets:  # no direct article link to give: the outlets are named, never left out
-        word = "Sources" if len(outlets) > 1 else "Source"
-        html_parts.append(f"🔗 {word}: " + escape(" · ".join(outlets[:3])))
-        plain_parts.append(f"{word}: " + " · ".join(outlets[:3]))
-    if own is not None:
-        html_parts.append(f'📰 <a href="{escape(own.url, quote=True)}">Read on Price Chat</a>')
-        plain_parts.append("Read on Price Chat")
-    html_parts.append(f"<i>{escape(BRAND)} · {escape(line)}</i>")
-    plain_parts.append(f"{BRAND} · {line}")
-    html, plain = "\n\n".join(html_parts), "\n\n".join(plain_parts)
-    while len(html) > TG_CAPTION_LIMIT and c.context:  # a photo caption holds 1024 characters: the context gives way first
-        c = Copy(**{**c.out(), "context": " ".join(_sentences(c.context)[:-1])})
-        return telegram_caption(c, links, line, breaking=breaking, outlets=outlets, kicker=kicker)
-    return html, plain
-
-
 @dataclass
 class Package:
     copy: Copy
@@ -756,16 +671,16 @@ def x_links_on(state: dict[str, Any] | None) -> bool:
     return (state or {}).get("x_links") is not False
 
 
-STYLES = ("wire", "clean", "classic")
-# Three distinct styles, and Admin shows exactly the one that publishes (owner, 2026-11-16): clean by default (owner, 2026-11-12), wire
-# (app/newsdesk/wire, 2026-11-14) and the older classic layout. The editorial bar is the same in every style: story selection, event
-# matching, filler and repeat checks (app/newsdesk/quality), at most one supporting sentence, and no stand-in or headline-only pictures in
-# clean and wire. Tests of the classic layout set "classic" (tests/conftest.py), the clean and wire tests their own.
+STYLES = ("wire", "clean")
+# Two distinct styles, and Admin shows exactly the one that publishes (owner, 2026-11-16): clean by default (owner, 2026-11-12) and wire
+# (app/newsdesk/wire, 2026-11-14). The older classic layout is gone (2026-12-08): a stored "classic" reads as clean. The editorial bar is
+# the same in both styles: story selection, event matching, filler and repeat checks (app/newsdesk/quality), at most one supporting
+# sentence, and no stand-in or headline-only pictures.
 DEFAULT_STYLE = "clean"
 
 
 def post_style(state: dict[str, Any] | None) -> str:
-    """The style Admin chose (clean, wire or classic), else clean: exactly what gets published."""
+    """The style Admin chose (clean or wire), else clean: exactly what gets published. Any other stored value (the retired "classic") is clean."""
     s = str((state or {}).get("post_style") or DEFAULT_STYLE)
     return s if s in STYLES else DEFAULT_STYLE
 
@@ -792,7 +707,7 @@ def data_note(ev: Any) -> str:
 
 
 async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = None, transport: Any = None, x_links: bool = True,
-                  style: str = "classic") -> Package:
+                  style: str = DEFAULT_STYLE) -> Package:
     """Everything both platforms post for an event, checked. Stored on the event (facts.package) so X uses exactly what Telegram used."""
     from app.newsdesk import brief
 
@@ -802,7 +717,6 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
     line = verification(ev)
     breaking = getattr(ev, "label", "") == brief.BREAKING
     outs = outlets_of(ev)
-    kicker = str((ev.facts or {}).get("kicker") or "")
     if style == "wire":  # app/newsdesk/wire: an earned tag, one or two sentences, the sources and @thepricechat on one line
         from app.newsdesk import wire
 
@@ -814,7 +728,7 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
         x = wire.x_caption(c, links, tag=tag, flag=flag, with_links=x_links, outlets=outs, case_source=said, source_text=told, data_note=note)
         html, plain, checked = wire.telegram_caption(c, links, tag=tag, flag=flag, outlets=outs, case_source=said, source_text=told, data_note=note)
         breaking = tag == wire.BREAKING
-    elif style == "clean":  # app/newsdesk/clean: the label earned, the story in 1-3 sentences with cashtags, the sources, @thepricechat
+    else:  # clean (app/newsdesk/clean): the label earned, the story in 1-3 sentences with cashtags, the sources, @thepricechat
         from app.newsdesk import clean
 
         pre = clean.prefix_for(ev)
@@ -829,17 +743,6 @@ async def package(ev: Any, *, settings: Any = None, rows: list[Any] | None = Non
         else:
             x = clean.x_caption(c, links, prefix=pre, with_links=x_links, outlets=outs, case_source=said, chart=chart, data_note=note)
             html, plain, checked = clean.telegram_caption(c, links, prefix=pre, outlets=outs, case_source=said, chart=chart, data_note=note)
-    else:
-        note = data_note(ev)
-        if note:  # classic: the measured figures' reference and "Market data:" line are the context paragraph
-            from app.newsdesk import clean
-
-            c = Copy(**{**c.out(), "context": note})
-            x = clean.x_caption(c, links, with_links=x_links, outlets=outs, data_note=note)  # the note whole, or its "Market data:" line
-        else:
-            x = x_caption(c, links, with_links=x_links, breaking=breaking, outlets=outs, kicker=kicker)
-        html, plain = telegram_caption(c, links, line, breaking=breaking, outlets=outs, kicker=kicker)
-        checked = plain
     src = f"{source_text_of(ev, rows)} {line}"
     allowed = [x_.url for x_ in links]
     names = [x_.name for x_ in links if x_.kind != "pricechat"] or outlets_of(ev)[:1]
@@ -878,8 +781,8 @@ def stored(ev: Any) -> dict[str, Any] | None:
     return p if isinstance(p, dict) and p.get("ok") else None
 
 
-__all__ = ["BYLINE", "Copy", "Link", "Package", "clean_url", "is_article", "is_roundup", "links_for", "package", "related", "telegram_caption",
-           "verification", "verify_copy", "write", "x_caption", "x_length"]
+__all__ = ["BYLINE", "Copy", "Link", "Package", "clean_url", "is_article", "is_roundup", "links_for", "package", "related",
+           "verification", "verify_copy", "write", "x_length"]
 
 
 # --- Admin: the network's switches (monitoring, settings, emergency pause) ----------------------------------------------------
@@ -918,7 +821,9 @@ def configure(db: Any, *, x_links: bool | None = None, emergency: bool | None = 
         x.state = {**(x.state or {}), "data_posts": bool(data_posts)}
     if experiments is not None:  # Viral Engine 2.0: runner-up hook experiments
         x.state = {**(x.state or {}), "experiments": bool(experiments)}
-    if post_style is not None and post_style in STYLES:  # wire, clean (default) or the classic layout
+    if post_style == "classic":  # the retired classic layout (2026-12-08): an older Admin page asking for it gets clean
+        post_style = "clean"
+    if post_style is not None and post_style in STYLES:  # wire or clean (default)
         x.state = {**(x.state or {}), "post_style": post_style}
     if emergency is True:
         x.paused_until, x.pause_reason = now + timedelta(days=FAR), EMERGENCY

@@ -69,9 +69,9 @@ async def test_a_story_goes_out_with_its_strongest_factual_hook_on_both_platform
     assert sent["sent"] and len(tg.sent) == 1
     cap = tg.sent[0]["caption"]
     chosen = v["copy"]
-    assert chosen["headline"] in cap and "Price Chat News · Verified across 2 outlets" in cap and f'href="{DW_URL}"' in cap
-    if chosen["stakes"]:
-        assert chosen["stakes"] in cap
+    # the clean style (owner, 2026-12-04): the chosen headline, the source linked and @thepricechat; no description
+    assert chosen["headline"] in cap and "@thepricechat" in cap and f'href="{DW_URL}"' in cap
+    assert not chosen["stakes"] or chosen["stakes"] not in cap
     assert await engine.follow_telegram(db, get_settings(), None, 0, AT + timedelta(minutes=1)) == "published"
     x = live["x"].posts[0]["text"]
     assert x.startswith(chosen["headline"]) and network.x_length(x) <= 280
@@ -81,7 +81,7 @@ async def test_a_story_goes_out_with_its_strongest_factual_hook_on_both_platform
     assert post.facts["viral"]["hook"] == v["hook"] and post.facts["viral"]["format"] == ev.facts["visual"]["kind"]  # learnable
 
 
-async def test_markets_gone_mad_takes_the_slot_after_the_close_once_a_day(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
+async def test_markets_gone_mad_takes_the_slot_after_the_close_once_a_day_and_needs_a_picture(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     from app.newsdesk import datapost
 
     data = {"BTC-USD": daily(60000, [-9.0], AT - timedelta(hours=1)), "GC=F": daily(3000, [0.2], AT - timedelta(hours=1))}
@@ -95,14 +95,14 @@ async def test_markets_gone_mad_takes_the_slot_after_the_close_once_a_day(client
     assert ev.headline == "Bitcoin's biggest one-day drop in at least two years, so far today: −9.0%" and ev.evidence == "price data"
     assert "since the 00:00 UTC daily open" in ev.facts["told"] and "closed at" not in ev.facts["told"]
     tg = live["tg"]
-    assert (await lane.tick(db, get_settings(), tg, AT + timedelta(minutes=1)))["sent"]
-    cap = tg.sent[0]["caption"]
-    assert cap.startswith("<b>🤯 MARKETS GONE MAD</b>") and "Bitcoin's biggest one-day drop" in cap and "Yahoo Finance" in cap
-    assert await engine.follow_telegram(db, get_settings(), None, 0, AT + timedelta(minutes=1)) == "published"
-    assert live["x"].posts[0]["text"].startswith("MARKETS GONE MAD\n\nBitcoin's biggest one-day drop")
+    # the clean style has no picture for it here (no licensed photo, no chart): no image, no publication (owner, 2026-12-04), on either platform
+    out = await lane.tick(db, get_settings(), tg, AT + timedelta(minutes=1))
+    assert out["sent"] is None and "no picture" in out["skipped"] and tg.sent == []
+    await engine.follow_telegram(db, get_settings(), None, 0, AT + timedelta(minutes=1))
+    assert live["x"].posts == []
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
-    assert ev.facts["visual"]["design"] == "data" and ev.facts["visual"]["mad"] is True and live["x"].uploads[0] == tg.sent[0]["image"]
+    assert ev.tg_status == "held" and ev.facts["visual"]["kind"] == "held"
     # the next slot, same US day: no second MARKETS GONE MAD
     await _decide(db, AT + timedelta(hours=3), daily_data=data)
     assert db.scalar(select(NdEvent.id).where(NdEvent.key.like("mgm:%"), NdEvent.id != ev.id)) is None
@@ -140,9 +140,9 @@ async def test_a_story_is_followed_for_days_and_only_new_facts_post(client: Any,
     up = db.scalars(select(NdEvent).where(NdEvent.kind == "update")).one()
     assert up.status == "released" and up.facts["development"].startswith("new: ") and up.facts["kicker"] == "UPDATE · first reported 10 Nov"
     assert (await lane.tick(db, get_settings(), live["tg"], later + timedelta(minutes=1)))["sent"]
-    assert live["tg"].sent[-1]["caption"].startswith("<b>🔄 UPDATE · first reported 10 Nov</b>")
+    assert live["tg"].sent[-1]["caption"].startswith("<b>UPDATE:</b> Saudi Aramco shuts down")  # the clean style's earned label
     assert await engine.follow_telegram(db, get_settings(), None, 0, later + timedelta(minutes=1)) == "published"
-    assert live["x"].posts[-1]["text"].startswith("UPDATE · first reported 10 Nov\n\nSaudi Aramco shuts down")
+    assert live["x"].posts[-1]["text"].startswith("UPDATE: Saudi Aramco shuts down")
     # the same development told again by another outlet: nothing new, no post
     live["feeds"]["items"] = {DW["url"]: [{"title": new + " again", "link": DW_URL + "-claim-2", "at": later + timedelta(hours=3), "summary": "Aramco shut the terminal."}]}
     await _decide(db, later + timedelta(hours=4))

@@ -80,7 +80,6 @@ async def test_no_photo_and_no_article_preview_is_held_never_text_only(client: A
 
     monkeypatch.setattr(network, "DEFAULT_STYLE", "wire")
     monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
-    monkeypatch.setattr(lane, "FORMAT", "visual")
     events._alerted.clear()
 
     async def nothing(*a: Any, **k: Any) -> Any:
