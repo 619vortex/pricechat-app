@@ -96,7 +96,7 @@ def lanes(db: Session, now: datetime, settings: Any) -> list[dict[str, Any]]:
     elif stop or paused:
         st, why = "paused", stop or paused
     elif not t.enabled:
-        st, why = "paused", "Telegram news is turned off in Settings › News Desk"
+        st, why = "paused", "Telegram news is turned off in Settings › General"
     elif failed:
         st, why = "failing", f"{failed} post{'s' if failed != 1 else ''} not delivered in the last 24 hours"
     else:

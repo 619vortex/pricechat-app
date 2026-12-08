@@ -277,7 +277,7 @@ async def tick(db: Session, now: datetime | None = None, *, settings: Any = None
             d = r.data or {}
             if r.kind == "candidate":
                 text = (f"Price Chat validation: {r.flag}\n#{d.get('id')} {str(d.get('title') or '')[:160]}\nRefused: {str(d.get('why') or '')[:200]}\n"
-                        f"Terminal › Settings › Validation")
+                        f"Terminal › Settings › Diagnostics › Validation")
             else:
                 text = f"Price Chat validation: {d.get('platform')} picture flagged\n{str(d.get('headline') or '')[:160]}\n{r.flag[:300]}\n{d.get('link') or ''}"
             await notify_owner(db, f"validation:{r.kind}:{r.ref}", text, settings=settings, transport=transport, now=now)
@@ -296,7 +296,7 @@ async def tick(db: Session, now: datetime | None = None, *, settings: Any = None
                 what = "updated with the first 10 pictures"
             text = (f"Price Chat validation report {what}: {data['candidates']} real candidates, {data['published']} published, {data['refused']} refused, "
                     f"{len(data['possible_false_negatives'])} possible false negatives; extraordinary (shadow) would add {data['extraordinary_shadow']['would_add']}; "
-                    f"pictures audited {data['images']['audited']}, flagged {data['images']['flagged']}. Terminal › Settings › Validation")
+                    f"pictures audited {data['images']['audited']}, flagged {data['images']['flagged']}. Terminal › Settings › Diagnostics › Validation")
             await notify_owner(db, f"validation:report:{what}", text, settings=settings, transport=transport, now=now, cooldown=False)
             out["report"] = what
         db.commit()

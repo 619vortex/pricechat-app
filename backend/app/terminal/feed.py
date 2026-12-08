@@ -651,7 +651,7 @@ async def publish_telegram(db: Session, settings: Settings, t: TtTopic, text: st
         raise ValueError(_not("Not sent", verdict))
     tg = lane.settings_row(db)
     if not tg.enabled:
-        raise ValueError("Not sent: the Telegram news lane is turned off (Settings › News Desk).")
+        raise ValueError("Not sent: the Telegram news lane is turned off (Settings › General).")
     if (why := lane._paused(tg, now)):
         raise ValueError(f"Not sent: Telegram is paused ({why}).")
     link = f"terminal:{t.id}"
