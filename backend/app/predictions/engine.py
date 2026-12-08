@@ -120,6 +120,8 @@ async def battle_tick(db: Session, settings: Any, client: Any | None, now: datet
             else:
                 await tg.battle_refresh(db, client, settings, q, now)
             await tg.battle_pin(db, client, settings, q, now)  # live, the group's main battle: replaces the old pinned post
+            if q.kind == "battle" and battles.mode(settings) == "live":  # /remind: one private reminder a day, the main battle's
+                await tg.remind(db, client, q, now)
     states = []
     for q in battles.due(db):
         try:
@@ -132,6 +134,8 @@ async def battle_tick(db: Session, settings: Any, client: Any | None, now: datet
             states.append((q.slot, state))
             if client is not None:
                 await tg.battle_refresh(db, client, settings, q, now, force=True)
+                if state == "settled" and battles.mode(settings) == "live":  # the 📬 Results toggle: a private result to who asked
+                    await tg.personal_results(db, client, q)
     out.update(posted=posted, locked=locked, settled=states)
     if client is not None:
         try:

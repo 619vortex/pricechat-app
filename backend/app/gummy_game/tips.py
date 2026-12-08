@@ -96,7 +96,7 @@ def update_config(db: Session, values: dict[str, Any]) -> dict[str, Any]:
 
 def _recent(st: dict[str, Any], member_id: int, now: datetime, days: int) -> bool:
     for t in st.get("history") or []:
-        if t.get("member_id") == member_id and t.get("status") != "failed":
+        if t.get("member_id") == member_id and t.get("status") != "failed":  # "uncertain" (may have landed) counts as paid
             try:
                 if datetime.fromisoformat(t["at"]) >= now - timedelta(days=days):
                     return True
@@ -140,6 +140,10 @@ def pick(db: Session, ps: dict[str, dict[str, Any]], day: int, now: datetime | N
                 continue
             if member.id in official or _recent(st, member.id, now, int(cfg["cooldown_days"])):
                 continue
+            from app.gummy_game.goals import _member_problem
+
+            if _member_problem(db, member):  # suspended / XP-suspended Passports: refused like the welcome reward and goal claims
+                continue
             ok, _ = gummy_welcome.qualifies(db, wcfg, int(uid), now)
             if not ok:
                 continue
@@ -150,8 +154,9 @@ def pick(db: Session, ps: dict[str, dict[str, Any]], day: int, now: datetime | N
     return out, no_wallet
 
 
-def _send(db: Session, client: Any, to: str, units: int) -> str:
-    """Sign and send one GUMMY transfer from GUMMY's own wallet. Returns the signature."""
+def _sign(db: Session, client: Any, to: str, units: int) -> tuple[bytes, str, int]:
+    """Sign one GUMMY transfer from GUMMY's own wallet (nothing is sent). Returns (wire, signature, last valid block height):
+    the signature is known before sending, so a send that times out after landing can still be found on chain."""
     from app.gummy_game import wallet as gw
     from app.members.gummy_welcome import MINT
     from app.members.solana_tx import compile_message, payout_ixs, sign
@@ -161,10 +166,107 @@ def _send(db: Session, client: Any, to: str, units: int) -> str:
     seed = unprotect(base64.b64decode(ws["wallet_enc"]))
     me = ws["address"]
     program, decimals = client.mint_info(MINT)
-    bh, _ = client.blockhash()
+    bh, lvbh = client.blockhash()
     wire, sig = sign(compile_message(me, payout_ixs(me, to, MINT, program, decimals, units), bh), seed)
-    client.send(wire)
-    return sig
+    return wire, sig, int(lvbh)
+
+
+def _store(db: Session, entries: list[dict[str, Any]]) -> None:
+    """Write these history entries back into the saved history (matched by member and time) and commit."""
+    st = state(db)
+    by = {(h["member_id"], h["at"]): h for h in entries}
+    st["history"] = [by.get((h.get("member_id"), h.get("at")), h) for h in st.get("history") or []]
+    _save(db, st)
+    db.commit()
+
+
+OPEN = ("pending", "sent", "uncertain")  # signed, maybe on chain: confirm() settles them as "confirmed" or "failed"
+
+
+def confirm(db: Session, client: Any) -> dict[str, int]:
+    """Check every tip that was signed but not settled against the chain: confirmed / finalized -> "confirmed"; failed on chain, or
+    expired (block height past its last valid height) without ever landing -> "failed" (only then may that person be tipped again).
+    Blocking (Solana RPC). Raises if the RPC is down (the caller logs it; nothing changes)."""
+    st = state(db)
+    open_ = [h for h in st.get("history") or [] if h.get("status") in OPEN and h.get("sig") and h.get("lvbh")]
+    out = {"confirmed": 0, "failed": 0}
+    if not open_:
+        return out
+    height = None
+    changed = []
+    for h in open_:
+        s = client.status(h["sig"])
+        if s and s.get("err") is not None:
+            h["status"], h["error"] = "failed", str(s["err"])[:120]
+        elif s and s.get("confirmationStatus") in ("confirmed", "finalized"):
+            h["status"] = "confirmed"
+        elif s is None:
+            height = height if height is not None else int(client.block_height())
+            if height <= int(h["lvbh"]):
+                continue  # may still land: ask again later
+            h["status"], h["error"] = "failed", "expired, never landed"
+        else:
+            continue
+        out[h["status"]] += 1
+        changed.append(h)
+    if changed:
+        _store(db, changed)
+    return out
+
+
+async def tick(db: Session, settings: Any, now: float, client: Any = None) -> dict[str, int] | None:
+    """From the game's minute job: every CONFIRM_EVERY seconds, while any tip is unsettled, confirm it on chain. Never raises."""
+    if mode(settings) != "live":
+        return None
+    try:
+        st = state(db)
+        if not any(h.get("status") in OPEN and h.get("sig") for h in st.get("history") or []):
+            return None
+        if now - float(st.get("confirm_tried") or 0) < CONFIRM_EVERY:
+            return None
+        st["confirm_tried"] = now
+        _save(db, st)
+        db.commit()
+        if client is None:
+            from app.members.gummy_welcome import rpc
+
+            client = rpc()
+        return await asyncio.to_thread(confirm, db, client)
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        log.warning("GUMMY tip confirmation skipped (%s)", type(exc).__name__)
+        return None
+
+
+CONFIRM_EVERY = 300
+
+
+async def _alert(db: Session, text: str) -> None:
+    """The owner's alert (app.alerts.notify_owner, 6-hour cooldown). Never raises."""
+    try:
+        from app.alerts import notify_owner
+
+        await notify_owner(db, "gummy_tips", text)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("GUMMY tips alert not sent (%s)", type(exc).__name__)
+
+
+def _claim_day(db: Session, day: int) -> bool:
+    """Mark today's tips as decided BEFORE anything is awaited (row locked on Postgres): a second, overlapping run sees the day taken
+    and does nothing, so nobody is tipped twice in a night."""
+    from app.models.exchange import ExSetting
+
+    _row(db)
+    db.commit()
+    row = db.get(ExSetting, _key(), with_for_update=True, populate_existing=True)
+    st = dict(row.value or {})
+    if st.get("day") == day:
+        db.rollback()
+        return False
+    st["day"] = day
+    row.value, row.updated_at = st, utcnow()
+    db.commit()
+    return True
 
 
 def _balances(client: Any, address: str) -> tuple[float, float]:
@@ -178,25 +280,22 @@ async def run(db: Session, settings: Any, ps: dict[str, dict[str, Any]], day: in
     m = mode(settings)
     if m == "off":
         return None
+    claimed, entries = False, []
     try:
-        st = state(db)
-        if st.get("day") == day:
+        if not _claim_day(db, day):  # already decided today (or another run is deciding it right now)
             return None
+        claimed = True
+        st = state(db)
         chosen, no_wallet = pick(db, ps, day)
         cfg = config(db)
-        st["day"] = day
         st.setdefault("history", [])
         if not chosen:
-            _save(db, st)
-            db.commit()
             return _invite(no_wallet)
         from app.gummy_game import wallet as gw
 
         address = gw.state(db).get("address")
         if m == "live":
             if not address:
-                _save(db, st)
-                db.commit()
                 return None
             if client is None:
                 from app.members.gummy_welcome import rpc
@@ -228,17 +327,29 @@ async def run(db: Session, settings: Any, ps: dict[str, dict[str, Any]], day: in
         sent = []
         for e in entries:
             try:
-                e["sig"] = await asyncio.to_thread(_send, db, client, e["to"], int(round(e["amount"] * 10**decimals)))
+                wire, e["sig"], e["lvbh"] = await asyncio.to_thread(_sign, db, client, e["to"], int(round(e["amount"] * 10**decimals)))
+            except Exception as exc:  # noqa: BLE001 - nothing was broadcast: a plain failure
+                e["status"], e["error"] = "failed", type(exc).__name__
+                log.warning("GUMMY tip to member %s not signed (%s)", e["member_id"], type(exc).__name__)
+                _store(db, [e])
+                continue
+            _store(db, [e])  # the signature is saved BEFORE sending: whatever happens next, the chain can tell whether it landed
+            try:
+                await asyncio.to_thread(client.send, wire)
                 e["status"] = "sent"
                 sent.append(e)
-            except Exception as exc:  # noqa: BLE001
-                e["status"], e["error"] = "failed", type(exc).__name__
-                log.warning("GUMMY tip to member %s failed (%s)", e["member_id"], type(exc).__name__)
-        st2 = state(db)
-        by = {(h["member_id"], h["at"]): h for h in entries}
-        st2["history"] = [by.get((h.get("member_id"), h.get("at")), h) for h in st2.get("history") or []]
-        _save(db, st2)
-        db.commit()
+            except Exception as exc:  # noqa: BLE001 - it may have landed (a timeout after broadcast): held as paid until confirm() knows
+                e["status"], e["error"] = "uncertain", type(exc).__name__
+                log.warning("GUMMY tip to member %s uncertain (%s): confirmed on chain later", e["member_id"], type(exc).__name__)
+            _store(db, [e])
+        if any(e["status"] == "uncertain" for e in entries):
+            await _alert(db, f"GUMMY tips: {sum(e['status'] == 'uncertain' for e in entries)} send(s) errored and may or may not have "
+                             "landed. Those people are held (no second tip) until the chain confirms; see GUMMY Brain.")
+        try:
+            await asyncio.to_thread(confirm, db, client)  # usually too soon to know; the minute job (tick) asks again
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            log.info("GUMMY tip confirmation deferred (%s)", type(exc).__name__)
         if not sent:
             return None
         from html import escape
@@ -248,6 +359,18 @@ async def run(db: Session, settings: Any, ps: dict[str, dict[str, Any]], day: in
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         log.warning("GUMMY tips skipped (%s)", type(exc).__name__)
+        if claimed and m == "live":  # e.g. the Solana RPC is down at board time: tonight's tips are off, and the owner hears why
+            signed = any(e.get("sig") for e in entries)
+            why = f"error {'while sending' if signed else 'before sending'} ({type(exc).__name__}: {str(exc)[:120]})"
+            try:
+                st = state(db)
+                st["skipped"] = {"day": day, "why": why}
+                _save(db, st)
+                db.commit()
+            except Exception:  # noqa: BLE001
+                db.rollback()
+            await _alert(db, f"GUMMY tips stopped tonight: {why}. "
+                             + ("Signed tips stay held and are confirmed on chain; see GUMMY Brain." if signed else "Nothing was sent."))
         return None
 
 

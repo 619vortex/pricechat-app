@@ -100,6 +100,52 @@ def save(db: Session, row: Any, v: dict[str, Any], rnd: engine.Rnd) -> None:
     db.flush()
 
 
+def _merge(base: Any, mine: Any, theirs: Any) -> Any:
+    """Three-way merge for the minute job (tick_job): what the job changed (base -> mine) laid over the game as saved now (theirs), so a
+    tap saved while the job awaited the network is kept. Numbers both sides changed add up (decay + a feed), lists keep the other side's
+    new items, anything else the job changed wins."""
+    if mine == base or theirs == mine:
+        return theirs
+    if theirs == base:
+        return mine
+    if isinstance(base, dict) and isinstance(mine, dict) and isinstance(theirs, dict):
+        out = dict(theirs)
+        for k in set(mine) | set(base):
+            if k not in mine:
+                if k in out and out[k] == base.get(k):
+                    out.pop(k)  # the job removed it and nobody else changed it
+            elif k not in out or k not in base:
+                out[k] = mine[k] if k not in out else _merge(None, mine[k], out[k])
+            else:
+                out[k] = _merge(base[k], mine[k], out[k])
+        return out
+    num = (int, float)
+    if all(isinstance(x, num) and not isinstance(x, bool) for x in (base, mine, theirs)):
+        return theirs + (mine - base)
+    if isinstance(mine, list) and isinstance(theirs, list):
+        old = base if isinstance(base, list) else []
+        return mine + [x for x in theirs if x not in old and x not in mine]
+    return mine
+
+
+def _save_job(db: Session, row: Any, base: dict[str, Any], v: dict[str, Any], rnd: engine.Rnd) -> dict[str, Any]:
+    """The minute job's save: re-read the game (locked until the commit that follows) and keep whatever was saved since the job loaded it
+    (a tap, a reaction), with the job's own changes on top. No await between this and the commit."""
+    import copy
+
+    db.refresh(row, with_for_update=True)
+    cur = copy.deepcopy(dict(row.value or {}))
+    if cur != base:
+        cur.pop("rng", None)
+        v = _merge(base, v, cur)
+        g = v.get("game") or {}
+        for k in engine.RULES.get("max") or {}:
+            if k in (g.get("stats") or {}):
+                engine._clamp(g, k)
+    save(db, row, v, rnd)
+    return v
+
+
 def players(db: Session) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     rows = {str(p.tg_user_id): p for p in db.scalars(select(characters.player_model()))}
     import copy
@@ -415,9 +461,8 @@ def _allowed_chat(db: Session, settings: Any, chat_id: int, user_id: int) -> boo
         return chat_id > 0 and is_owner_tg(db, user_id)
     from app.community.reconnect import community_ids
 
-    if characters.current().key != "gummy":  # his own group (the one the game message is in)
-        return int(chat_id) == (load(db)[1].get("msg") or {}).get("chat") or int(chat_id) in community_ids(db)[1]
-    return int(chat_id) in community_ids(db)[1]
+    # his own group (the one the game message is in: GUMMY's @thegummyonsolana, BAKED's @bakedonsol) and the Price Chat community
+    return int(chat_id) == (load(db)[1].get("msg") or {}).get("chat") or int(chat_id) in community_ids(db)[1]
 
 
 async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, user_id: int, group: bool, reply_to: int | None) -> bool:
@@ -1099,7 +1144,10 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         return {"paused": True}
     _passport_account(db, settings)
     mood = await _market_mood()
+    import copy
+
     row, v, rnd = load(db)
+    base = copy.deepcopy(v)  # what the job loaded: _save_job keeps any tap saved while the job awaits the network
     today = engine.day_key(time.time())
     crowned = None
     if v["game"].get("crowned") is None:
@@ -1200,7 +1248,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     if (client is not None and mode(settings) == "live" and morning <= hour < morning + 3 and v.get("wake_day") != today
             and (v.get("msg") or {}).get("id")):
         v["wake_day"] = today  # GUMMY wakes up at the bottom of the chat, where people are reading (owner, 2026-12-02)
-        save(db, row, v, rnd)
+        v = _save_job(db, row, base, v, rnd)
         db.commit()
         try:
             await post(db, client, (v.get("msg") or {}).get("chat") or target_chat(db, settings))
@@ -1208,6 +1256,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             log.warning("GUMMY morning message not posted (%s)", type(exc).__name__)
         row, v, rnd = load(db)
+        base = copy.deepcopy(v)
     board_hour = 21 if story.mode(settings) == "live" else 22  # with his story on: 21:00, with his favourites
     if client is not None and engine.hour_of(time.time()) >= board_hour and v.get("board_day") != today and (v.get("msg") or {}).get("chat"):
         v["board_day"] = today  # the daily caretaker leaderboard, once, before he sleeps
@@ -1263,7 +1312,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
             await chat.flush_ticker(client, v)
         except Exception as exc:  # noqa: BLE001
             log.info("GUMMY chat activity not sent (%s)", type(exc).__name__)
-    save(db, row, v, rnd)
+    v = _save_job(db, row, base, v, rnd)
     db.commit()
     edited = await flush(db, client) if client is not None else False
     if client is not None and mode(settings) == "live":
@@ -1275,6 +1324,9 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         log.warning("goals pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])
+    from app.gummy_game import tips
+
+    await tips.tick(db, settings, time.time())  # last night's tips, confirmed on chain (never raises; nothing to do when all are settled)
     try:  # who from the ads joined the community (TG_ADS_MODE)
         from app.gummy_game import ads
 

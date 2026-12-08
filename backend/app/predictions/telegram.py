@@ -495,9 +495,14 @@ async def remind(db: Session, client: Any, q: PredQuestion, now: datetime) -> in
         m = service.member_for_tg(db, tu.tg_user_id)
         if m is not None and m.id in voted_members:
             continue
+        if q.qtype == "battle":
+            text, picks = (f"🔔 ⚔️ {e(q.title)}: voting closes at {lock_label(q)}. 30 minutes left, and you haven't picked yet.",
+                           battle_buttons(q)[:-1])
+        else:
+            text, picks = f"🔔 {e(q.title)} locks at {lock_label(q)}: 30 minutes left, and you haven't called it yet.", vote_buttons(q)[:-1]
         try:
-            await client.send_message(tu.tg_user_id, f"🔔 {e(q.title)} locks at {lock_label(q)}: 30 minutes left, and you haven't called it yet.",
-                                      buttons=vote_buttons(q)[:-1] + [[{"text": "🔕 Stop reminders", "callback_data": f"{PREFIX}rem:off"}]], html=True)
+            await client.send_message(tu.tg_user_id, text, buttons=picks + [[{"text": "🔕 Stop reminders", "callback_data": f"{PREFIX}rem:off"}]],
+                                      html=True)
             n += 1
         except Exception as exc:  # noqa: BLE001 - a blocked bot etc.: stop writing to them
             log.info("predictions: reminder not sent (%s)", type(exc).__name__)
@@ -514,9 +519,17 @@ async def personal_results(db: Session, client: Any, q: PredQuestion) -> int:
         tu = db.scalar(select(PredTgUser).where(PredTgUser.tg_user_id == v.tg_user_id, PredTgUser.results_dm.is_(True), PredTgUser.dm_ok.is_(True)))
         if tu is None:
             continue
-        mark = "🤝" if q.outcome == "tie" else ("✅ Right" if v.option == q.outcome else "❌ Not this time")
+        if q.qtype == "battle":
+            from app.predictions import battles
+
+            ok = service.verdict(v, q)
+            mark = "➖ Void pick" if ok is None else ("✅ Right" if ok else "❌ Not this time")
+            text = f"{mark}: you picked <b>{e(battles.emoji_of(q, v.option))} {e(battles.label_of(q, v.option))}</b>. {battle_result_line(db, q)}"
+        else:
+            mark = "🤝" if q.outcome == "tie" else ("✅ Right" if v.option == q.outcome else "❌ Not this time")
+            text = f"{mark}: you called <b>{e(service.label_of(q, v.option))}</b>. {result_line(db, q)}"
         try:
-            await client.send_message(tu.tg_user_id, f"{mark}: you called <b>{e(service.label_of(q, v.option))}</b>. {result_line(db, q)}", html=True)
+            await client.send_message(tu.tg_user_id, text, html=True)
             n += 1
         except Exception:  # noqa: BLE001
             tu.dm_ok = False
@@ -906,6 +919,16 @@ def _week_words(wk: dict[str, Any]) -> str:
     return f"this week {wk['right']}/{wk['decided']} right ({wk['accuracy']:.0%}) · {rank}"
 
 
+def badges_shown(settings: Any, have: set[str]) -> list[dict[str, Any]]:
+    """The achievements to show: with battles live (the old calls retired from Telegram) only those a battle can still earn
+    (rules.BATTLE_BADGES), plus any already earned."""
+    from app.predictions import battles
+
+    if not battles.retires_old(settings):
+        return list(rules.BADGES)
+    return [b for b in rules.BADGES if b["key"] in rules.BATTLE_BADGES or b["key"] in have]
+
+
 def my_stats_popup(db: Session, settings: Any, voter: service.Voter, now: datetime) -> str:
     """The My stats pop-up (owner, 2026-12-01: weekly accuracy and community ranking; at most 200 characters):
     "Sharp Caller · this week 5/7 right (71%) · #3 of 18 · streak 4, best 6 · 🏅 3 of 7 · /stats in my chat for more" """
@@ -914,9 +937,10 @@ def my_stats_popup(db: Session, settings: Any, voter: service.Voter, now: dateti
     assets = markets.public_keys(settings)
     st = service.stats(db, voter, now, assets=assets)
     wk = progress.week_of(db, voter.key, now, assets=assets)
-    n = len(progress.achievements(db, voter.key))
+    got = progress.achievements(db, voter.key)
+    shown = badges_shown(settings, {a["key"] for a in got})
     text = (f"{st['level']['name']} · {_week_words(wk)} · streak {st['streak']}, best {st['best_streak']} · "
-            f"🏅 {n} of {len(rules.BADGES)} · /stats in my chat for more")
+            f"🏅 {len(got)} of {len(shown)} · /stats in my chat for more")
     return text[:200]
 
 
@@ -944,8 +968,9 @@ def full_stats(db: Session, settings: Any, voter: service.Voter, now: datetime, 
         bests.append(f"best finish #{r['position']} of {r['players']} (w/c {date.fromisoformat(r['week']):%d %b})")
     lines.append("🏆 Personal bests: " + " · ".join(bests))
     have = {a["key"] for a in got}
-    lines.append(f"🏅 Achievements ({len(got)} of {len(rules.BADGES)}): " + (" · ".join(f"{e(a['name'])} ✓" for a in got) if got else "none yet"))
-    left = [b for b in rules.BADGES if b["key"] not in have]
+    shown = badges_shown(settings, have)
+    lines.append(f"🏅 Achievements ({len(got)} of {len(shown)}): " + (" · ".join(f"{e(a['name'])} ✓" for a in got) if got else "none yet"))
+    left = [b for b in shown if b["key"] not in have]
     if left:
         lines.append("Next: " + " · ".join(f"{e(b['name'])} ({e(b['description'].rstrip('.').lower())})" for b in left[:3]))
     return "\n".join(lines)
@@ -1083,16 +1108,20 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
     from app.predictions import battles
 
     if word in ("/predict", "/start") and battles.retires_old(settings):  # battles live: the old calls are retired from Telegram
-        bq = next((q for q in battles.current(db, now) if q.kind == "battle" and q.status == "open"), None)
-        if bq is None:
+        open_b = [q for q in battles.current(db, now) if q.status == "open"]  # the main battle first, then any special battle
+        if not open_b:
             body = "No Market Battle is open right now. The next one opens at 13:30 UTC on the next NYSE trading day."
         elif group:
             body = "Today's Market Battle is the latest battle post in this group: tap a market on it. /stats for your record."
         else:
-            mine = service.my_vote(db, bq, voter)
-            body = (f"⚔️ <b>{e(bq.title)}</b>\nPick one, change it until 🔒 {when(bq.locks_at)}."
-                    + (f" Yours: {e(battles.emoji_of(bq, mine.option))} {e(battles.label_of(bq, mine.option))}." if mine else ""))
-            buttons = battle_buttons(bq)
+            parts, buttons = [], []
+            for bq in open_b[:3]:
+                mine = service.my_vote(db, bq, voter)
+                parts.append(f"⚔️ <b>{e(bq.title)}</b>\nPick one, change it until 🔒 {when(bq.locks_at)}."
+                             + (f" Yours: {e(battles.emoji_of(bq, mine.option))} {e(battles.label_of(bq, mine.option))}." if mine else ""))
+                buttons += battle_buttons(bq)[:-1]
+            buttons += battle_info_buttons()
+            body = "\n\n".join(parts)
     elif word in ("/predict", "/start"):
         open_qs = service.current(db, now, assets=allowed_assets(db, settings, chat_id, user_id))
         if not open_qs:
@@ -1116,6 +1145,22 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
                 buttons += vote_buttons(q)[:-1]
             buttons.append([{"text": "ℹ️ Rules", "callback_data": f"{PREFIX}r"}, {"text": "📊 My stats", "callback_data": f"{PREFIX}s"}])
             body = "\n".join(lines)
+    elif word == "/players" and battles.retires_old(settings):  # the players of the battle(s) open or waiting for their result now
+        from app.predictions import community
+
+        live_b = [q for q in battles.current(db, now) if q.status in ("open", "locked", "held")]
+        body = (f"⚔️ <b>{e(live_b[0].title)}: players</b>\n{community.players_line(db, live_b, limit=30)}" if live_b else
+                "No Market Battle is open right now. The next one opens at 13:30 UTC on the next NYSE trading day.")
+    elif word == "/results" and battles.retires_old(settings):
+        done = list(db.scalars(select(PredQuestion).where(PredQuestion.qtype == "battle", PredQuestion.status.in_(("settled", "void")))
+                               .order_by(PredQuestion.settles_at.desc(), PredQuestion.id.desc()).limit(3)))
+        body = ("🏁 <b>Latest battle results</b>\n" + "\n".join(
+            f"{cards.day_label(q.ref_day)} → {cards.day_label(q.settle_day)}: {battle_result_line(db, q)}" for q in done)
+                if done else "No Market Battle has a result yet.")
+    elif word == "/streak" and battles.retires_old(settings):
+        p = battles.player(db, voter.key)
+        fire = "🔥" * min(5, p["streak"]) if p["streak"] else "🌱"
+        body = f"{fire} <b>{e(author or 'Your')} battle streak</b>: {p['streak']} right in a row · best {p['best_streak']}"
     elif word == "/players":
         from app.predictions import community
 
@@ -1158,7 +1203,11 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
                         {"text": f"📬 Results: {'on' if tu.results_dm else 'off'}", "callback_data": f"{PREFIX}res:{'off' if tu.results_dm else 'on'}"}]]
     elif word == "/leaderboard":
         board = service.leaderboard(db, "week", now, limit=10, assets=markets.public_keys(settings))
-        rows = "\n".join(f"{r['position']}. {e(r['name'])} · {r['points']} pts · {r['right']}/{r['decided']}" for r in board["rows"]) or \
+        from app.predictions import community
+
+        # a player's own choice decides, exactly as on the Sunday board and the champion card (/anonymous stays anonymous)
+        rows = "\n".join(f"{r['position']}. {e(community.board_name(db, r))} · {r['points']} pts · {r['right']}/{r['decided']}"
+                         for r in board["rows"]) or \
             f"Nobody has {board['min_calls']} settled calls this week yet."
         body = f"🏆 <b>This week</b> (Mon–Sun UTC, {board['min_calls']}+ calls)\n{rows}\nMonth and all time: {site}/passport"
     else:  # /remind on|off
@@ -1168,7 +1217,9 @@ async def handle_command(db: Session, client: Any, settings: Any, chat_id: int, 
         else:
             tu.reminders = arg != "off"
             db.commit()
-            body = f"🔔 Reminders {'on' if tu.reminders else 'off'}: 30 minutes before a call locks, if you haven't called it."
+            what = ("the Market Battle's voting closes, if you haven't picked" if battles.retires_old(settings) else
+                    "a call locks, if you haven't called it")
+            body = f"🔔 Reminders {'on' if tu.reminders else 'off'}: 30 minutes before {what}."
     try:
         sent = await client.send_message(chat_id, body, buttons=buttons, html=True, reply_to=reply_to if group else None, silent=group)
     except Exception as exc:  # noqa: BLE001
@@ -1310,11 +1361,17 @@ def battle_caption(db: Session, q: PredQuestion, now: datetime) -> str:
     return "\n".join([head, battle_result_line(db, q), "<i>Free game for XP. Not financial advice.</i>"])
 
 
+def void_words(q: PredQuestion) -> str:
+    """Why a battle is void, once: the stored reason already starts "Battle void: " (battles.try_settle), so it isn't said twice."""
+    why = str(q.void_reason or "").strip().removeprefix("Battle void:").strip()
+    return why if not why or why.endswith(".") else why + "."
+
+
 def battle_result_line(db: Session, q: PredQuestion) -> str:
     from app.predictions import battles
 
     if q.status == "void":
-        return f"Battle void: {e(q.void_reason)} No XP for it."
+        return f"Battle void: {e(void_words(q))} No XP for it."
     if q.status != "settled":
         return ""
     res = (q.evidence or {}).get("battle") or {}
@@ -1418,6 +1475,11 @@ def battle_stats_popup(db: Session, voter: service.Voter, now: datetime) -> str:
 
     p = battles.player(db, voter.key)
     if not p["played"]:
+        waiting = [q for q in battles.current(db, now) if q.status in ("open", "locked", "held") and service.my_vote(db, q, voter)]
+        if waiting:
+            mine = service.my_vote(db, waiting[0], voter)
+            return (f"⚔️ Your pick is in: {battles.emoji_of(waiting[0], mine.option)} {battles.label_of(waiting[0], mine.option)}. "
+                    "Accuracy and your streak show here after the first result.")[:200]
         return "No battles yet: pick a market on today's battle. Accuracy and your streak show here after the first result."
     acc = f"{p['accuracy']:.0%}" if p["accuracy"] is not None else "—"
     ch = battles.championship(db, progress.monday(now.date()))

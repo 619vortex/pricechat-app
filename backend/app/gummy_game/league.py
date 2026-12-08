@@ -969,7 +969,7 @@ def compact(db: Session, now: float | None = None) -> str:
     return "\n".join([*lines, f"{x['challenge']['emoji']} Today: {x['challenge']['name']}"])
 
 
-SEASON_RULES = ("<b>One team each.</b> Your first care picks your side, GUMMY or BAKED, until the season ends on Sunday. On Monday you may change sides before your first care.\n")
+SEASON_RULES = ("<b>One team each.</b> Tap Join to pick your side, GUMMY or BAKED: you play for that team until the season ends on Sunday. On Monday you are asked again, so you can stay or change sides.\n")
 END_RULES = ("Most days won Monday to Sunday is champion (then points). The day's winner wears the crown. The champion gets an outfit and a Passport trophy. "
              "The bears keep everything between seasons.\nYour own daily goals and their fixed reward don't depend on who wins. Nothing can be bought, bet or traded for points.")
 
