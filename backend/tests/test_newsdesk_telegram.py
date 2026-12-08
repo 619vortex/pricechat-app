@@ -663,8 +663,8 @@ def test_price_data_only_vouches_for_the_asset_the_headline_is_about(db: Session
     assert v.status == "held"
 
 
-# 2026-12-08: the desk's Yahoo move detector is retired (it was licence-held in production), so X carries one post here. The
-# remaining gap (a market-lane alert, then the news story of its cause, with no per-asset cooldown on news) is an owner decision.
+# 2026-12-08: the desk's Yahoo move detector is retired (it was licence-held in production), so X carries one post here.
+# Owner rule 2026-12-08: no per-asset time cooldown on news; the move and a new cause may both go out, a restated event may not (test_event_repeat_20261208).
 async def test_x_carries_one_move_per_asset_too(db: Session) -> None:
     now = utcnow()
     btc = {"BTC-USD": quote("BTC-USD", 70000, 60000, now, hours=24)}

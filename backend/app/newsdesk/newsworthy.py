@@ -749,13 +749,22 @@ def told(db: Any, now: datetime, hours: int = 168, *, skip_event: int | None = N
 # fell ("Bitcoin plunges 10% as NSA, Big Tech urge quantum-proof encryption") were folded into post 265, a bare price alert.
 CAUSE = re.compile(r"[,]?[ ]+(?:as|after|amid|on|over|because of|due to|following|driven by|on fears|in wake of)[ ]+(?!\d)(?!(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|the day\b|the week\b)[A-Za-z$]", re.I)
 MOVE_WORD = re.compile(r"[0-9.]+ ?%|plung|crash|tumbl|sink|sank|slump|surg|soar|jump|rall|drop|fall|fell|slid|record (?:low|high)|lowest|highest", re.I)
+# the market lane's own context clause ("... as crypto sells off", "... as Solana plunges nearly 20%": app/newsdesk/headlines.group) is the
+# move told wider, not its cause (owner, 2026-12-08: the move and a genuinely new explanation of its cause can both be published)
+MARKET_CLAUSE = re.compile(r"(?:crypto|metals|energy markets|currencies|US stocks|[A-Z][\w.&-]*(?: [A-Z0-9][\w.&-]*)?(?: perpetuals?)?) "
+                           r"(?:surges?|plunges?|jumps?|drops?|rises?|falls?|rall(?:y|ies)|sells? off)(?: (?:nearly |more than |as much as )?[0-9.]+%)?[ .]*$")
+
+
+def gives_cause(title: str) -> bool:
+    """The headline says why: a CAUSE clause that isn't just another market moving."""
+    return any(not MARKET_CLAUSE.match(title[m.end() - 1:]) for m in CAUSE.finditer(title or ""))
 
 
 def explains_move(title: str, before: list[str]) -> bool:
     """A headline giving the cause of a move when everything told about that event so far only stated the move."""
-    if not (MOVE_WORD.search(title or "") and CAUSE.search(title or "")):
+    if not (MOVE_WORD.search(title or "") and gives_cause(title or "")):
         return False
-    return bool(before) and not any(CAUSE.search(t or "") for t in before)
+    return bool(before) and not any(gives_cause(t or "") for t in before)
 
 
 def repeat_of(title: str, summary: str, history: list[Told], now: datetime) -> str:
