@@ -106,4 +106,18 @@ describe("Terminal › Settings › AI Editor", () => {
     expect(screen.getByText(/2 kept from being breaking · 1 stale ones held/)).toBeTruthy();
     expect(screen.getByRole("table", { name: "Day by day" })).toBeTruthy();
   });
+  it("splits into its mode (Settings › General) and its record (Settings › Diagnostics)", async () => {
+    serve(rec());
+    const general = render(<EditorTab part="general" />);
+    await settle();
+    expect(screen.getByText("Shadow: decides and records, never posts")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Wrong call" })).toBeNull();
+    general.unmount();
+    render(<EditorTab part="diagnostics" />);
+    await settle();
+    expect(screen.queryByText("Shadow: decides and records, never posts")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Right call" }));
+    await settle();
+    expect(calls).toContain('POST /api/terminal/editor/decisions/7/label {"verdict":"right"}');
+  });
 });

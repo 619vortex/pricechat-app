@@ -62,4 +62,23 @@ describe("Price Chat News switches", () => {
     const { findByRole } = within(render(<PostStyleSwitch />).container);
     expect((await findByRole("button", { name: "Clean (default)" })).getAttribute("aria-pressed")).toBe("true");
   });
+  it("in Terminal › Settings: no emergency pause of its own (the top bar has the stop), links under Limits, and a pause that is on can be lifted", async () => {
+    const general = render(<NetworkSwitches part="general" />);
+    const g = within(general.container);
+    expect(await g.findByText("Posting automatically")).toBeTruthy();
+    expect(g.queryByText("Emergency pause")).toBeNull();
+    expect(g.queryByText("Turn links off")).toBeNull();
+    general.unmount();
+    const limits = render(<NetworkSwitches part="limits" />);
+    const l = within(limits.container);
+    fireEvent.click(await l.findByText("Turn links off"));
+    await waitFor(() => expect(l.getByText(/\$0\.015 per X post/)).toBeTruthy());
+    expect(l.queryByText("Posting automatically")).toBeNull();
+    limits.unmount();
+    state = { ...state, emergency: true };
+    const r = within(render(<NetworkSwitches part="general" />).container);
+    fireEvent.click(await r.findByText("Resume posting"));
+    await waitFor(() => expect(r.getByText("Posting automatically")).toBeTruthy());
+    expect(JSON.parse(String(calls.filter((c) => c.init?.method === "PUT").pop()?.init?.body))).toEqual({ emergency: false });
+  });
 });

@@ -1,5 +1,6 @@
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
+import { shows, type SettingsPart } from "./parts";
 
 /** Settings › Validation (owner, 2026-11-19): the validation round kept in production. Every News Desk candidate's decision, audience score,
  *  evidence and exact reason; the extraordinary-news shadow verdict (not live); each published picture's automated audit (rule-based, AI
@@ -29,12 +30,15 @@ function ok<T extends object>(x: Part<T> | undefined): x is T {
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 
-export function ValidationTab() {
+/** `part`: "pictures" the published pictures' audit and the photos the library lacks; "diagnostics" everything else. Without `part`, all. */
+export function ValidationTab({ part }: { part?: SettingsPart } = {}) {
   const { data, error } = useApi(() => request<ValidationData>("/terminal/validation"), 60_000);
   if (!data) return <div className="t2-body">{error ? <p className="t2-problem">{String(error)}</p> : <p className="t2-meta">Loading…</p>}</div>;
   const c = data.candidates, im = data.images, r = data.report;
+  const on = (p: SettingsPart) => shows(part, p);
   return (
     <div className="t2-body">
+      {on("diagnostics") && <>
       <section className="t2-section">
         <h4>Progress</h4>
         <div className="t2-row"><span>Real candidates judged</span><strong>{Math.min(c.count, c.target)} / {c.target}{c.count > c.target ? ` (${c.count} recorded)` : ""}</strong></div>
@@ -46,14 +50,15 @@ export function ValidationTab() {
       {ok(data.feedback) && <FeedbackSection f={data.feedback} />}
       {ok(data.memory) && <MemorySection m={data.memory} />}
       {ok(data.performance) && <PerfSection p={data.performance} />}
-      {data.photo_gaps && data.photo_gaps.length > 0 && (
+      </>}
+      {on("pictures") && data.photo_gaps && data.photo_gaps.length > 0 && (
         <section className="t2-section">
           <h4>Photos the library lacks</h4>
           <p className="t2-fine">Subjects real candidates named that have no licensed library photo (published stories count double).</p>
           <ul className="t2-plain">{data.photo_gaps.map((g) => <li key={g.subject}>{g.subject}: {g.candidates} candidate{g.candidates === 1 ? "" : "s"}, {g.published} published</li>)}</ul>
         </section>
       )}
-      {r ? (
+      {on("diagnostics") && (r ? (
         <section className="t2-section">
           <h4>Report · {when(r.generated_at)}</h4>
           <div className="t2-row"><span>Published / refused</span><strong>{r.published} / {r.refused} of {r.candidates}</strong></div>
@@ -64,8 +69,8 @@ export function ValidationTab() {
           {r.possible_false_negatives.map((f) => <p key={f.id} className="t2-problem">#{f.id} {f.title}: {f.why_flagged}</p>)}
           <p className="t2-fine">{r.note}</p>
         </section>
-      ) : <p className="t2-fine">The report is made automatically when {c.target} candidates have been judged.</p>}
-      <section className="t2-section">
+      ) : <p className="t2-fine">The report is made automatically when {c.target} candidates have been judged.</p>)}
+      {on("pictures") && <section className="t2-section">
         <h4>Pictures</h4>
         {data.image_rows.length === 0 && <p className="t2-meta">No picture published since validation started.</p>}
         {data.image_rows.map((i) => (
@@ -74,8 +79,8 @@ export function ValidationTab() {
             <p className="t2-fine">{i.library ? `${i.library} · ` : ""}{i.credit}{i.link ? <> · <a href={i.link} target="_blank" rel="noreferrer">open</a></> : null}</p>
             {i.problems.map((p) => <p key={p} className="t2-problem">{p}</p>)}
           </div>))}
-      </section>
-      <section className="t2-section">
+      </section>}
+      {on("diagnostics") && <section className="t2-section">
         <h4>Candidates (newest first)</h4>
         {data.rows.length === 0 && <p className="t2-meta">No candidate since validation started.</p>}
         {data.rows.map((x) => (
@@ -87,7 +92,7 @@ export function ValidationTab() {
             <p className="t2-fine">Extraordinary (shadow): {x.extraordinary_would_publish ? "would publish: " : ""}{x.extraordinary}</p>
             {x.flag && <p className="t2-problem">{x.flag}</p>}
           </div>))}
-      </section>
+      </section>}
     </div>
   );
 }

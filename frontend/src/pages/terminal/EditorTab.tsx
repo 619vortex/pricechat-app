@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
+import { shows, type SettingsPart } from "./parts";
 import { ReadersSection } from "./ReadersSection";
 
 /** Terminal › Settings › AI Editor (owner, 2026-11-29: "Make AI the editorial decision-maker, with deterministic verification and safety
@@ -62,7 +63,8 @@ function Check({ ok, label }: { ok: boolean; label: string }) {
   return <li><span className={`t2-chip ${ok ? "on" : ""}`}>{ok ? "Met" : "Not yet"}</span> {label}</li>;
 }
 
-export function EditorTab() {
+/** `part`: "general" only the AI editor's mode, "diagnostics" its record, reports, lessons and decisions. Without `part`, all. */
+export function EditorTab({ part }: { part?: SettingsPart } = {}) {
   const { data, failure, reload } = useApi(() => request<EditorRecord>("/terminal/editor?days=7"), 60_000);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -92,15 +94,16 @@ export function EditorTab() {
     </li>);
   return (
     <div className="t2-body" data-testid="editor-tab">
-      <section className="t2-section">
+      {shows(part, "general") && <section className="t2-section">
         <h4>AI editor</h4>
         <div className="t2-row"><span>Switch (TERMINAL_EDITOR)</span><strong>{data.mode === "shadow" ? "Shadow: decides and records, never posts" : "Off"}</strong></div>
         <div className="t2-row"><span>Last pass</span><strong>{t(data.last_pass?.at)}</strong></div>
         <p className="t2-fine">The model decides what is worth publishing (your PC's model, Claude when the PC can't answer). Fixed checks only verify: an official source or two
           independent organisations, no rumour wording, no approval-only subject, never the same event twice, the emergency stop. News Desk and Trending still publish as before.</p>
-        {err && <p className="t2-error" role="alert">{err}</p>}
-      </section>
+      </section>}
+      {err && <p className="t2-error" role="alert">{err}</p>}
 
+      {shows(part, "diagnostics") && <>
       <section className="t2-section" aria-label="Record">
         <div className="t2-counters bm-counters">
           <div className="t2-counter"><span className="t2-counter-n">{pct(data.coverage.ai_pct)}</span><span className="t2-counter-l">of {data.coverage.wg_in_scope} {refLabel(data.coverage.reference)} stories the editor would publish (rules: {pct(data.coverage.rules_pct)}; target 70%)</span></div>
@@ -237,6 +240,7 @@ export function EditorTab() {
       {data.noise.length > 0 && (<section className="t2-section"><h4>It chose, and nobody cared ({data.noise.length})</h4><ul className="t2-plain">{data.noise.map(row)}</ul></section>)}
       <section className="t2-section"><h4>Recent decisions</h4>
         {data.recent.length === 0 ? <p className="t2-meta">No decisions yet.</p> : <ul className="t2-plain">{data.recent.slice(0, 25).map(row)}</ul>}</section>
+      </>}
     </div>
   );
 }

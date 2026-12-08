@@ -13,6 +13,8 @@ import "./t2.css";
  *  each button calls the same checked endpoints as before (verification, the one-story rule, caps, stops, budgets). */
 
 const XIntel = lazy(() => import("./XIntelPage").then((m) => ({ default: m.XIntelPage })));
+const ViralEngine = lazy(() => import("../x/ViralEngine").then((m) => ({ default: m.ViralEngine })));
+const GpuRender = lazy(() => import("../x/GpuRender").then((m) => ({ default: m.GpuRender })));
 const NewsDesk = lazy(() => import("../x/NewsDesk").then((m) => ({ default: m.NewsDesk })));
 const Trending = lazy(() => import("../x/TrendingTopics").then((m) => ({ default: m.TrendingTopics })));
 const Validation = lazy(() => import("./ValidationTab").then((m) => ({ default: m.ValidationTab })));
@@ -24,7 +26,7 @@ import { LaneBoard, OpsStrip } from "./OpsStrip";
 import { IntelRadar } from "./IntelRadar";
 import { TopStrip } from "./RadarBriefing";
 const Editor = lazy(() => import("./EditorTab").then((m) => ({ default: m.EditorTab })));
-const WorldMonitor = lazy(() => import("../WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
+const WorldMonitor = lazy(() => import("../x/WorldMonitor").then((m) => ({ default: m.WorldMonitor })));
 
 type DeskInfo = { id: number; status: string; headline: string; why: string; x_status: string; tg_status: string; released_at: string | null; x_note?: string; tg_note?: string };
 export type T2Story = Story & { desk?: DeskInfo; merged?: number[]; telegram?: { at: string; message_id: number; chat: string } | null; sensitive?: unknown };
@@ -142,7 +144,7 @@ export function TerminalPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Item | null>(null);
-  const [settings, setSettings] = useState<false | TabKey>(false);
+  const [settings, setSettings] = useState<false | string>(false);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [quick, setQuick] = useState<T2Story | null>(null);
   const [, tick] = useState(0);
@@ -208,7 +210,7 @@ export function TerminalPage() {
       )}
       {open && <StoryPanel item={open} onClose={() => setOpen(null)} onChanged={() => void reload()} />}
       {quick && <QuickPublish s={quick} xLive={!!data?.controls.x_live} onClose={() => setQuick(null)} onDone={(text) => { setQuick(null); setToast({ ok: true, text }); void reload(); }} />}
-      {settings && <SettingsDrawer data={data} initial={settings} onClose={() => { setSettings(false); void reload(); }} run={run} />}
+      {settings && <SettingsDrawer data={data} initial={settings} onClose={() => { setSettings(false); void reload(); }} />}
       {toast && <div className={`t2-toast ${toast.ok ? "ok" : "bad"}`} role="status">{toast.text}</div>}
     </div>
   );
@@ -462,7 +464,7 @@ function DeskBody({ d, onChanged }: { d: DeskRow; onChanged: () => void }) {
       <Section title="Sources">
         <ul className="t2-sources">{d.sources.map((x, i) => <li key={i}>{x.url ? <a href={x.url} target="_blank" rel="noreferrer">{x.name}</a> : x.name}</li>)}</ul>
       </Section>
-      <p className="t2-fine">The News Desk publishes this one itself. Its controls are in Settings › News Desk.</p>
+      <p className="t2-fine">The News Desk publishes this one itself. Its controls are in Settings › General.</p>
     </div>
   );
 }
@@ -561,60 +563,119 @@ function StoryBody({ id, onChanged, onClose }: { id: number; onChanged: () => vo
 
 // --- settings --------------------------------------------------------------------------------------------------------------------------
 
-// owner, 2026-12-05: the everyday settings first, then the tools; experiments (AI Editor, Findings, Benchmark) only while their job runs
-const TABS = [{ key: "general", label: "Status" }, { key: "newsdesk", label: "News Desk" }, { key: "trending", label: "Trending" }, { key: "markets", label: "Markets" },
-  { key: "x", label: "X Intelligence" }, { key: "monitor", label: "World Monitor" }, { key: "validation", label: "Validation" }, { key: "diagnostics", label: "Diagnostics" },
-  { key: "editor", label: "AI Editor", exp: "editor" }, { key: "findings", label: "Findings", exp: "findings" }, { key: "benchmark", label: "Benchmark", exp: "benchmark" }] as const;
+// owner, 2026-12-08: five tabs (were eleven). Every control kept its API call; pause and the emergency stop are only in the top bar.
+const TABS = [{ key: "general", label: "General" }, { key: "limits", label: "Limits" }, { key: "sources", label: "Sources" }, { key: "pictures", label: "Pictures" },
+  { key: "diagnostics", label: "Diagnostics" }] as const;
 type TabKey = (typeof TABS)[number]["key"];
+/** The tab keys before 2026-12-08, still accepted when the drawer is opened on one: [tab, the group to open there]. */
+const OLD_TABS: Record<string, [TabKey, string]> = {
+  status: ["general", ""], newsdesk: ["general", "newsdesk"], trending: ["general", "trending"], markets: ["general", "markets"], x: ["general", "x"],
+  monitor: ["diagnostics", "monitor"], validation: ["diagnostics", "validation"], editor: ["diagnostics", "editor"], findings: ["diagnostics", "findings"],
+  benchmark: ["sources", "benchmark"] };
+export function settingsTab(key: string): [TabKey, string] {
+  if (TABS.some((t) => t.key === key)) return [key as TabKey, ""];
+  return OLD_TABS[key] ?? ["general", ""];
+}
 
-function SettingsDrawer({ data, onClose, run, initial = "general" }: { data: T2Overview | null; onClose: () => void; run: (fn: () => Promise<unknown>, ok: string) => Promise<void>;
-  initial?: TabKey }) {
-  const tabs = TABS.filter((t) => !("exp" in t) || runs(data, t.exp) || t.key === initial);
-  const [tab, setTab] = useState<TabKey>(initial);
+/** One collapsible group in a tab: its content (and its polling) mounts only while open. */
+function Group({ id, title, focus, first, children }: { id: string; title: string; focus: string; first?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(focus ? focus === id : !!first);
+  return (
+    <section className="t2-group" data-group={id}>
+      <button className="t2-group-head" aria-expanded={open} onClick={() => setOpen(!open)}><span>{title}</span><span aria-hidden="true">{open ? "▴" : "▾"}</span></button>
+      {open && <div className="t2-group-body"><Suspense fallback={<p className="t2-meta">Loading…</p>}>{children}</Suspense></div>}
+    </section>
+  );
+}
+
+function SettingsDrawer({ data, onClose, initial = "general" }: { data: T2Overview | null; onClose: () => void; initial?: string }) {
+  const [start, focus] = settingsTab(initial);
+  const [tab, setTab] = useState<TabKey>(start);
+  const f = tab === start ? focus : "";
   const c = data?.controls;
-  void run;
+  const exp = (k: Experiment) => runs(data, k) || focus === k;
   return (
     <Panel label="Settings" onClose={onClose} wide>
       <div className="t2-sheet-head"><h3>Settings</h3><button className="t2-icon" aria-label="Close" onClick={onClose}>✕</button></div>
-      <div className="t2-tabs" role="tablist">{tabs.map((t) => (
+      <div className="t2-tabs" role="tablist">{TABS.map((t) => (
         <button key={t.key} role="tab" aria-selected={tab === t.key} className={`t2-chip ${tab === t.key ? "on" : ""}`} onClick={() => setTab(t.key)}>{t.label}</button>))}</div>
-      <div className="t2-settings">
-        {tab === "diagnostics" && data && <Diagnostics data={data} />}
-        {tab === "general" && c && (
-          <div className="t2-body">
-            <Section title="What is running">
-              <LaneBoard />
-              <Row label="Trending" value={c.trending_stop ? "Stopped (its own stop)" : data?.automation.trending_auto ? "Automatic" : "Approval only"} />
-              <p className="t2-fine">Pause and the emergency stop are at the top of the Terminal. Live or dry run for X is changed in News Desk; Trending's own stop is in Trending.</p>
-            </Section>
-            <Section title="Safeguards (always on)">
-              <ul className="t2-plain">
-                <li>Unverified claims never publish automatically.</li>
-                <li>Every post passes the facts, sources and duplicate checks.</li>
-                <li>Daily caps, spacing and X spending limits apply.</li>
-              </ul>
-            </Section>
-          </div>
+      <div className="t2-settings" key={tab}>
+        {tab === "general" && (
+          <>
+            {c && (
+              <div className="t2-body">
+                <Section title="What is running">
+                  <LaneBoard />
+                  <Row label="Trending" value={c.trending_stop ? "Stopped (its own stop)" : data?.automation.trending_auto ? "Automatic" : "Approval only"} />
+                  <p className="t2-fine">Pause and the emergency stop are at the top of the Terminal, and only there.</p>
+                </Section>
+                <Section title="Experiments">
+                  <ul className="t2-plain">{EXPERIMENTS.map(([k, label, where]) => (
+                    <li key={k}><strong>{label}</strong> · {runs(data, k) ? `running: shown in ${where}` : "its jobs are off: hidden"}</li>))}</ul>
+                </Section>
+                <Section title="Safeguards (always on)">
+                  <ul className="t2-plain">
+                    <li>Unverified claims never publish automatically.</li>
+                    <li>Every post passes the facts, sources and duplicate checks.</li>
+                    <li>Daily caps, spacing and X spending limits apply.</li>
+                  </ul>
+                </Section>
+              </div>
+            )}
+            <Group id="newsdesk" title="News Desk, Telegram and post style" focus={f} first><NewsDesk part="general" /></Group>
+            <Group id="trending" title="Trending" focus={f}><Trending part="general" /></Group>
+            <Group id="markets" title="Market lane" focus={f}><Markets part="general" /></Group>
+            <Group id="x" title="X Intelligence" focus={f}><XIntel part="general" /></Group>
+            <Group id="viral" title="Viral Engine switches" focus={f}><ViralEngine part="general" /></Group>
+            {exp("editor") && <Group id="editor-mode" title="AI editor mode" focus={f}><Editor part="general" /></Group>}
+          </>
         )}
-        <Suspense fallback={<p className="t2-meta">Loading…</p>}>
-          {tab === "markets" && <Markets />}
-          {tab === "editor" && <Editor />}
-          {tab === "benchmark" && <Bench />}
-          {tab === "findings" && <Findings />}
-          {tab === "newsdesk" && <NewsDesk />}
-          {tab === "trending" && <Trending />}
-          {tab === "x" && <XIntel />}
-          {tab === "monitor" && <WorldMonitor />}
-          {tab === "validation" && <Validation />}
-        </Suspense>
+        {tab === "limits" && (
+          <>
+            <Group id="newsdesk" title="News Desk: daily ceilings and X links" focus={f} first><NewsDesk part="limits" /></Group>
+            <Group id="trending" title="Trending: thresholds, pacing and the shared X cap" focus={f}><Trending part="limits" /></Group>
+            <Group id="markets" title="Market lane budget" focus={f}><Markets part="limits" /></Group>
+            <Group id="x" title="X Intelligence spending" focus={f}><XIntel part="limits" /></Group>
+          </>
+        )}
+        {tab === "sources" && (
+          <>
+            <Group id="newsdesk" title="News Desk: categories, feeds and tickers" focus={f} first><NewsDesk part="sources" /></Group>
+            <Group id="trending" title="Trending: sources and categories" focus={f}><Trending part="sources" /></Group>
+            <Group id="x" title="X Intelligence: watchlist and access" focus={f}><XIntel part="sources" /></Group>
+            {exp("benchmark") && <Group id="benchmark" title="Benchmark: competitors" focus={f}><Bench /></Group>}
+          </>
+        )}
+        {tab === "pictures" && (
+          <>
+            <Group id="gpu" title="GPU pictures" focus={f} first><GpuRender /></Group>
+            <Group id="audit" title="Picture audit and library gaps" focus={f}><Validation part="pictures" /></Group>
+          </>
+        )}
+        {tab === "diagnostics" && (
+          <>
+            {data && <Diagnostics data={data} />}
+            <Group id="validation" title="Validation" focus={f}><Validation part="diagnostics" /></Group>
+            <Group id="newsdesk" title="News Desk: queue, delivery, decisions and corrections" focus={f}><NewsDesk part="diagnostics" /></Group>
+            <Group id="trending" title="Trending: topics, suggestions, latency and incidents" focus={f}><Trending part="diagnostics" /></Group>
+            <Group id="markets" title="Market lane: statistics, alerts and markets" focus={f}><Markets part="diagnostics" /></Group>
+            <Group id="x" title="X Intelligence: narratives and pilot" focus={f}><XIntel part="diagnostics" /></Group>
+            <Group id="monitor" title="World Monitor and Viral Engine" focus={f}><WorldMonitor /><ViralEngine part="diagnostics" /></Group>
+            {exp("editor") && <Group id="editor" title="AI editor record" focus={f}><Editor part="diagnostics" /></Group>}
+            {exp("findings") && <Group id="findings" title="Findings" focus={f}><Findings /></Group>}
+          </>
+        )}
       </div>
     </Panel>
   );
 }
 
+const EXPERIMENTS: [Experiment, string, string][] = [["editor", "AI editor", "General and Diagnostics"], ["findings", "Findings", "Diagnostics"],
+  ["benchmark", "Benchmark", "Sources"], ["radar", "Intelligence radar", "the main page"]];
+
 /** Settings › Diagnostics: the three cards of the old Diagnostics page (removed 2026-12-08) that show something found nowhere else in the
  *  Terminal, from the same overview it already reads. Its other cards live on: the feed (main page), major incidents, production
- *  latency and Trending's sources (Settings › Trending), stops (top bar). */
+ *  latency and Trending's sources (Settings › Diagnostics and Sources), stops (top bar). */
 function Diagnostics({ data }: { data: T2Overview }) {
   const utc = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 10)} ${iso.slice(11, 16)}Z` : "-");
   const events = data.desk_events ?? [], sources = data.sources ?? [], alerts = data.alerts ?? [];

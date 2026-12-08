@@ -4,6 +4,7 @@ import { useApi } from "../../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, relativeTime, type Tone } from "../../components/ui";
 import { StoryRow, type Story } from "./StoryRow";
 import "./terminal.css";
+import { shows, type SettingsPart } from "./parts";
 
 /** Admin › Price Chat Terminal › X Intelligence (owner, 2026-11-18): narratives from watched X accounts with credibility tiers, through
  *  the official X API. Reading other accounts is paid on X's pay-per-use plan, so it stays off until the owner confirms the price. */
@@ -32,7 +33,9 @@ const CAP_TONE: Record<string, Tone> = { available: "good", unavailable: "bad", 
 const TIER_TONE: Record<string, Tone> = { A: "good", B: "info", C: "neutral" };
 const usd = (n: number | undefined) => `$${(n ?? 0).toFixed(2)}`;
 
-export function XIntelPage() {
+/** `part` (Terminal › Settings): "general" the paid switch, "limits" the spend against its caps, "sources" the watchlist and the access audit,
+ *  "diagnostics" the narratives, emerging terms and pilot results. Without `part` (its own page) everything shows, as before. */
+export function XIntelPage({ part }: { part?: SettingsPart } = {}) {
   const { data, error, loading, reload } = useApi(() => request<XOverview>("/terminal/x"), 60_000);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,10 +58,8 @@ export function XIntelPage() {
       + `Stops at ${usd(data!.daily_usd)} a day here, and at the account's X budget (${usd(a.budget.daily_usd)}/day, ${usd(a.budget.monthly_usd)}/month).`);
     if (ok) void send("/terminal/x/settings", "PUT", { on: true, confirm_paid: true }, "X Intelligence is on.");
   }
-  return (
-    <div className="pt">
-      <PageHeader title="X INTELLIGENCE" subtitle="Narratives from watched X accounts, scored for reach and for evidence separately. Official X API only: no scraping, no estimated engagement." />
-      {msg && <div className={`banner ${msg.ok ? "banner-info" : "banner-error"}`} role="status">{msg.text}</div>}
+  const banner = msg && <div className={`banner ${msg.ok ? "banner-info" : "banner-error"}`} role="status">{msg.text}</div>;
+  const status = (
       <div className="pt-status">
         <Badge tone={data.enabled ? "good" : "neutral"}>{data.enabled ? "Reading X: ON" : "Reading X: OFF (paid)"}</Badge>
         <Badge tone={a.configured ? (a.status === "connected" ? "good" : "warn") : "bad"}>{a.configured ? `X ${a.status}${a.account ? ` as @${a.account}` : ""}` : "X not connected"}</Badge>
@@ -68,9 +69,8 @@ export function XIntelPage() {
           <button className="btn btn-sm" disabled={busy} onClick={() => void send("/terminal/x/read", "POST", undefined, "Read the watchlist.")}>Read now</button>
           <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void send("/terminal/x/settings", "PUT", { on: false }, "X Intelligence is off.")}>Turn off</button>
         </> : <button className="btn btn-sm btn-primary" disabled={busy || !a.configured} onClick={turnOn}>Turn on (paid)…</button>}
-      </div>
-      <div className="pt-grid">
-        <div className="pt-main">
+      </div>);
+  const narratives = (
           <Card title={`Live narratives (${data.narratives.length})`}>
             {data.narratives.length === 0 ? <Empty>{data.enabled ? "No narrative from the watchlist in 24 h yet." : "Nothing read from X: X Intelligence is off."}</Empty>
               : data.narratives.map((n) => (
@@ -86,16 +86,43 @@ export function XIntelPage() {
                       <a key={l.url} className="link" href={l.url} target="_blank" rel="noreferrer">@{l.handle} [{l.tier}]: {l.text.slice(0, 90)}</a>))}</div>
                   </div>
                 </div>))}
-          </Card>
-        </div>
-        <aside className="pt-side">
+          </Card>);
+  const emerging = (
           <Card title="Emerging on X (30 min)">
             {data.emerging.length === 0 ? <Empty>No term jumped across several watched accounts.</Empty> : (
               <div className="pt-parts">{data.emerging.map((t) => <span key={t.term} className="pt-chip" title={`${t.accounts} accounts, ${t.ratio}x the 6 h rate`}>{t.term} · {t.accounts}</span>)}</div>)}
-          </Card>
-          {data.pilot && <PilotCard p={data.pilot} paused={data.paused ?? null} protect={data.protect ?? null} />}
+          </Card>);
+  const pilot = data.pilot && <PilotCard p={data.pilot} paused={data.paused ?? null} protect={data.protect ?? null} />;
+  const watchlist = <Watchlist data={data} busy={busy} save={(accounts) => void send("/terminal/x/watchlist", "PUT", { accounts }, "Watchlist saved.")} />;
+  if (part) {
+    const on = (p: SettingsPart) => shows(part, p);
+    return (
+      <div className="pt stack">
+        {banner}
+        {on("general") && <Card title="X Intelligence">{status}</Card>}
+        {on("limits") && <Card title="X Intelligence spending">
+          <p className="small">Today {usd(data.spent_today)} of {usd(data.daily_usd)} (stops there) · this month {usd(data.spent_month)} · at most {data.max_posts} posts a request.</p>
+          <p className="small muted">The account's X budget also applies: {usd(a.budget.daily_usd)}/day, {usd(a.budget.monthly_usd)}/month.</p>
+        </Card>}
+        {on("sources") && <>{watchlist}<AccessCard data={data} /></>}
+        {on("diagnostics") && <>{narratives}{emerging}{pilot}</>}
+      </div>
+    );
+  }
+  return (
+    <div className="pt">
+      <PageHeader title="X INTELLIGENCE" subtitle="Narratives from watched X accounts, scored for reach and for evidence separately. Official X API only: no scraping, no estimated engagement." />
+      {banner}
+      {status}
+      <div className="pt-grid">
+        <div className="pt-main">
+          {narratives}
+        </div>
+        <aside className="pt-side">
+          {emerging}
+          {pilot}
           <AccessCard data={data} />
-          <Watchlist data={data} busy={busy} save={(accounts) => void send("/terminal/x/watchlist", "PUT", { accounts }, "Watchlist saved.")} />
+          {watchlist}
         </aside>
       </div>
     </div>

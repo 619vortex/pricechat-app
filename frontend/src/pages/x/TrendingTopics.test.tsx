@@ -171,4 +171,57 @@ describe("LedgerCard", () => {
     expect(screen.getByText("+24 min")).toBeTruthy();
     expect(screen.getByText("trend post 9 (published)")).toBeTruthy();
   });
+  // Terminal › Settings (2026-12-08: five tabs)
+  it("in Settings › General: modes and scanning, no stop of its own unless one is already on", async () => {
+    serve(state());
+    const { unmount } = render(<TrendingTopics part="general" />);
+    await settle();
+    expect(screen.getByRole("button", { name: "Back to approval mode" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop trend posts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Scan now" })).toBeNull();
+    expect(screen.queryByText(/Trending now/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop scanning" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("PUT /api/x/trending/settings") && c.includes('"enabled":false'))).toBe(true);
+    unmount();
+    serve(state({ kill_switch: true }));
+    render(<TrendingTopics part="general" />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Release stop" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("PUT /api/x/trending/settings") && c.includes('"kill_switch":false'))).toBe(true);
+  });
+
+  it("in Settings › Limits and Sources: the numbers, then the sources with Scan now", async () => {
+    serve(state());
+    const { unmount } = render(<TrendingTopics part="limits" />);
+    await settle();
+    const cap = screen.getByLabelText(/Shared X cap a day/);
+    fireEvent.change(cap, { target: { value: "15" } });
+    fireEvent.blur(cap);
+    await settle();
+    expect(calls.some((c) => c.includes('"shared_daily_cap":15'))).toBe(true);
+    expect(screen.queryByLabelText("Reddit")).toBeNull();
+    unmount();
+    render(<TrendingTopics part="sources" />);
+    await settle();
+    expect(screen.queryByLabelText(/Shared X cap a day/)).toBeNull();
+    expect(screen.getByText("Trending sources")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Reddit"));
+    await settle();
+    expect(calls.some((c) => c.includes('"reddit":{"on":false}'))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("POST /api/x/trending/scan"))).toBe(true);
+  });
+
+  it("in Settings › Diagnostics: topics and suggestions with approve", async () => {
+    serve(state());
+    render(<TrendingTopics part="diagnostics" />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Back to approval mode" })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve and post" })[0]);
+    await settle();
+    expect(calls.some((c) => c.startsWith("POST /api/x/trending/posts/7/approve"))).toBe(true);
+  });
 });

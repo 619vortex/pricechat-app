@@ -188,6 +188,11 @@
 .t2-body { display: grid; gap: 4px; min-width: 0; }
 .t2-section { margin-top: 18px; }
 .t2-section h4 { margin: 0 0 9px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--t2-muted); }
+/* Settings: a collapsible group inside a tab (2026-12-08: five tabs) */
+.t2-group { margin-top: 12px; border: 1px solid var(--t2-line); border-radius: 12px; }
+.t2-group-head { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 14px; background: transparent; border: 0;
+  color: var(--t2-text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.t2-group-body { padding: 0 14px 14px; }
 .t2-why { margin-top: 6px; padding: 10px 12px; border-radius: 10px; background: var(--t2-card-2); font-size: 13px; line-height: 1.5; }
 .t2-why p { margin: 0; }
 .t2-why p + p { margin-top: 4px; }

@@ -33,4 +33,18 @@ describe("Settings › Validation", () => {
     expect(screen.queryByText("Story memory and X leads")).toBeNull();  // a part that failed is left out, the rest still shows
     expect(screen.getByText(/EQUINOR: 2 candidates, 1 published/)).toBeTruthy();
   });
+  it("splits into Pictures (audit, library gaps) and Diagnostics (everything else)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(DATA), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const pictures = render(<ValidationTab part="pictures" />);
+    expect(await screen.findByText(/off-subject: the microsoft photo/)).toBeTruthy();
+    expect(screen.getByText(/EQUINOR: 2 candidates, 1 published/)).toBeTruthy();
+    expect(screen.queryByText("12 / 30")).toBeNull();
+    expect(screen.queryByText(/routine military update/)).toBeNull();
+    pictures.unmount();
+    render(<ValidationTab part="diagnostics" />);
+    expect(await screen.findByText("12 / 30")).toBeTruthy();
+    expect(screen.getByText(/routine military update/)).toBeTruthy();
+    expect(screen.queryByText(/off-subject: the microsoft photo/)).toBeNull();
+    expect(screen.queryByText(/EQUINOR/)).toBeNull();
+  });
 });

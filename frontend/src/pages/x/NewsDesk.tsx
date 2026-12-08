@@ -8,6 +8,7 @@ import { GpuRender } from "./GpuRender";
 import { NetworkSwitches, PostStyleSwitch } from "./NetworkSwitches";
 import { Corrections, MarketPause, type ClassPause, type HeldFigure } from "./MarketSafety";
 import { NEWS_URL } from "../../telegram";
+import { shows, type SettingsPart } from "../terminal/parts";
 
 /** Admin › X › News Desk: Price Chat's automatic news account. The server decides everything; this page shows it and holds the switches. */
 
@@ -90,7 +91,9 @@ export function XPublishing({ lane, busy, act }: { lane: XLane; busy: boolean; a
   );
 }
 
-export function NewsDesk() {
+/** `part` (Terminal › Settings): only that tab's cards. The automation switch and the emergency stop live in the Terminal's top bar, so the
+ *  Settings tabs don't repeat them (owner, 2026-12-08: one of each); this page on its own still shows them. */
+export function NewsDesk({ part }: { part?: SettingsPart } = {}) {
   const { data, failure, reload } = useApi(() => request<Desk>("/x/newsdesk"), 30000);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -103,25 +106,27 @@ export function NewsDesk() {
   const save = (change: Partial<DeskSettings> & { resume?: boolean }) => act(() => request("/x/newsdesk/settings", body("PUT", change)));
   const s = data.settings;
   const live = s.mode === "live";
+  const on = (p: SettingsPart) => shows(part, p);
   return (
     <div className="stack">
       {error ? <ApiErrorBanner error={error} /> : null}
-      <PostStyleSwitch />
-      <MarketPause paused={s.market_pause ?? true} reason={s.market_pause_reason ?? null} held={s.held_figures ?? []} busy={busy}
+      {on("general") && <PostStyleSwitch />}
+      {on("general") && <MarketPause paused={s.market_pause ?? true} reason={s.market_pause_reason ?? null} held={s.held_figures ?? []} busy={busy}
                    liqPaused={s.liq_pause ?? false} liqReason={s.liq_pause_reason ?? null} classPause={s.class_pause ?? {}}
-                   save={(change) => act(() => request("/x/newsdesk/settings", body("PUT", change)))} />
-      <Card title="News Desk">
+                   save={(change) => act(() => request("/x/newsdesk/settings", body("PUT", change)))} />}
+      {on("general") && <Card title="News Desk">
         <p className="muted">Reads news and prices around the clock, verifies them, and posts to X without you. Runs on the server, so this page can be closed.</p>
         <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <Badge tone={s.kill_switch ? "bad" : data.blocked ? "warn" : live ? "good" : "info"}>{s.kill_switch ? "Emergency stop" : data.blocked ? "Paused" : live ? "LIVE: posting to X" : "Dry run: nothing goes to X"}</Badge>
-          <button className="btn btn-sm" disabled={busy} onClick={() => void save({ automation: !s.automation })}>{s.automation ? "Turn automation off" : "Turn automation on"}</button>
+          {!part && <button className="btn btn-sm" disabled={busy} onClick={() => void save({ automation: !s.automation })}>{s.automation ? "Turn automation off" : "Turn automation on"}</button>}
           {live ? <button className="btn btn-sm" disabled={busy} onClick={() => void save({ mode: "dry_run" })}>Back to dry run</button>
             : <button className="btn btn-sm btn-primary" disabled={busy || !data.x.can_write} title={data.x.can_write ? "" : "X isn't connected with posting access"}
                       onClick={() => { if (window.confirm(`Go live? From now on the desk posts to @${data.x.account ?? "your account"} on its own, up to ${s.target_per_day + s.max_breaking_per_day} times a day, at about $${data.cost.per_post_usd} a post.`)) void save({ mode: "live" }); }}>Go live</button>}
-          {s.kill_switch ? <button className="btn btn-sm" disabled={busy} onClick={() => void save({ kill_switch: false })}>Release emergency stop</button>
-            : <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void save({ kill_switch: true })} title="Stops all automatic posting on the Telegram channel and on X">Emergency stop (Telegram + X)</button>}
+          {!part && (s.kill_switch ? <button className="btn btn-sm" disabled={busy} onClick={() => void save({ kill_switch: false })}>Release emergency stop</button>
+            : <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void save({ kill_switch: true })} title="Stops all automatic posting on the Telegram channel and on X">Emergency stop (Telegram + X)</button>)}
           {s.pause_reason && <button className="btn btn-sm" disabled={busy} onClick={() => void save({ resume: true })}>Resume</button>}
         </div>
+        {part && <p className="small muted">Automation and the emergency stop are at the top of the Terminal.</p>}
         {data.blocked && <p className="banner banner-warn" role="status">{data.blocked}</p>}
         {!data.x.configured && <p className="banner banner-warn" role="status">X isn't connected: dry run works, but it can't go live. Connect it in the Connect X tab.</p>}
         {data.x.configured && !data.x.can_write && <p className="banner banner-warn" role="status">X is connected without posting access: add the Access Token and Secret in Connect X.</p>}
@@ -132,50 +137,54 @@ export function NewsDesk() {
           <Stat label="X spend this month" value={`$${data.cost.x_spend_month_usd.toFixed(2)} / $${data.cost.budget.monthly_usd}`} />
           <Stat label="Last run" value={data.last_run?.at ? relativeTime(data.last_run.at) : "Not yet"} />
         </div>
-      </Card>
+      </Card>}
 
-      {data.x_lane && <XPublishing lane={data.x_lane} busy={busy} act={act} />}
+      {on("diagnostics") && data.x_lane && <XPublishing lane={data.x_lane} busy={busy} act={act} />}
 
-      <TelegramLane />
+      {on("general") && <TelegramLane />}
 
-      <Card title="Settings">
-        <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
+      {(on("limits") || on("sources")) && <Card title={part === "limits" ? "News Desk limits" : part === "sources" ? "News Desk sources" : "Settings"}>
+        {on("limits") && <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
           <label>Posts a day <input className="input" type="number" min={1} max={48} defaultValue={s.target_per_day} key={`t${s.target_per_day}`} onBlur={(e) => { const n = Number(e.target.value); if (n !== s.target_per_day && n >= 1) void save({ target_per_day: n }); }} /></label>
           <label>Breaking a day <input className="input" type="number" min={0} max={24} defaultValue={s.max_breaking_per_day} key={`b${s.max_breaking_per_day}`} onBlur={(e) => { const n = Number(e.target.value); if (n !== s.max_breaking_per_day && n >= 0) void save({ max_breaking_per_day: n }); }} /></label>
           <label>Breaking sensitivity <select className="input" value={s.sensitivity} disabled={busy} onChange={(e) => void save({ sensitivity: e.target.value })}>{["low", "medium", "high"].map((x) => <option key={x}>{x}</option>)}</select></label>
-        </div>
-        <div className="row" style={{ gap: 12, flexWrap: "wrap", marginTop: 12 }}>
-          {Object.entries(CATEGORY_NAME).map(([k, name]) => (
-            <label key={k}><input type="checkbox" checked={s.categories[k] !== false} disabled={busy} onChange={(e) => void save({ categories: { ...s.categories, [k]: e.target.checked } })} /> {name}</label>
-          ))}
-        </div>
-        <details style={{ marginTop: 12 }}>
-          <summary>Sources ({s.feeds.length}) and tickers ({s.watchlist.length})</summary>
-          <p className="small"><b>Feeds:</b> {s.feeds.map((f) => f.name).join(", ")}</p>
-          <p className="small"><b>Tickers:</b> {s.watchlist.map((w) => `${w.name} (${w.symbol})`).join(", ")}</p>
-          <JsonEditor label="Feeds" value={s.feeds} disabled={busy} onSave={(feeds) => save({ feeds: feeds as Feed[] })} />
-          <JsonEditor label="Tickers" value={s.watchlist} disabled={busy} onSave={(watchlist) => save({ watchlist: watchlist as Watch[] })} />
-          {Object.keys(data.feed_problems).length > 0 && <p className="small banner banner-warn">Feeds not answering: {Object.entries(data.feed_problems).map(([u, p]) => `${new URL(u).hostname} (${p})`).join(", ")}</p>}
-        </details>
-      </Card>
+        </div>}
+        {on("sources") && <>
+          <div className="row" style={{ gap: 12, flexWrap: "wrap", marginTop: 12 }}>
+            {Object.entries(CATEGORY_NAME).map(([k, name]) => (
+              <label key={k}><input type="checkbox" checked={s.categories[k] !== false} disabled={busy} onChange={(e) => void save({ categories: { ...s.categories, [k]: e.target.checked } })} /> {name}</label>
+            ))}
+          </div>
+          <details style={{ marginTop: 12 }}>
+            <summary>Sources ({s.feeds.length}) and tickers ({s.watchlist.length})</summary>
+            <p className="small"><b>Feeds:</b> {s.feeds.map((f) => f.name).join(", ")}</p>
+            <p className="small"><b>Tickers:</b> {s.watchlist.map((w) => `${w.name} (${w.symbol})`).join(", ")}</p>
+            <JsonEditor label="Feeds" value={s.feeds} disabled={busy} onSave={(feeds) => save({ feeds: feeds as Feed[] })} />
+            <JsonEditor label="Tickers" value={s.watchlist} disabled={busy} onSave={(watchlist) => save({ watchlist: watchlist as Watch[] })} />
+            {Object.keys(data.feed_problems).length > 0 && <p className="small banner banner-warn">Feeds not answering: {Object.entries(data.feed_problems).map(([u, p]) => `${new URL(u).hostname} (${p})`).join(", ")}</p>}
+          </details>
+        </>}
+      </Card>}
 
-      {data.desk?.schedule && <SchedulePanel schedule={data.desk.schedule} feeds={data.feed_health} />}
+      {on("diagnostics") && data.desk?.schedule && <SchedulePanel schedule={data.desk.schedule} feeds={data.feed_health} />}
 
-      <EditorialDesk />
+      {on("diagnostics") && <EditorialDesk />}
 
-      <NetworkSwitches />
-      <GpuRender />
+      {(on("general") || on("limits")) && <NetworkSwitches part={part} />}
+      {on("pictures") && <GpuRender />}
 
-      <NewPost busy={busy} onAdd={(text) => act(() => request("/x/newsdesk/posts", body("POST", { text })))} />
+      {on("diagnostics") && <>
+        <NewPost busy={busy} onAdd={(text) => act(() => request("/x/newsdesk/posts", body("POST", { text })))} />
 
-      <Card title={`Upcoming (${data.queue.length})`}>
-        {data.queue.length === 0 ? <Empty>Nothing queued.</Empty> : data.queue.map((p) => <PostRow key={p.id} p={p} busy={busy} act={act} />)}
-      </Card>
-      {data.problems.length > 0 && <Card title="Problems">{data.problems.map((p) => <PostRow key={p.id} p={p} busy={busy} act={act} />)}</Card>}
-      <Card title="Published">
-        {data.published.length === 0 ? <Empty>Nothing yet.</Empty> : data.published.map((p) => <PostRow key={p.id} p={p} busy={busy} act={act} />)}
-      </Card>
-      <Corrections />
+        <Card title={`Upcoming (${data.queue.length})`}>
+          {data.queue.length === 0 ? <Empty>Nothing queued.</Empty> : data.queue.map((p) => <PostRow key={p.id} p={p} busy={busy} act={act} />)}
+        </Card>
+        {data.problems.length > 0 && <Card title="Problems">{data.problems.map((p) => <PostRow key={p.id} p={p} busy={busy} act={act} />)}</Card>}
+        <Card title="Published">
+          {data.published.length === 0 ? <Empty>Nothing yet.</Empty> : data.published.map((p) => <PostRow key={p.id} p={p} busy={busy} act={act} />)}
+        </Card>
+        <Corrections />
+      </>}
     </div>
   );
 }

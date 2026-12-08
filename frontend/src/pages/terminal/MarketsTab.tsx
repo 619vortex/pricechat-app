@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
+import { shows, type SettingsPart } from "./parts";
 
 /** Terminal › Settings › Markets (owner, 2026-11-29: market-first). The market lane's switch (TERMINAL_MARKET_FIRST, a Railway variable: shown,
  *  never changed here), every market with its lines and state, pauses per class (independent of the News Desk's pauses), the alerts it sent,
@@ -18,7 +19,9 @@ const CLASSES: [string, string][] = [["crypto", "Crypto"], ["metals", "Metals"],
 const W: Record<string, string> = { "1h": "1 hour", "4h": "4 hours", "24h": "24 hours", day: "day" };
 const t = (iso: string | null) => (iso ? iso.slice(5, 16).replace("T", " ") : "—");
 
-export function MarketsTab() {
+/** `part`: "general" the lane's switch and pauses, "limits" its pacing rules (the market lane budget), "diagnostics" the statistics waiting,
+ *  the alerts, the markets and the decisions log. Without `part` everything shows. */
+export function MarketsTab({ part }: { part?: SettingsPart } = {}) {
   const { data, failure, reload } = useApi(() => request<MarketLane>("/terminal/market"), 30_000);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
@@ -29,26 +32,28 @@ export function MarketsTab() {
   }
   if (!data) return <p className="t2-meta">{failure ? "Couldn't load the market lane." : "Loading…"}</p>;
   const waiting = data.stats.filter((s) => s.status === "approval");
+  const on = (p: SettingsPart) => shows(part, p);
   return (
     <div className="t2-body" data-testid="markets-tab">
-      <section className="t2-section">
-        <h4>Market lane</h4>
-        <div className="t2-row"><span>Switch (TERMINAL_MARKET_FIRST)</span><strong>{data.mode === "live" ? "Live: posting to the channel" : data.mode === "preview" ? "Preview: alerts go to your chat only" : "Off"}</strong></div>
-        <p className="t2-fine">Verified moves post at once (two readings {data.rules.confirm_seconds} s apart; traded price within {(data.rules.mark_tolerance * 100).toFixed(1)}% of the oracle).
+      {(on("general") || on("limits")) && <section className="t2-section">
+        <h4>{part === "limits" ? "Market lane budget" : "Market lane"}</h4>
+        {on("general") && <div className="t2-row"><span>Switch (TERMINAL_MARKET_FIRST)</span><strong>{data.mode === "live" ? "Live: posting to the channel" : data.mode === "preview" ? "Preview: alerts go to your chat only" : "Off"}</strong></div>}
+        {on("limits") && <p className="t2-fine">Verified moves post at once (two readings {data.rules.confirm_seconds} s apart; traded price within {(data.rules.mark_tolerance * 100).toFixed(1)}% of the oracle).
           Major moves ({data.rules.major_multiple}× a market's line) skip every quota. Others: one per market per {data.rules.cooldown_hours} h unless {data.rules.growth}× bigger,
           {" "}{data.rules.lane_gap_minutes} min apart. Moves never wait for the daily target ({data.rules.daily_target} posts): news gives way.
-          Prices: Hyperliquid perpetuals, named as such (not official exchange or spot prices). Telegram only.</p>
-        <div className="t2-actions" role="group" aria-label="Pause by class">
+          Prices: Hyperliquid perpetuals, named as such (not official exchange or spot prices). Telegram only.</p>}
+        {on("general") && <div className="t2-actions" role="group" aria-label="Pause by class">
           {[["all", "Whole lane"] as [string, string], ...CLASSES].map(([k, label]) => {
             const on = !!data.class_pause[k];
             return <button key={k} className={`t2-btn ${on ? "danger" : ""}`} disabled={busy === k} aria-pressed={on}
               onClick={() => void act(k, "/terminal/market/pause", { which: k, on: !on, reason: on ? "" : "paused in the Terminal" })}>
               {on ? `Resume ${label.toLowerCase()}` : `Pause ${label.toLowerCase()}`}</button>;
           })}
-        </div>
-        {err && <p className="t2-error" role="alert">{err}</p>}
-      </section>
+        </div>}
+      </section>}
+      {err && <p className="t2-error" role="alert">{err}</p>}
 
+      {on("diagnostics") && <>
       <section className="t2-section">
         <h4>Statistics waiting for you ({waiting.length})</h4>
         {waiting.length === 0 ? <p className="t2-meta">None waiting. New ones are drafted after each market's close.</p> : (
@@ -91,6 +96,7 @@ export function MarketsTab() {
         <ul className="t2-plain">{data.log.slice(0, 15).map((l, i) => (
           <li key={i}><span className="t2-meta">{t(l.at)} · {l.what}</span> {l.asset ?? ""} {l.pct != null ? `${l.pct > 0 ? "+" : ""}${l.pct}%` : ""} {l.why ? `· ${l.why}` : ""}</li>))}</ul>
       </section>
+      </>}
     </div>
   );
 }

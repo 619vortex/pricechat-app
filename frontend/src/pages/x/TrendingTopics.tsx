@@ -2,6 +2,7 @@ import { useState } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, Stat, relativeTime, type Tone } from "../../components/ui";
+import { shows, type SettingsPart } from "../terminal/parts";
 
 /** Admin › X › Trending Topics: what is getting hot (News Desk feeds, Google Trends, Reddit, X), scored, with a suggested tweet each.
  *  Approval mode and dry run by default; Automatic needs an explicit confirmation. The server decides; this page shows it and holds the switches. */
@@ -201,7 +202,9 @@ function PostCard({ p, busy, act, s }: { p: TrendPost; busy: boolean; act: (fn: 
   );
 }
 
-export function TrendingTopics() {
+/** `part` (Terminal › Settings): only that tab's cards. Trending's own stop isn't offered there (the Terminal's top bar has the one emergency
+ *  stop, which holds trend posts too); if it is already on, it can still be released. Without `part` (its own page) everything shows. */
+export function TrendingTopics({ part }: { part?: SettingsPart } = {}) {
   const { data, failure, reload } = useApi(() => request<Trending>("/x/trending"), 30000);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -225,11 +228,13 @@ export function TrendingTopics() {
   const num = (key: keyof TrendSettings, label: string, min: number, max: number) => (
     <label key={key}>{label} <input className="input" type="number" min={min} max={max} defaultValue={Number(s[key])} key={`${key}${String(s[key])}`}
       onBlur={(e) => { const n = Number(e.target.value); if (n !== s[key] && n >= min && n <= max) void save({ [key]: n }); }} /></label>);
+  const on = (p: SettingsPart) => shows(part, p);
+  const scanNow = <button className="btn btn-sm" disabled={busy} onClick={() => void act(() => request("/x/trending/scan", { method: "POST" }))}>Scan now</button>;
 
   return (
     <div className="stack">
       {error ? <ApiErrorBanner error={error} /> : null}
-      <Card title="Trending Topics">
+      {on("general") && <Card title="Trending Topics">
         <p className="muted">Finds what is getting hot in crypto, stocks, markets, geopolitics, tech and world events, scores it, and suggests a tweet backed by a reliable source. It coordinates with the News Desk: no duplicate stories, no posts next to its slots, one shared daily X cap.</p>
         <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <Badge tone={s.automatic ? "warn" : "info"}>{s.automatic ? "Automatic: hot topics publish by themselves" : "Approval mode: nothing goes out without you"}</Badge>
@@ -241,8 +246,8 @@ export function TrendingTopics() {
           {s.live ? <button className="btn btn-sm" disabled={busy} onClick={() => void save({ live: false })}>Force dry run</button>
             : <button className="btn btn-sm btn-primary" disabled={busy || !data.x.can_write} title={data.x.can_write ? "" : "X isn't connected with posting access"} onClick={goLive}>Follow the News Desk's X mode</button>}
           {s.kill_switch ? <button className="btn btn-sm" disabled={busy} onClick={() => void save({ kill_switch: false })}>Release stop</button>
-            : <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void save({ kill_switch: true })}>Stop trend posts</button>}
-          <button className="btn btn-sm" disabled={busy} onClick={() => void act(() => request("/x/trending/scan", { method: "POST" }))}>Scan now</button>
+            : !part && <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => void save({ kill_switch: true })}>Stop trend posts</button>}
+          {!part && scanNow}
           <button className="btn btn-sm" disabled={busy} onClick={() => void save({ enabled: !s.enabled })}>{s.enabled ? "Stop scanning" : "Start scanning"}</button>
         </div>
         {!s.automatic && <p className="small muted">Automatic publishing is disabled. It needs your confirmation to turn on.</p>}
@@ -257,9 +262,9 @@ export function TrendingTopics() {
           <Stat label="X posts, 24 h (shared)" value={`${c.posts_24h.total} / ${c.shared_cap}`} hint={`News Desk ${c.posts_24h.newsdesk} · Trending ${c.posts_24h.trending} / ${s.max_per_day}`} />
           <Stat label="Last scan" value={data.last_run?.at ? relativeTime(data.last_run.at) : "Not yet"} />
         </div>
-      </Card>
+      </Card>}
 
-      <Card title="Sources">
+      {on("sources") && <Card title={part ? "Trending sources" : "Sources"} actions={part ? scanNow : undefined}>
         <table className="table small"><thead><tr><th>Source</th><th>Status</th><th>Last scan</th><th>Items</th><th>Requests today</th><th>Cost today</th><th>Problem</th></tr></thead>
           <tbody>{Object.keys(SOURCE).map((k) => {
             const h = data.health[k];
@@ -271,9 +276,9 @@ export function TrendingTopics() {
           })}</tbody></table>
         {health.length === 0 && <p className="small muted">No scan yet.</p>}
         <p className="small muted">Google Trends: the official "Trending now" RSS feed. Reddit: Reddit's OAuth API (set REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET). X: trends ${data.cost.x_trends_per_request_usd} a request, account posts ${data.cost.x_post_read_usd} each. Nothing is scraped.</p>
-      </Card>
+      </Card>}
 
-      {data.latency && (data.latency.recent?.length ?? 0) > 0 && <Card title="Speed: detection to publication">
+      {on("diagnostics") && data.latency && (data.latency.recent?.length ?? 0) > 0 && <Card title="Speed: detection to publication">
         <div className="stats">
           <Stat label="Event → sent (median)" value={minutes(data.latency.event_to_publish?.median)} hint={`worst ${minutes(data.latency.event_to_publish?.max)} · ${data.latency.event_to_publish?.n ?? 0} posts`} />
           <Stat label="First seen → sent (median)" value={minutes(data.latency.detect_to_publish?.median)} hint={`worst ${minutes(data.latency.detect_to_publish?.max)}`} />
@@ -282,6 +287,7 @@ export function TrendingTopics() {
         <p className="small muted">Measured on each trend post (sent or recorded in dry run). Event = the first report of the story; first seen = our first scan that read it. Scans run every 5 minutes.</p>
       </Card>}
 
+      {on("diagnostics") && <>
       {data.ledger && <LedgerCard ledger={data.ledger} />}
       <IncidentsCard incidents={data.incidents ?? []} missed={data.missed ?? []} />
 
@@ -335,9 +341,10 @@ export function TrendingTopics() {
               <td>{(v.rate * 100).toFixed(2)}%</td><td>×{data.learning.weights[`cat:${k}`] ?? 1}</td></tr>)}</tbody></table></>}
         {Object.keys(data.learning.weights).some((k) => k.startsWith("src:")) && <p className="small">Source weights: {Object.entries(data.learning.weights).filter(([k]) => k.startsWith("src:")).map(([k, v]) => `${SOURCE[k.slice(4)] ?? k} ×${v}`).join(", ")}</p>}
       </Card>
+      </>}
 
-      <Card title="Settings">
-        <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
+      {(on("limits") || on("sources")) && <Card title={part === "limits" ? "Trending limits" : part === "sources" ? "Trending categories and sources" : "Settings"}>
+        {on("limits") && <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
           {num("hot_score", "Hot threshold", 30, 100)}
           {num("suggest_score", "Suggest threshold", 10, 100)}
           {num("max_per_day", "Trend posts a day", 0, 24)}
@@ -345,7 +352,8 @@ export function TrendingTopics() {
           {num("topic_cooldown_hours", "Topic cooldown (hours)", 1, 168)}
           {num("newsdesk_gap_minutes", "Clear of News Desk (minutes)", 0, 240)}
           {num("shared_daily_cap", "Shared X cap a day", 1, 96)}
-        </div>
+        </div>}
+        {on("sources") && <>
         <div className="row" style={{ gap: 12, flexWrap: "wrap", marginTop: 12 }}>
           {Object.entries(CATEGORY).map(([k, name]) => <label key={k}><input type="checkbox" checked={s.categories[k] !== false} disabled={busy} onChange={(e) => void save({ categories: { ...s.categories, [k]: e.target.checked } })} /> {name}</label>)}
         </div>
@@ -354,7 +362,8 @@ export function TrendingTopics() {
           <label title="Reddit's public listings, without OAuth. Reddit rate-limits (and may refuse) unauthenticated clients."><input type="checkbox" checked={!!s.sources.reddit?.public_json} disabled={busy}
             onChange={(e) => void save({ sources: { reddit: { public_json: e.target.checked } } })} /> Reddit without OAuth (public JSON)</label>
         </div>
-      </Card>
+        </>}
+      </Card>}
     </div>
   );
 }

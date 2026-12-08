@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { featuredOf, feedOf, TerminalPage, type T2Overview, type T2Story } from "./TerminalPage";
+import { featuredOf, feedOf, settingsTab, TerminalPage, type T2Overview, type T2Story } from "./TerminalPage";
 
 /** TEST FIXTURES: made-up stories. */
 const now = new Date().toISOString();
@@ -166,23 +166,62 @@ describe("Terminal 2.0", () => {
     expect(calls.some((c) => c.includes('/api/terminal/stop {"which":"newsdesk","on":false}'))).toBe(true);
   });
 
-  it("keeps every older control in the Settings drawer", async () => {
-    serve();
+  // the settings components have their own tests (each `part`); here they answer with an error, so only the drawer's own layout is checked
+  const onlyOverview = (url: string) => (/\/api\/terminal\?hours|\/api\/terminal\/ops/.test(url) ? null : "not in this test");
+
+  it("keeps every older control in five Settings tabs, in groups that open on demand", async () => {
+    serve(onlyOverview);
     render(<TerminalPage />);
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await settle();
     const drawer = screen.getByRole("dialog", { name: "Settings" });
-    // an older backend that doesn't say which experiments run: every tab, the everyday ones first
-    expect(within(drawer).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Status", "News Desk", "Trending", "Markets", "X Intelligence", "World Monitor", "Validation", "Diagnostics", "AI Editor", "Findings", "Benchmark"]);
-    // owner, 2026-12-05: one place for pause and the emergency stop (the top bar), not repeated in the drawer
-    expect(within(drawer).queryByRole("button", { name: "Stop all Telegram and X posting" })).toBeNull();
+    expect(within(drawer).getAllByRole("tab").map((t) => t.textContent)).toEqual(["General", "Limits", "Sources", "Pictures", "Diagnostics"]);
+    const groups = () => within(drawer).queryAllByRole("button", { expanded: true }).concat(within(drawer).queryAllByRole("button", { expanded: false })).map((b) => b.textContent);
+    // General: what runs, the experiments, then the on/off switches of every lane (an older backend that doesn't say which experiments run: all of them)
+    expect(within(drawer).getByText("What is running")).toBeTruthy();
+    expect(within(drawer).getByText("Experiments")).toBeTruthy();
+    expect(groups()).toEqual(expect.arrayContaining(["News Desk, Telegram and post style▴", "Trending▾", "Market lane▾", "X Intelligence▾", "Viral Engine switches▾", "AI editor mode▾"]));
+    await waitFor(() => expect(calls.some((c) => c.includes("/api/x/newsdesk"))).toBe(true));  // the first group is open
+    expect(calls.some((c) => c.includes("/api/x/trending"))).toBe(false);  // the others mount (and poll) only once opened
+    fireEvent.click(within(drawer).getByRole("button", { name: /^Trending/ }));
+    await waitFor(() => expect(calls.some((c) => c.includes("/api/x/trending"))).toBe(true));
+    // owner, 2026-12-05 and 2026-12-08: one place for pause and the emergency stop (the top bar), not repeated in the drawer
+    expect(within(drawer).queryByRole("button", { name: /Emergency stop|Emergency pause|Turn automation|Stop trend posts/ })).toBeNull();
+    for (const [tab, titles] of [
+      ["Limits", ["News Desk: daily ceilings and X links▴", "Trending: thresholds, pacing and the shared X cap▾", "Market lane budget▾", "X Intelligence spending▾"]],
+      ["Sources", ["News Desk: categories, feeds and tickers▴", "Trending: sources and categories▾", "X Intelligence: watchlist and access▾", "Benchmark: competitors▾"]],
+      ["Pictures", ["GPU pictures▴", "Picture audit and library gaps▾"]],
+      ["Diagnostics", ["Validation▾", "News Desk: queue, delivery, decisions and corrections▾", "Trending: topics, suggestions, latency and incidents▾",
+        "Market lane: statistics, alerts and markets▾", "X Intelligence: narratives and pilot▾", "World Monitor and Viral Engine▾", "AI editor record▾", "Findings▾"]],
+    ] as const) {
+      fireEvent.click(within(drawer).getByRole("tab", { name: tab }));
+      await settle();
+      expect(groups()).toEqual(expect.arrayContaining([...titles]));
+    }
+  });
+
+  it("maps the old tab keys to the new tabs, opening the right group", () => {
+    expect(settingsTab("general")).toEqual(["general", ""]);
+    expect(settingsTab("diagnostics")).toEqual(["diagnostics", ""]);
+    expect(settingsTab("status")).toEqual(["general", ""]);
+    expect(settingsTab("newsdesk")).toEqual(["general", "newsdesk"]);
+    expect(settingsTab("trending")).toEqual(["general", "trending"]);
+    expect(settingsTab("markets")).toEqual(["general", "markets"]);
+    expect(settingsTab("x")).toEqual(["general", "x"]);
+    expect(settingsTab("monitor")).toEqual(["diagnostics", "monitor"]);
+    expect(settingsTab("validation")).toEqual(["diagnostics", "validation"]);
+    expect(settingsTab("editor")).toEqual(["diagnostics", "editor"]);
+    expect(settingsTab("findings")).toEqual(["diagnostics", "findings"]);
+    expect(settingsTab("benchmark")).toEqual(["sources", "benchmark"]);
+    expect(settingsTab("nonsense")).toEqual(["general", ""]);
   });
 
   it("shows the old Diagnostics page's three cards from the same overview", async () => {
     overview = { ...OVERVIEW, desk_events: [{ id: 9, title: "t", headline: "Oil jumps", status: "skipped", why: "weak story: routine update" }],
       sources: [{ key: "usgs", name: "USGS", status: "error", problem: "HTTP 503", note: "USGS real-time earthquake feed (official), every 5 minutes." }],
       alerts: [{ topic_id: 3, kind: "fast", title: "Exchange halts withdrawals", at: now, sent: false }] };
-    serve();
+    serve(onlyOverview);
     render(<TerminalPage />);
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
@@ -204,10 +243,15 @@ describe("Terminal 2.0", () => {
     expect(screen.getByText(/Intelligence radar/)).toBeTruthy();
     expect(calls.some((c) => c.includes("/terminal/radar"))).toBe(false); // a paused radar isn't polled
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const tabs = within(screen.getByRole("dialog", { name: "Settings" })).getAllByRole("tab").map((t) => t.textContent);
-    expect(tabs).toContain("Benchmark");
-    expect(tabs).not.toContain("AI Editor");
-    expect(tabs).not.toContain("Findings");
+    const drawer = within(screen.getByRole("dialog", { name: "Settings" }));
+    expect(drawer.getByText(/^Benchmark/).closest("li")?.textContent).toBe("Benchmark · running: shown in Sources");
+    expect(drawer.getByText(/^AI editor$/).closest("li")?.textContent).toBe("AI editor · its jobs are off: hidden");
+    expect(drawer.queryByRole("button", { name: /AI editor mode/ })).toBeNull();
+    fireEvent.click(drawer.getByRole("tab", { name: "Sources" }));
+    expect(drawer.getByRole("button", { name: /Benchmark: competitors/ })).toBeTruthy();
+    fireEvent.click(drawer.getByRole("tab", { name: "Diagnostics" }));
+    expect(drawer.queryByRole("button", { name: /AI editor record/ })).toBeNull();
+    expect(drawer.queryByRole("button", { name: /^Findings/ })).toBeNull();
   });
 
   it("filters the feed with one tap", async () => {
