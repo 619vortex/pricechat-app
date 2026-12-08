@@ -17,8 +17,6 @@ from tests.test_newsdesk_telegram import Tg
 def plan(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "windows")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
-    monkeypatch.setattr(lane, "FORMAT", "classic")  # no picture fetching in tests
-    monkeypatch.setattr(engine, "X_FORMAT", "classic")
     monkeypatch.setattr(recap, "VISUAL", False)
     from tests.conftest import stub_tg_picture
 

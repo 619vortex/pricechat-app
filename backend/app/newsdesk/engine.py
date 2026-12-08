@@ -47,9 +47,6 @@ KEYWORDS: dict[str, dict[str, float]] = {
 # --- settings ------------------------------------------------------------------------------------------------------
 
 
-X_FORMAT = "visual"  # owner, 2026-11-09: X posts carry the same picture as Telegram, the headline and the source. "classic" = text only
-
-
 def settings_row(db: Session) -> NdSettings:
     return get_or_create(db, NdSettings, lambda: NdSettings(id=1, categories={c: True for c in sources.CATEGORIES}, feeds=sources.DEFAULT_FEEDS,
                                                             watchlist=sources.DEFAULT_WATCHLIST, state={}))
@@ -670,23 +667,20 @@ def x_words(ev: NdEvent, b: Any, shown: list[dict[str, Any]], named: list[str], 
         links = [str(x.get("url")) for x in pkg.get("links") or [] if x.get("url")]
         names = [str(x.get("name")) for x in pkg.get("links") or [] if x.get("kind") != "pricechat" and x.get("name")] or named
         return checks.one_cashtag(str(pkg["x_text"])), links, network.source_text_of(ev), names  # X: one cashtag (403 otherwise)
-    if X_FORMAT == "visual":  # the owner's format: the same picture as Telegram, the headline, a small source credit
-        from app.newsdesk import visual
+    # the owner's format (2026-11-09): the same picture as Telegram, the headline, a small source credit
+    from app.newsdesk import visual
 
-        text = visual.x_text(visual.post_headline(ev), visual.source_name(ev))
-        note = network.data_note(ev)
-        if note:  # a measured market post keeps its reference and "Market data:" line on X too (Telegram 203's missing levels, X side)
-            head, src = visual.post_headline(ev), visual.source_name(ev)
-            for n in dict.fromkeys([note, network._sentences(note)[-1]]):
-                candidate = f"{head}\n\n{n}\n\nSource: {src}"
-                if network.x_length(candidate) <= network.X_LIMIT:
-                    text = candidate
-                    break
-        told = f"{f.get('told') or ev.title} {ev.headline} {note} {' '.join(b.tickers)}"
-        return checks.one_cashtag(text), [], told, named
-    else:
-        text = (f.get("x_text") or "") if ev.kind == "recap" else brief.x_text(ev.headline, shown, b, ev.key)  # the market check is written for X when made
-    return checks.one_cashtag(text), [], f"{f.get('told') or ev.title} {ev.headline} {' '.join(b.tickers)}", named
+    text = visual.x_text(visual.post_headline(ev), visual.source_name(ev))
+    note = network.data_note(ev)
+    if note:  # a measured market post keeps its reference and "Market data:" line on X too (Telegram 203's missing levels, X side)
+        head, src = visual.post_headline(ev), visual.source_name(ev)
+        for n in dict.fromkeys([note, network._sentences(note)[-1]]):
+            candidate = f"{head}\n\n{n}\n\nSource: {src}"
+            if network.x_length(candidate) <= network.X_LIMIT:
+                text = candidate
+                break
+    told = f"{f.get('told') or ev.title} {ev.headline} {note} {' '.join(b.tickers)}"
+    return checks.one_cashtag(text), [], told, named
 
 
 # --- publish ------------------------------------------------------------------------------------------------------
@@ -768,7 +762,7 @@ async def _x_picture(db: Session, post: NdPost) -> bytes:
     owner, 2026-12-04 (mandatory), no image, no publication, so publish() sends nothing."""
     event_id = (post.facts or {}).get("event_id")
     ev = db.get(NdEvent, event_id) if event_id else None
-    if X_FORMAT != "visual" or ev is None:
+    if ev is None:
         return b""
     from app.newsdesk import visual
 

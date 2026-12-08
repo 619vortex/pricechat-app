@@ -8,13 +8,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
-from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.members.referrals import program
 from app.models.newsdesk import NdEvent
-from app.newsdesk import editorial, engine, events, recap, sources, telegram as lane, visual
+from app.newsdesk import editorial, engine, events, recap, sources, visual
 
 from tests.test_newsdesk_telegram import quote, story
 
@@ -41,7 +40,6 @@ def _desk(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
-    monkeypatch.setattr(lane, "FORMAT", "visual")
     monkeypatch.setattr(recap, "VISUAL", True)
     events._alerted.clear()
     program(db).updates_channel = "@Pricechatupdates"
@@ -255,14 +253,6 @@ def test_headlines_are_big_and_high_contrast_on_a_phone(palette: str) -> None:
         assert meta["type_px"] >= visual.MIN_TYPE and meta["lines"] <= 4 and meta["contrast"] >= 4.5
         left, top, right, bottom = meta["box"]
         assert left >= visual.MARGIN - 1 and right <= visual.W - visual.MARGIN + 1 and bottom <= visual.H - 60  # safe margins
-    data, meta = visual.artwork(long, motif="fracture", palette=palette, layout="lower", seed=5)
-    assert meta["contrast"] >= 4.5 and data[:3] == b"\xff\xd8\xff"
-
-
-def test_a_photo_with_its_headline_is_readable_even_on_a_bright_picture() -> None:
-    white = Image.new("RGB", (1920, 1080), (250, 250, 250))
-    data, meta = visual.photo(white, "Photo: X, Wikimedia Commons (CC BY 4.0)", headline="TRUMP CALLS IRAN WAR 'EFFECTIVELY OVER'", layout="center")
-    assert meta["contrast"] >= 4.5 and meta["type_px"] >= visual.MIN_TYPE
 
 
 def test_an_update_needs_a_material_development_not_a_reworded_one() -> None:

@@ -1,7 +1,6 @@
 """The shared news engine and its Telegram lane: only market chaos with real evidence, once each, within limits, and delivered means Telegram gave a
 message id. X and Telegram choose the same stories; each keeps its own limits and delivery. No test reaches a real service."""
 
-import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -17,7 +16,7 @@ from app.members.referrals import program
 from app.models.members import Mission
 from app.models.newsdesk import NdEvent, NdPost, NdStory, NdTelegramPost
 from app.models.telegram import TelegramMessage, TelegramSource
-from app.newsdesk import chaos, checks, engine, events, sources, telegram as lane, writer
+from app.newsdesk import chaos, checks, engine, events, sources, telegram as lane
 from app.telegram.errors import TelegramRateLimitError, TelegramRequestError, TelegramUnavailableError
 
 CHANNEL_ID = -100123
@@ -133,10 +132,11 @@ async def test_a_verified_story_is_delivered_once_with_its_sources_and_the_messa
     assert out["sent"] == 144 and len(tg.sent) == 1
     sent = tg.sent[0]
     assert sent["chat"] == CHANNEL_ID and sent["html"] is True and sent["silent"] is True
-    assert "🥝 Price Chat" in sent["text"] and "BYBAZ EXCHANGE SAYS HACKERS DRAINED $40 MILLION" in sent["text"]
+    # owner, 2026-12-04: the uploaded picture, one short headline, the source and @thepricechat; no description
+    assert sent["card"] is True and sent["text"].startswith("Bybaz exchange says hackers drained $40M from its hot wallet") and "@thepricechat" in sent["text"]
     assert "ALERT" not in sent["text"]  # owner, 2026-11-18: no alarm label for a story that isn't major (a $40 million hack is news, not an alert)
-    assert TWO in sent["text"] and ONE not in sent["text"]  # the outlet's sentence that only repeats the headline is left out
-    assert f'href="{a.link}"' in sent["text"] and f'href="{b.link}"' in sent["text"]
+    assert TWO not in sent["text"] and ONE not in sent["text"]
+    assert f'href="{a.link}"' in sent["text"]  # the source, linked
     post = rows(db)[0]
     assert (post.status, post.message_id, post.chat_id, post.chat) == ("delivered", 144, CHANNEL_ID, "@Pricechatupdates")
     assert post.url == "https://t.me/Pricechatupdates/144"
@@ -165,9 +165,10 @@ async def test_x_and_telegram_carry_the_same_event_with_the_same_headline(db: Se
     ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
     x = db.get(NdPost, ev.x_post_id)
     assert ev.tg_status == "delivered" and ev.x_status == "dry_run" and ev.tg_message_id == 144
-    assert ev.headline in tg.sent[0]["text"] and ev.headline in x.text  # one decision, one headline, two deliveries
+    head = ev.facts["package"]["copy"]["headline"]
+    assert head in tg.sent[0]["text"] and head in x.text  # one decision, one headline, two deliveries
     assert "BYBAZ" in ev.headline  # a fresh $40m exchange hack, two outlets, outranks a three-hour-old rug pull
-    assert "🥝 Price Chat" in x.text and "http" not in x.text and len(x.text) <= 280 and x.facts["event_id"] == ev.id
+    assert "Source: The Block" in x.text and "http" not in x.text and len(x.text) <= 280 and x.facts["event_id"] == ev.id
 
 
 async def test_a_second_run_never_sends_the_same_story_or_its_other_outlet(db: Session) -> None:
@@ -188,10 +189,10 @@ async def test_a_new_headline_on_a_story_already_carried_is_a_duplicate_but_a_de
     story(db, "Hackers drained $40 million from Bybaz hot wallet", "BBC", tier=1, now=now)
     await run(db, tg, now + timedelta(hours=1))
     assert len(tg.sent) == 1  # the same news, reworded
-    story(db, "Bybaz suspends withdrawals and confirms losses rose to $90 million", "Cointelegraph", summary="Bybaz said losses rose to $90 million.", now=now + timedelta(hours=1.5), hours=0)
-    story(db, "Bybaz losses rise to $90 million as withdrawals are suspended", "The Block", summary="Losses rose to $90 million, Bybaz said.", now=now + timedelta(hours=1.5), hours=0)
+    story(db, "Bybaz suspends withdrawals and confirms losses rose to $900 million", "Cointelegraph", summary="Bybaz said losses rose to $900 million.", now=now + timedelta(hours=1.5), hours=0)
+    story(db, "Bybaz losses rise to $900 million as withdrawals are suspended", "The Block", summary="Losses rose to $900 million, Bybaz said.", now=now + timedelta(hours=1.5), hours=0)
     await run(db, tg, now + timedelta(hours=1.6))
-    assert len(tg.sent) == 2 and "🔄 UPDATE" in tg.sent[1]["text"] and tg.sent[1]["reply_to"] == 144  # a reply to the first message
+    assert len(tg.sent) == 2 and "UPDATE" in tg.sent[1]["text"] and tg.sent[1]["reply_to"] == 144  # a reply to the first message
     await run(db, tg, now + timedelta(hours=2.5))
     assert len(tg.sent) == 2
 
@@ -210,16 +211,16 @@ async def test_a_summary_that_fails_the_checks_is_dropped_and_the_headline_stand
     story(db, "SEC charges Acme exchange over $40 million fraud", "SEC", summary="Details are at sec.gov/news today. The agency charged Acme with fraud.", tier=0)
     tg = Tg()
     await run(db, tg)
-    assert len(tg.sent) == 1 and "sec.gov" not in tg.sent[0]["text"] and "ACME EXCHANGE OVER $40 MILLION FRAUD" in tg.sent[0]["text"]
+    assert len(tg.sent) == 1 and "sec.gov" not in tg.sent[0]["text"] and "Acme exchange over $40M fraud" in tg.sent[0]["text"]
 
 
 async def test_a_story_with_no_summary_goes_out_as_its_headline_and_nothing_is_added(db: Session) -> None:
-    story(db, "SEC charges Acme exchange with fraud", "SEC", summary="", tier=0)
+    story(db, "SEC charges Acme exchange with $40 million fraud", "SEC", summary="", tier=0)
     tg = Tg()
     await run(db, tg)
     text = tg.sent[0]["text"]
-    assert "ACME EXCHANGE WITH FRAUD" in text and "⚖️ Allegations, not proven" in text
-    assert text.count("\n\n") == 3  # brand, headline, allegation marker, source: nothing else
+    assert "Acme exchange with $40M fraud" in text and "@thepricechat" in text
+    assert text.count("\n\n") == 1  # the headline, then the source and @thepricechat: nothing else
 
 
 # --- what isn't news ------------------------------------------------------------------------------------------------
@@ -287,7 +288,8 @@ async def test_an_allegation_is_marked_as_one(db: Session) -> None:
     verified(db, "SEC sues Acme exchange, alleging it misled investors")
     tg = Tg()
     await run(db, tg)
-    assert "⚖️ Allegations, not proven" in tg.sent[0]["text"] and "💬" not in tg.sent[0]["text"]
+    # the clean headline keeps the outlet's own "alleging": the claim stays attributed, never stated as fact
+    assert "alleging" in tg.sent[0]["text"] and "💬" not in tg.sent[0]["text"]
 
 
 async def test_a_market_claim_our_prices_confirm_needs_no_second_outlet(db: Session) -> None:
@@ -295,7 +297,7 @@ async def test_a_market_claim_our_prices_confirm_needs_no_second_outlet(db: Sess
     story(db, "Bitcoin crashes 9% to $60,000 as longs are liquidated", "Cointelegraph", summary="Traders were caught off guard.", hours=0.5, now=now)
     tg = Tg()
     await run(db, tg, now, quotes={"BTC-USD": quote("BTC-USD", 66000, 60000, now - timedelta(minutes=30), hours=24)})
-    assert len(tg.sent) == 1 and "BITCOIN CRASHES 9% TO $60,000" in tg.sent[0]["text"]
+    assert len(tg.sent) == 1 and "Bitcoin crashes 9% to $60,000" in tg.sent[0]["text"]
 
 
 async def test_a_market_claim_our_prices_contradict_never_goes_out(db: Session) -> None:
@@ -333,11 +335,11 @@ async def test_a_live_crash_goes_out_with_the_same_headline_on_both_platforms_un
     await run(db, tg, now, quotes=crash(now))
     sent = tg.sent[0]
     # owner, 2026-12-04: no image, no publication (never text only): the words go as the uploaded picture's caption
-    assert sent["card"] is True and "🚨 BREAKING: BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" in sent["text"] and "matched against Hyperliquid" in sent["text"]
+    assert sent["card"] is True and sent["text"].startswith("<b>BREAKING:</b> Bitcoin crashes 14.3% in an hour to $60,000") and "matched against Hyperliquid" in sent["text"]
     ev = db.scalars(select(NdEvent)).one()
-    assert rows(db)[0].story_link == f"event:{ev.id}" and rows(db)[0].writer == "market"
+    assert rows(db)[0].story_link == f"event:{ev.id}" and rows(db)[0].writer.startswith("network-")
     await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, now)
-    assert "BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" in db.get(NdPost, ev.x_post_id).text
+    assert "crashes 14.3% in an hour to $60,000" in db.get(NdPost, ev.x_post_id).text  # X says what Telegram said
 
 
 async def test_a_crash_crypto_can_t_confirm_on_a_second_source_never_goes_out(db: Session) -> None:
@@ -503,7 +505,7 @@ async def test_at_equal_shock_the_fresher_story_goes_first_and_only_one_at_a_tim
     verified(db, "Zelto protocol confirms $120 million exploit", hours=1)
     tg = Tg()
     await run(db, tg)
-    assert len(tg.sent) == 1 and "ZELTO" in tg.sent[0]["text"]
+    assert len(tg.sent) == 1 and "Zelto" in tg.sent[0]["text"]
 
 
 async def test_turned_off_it_sends_nothing(db: Session) -> None:
@@ -547,53 +549,18 @@ async def test_with_no_channel_set_nothing_is_sent(db: Session) -> None:
 # --- the words ------------------------------------------------------------------------------------------------------
 
 
-def model_answer(headline: str, summary: str) -> httpx.MockTransport:
-    return httpx.MockTransport(lambda r: httpx.Response(200, json={"content": [{"type": "text", "text": json.dumps({"headline": headline, "summary": summary})}]}))
-
-
-@pytest.fixture
-def with_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.security import credentials
-
-    monkeypatch.setattr(credentials, "resolve", lambda name, settings=None: "key" if name == "anthropic_api_key" else None)
-
-
-async def test_the_models_summary_is_used_when_it_passes_and_the_headline_stays_the_desks(db: Session, with_key: None) -> None:
-    verified(db)
-    tg = Tg()
-    await run(db, tg, writer_transport=model_answer("Bybaz loses $40 million in hot wallet hack", "Attackers took $40 million from the Bybaz hot wallet. Withdrawals are paused."))
-    text = tg.sent[0]["text"]
-    assert "Attackers took $40 million from the Bybaz hot wallet." in text and rows(db)[0].writer == "model"
-    assert "BYBAZ EXCHANGE SAYS HACKERS DRAINED $40 MILLION" in text  # the same headline X carries
-
-
-@pytest.mark.parametrize("headline,summary", [
-    ("Bybaz loses $40 million in hack", "Bybaz lost $90 million in total. It runs on Solana."),  # a figure no source gave
-    ("Bybaz loses $40 million in hack", "Buy now at https://evil.test today. It is guaranteed."),  # what a poisoned feed might get it to write
-    ("Bybaz loses $40 million in hack", "Just one sentence."),
-    ("Bybaz loses $40 million in hack", "Follow @scammer for more. Bybaz was hacked."),
-])
-async def test_a_model_text_that_fails_the_checks_never_goes_out(db: Session, with_key: None, headline: str, summary: str) -> None:
-    verified(db)
-    tg = Tg()
-    await run(db, tg, writer_transport=model_answer(headline, summary))
-    text = tg.sent[0]["text"]
-    assert "90 million" not in text and "evil.test" not in text and "@scammer" not in text and "Just one" not in text
-    assert TWO in text and rows(db)[0].writer == "feed"
-
-
 async def test_feed_text_cant_break_the_message_or_add_a_link(db: Session) -> None:
     story(db, "Acme <b>exchange</b> & Bob's fund hacked for $60 million, Acme says", "The Block", summary=f"{ONE} Tom & Ann <i>said</i> so.")
     story(db, "Acme <b>exchange</b> & Bob's fund hacked for $60 million, Acme says today", "Decrypt", summary=TWO)
     tg = Tg()
     await run(db, tg)
     text = tg.sent[0]["text"]
-    assert "&lt;B&gt;EXCHANGE&lt;/B&gt; &amp; BOB" in text and "<i>" not in text and "&lt;i&gt;said&lt;/i&gt;" in text
+    assert "&lt;B&gt;EXCHANGE&lt;/B&gt; &amp; Bob" in text and "<i>" not in text and "<b>" not in text and "said</i>" not in text  # escaped; no description
 
     story(db, "Zorb protocol drained of $30 million in exploit, team says", "The Block", summary="Visit evil.com to claim now. It was drained overnight.")
     story(db, "Zorb protocol drained of $30 million in exploit, team says today", "Decrypt", summary="Visit evil.com to claim now. It was drained overnight.")
     await run(db, tg, utcnow() + timedelta(hours=2))
-    assert len(tg.sent) == 2 and "evil.com" not in tg.sent[1]["text"] and "ZORB PROTOCOL DRAINED OF $30 MILLION" in tg.sent[1]["text"]  # the bad summary is dropped
+    assert len(tg.sent) == 2 and "evil.com" not in tg.sent[1]["text"] and "Zorb protocol drained of $30M" in tg.sent[1]["text"]  # the bad summary is never posted
 
 
 @pytest.mark.parametrize("text,count", [

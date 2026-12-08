@@ -166,7 +166,7 @@ async def test_a_real_move_needs_the_second_source_to_agree(db: Session) -> None
     assert posts(db) == []
     await run(db, web, Market(60100), now=now + timedelta(minutes=5))
     made = posts(db)
-    assert len(made) == 1 and "BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" in made[0].text and made[0].text.startswith("🚨 BREAKING")  # 4.8 times its alert line
+    assert len(made) == 1 and "BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" in made[0].text and "Source: Yahoo Finance" in made[0].text  # 4.8 times its alert line
     assert made[0].facts["headline"] == "BITCOIN CRASHES 14.3% IN AN HOUR TO $60,000" and made[0].facts["label"] == "🚨 BREAKING"  # what Telegram carries too
     assert "Hyperliquid" in made[0].facts["verified"] and "Yahoo Finance" in made[0].text
 
@@ -269,7 +269,7 @@ async def test_the_same_story_from_two_outlets_goes_out_once_naming_its_source(d
     await run(db, web, now=now + timedelta(minutes=5))
     made = posts(db)
     assert len(made) == 1 and made[0].category == "politics" and made[0].facts["corroborated_by"]
-    assert "via " in made[0].text and len(made[0].sources) == 2 and "http" not in made[0].text
+    assert "Source: " in made[0].text and len(made[0].sources) == 2 and "http" not in made[0].text
 
 
 async def test_a_switched_off_category_is_silent(db: Session) -> None:

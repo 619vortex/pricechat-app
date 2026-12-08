@@ -168,13 +168,16 @@ def test_trend_posts_90_and_167_rewritten() -> None:
 
 # --- 4. pictures: real or none ---------------------------------------------------------------------------------------------------------
 
-def test_the_three_styles_stay_distinct_and_admin_shows_what_publishes(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_styles_stay_distinct_and_admin_shows_what_publishes(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     # owner, 2026-11-16 (second message): "don't silently turn Clean into Wire"
     monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")
-    for style in ("clean", "wire", "classic"):
+    for style in ("clean", "wire"):
         assert network.post_style({"post_style": style}) == style
         assert network.configure(db, post_style=style)["post_style"] == style == network.state(db)["post_style"]
     assert network.post_style({}) == "clean"
+    # the retired classic layout (2026-12-08): a stored or requested "classic" publishes and shows as clean
+    assert network.post_style({"post_style": "classic"}) == "clean"
+    assert network.configure(db, post_style="classic")["post_style"] == "clean" == network.state(db)["post_style"]
 
 
 def test_the_clean_style_skips_city_and_country_stand_in_photos() -> None:
@@ -196,7 +199,7 @@ def test_every_style_says_the_story_in_one_headline_and_at_most_one_sentence() -
                         context="Bybaz said 12,000 accounts were affected. Withdrawals stay closed until Friday. The exchange hired auditors.",
                         stakes="Traders pulled $90 million from rival venues.", question="Will Bybaz reopen?")
     links = [network.Link("CoinDesk", "https://coindesk.test/a", "article")]
-    for text in (clean.x_caption(copy, links), network.x_caption(copy, links)):
+    for text in (clean.x_caption(copy, links),):
         story = text.split("\n\n")
         assert "Withdrawals" not in text and "Traders pulled" not in text and "?" not in text, text
         assert story[0].startswith("Bybaz exchange hacked") and len(story) <= 3, text
@@ -319,7 +322,7 @@ def test_title_case_headlines_in_sentence_case_without_losing_names(head: str, w
     from app.newsdesk import wire
 
     assert wire.headline_case(head, "") == want
-    assert network.sentence_case(head, "") == want  # the clean and classic styles case headlines the same way
+    assert network.sentence_case(head, "") == want  # every style cases headlines the same way
 
 
 def test_a_word_the_feeds_mostly_capitalise_stays_a_name() -> None:

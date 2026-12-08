@@ -117,15 +117,6 @@ async def test_nothing_real_fits_the_story_is_held_on_telegram_and_x(client: Any
     assert live["x"].uploads == [] and live["x"].posts == []
 
 
-@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is about the layout, not the picture
-async def test_admin_can_go_back_to_the_classic_layout(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
-    network.configure(db, post_style="classic")
-    ev, at = await _release_and_render(client, db, live)
-    tg = live["tg"]
-    await lane.tick(db, get_settings(), tg, at + timedelta(minutes=2))
-    assert "Price Chat News · Verified across 2 outlets" in tg.sent[0]["caption"] and "@thepricechat" not in tg.sent[0]["caption"]
-
-
 async def test_emergency_pause_stops_the_clean_posts_too(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     network.configure(db, emergency=True)
     ev, at = await _release_and_render(client, db, live)

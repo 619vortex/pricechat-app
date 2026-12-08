@@ -9,12 +9,11 @@ import { ApiErrorBanner, Badge, Card } from "../../components/ui";
 export type NetworkState = { x_links: boolean; x_cost_per_post_usd: number; emergency: boolean; x_paused: string; telegram_paused: string;
   post_style?: PostStyle };
 
-export type PostStyle = "wire" | "clean" | "classic";
+export type PostStyle = "wire" | "clean";
 
 const STYLES: { id: PostStyle; name: string; hint: string }[] = [
   { id: "wire", name: "Wire", hint: "Opt-in: short factual headline, BREAKING / JUST IN / UPDATE only when earned, a verified chart or a real credited photo when it adds something, text-only otherwise; sources and @thepricechat on one line" },
   { id: "clean", name: "Clean", hint: "Default: picture first (real photo, photo + chart, chart, or a labelled AI illustration), 1-3 sentences, sources, @thepricechat" },
-  { id: "classic", name: "Classic", hint: "The older layout: headline on the picture, caption with byline and why it matters" },
 ];
 
 export function NetworkSwitches() {
@@ -52,8 +51,8 @@ export function NetworkSwitches() {
   );
 }
 
-/** Admin › Social Media › X/Twitter › News Desk, at the top: how posts look on Telegram and X. Clean is the default; Wire and Classic
- * are opt-in. Only the look changes: publishing (live/dry run, automation, limits) is set elsewhere and never touched here. */
+/** Admin › Social Media › X/Twitter › News Desk, at the top: how posts look on Telegram and X. Clean is the default; Wire is
+ * opt-in (the older Classic layout was retired 2026-12-08; a saved "classic" shows and publishes as Clean). Only the look changes: publishing (live/dry run, automation, limits) is set elsewhere and never touched here. */
 export function PostStyleSwitch() {
   const { data, failure, reload } = useApi(() => request<NetworkState>("/x/newsdesk/network"), 30000);
   const [error, setError] = useState<unknown>(null);

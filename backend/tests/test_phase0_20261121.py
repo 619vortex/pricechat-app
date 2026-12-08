@@ -252,7 +252,6 @@ async def _candles(coin: str, hl: WindowHL, window: str) -> list[tuple[int, floa
 def test_x_own_text_after_a_re_read_keeps_the_reference_and_market_data_line(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.test_price_updates_20261121 import T203, event_203
 
-    monkeypatch.setattr(engine, "X_FORMAT", "visual")
     ev = event_203()
     ev.virality = 74.0
     b = events.brief_of(ev, T203)

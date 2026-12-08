@@ -169,10 +169,6 @@ def test_writer_headlines_come_out_in_sentence_case_keeping_names_and_tickers() 
     nyt = "Nvidia Hires Wachtell Lipton to Investigate CEO Jensen Huang’s Affair With Chinese Executive"
     assert network.desk_copy(ev(headline=nyt, title=nyt, summary="")).headline == nyt  # an outlet's names stay as the outlet wrote them
     assert datapost.price(7354.2, "^GSPC") == "7,354" and datapost.price(73550.0, "BTC-USD") == "$73,550"  # an index is points, not dollars
-    long = network.Copy(headline="Binance’s $6.3B hack leaves questions over hot wallet safeguards", short="",
-                        context="Experts say blockchain records show repeated wallet drains but cannot establish Binance’s internal signing controls or transaction limits, which leaves users guessing.")
-    x = network.x_caption(long, [network.Link("Cointelegraph", "https://cointelegraph.com/news/binances-hack-questions-hot-wallet-risk-controls", "article")])
-    assert "Experts say blockchain records" in x and network.x_length(x) <= 280  # shortened, not dropped
     c = network.Copy(headline="x", short="", context="Nvidia said Huang's affair is under review.")
     assert network.verify_copy(c, "Nvidia hires a law firm to look into Jensen Huang’s affair") == []  # either apostrophe
 
@@ -272,7 +268,7 @@ def test_battles_rankings_and_the_daily_mad_pick_only_post_when_compelling() -> 
     assert datapost.markets_gone_mad([datapost.DataPost("anomaly", "anomaly:BTC-USD", "x", [], 80)]) is not None
 
 
-def test_data_cards_and_the_timeline_are_drawn_to_scale_at_16_by_9() -> None:
+def test_data_cards_are_drawn_to_scale_at_16_by_9() -> None:
     data = {"BTC-USD": daily(60000, [-1.0] * 30), "GC=F": daily(3000, [0.6] * 30)}
     b = datapost.battle("BTC-USD", "GC=F", data, NOW, 30)
     img, meta = datacards.data_card(b.out(), when=NOW, mad=True)
@@ -280,17 +276,5 @@ def test_data_cards_and_the_timeline_are_drawn_to_scale_at_16_by_9() -> None:
     assert Image.open(io.BytesIO(img)).size == (1600, 900) and meta["mad"] is True and meta["template"] == "battle" and meta["design"] == "data"
     bars, meta2 = datacards.data_card({"kind": "ranking", "headline": "x", "bars": [["A", 3.0], ["B", -2.0], ["C", 1.0]]}, when=NOW)
     assert meta2["template"] == "ranking" and meta2["phone_min_px"] >= 8
-    tl, meta3 = datacards.timeline_card(headline="Bybaz reopens withdrawals", entries=[(NOW - timedelta(days=2), "Bybaz hacked for $40M"),
-                                                                                   (NOW - timedelta(days=1), "Bybaz halts withdrawals"), (NOW, "Bybaz reopens withdrawals")], when=NOW)
-    assert Image.open(io.BytesIO(tl)).size == (1600, 900) and meta3["design"] == "timeline"
 
 
-def test_the_mad_kicker_and_breaking_tag_are_on_both_platforms() -> None:
-    c = network.Copy(headline="Bitcoin's biggest one-day drop since April 2025: −9.0%", short="")
-    x = network.x_caption(c, [], outlets=["Yahoo Finance"], kicker="MARKETS GONE MAD")
-    html, plain = network.telegram_caption(c, [], "Measured on our price data (Yahoo Finance)", outlets=["Yahoo Finance"], kicker="MARKETS GONE MAD")
-    assert x.startswith("MARKETS GONE MAD\n\n") and html.startswith("<b>🤯 MARKETS GONE MAD</b>") and plain.startswith("MARKETS GONE MAD")
-    from app.newsdesk import visual
-
-    args = visual._design_args(ev(label="🚨 BREAKING"), {"type": "geopolitics"}, NOW)
-    assert args["kicker"] == "PRICE CHAT BREAKING"

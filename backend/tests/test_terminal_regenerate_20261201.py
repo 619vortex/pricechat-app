@@ -36,7 +36,7 @@ def library(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     pictures._cache.clear()
     from app.newsdesk import network
 
-    monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")  # production's style (conftest defaults the older tests to classic)
+    monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")  # production's style
 
     async def records(client: Any, subject: Any) -> list[Any]:
         return list(state["records"]) if subject.key == "gold" else []

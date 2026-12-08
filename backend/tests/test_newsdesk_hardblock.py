@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.members.referrals import program
 from app.models.newsdesk import NdEvent
-from app.newsdesk import editorial, events, recap, sources, telegram as lane
+from app.newsdesk import editorial, events, recap, sources
 
 from tests.test_newsdesk_editorial import SLOT, decide, oil, sig
 
@@ -19,7 +19,6 @@ def _desk(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     monkeypatch.setattr(sources, "EXTRA_FEEDS", [])
     monkeypatch.setattr(sources, "WORLDMONITOR_FEEDS", [])
-    monkeypatch.setattr(lane, "FORMAT", "visual")
     monkeypatch.setattr(recap, "VISUAL", True)
     events._alerted.clear()
     program(db).updates_channel = "@Pricechatupdates"

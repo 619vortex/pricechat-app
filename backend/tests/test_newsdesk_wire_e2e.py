@@ -22,7 +22,6 @@ from tests.test_newsdesk_hardblock import _news
 def _wire(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(network, "DEFAULT_STYLE", "wire")
     monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
-    monkeypatch.setattr(lane, "FORMAT", "visual")
     events._alerted.clear()
 
     async def nothing(*a: Any, **k: Any) -> list[Any]:

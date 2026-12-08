@@ -49,27 +49,27 @@ async def test_a_slot_story_posts_the_pcs_caption_with_article_links_on_telegram
                                                        "copy": {"draft": draft, "ok": True, "problems": [], "model": "gpt-oss:20b", "seconds": 41.0}},
                        at + timedelta(seconds=90))
     assert done["ok"] is True
-    # Telegram: the AI illustration (labelled), the PC's caption, the byline, both outlets' articles as links
+    # Telegram (the clean style, owner 2026-12-04): the PC's headline, the source's article as a link and @thepricechat, nothing else
     tg = live["tg"]
     sent = await lane.tick(db, get_settings(), tg, at + timedelta(minutes=2))
     assert sent["sent"] and len(tg.sent) == 1
     cap = tg.sent[0]["caption"]
-    assert cap.startswith("<b>Missile hits Aramco's Ras Tanura, the kingdom's largest oil export terminal</b>")
-    assert 'href="https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345"' in cap and f'href="{NAT_URL}"' in cap  # tracking dropped
-    assert "Price Chat News · Verified across 2 outlets" in cap and "Are markets pricing this in yet?" in cap
+    assert cap.startswith("Missile hits Aramco's Ras Tanura, the kingdom's largest oil export terminal\n\n")
+    assert 'href="https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345"' in cap  # tracking dropped
+    assert "@thepricechat" in cap and "Are markets pricing this in yet?" not in cap and "Saudi officials said" not in cap
     # owner, 2026-11-19: the GPU's painted scene is never the news picture of a missile strike; owner, 2026-12-04: nor is the article's
     # link preview. The caption goes under an uploaded licensed photo (a stand-in here)
     assert tg.sent[0]["image"] is not None and tg.sent[0]["image"] != _picture(7) and "preview_url" not in tg.sent[0]
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     assert ev.facts["package"]["copy"]["writer"] == "local" and ev.facts["visual"]["kind"] == "photo"  # the PC's caption still goes
-    # X: the same words and the article link, posted automatically (with a picture: tests/test_editorial_restore_20261204.py)
+    # X: the same headline and the source named (no link: no article card), posted automatically, with its picture
     x = live["x"]
     # the same moment as Telegram (owner, 2026-11-11): the Telegram job hands straight to X, no 5-minute wait for X's own tick
     assert await engine.follow_telegram(db, get_settings(), None, 0, at + timedelta(minutes=2)) == "published"
     text = x.posts[0]["text"]
-    assert text.startswith("Missile hits Aramco's Ras Tanura") and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in text
-    assert network.x_length(text) <= 280 and "Source: DW" not in text and len(x.uploads) == 1  # its picture
+    assert text.startswith("Missile hits Aramco's Ras Tanura") and "http" not in text
+    assert network.x_length(text) <= 280 and "Source: DW" in text and len(x.uploads) == 1  # its picture
     db.expire_all()
     post = db.get(NdPost, db.get(NdEvent, ev.id).x_post_id)
     assert post.status == "published" and any(c["check"] == "no_link" and c["passed"] for c in post.checks)
@@ -146,8 +146,8 @@ async def test_world_monitor_scan_shows_what_was_read_and_what_will_post(client:
     assert scan["counts"]["verified"] >= 1 and scan["world_monitor_found"] >= 2
     post = next(p for p in up["posts"] if p["event"] == aramco["event"]["id"])
     pkg = post["package"]
-    assert pkg["ok"] and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in pkg["x_text"]
-    assert "Verified across 2 outlets" in pkg["telegram_html"] and network.x_length(pkg["x_text"]) <= 280 and post["image"].endswith(".jpg")
+    assert pkg["ok"] and pkg["x_text"].endswith("Source: DW") and "https://www.dw.com/en/missile-strike-hits-saudi-aramco-terminal/a-79912345" in pkg["telegram_html"]
+    assert "@thepricechat" in pkg["telegram_html"] and network.x_length(pkg["x_text"]) <= 280 and post["image"].endswith(".jpg")
     assert monitor.SCAN_LIMIT >= len(scan["stories"])
     # reading changed nothing: still not posted anywhere
     db.expire_all()

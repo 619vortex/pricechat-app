@@ -38,7 +38,6 @@ HERE = Path(__file__).parent
 @pytest.fixture(autouse=True)
 def _quiet(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
-    monkeypatch.setattr(lane, "FORMAT", "visual")
     events._alerted.clear()
 
     async def nothing(*a: Any, **k: Any) -> list[Any]:
@@ -55,7 +54,7 @@ def _real_default() -> str:
 
 
 def test_clean_is_the_default_and_wire_is_opt_in(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert _real_default() == "clean"  # (tests/conftest.py runs the older tests in classic: read what production runs)
+    assert _real_default() == "clean"  # read what production runs
     monkeypatch.setattr(network, "DEFAULT_STYLE", _real_default())
     assert network.post_style({}) == network.post_style(None) == "clean" and network.post_style({"post_style": "bogus"}) == "clean"
     assert network.state(db)["post_style"] == "clean"
@@ -154,7 +153,7 @@ def test_the_final_gate_holds_a_figure_stated_as_exact_that_the_sources_qualify(
     assert checks.final_gate(caption, SIX_SOURCES, wire=True) == [
         "a figure stated as exact that the sources qualify: six (the sources say at least six)"]
     assert checks.final_gate(caption.replace("kills six", "kills at least six"), SIX_SOURCES, wire=True) == []
-    assert checks.final_gate(caption, SIX_SOURCES) == []  # clean and classic: production's gate, unchanged
+    assert checks.final_gate(caption, SIX_SOURCES) == []  # clean: production's gate, unchanged
 
 
 BBC = SimpleNamespace(source="BBC", link="https://www.bbc.co.uk/news/articles/ckzd9p7e4eqeo",
