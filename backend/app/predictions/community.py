@@ -481,7 +481,7 @@ def battle_results_text(db: Session, q: PredQuestion) -> str:
 
     head = f"🏁 <b>Battle results · {tg.cards.day_label(q.ref_day)} → {tg.cards.day_label(q.settle_day)}</b>"
     if q.status == "void":
-        return "\n".join([head, f"Void: {e(q.void_reason)}", "No XP for this battle; streaks are untouched."])
+        return "\n".join([head, f"Void: {e(tg.void_words(q))}", "No XP for this battle; streaks are untouched."])
     res = (q.evidence or {}).get("battle") or {}
     rets = res.get("returns") or {}
     order = (res.get("ranking") or []) + [k for k in (res.get("void") or {})]

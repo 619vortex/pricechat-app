@@ -67,10 +67,12 @@ BADGES: list[dict] = [
     dict(key="pred_oracle_kiwi", name="Oracle Kiwi", description="10 calls right in a row.", criteria={"event_type": "predictions.streak_10", "count": 1}),
     dict(key="pred_perfect_week", name="Perfect Week", description="7 of 7 daily calls right in one week.",
          criteria={"event_type": "predictions.perfect_week", "count": 1}),
-    dict(key="pred_against_crowd", name="Against the Crowd", description="Right when under 35% of callers agreed.",
+    dict(key="pred_against_crowd", name="Against the Crowd", description="Right on a Market Battle that under 15% of players picked.",
          criteria={"event_type": "predictions.contrarian", "count": 1}),
     dict(key="pred_regular", name="Regular", description="Made a call 30 days running.", criteria={"event_type": "predictions.regular_30", "count": 1}),
 ]
+
+BATTLE_BADGES = ("pred_first_call", "pred_against_crowd")  # the achievements a Market Battle can earn (service.events_for: no streak badges)
 
 # Leaderboard points (not XP: making calls doesn't outrank making good ones)
 POINTS = {"daily_right": 10, "weekly_right": 38, "contrarian": 5, "battle_right": 25, "special_right": 10}

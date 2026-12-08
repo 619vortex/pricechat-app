@@ -91,7 +91,8 @@ def test_a_failed_send_is_recorded_and_never_retried_the_same_day(db: Session) -
     chain = FakeChain(gummy=100_000)
     chain.fail_send = True
     assert asyncio.run(tips.run(db, LIVE, ps, DAY, chain)) is None
-    assert {h["status"] for h in tips.state(db)["history"]} == {"failed"}
+    # 2026-12-08: a send error can't prove nothing landed: "uncertain" (signature kept) until the chain says (tests/test_bot_games_gummy_tips.py)
+    assert {h["status"] for h in tips.state(db)["history"]} == {"uncertain"} and all(h["sig"] for h in tips.state(db)["history"])
     chain.fail_send = False
     assert asyncio.run(tips.run(db, LIVE, ps, DAY, chain)) is None and chain.sent == []
 
