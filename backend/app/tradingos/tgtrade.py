@@ -206,26 +206,64 @@ def mode_gate(db: Session, acc: TrAccount) -> str | None:
 
 
 # ---------------------------------------------------------------- keys never belong in a chat
-@functools.cache
 def _bip39() -> frozenset[str]:
-    from importlib import resources
+    from app.security.redact import _bip39 as words  # one reader of the word list (it never imports eth_account itself)
 
-    try:
-        text = resources.files("eth_account.hdaccount").joinpath("wordlist/english.txt").read_text(encoding="utf-8")
-        return frozenset(w.strip() for w in text.split() if w.strip())
-    except (FileNotFoundError, ModuleNotFoundError, OSError):
-        return frozenset()
+    return words()
 
 
 _HEX64 = re.compile(r"(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+# a Solana secret key: 64 bytes in base58 (87-88 characters; an address is 32-44, so it never matches), or the JSON byte array
+# that solana-keygen and wallet exports write ([12,34,...], 64 numbers 0-255)
+_B58 = "1-9A-HJ-NP-Za-km-z"
+_SOL_B58 = re.compile(rf"(?<![{_B58}])[{_B58}]{{87,88}}(?![{_B58}])")
+_SOL_BYTES = re.compile(r"\[\s*\d{1,3}(?:\s*,\s*\d{1,3}){63}\s*,?\s*\]")
+# a transaction's own page on a block explorer: the hash / signature right after /tx/ (or /transaction/, /txs/) in a link
+_TX_PATH = re.compile(r"(?i)/(?:tx|txs|transaction|transactions)/(?:0x)?$")
+_EXPLORER = re.compile(r"(?i)\b(?:etherscan|bscscan|arbiscan|basescan|polygonscan|snowtrace|ftmscan|optimistic\.etherscan|blockscout|"
+                       r"solscan|solana\.fm|explorer\.solana|xray\.helius|mempool\.space|blockchair|hypurrscan|hyperevmscan|"
+                       r"app\.hyperliquid\.xyz/explorer)\b")
+_TX_WORDS = re.compile(r"(?i)\b(?:tx|txn|txid|txhash|tx\s*hash|transaction|hash)\b")
+_KEY_WORDS = re.compile(r"(?i)\b(?:private|priv|privkey|secret|pk|keys?|seed|mnemonic)\b")  # "my private key 0x…" is never a hash
+
+
+def _in_tx_link(text: str, start: int) -> bool:
+    """The match at `start` sits in an explorer link right after /tx/: a transaction's hash or signature, which is public."""
+    return bool(_TX_PATH.search(text[max(0, start - 16):start])) and bool(_EXPLORER.search(text))
+
+
+def _key_shaped(text: str, private: bool) -> bool:
+    """A private key, by shape (owner rule: err on deleting). Kept, as a transaction and never a key:
+      · 64 hex in a group when it's 0x-prefixed AND the message says it's a transaction (tx / txid / hash / transaction, or a
+        block-explorer link) and doesn't call itself a key, or when it sits in an explorer link after /tx/. A bare 64-hex blob
+        (no 0x, no such context) is a key, which is how wallets export one. In a private chat every 64-hex blob is a key (nobody needs to send the bot a hash);
+      · 87-88 base58 only when it sits in an explorer link after /tx/ (solscan.io/tx/<signature>): a Solana signature has the
+        same length as a secret key, so a bare one is treated as a key;
+      · a JSON array of 64 numbers 0-255 is always a key."""
+    for m in _HEX64.finditer(text):
+        if private:
+            return True
+        if _in_tx_link(text, m.start()):
+            continue
+        if m.group(0)[:2].lower() == "0x" and (_TX_WORDS.search(text) or _EXPLORER.search(text)) and not _KEY_WORDS.search(text):
+            continue
+        return True
+    for m in _SOL_B58.finditer(text):
+        if not _in_tx_link(text, m.start()):
+            return True
+    for m in _SOL_BYTES.finditer(text):
+        if all(int(n) <= 255 for n in re.findall(r"\d+", m.group(0))):
+            return True
+    return False
 
 
 def looks_secret(text: str, private: bool = True) -> bool:
-    """A recovery phrase (12 or more BIP-39 words in a row), anywhere; a private key (64 hex digits) in a private chat only:
-    in groups the same shape is usually a transaction hash, which people share all the time."""
+    """A recovery phrase (12 or more BIP-39 words in a row), anywhere; a private key, anywhere: 64 hex digits (an EVM key), or a
+    Solana secret key in base58 (87-88 characters) or as a JSON byte array. In a group a 0x hash that is clearly a transaction,
+    and a hash or signature inside a block-explorer /tx/ link, are kept (see _key_shaped)."""
     if not text:
         return False
-    if private and _HEX64.search(text):
+    if _key_shaped(text, private):
         return True
     words = _bip39()
     if not words:

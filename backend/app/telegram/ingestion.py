@@ -298,6 +298,15 @@ class TelegramIngestor:
         if self._member_sign_in(parsed):
             report.ignored_other += 1  # a website sign-in; never stored as a message
             return
+        # rule 5 (links, hidden text links included) and banned words, on EVERY group message: commands and edits too (QA 12-08:
+        # "/airdrop claim at <link>", or "/gm" edited into a link, used to skip the check). A command in such a message is held and
+        # runs only if its author turns out to be exempt (a group admin, checked after the commit); otherwise it's deleted unanswered.
+        to_commands, to_moderation = self._commands.append, self._moderation.append
+        breach = self._rule_breach(parsed, sources)
+        if breach is not None:
+            held: list[tuple[str, tuple]] = []
+            self._moderation.append(breach + (held,) if breach[0] != "delete" else breach)
+            to_commands, to_moderation = (lambda x: held.append(("cmd", x))), (lambda x: held.append(("mod", x)))
         fc = None
         # an anonymous admin / a post as the group or channel comes "from" Telegram's stand-in bot: in a group it may use the
         # public market commands (never linked to a member; account and trading commands stay private, see bot.handle_command)
@@ -312,8 +321,8 @@ class TelegramIngestor:
         if (person and not fc and parsed.chat.chat_type == "private" and not parsed.edited and parsed.text.strip()
                 and not parsed.text.strip().startswith("/") and self._pulse_awaiting(parsed.author_id)):
             # Telegram Pulse: the owner sent a bare /pulse, so this next private message is the headline or link (answered after the commit)
-            self._commands.append((parsed.chat.chat_id, parsed.author_id, "/pulse " + parsed.text.strip()[:400], False,
-                                   getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))
+            to_commands((parsed.chat.chat_id, parsed.author_id, "/pulse " + parsed.text.strip()[:400], False,
+                         getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))
             report.ignored_other += 1
             return
         if person and (fc or parsed.text.strip().startswith("/")):
@@ -329,8 +338,8 @@ class TelegramIngestor:
             if group and word in moderation.COMMANDS:  # /warn, /unmute, /strikes: only in the allow-listed groups, handled after the commit
                 # only an anonymous admin (posting as the group itself) skips the admin check; posting as a channel never does
                 if parsed.chat.chat_id in sources and is_ours(parsed.text, get_bot_state(self.db).bot_username) and not parsed.edited:
-                    self._moderation.append(("cmd", parsed.chat.chat_id, parsed.author_id, parsed.as_group, word, parsed.text.split()[1:],
-                                             parsed.reply_author_id, parsed.reply_author_name, parsed.reply_to_message_id, parsed.message_id))
+                    to_moderation(("cmd", parsed.chat.chat_id, parsed.author_id, parsed.as_group, word, parsed.text.split()[1:],
+                                   parsed.reply_author_id, parsed.reply_author_name, parsed.reply_to_message_id, parsed.message_id))
                 report.ignored_other += 1
                 return
             # groups: only the allow-listed ones and the bot's own (signal group, VIP group); anywhere else the message is
@@ -346,10 +355,13 @@ class TelegramIngestor:
                     number = signal_from([], parsed.reply_text)
                     if number is not None:
                         said = f"/enter #{number}"
-                self._commands.append((parsed.chat.chat_id, parsed.author_id, said, group,
-                                       getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))  # answered after the commit
+                to_commands((parsed.chat.chat_id, parsed.author_id, said, group,
+                             getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))  # answered after the commit
                 report.ignored_other += 1  # a command to the bot; never stored as a message
                 return
+        if breach is not None:  # deleted after the commit (admins exempt); never stored
+            report.ignored_other += 1
+            return
         if (isinstance(parsed, ParsedMessage) and not parsed.author_is_bot and parsed.author_id and parsed.reply_to_message_id
                 and not parsed.edited and parsed.text.strip()):
             from app.tradingos import assist
@@ -373,28 +385,6 @@ class TelegramIngestor:
             self.runtime.note_unauthorised(parsed.chat)
             report.ignored_unauthorised += 1
             return
-        # rule 5, automatically: a link from a member (admins are checked after the commit) is never stored, and is deleted
-        # never a channel's own post or its automatic copy (777000, linked discussion group), never the group itself (anonymous admins),
-        # never another bot. A member posting as their own channel can't be muted: the message is deleted (no strike).
-        if (source.enabled and isinstance(parsed, ParsedMessage) and parsed.chat.chat_type in ("group", "supergroup") and parsed.author_id
-                and not parsed.automatic_forward and not parsed.channel_post and not parsed.as_group and (not parsed.author_is_bot or parsed.as_channel)):
-            from app.telegram import moderation
-
-            if moderation.links_in(parsed.text, get_bot_state(self.db).bot_username):
-                if parsed.as_channel:
-                    self._moderation.append(("delete", parsed.chat.chat_id, parsed.message_id))
-                else:
-                    self._moderation.append(("link", parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, parsed.text))
-                report.ignored_other += 1
-                return
-            # banned words (owner, 2026-12-01): the message is deleted and never stored, like a link (admins are checked after the commit)
-            if moderation.banned_in(parsed.text):
-                if parsed.as_channel:
-                    self._moderation.append(("delete", parsed.chat.chat_id, parsed.message_id))
-                else:
-                    self._moderation.append(("word", parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, parsed.text))
-                report.ignored_other += 1
-                return
         if not (source.enabled and source.ingestion_enabled):
             report.ignored_disabled += 1
             return
@@ -403,6 +393,29 @@ class TelegramIngestor:
         if (isinstance(parsed, ParsedMessage) and parsed.chat.chat_type in ("group", "supergroup") and parsed.author_id and not parsed.author_is_bot
                 and not parsed.automatic_forward and not parsed.channel_post and not parsed.as_group and not parsed.as_channel and not parsed.edited):
             self._gw_msgs.append((parsed.chat.chat_id, parsed.author_id, parsed.message_id, parsed.text))  # GUMMY Welcome (after the commit)
+
+    def _rule_breach(self, parsed: object, sources: dict[int, TelegramSource]) -> tuple | None:
+        """The group rule a message breaks, as a moderation item (handled after the commit), or None. Only in the allow-listed groups;
+        never a channel's own post or its automatic copy (777000, linked discussion group), never the group itself (anonymous admins),
+        never another bot. A member posting as their own channel has no warnings to give: the message is only deleted."""
+        if not isinstance(parsed, ParsedMessage):
+            return None
+        source = sources.get(parsed.chat.chat_id)
+        if not (source is not None and source.enabled and parsed.chat.chat_type in ("group", "supergroup") and parsed.author_id
+                and not parsed.automatic_forward and not parsed.channel_post and not parsed.as_group and (not parsed.author_is_bot or parsed.as_channel)):
+            return None
+        from app.telegram import moderation
+
+        seen = "\n".join((parsed.text, *parsed.link_urls))  # hidden links (text_link entities) count like visible ones
+        if moderation.links_in(seen, get_bot_state(self.db).bot_username):
+            kind = "link"
+        elif moderation.banned_in(parsed.text):  # banned words (owner, 2026-12-01): deleted like a link, a warning recorded
+            kind = "word"
+        else:
+            return None
+        if parsed.as_channel:
+            return ("delete", parsed.chat.chat_id, parsed.message_id)
+        return (kind, parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, seen)
 
     def _pulse_awaiting(self, user_id: int) -> bool:
         try:
@@ -501,12 +514,22 @@ class TelegramIngestor:
                 if item[0] == "cmd":
                     _, chat, uid, anon, cmd, words, r_uid, r_name, r_mid, mid = item
                     reply = await moderation.command(self.db, self.client, chat, uid, anon, cmd, words, r_uid, r_name, r_mid, mid, state.bot_id)
-                elif item[0] == "word":
-                    _, chat, uid, name, mid, text = item
-                    reply = await moderation.check_words(self.db, self.client, chat, uid, name, mid, text)
                 else:
-                    _, chat, uid, name, mid, text = item
-                    reply = await moderation.check_links(self.db, self.client, chat, uid, name, mid, text, state.bot_username)
+                    _, chat, uid, name, mid, text, *rest = item
+                    held = rest[0] if rest else []
+                    if held:  # a command in a rule-breaking message: it runs only if the message stays (its author is an admin)
+                        try:
+                            exempt = await moderation.is_admin(self.client, chat, uid)
+                        except Exception:  # noqa: BLE001 - Telegram didn't answer: the message stays up (never act on a guess), so it's answered
+                            exempt = True
+                        if exempt:
+                            for where, x in held:  # _moderate runs before _trading_os answers the commands of this batch
+                                (pending if where == "mod" else self._commands).append(x)
+                            continue
+                    if item[0] == "word":
+                        reply = await moderation.check_words(self.db, self.client, chat, uid, name, mid, text)
+                    else:
+                        reply = await moderation.check_links(self.db, self.client, chat, uid, name, mid, text, state.bot_username)
                 if reply:
                     await self.client.send_message(chat, reply, html=True)
             except Exception as exc:  # noqa: BLE001 - one failed action never stops the others or the sync
