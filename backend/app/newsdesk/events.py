@@ -791,10 +791,6 @@ def _measure(ev: NdEvent, stage: str, db: Session | None = None) -> None:
             from app.newsdesk import validation
 
             validation.record_candidate(db, ev, out)
-            from app.config.settings import get_settings
-            from app.newsdesk import chief
-
-            chief.shortlist(db, ev, out, out.get("memory"), settings=get_settings())  # the AI editor's shortlist: stored, never sent while it is off
     except Exception as e:  # noqa: BLE001
         logger.info("editorial candidate: #%s not measured (%s)", ev.id, type(e).__name__)
 

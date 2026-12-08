@@ -178,6 +178,22 @@ describe("Terminal 2.0", () => {
     expect(within(drawer).queryByRole("button", { name: "Stop all Telegram and X posting" })).toBeNull();
   });
 
+  it("shows the old Diagnostics page's three cards from the same overview", async () => {
+    overview = { ...OVERVIEW, desk_events: [{ id: 9, title: "t", headline: "Oil jumps", status: "skipped", why: "weak story: routine update" }],
+      sources: [{ key: "usgs", name: "USGS", status: "error", problem: "HTTP 503", note: "USGS real-time earthquake feed (official), every 5 minutes." }],
+      alerts: [{ topic_id: 3, kind: "fast", title: "Exchange halts withdrawals", at: now, sent: false }] };
+    serve();
+    render(<TerminalPage />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(drawer).getByRole("tab", { name: "Diagnostics" }));
+    expect(within(drawer).getByText("News Desk decisions (24 h)")).toBeTruthy();
+    expect(within(drawer).getByText("weak story: routine update")).toBeTruthy();
+    expect(within(drawer).getByText(/HTTP 503 · USGS real-time earthquake feed/)).toBeTruthy();
+    expect(within(drawer).getByText(/not delivered/)).toBeTruthy();
+  });
+
   it("hides experiments whose jobs are off, and shows why a story was held in plain words", async () => {
     overview = { ...OVERVIEW, controls: { ...OVERVIEW.controls, running: { editor: false, findings: false, benchmark: true, radar: false } },
       desk_only: [{ ...OVERVIEW.desk_only[0], desk: { ...OVERVIEW.desk_only[0].desk, tg_status: "skipped", tg_note: "failed the checks: no picture could be made (NumbersRefused)" } }] };

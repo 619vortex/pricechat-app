@@ -996,9 +996,6 @@ async def tick(db: Session, settings: Settings, runtime: XRuntime | None, agent_
     from app.newsdesk import validation
 
     await validation.tick(db, now, settings=settings)  # flags to the owner at once; the report at 30 candidates
-    from app.newsdesk import chief
-
-    await chief.tick(db, now, settings=settings)  # the AI editor's shadow review: does nothing unless the owner switched it on
     result = None
     if why is None:
         result = await deliver_x(db, s, settings, runtime, agent_id, now, transport)

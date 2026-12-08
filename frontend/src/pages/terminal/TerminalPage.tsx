@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
-import type { Story } from "./classic";
+import type { Story } from "./StoryRow";
 import { PicturePanel } from "./PicturePanel";
 import { PostThumb } from "./PostThumb";
 import { StoryInsight } from "./StoryInsight";
@@ -12,7 +12,6 @@ import "./t2.css";
  *  a story panel with hooks and X / Telegram publishing, and every older control in a Settings drawer. The server decides what may go out:
  *  each button calls the same checked endpoints as before (verification, the one-story rule, caps, stops, budgets). */
 
-const Classic = lazy(() => import("./classic").then((m) => ({ default: m.TerminalClassic })));
 const XIntel = lazy(() => import("./XIntelPage").then((m) => ({ default: m.XIntelPage })));
 const NewsDesk = lazy(() => import("../x/NewsDesk").then((m) => ({ default: m.NewsDesk })));
 const Trending = lazy(() => import("../x/TrendingTopics").then((m) => ({ default: m.TrendingTopics })));
@@ -33,9 +32,12 @@ type DeskRow = { id: number; title: string; headline: string; status: string; ca
   evidence?: string; sources: { name: string; url: string }[]; desk: DeskInfo };
 type Automation = { status: "running" | "paused" | "attention"; on: boolean; stopped: boolean; paused_at: string | null; attention: string[]; trending_auto: boolean };
 export type T2Overview = { now: string; counts: Record<string, number>; stories: T2Story[]; total: number; desk_only: DeskRow[]; automation: Automation;
-  today: { x: number; live: number; telegram: number }; last_scan: string | null;
+  today: { x: number; live: number; telegram: number }; last_scan: string | null; desk_events?: DeskEvent[]; sources?: SourceHealth[]; alerts?: SentAlert[];
   controls: { newsdesk_stop: boolean; trending_stop: boolean; x_live: boolean; newsdesk_mode: string; trending_mode: string; running?: Partial<Record<Experiment, boolean>> } };
 type Experiment = "editor" | "findings" | "benchmark" | "radar";
+type DeskEvent = { id: number; title: string; headline: string; status: string; why: string };
+type SourceHealth = { key: string; name: string; status: string; problem: string | null; note: string };
+type SentAlert = { topic_id: number; kind: string; title: string; at: string; sent: boolean };
 /** An experiment shows only while one of its jobs runs (owner, 2026-12-05: hide disabled experiments). An older backend without the
  *  flag: everything shows, as before. */
 const runs = (data: T2Overview | null, k: Experiment) => !data?.controls.running || !!data.controls.running[k];
@@ -577,6 +579,7 @@ function SettingsDrawer({ data, onClose, run, initial = "general" }: { data: T2O
       <div className="t2-tabs" role="tablist">{tabs.map((t) => (
         <button key={t.key} role="tab" aria-selected={tab === t.key} className={`t2-chip ${tab === t.key ? "on" : ""}`} onClick={() => setTab(t.key)}>{t.label}</button>))}</div>
       <div className="t2-settings">
+        {tab === "diagnostics" && data && <Diagnostics data={data} />}
         {tab === "general" && c && (
           <div className="t2-body">
             <Section title="What is running">
@@ -602,11 +605,36 @@ function SettingsDrawer({ data, onClose, run, initial = "general" }: { data: T2O
           {tab === "trending" && <Trending />}
           {tab === "x" && <XIntel />}
           {tab === "monitor" && <WorldMonitor />}
-          {tab === "diagnostics" && <Classic />}
           {tab === "validation" && <Validation />}
         </Suspense>
       </div>
     </Panel>
+  );
+}
+
+/** Settings › Diagnostics: the three cards of the old Diagnostics page (removed 2026-12-08) that show something found nowhere else in the
+ *  Terminal, from the same overview it already reads. Its other cards live on: the feed (main page), major incidents, production
+ *  latency and Trending's sources (Settings › Trending), stops (top bar). */
+function Diagnostics({ data }: { data: T2Overview }) {
+  const utc = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 10)} ${iso.slice(11, 16)}Z` : "-");
+  const events = data.desk_events ?? [], sources = data.sources ?? [], alerts = data.alerts ?? [];
+  return (
+    <div className="t2-body">
+      <Section title="News Desk decisions (24 h)">
+        {events.length === 0 ? <p className="t2-meta">No News Desk events in 24 h.</p> : (
+          <ul className="t2-plain">{events.slice(0, 12).map((e) => (
+            <li key={e.id}><strong>{e.status}</strong> · {e.headline || e.title}<p className="t2-fine">{e.why}</p></li>))}</ul>)}
+      </Section>
+      <Section title="Sources and social signals">
+        <ul className="t2-plain">{sources.map((s) => (
+          <li key={s.key}><strong>{s.name}</strong> · {s.status}<p className="t2-fine">{s.problem ? `${s.problem} · ` : ""}{s.note}</p></li>))}</ul>
+      </Section>
+      <Section title="Alerts sent to you">
+        {alerts.length === 0 ? <p className="t2-meta">No alert sent.</p> : (
+          <ul className="t2-plain">{alerts.map((a) => (
+            <li key={`${a.topic_id}${a.kind}`}><strong>{a.kind}</strong> · {a.title}<p className="t2-fine">{utc(a.at)}{a.sent ? "" : " · not delivered"}</p></li>))}</ul>)}
+      </Section>
+    </div>
   );
 }
 

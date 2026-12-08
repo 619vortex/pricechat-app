@@ -242,14 +242,6 @@ class Settings(BaseSettings):
     newsdesk_vision_enabled: bool = False
     newsdesk_vision_api_key: SecretStr | None = None
     newsdesk_vision_model: str = "claude-haiku-5-5"
-    # The AI Editor-in-Chief (app/newsdesk/chief), owner 2026-11-19: reviews shortlisted News Desk candidates in SHADOW (it never decides a
-    # post). Off unless the owner approves it (NEWSDESK_CHIEF_ENABLED=true): until then it only records what it would review and what that
-    # would cost. Its own key (newsdesk_chief_api_key), never the writers' or the image check's; a hard daily spend cap of its own.
-    newsdesk_chief_enabled: bool = False
-    newsdesk_chief_api_key: SecretStr | None = None
-    newsdesk_chief_model: str = "claude-opus-5-5"
-    newsdesk_chief_effort: str = "low"
-    newsdesk_chief_daily_usd: float = Field(1.0, ge=0, le=20)
     # Terminal Intelligence Engine Phase 0 (app/intel/gate): the shared semantic gate in SHADOW. When on, both lanes record what the
     # semantic gate would decide next to their current newsworthy decision (table intel_shadow); it never changes a publish, hold or
     # reject. Off: no extra work at all. No model is called by it (the analyser is plugged in separately; none by default).

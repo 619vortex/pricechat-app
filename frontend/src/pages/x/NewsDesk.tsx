@@ -6,8 +6,6 @@ import { TelegramLane } from "./TelegramLane";
 import { EditorialDesk } from "./EditorialDesk";
 import { GpuRender } from "./GpuRender";
 import { NetworkSwitches, PostStyleSwitch } from "./NetworkSwitches";
-import { ViralEngine } from "./ViralEngine";
-import { WorldMonitor } from "./WorldMonitor";
 import { Corrections, MarketPause, type ClassPause, type HeldFigure } from "./MarketSafety";
 import { NEWS_URL } from "../../telegram";
 
@@ -169,9 +167,6 @@ export function NewsDesk() {
       </Card>
 
       {data.desk?.schedule && <SchedulePanel schedule={data.desk.schedule} feeds={data.feed_health} />}
-
-      <WorldMonitor />
-      <ViralEngine />
 
       <EditorialDesk />
 

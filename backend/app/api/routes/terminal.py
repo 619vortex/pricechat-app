@@ -24,12 +24,12 @@ def _part(fn: Any) -> Any:
 
 
 @router.get("/validation")
-def validation_progress(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+def validation_progress(db: DbSession) -> dict[str, Any]:
     """Settings › Validation (owner, 2026-11-19): the 30-candidate validation round (candidates judged, pictures audited, flags, the report),
-    the AI editor's shadow comparison and cost estimate, the owner's feedback, story memory and leads, and how posts performed."""
-    from app.newsdesk import chief, feedback, memory, performance, validation
+    the owner's feedback, story memory and leads, and how posts performed."""
+    from app.newsdesk import feedback, memory, performance, validation
 
-    return {**validation.progress(db), "chief": _part(lambda: chief.evaluation(db, settings=runtime.settings)), "feedback": _part(lambda: feedback.summary(db)),
+    return {**validation.progress(db), "feedback": _part(lambda: feedback.summary(db)),
             "memory": _part(lambda: memory.summary(db)), "performance": _part(lambda: performance.measure(db))}
 
 
@@ -52,27 +52,21 @@ def give_feedback(payload: FeedbackInput, db: DbSession) -> dict[str, Any]:
 
 @router.get("/insight")
 def insight(db: DbSession, target: str = Query(..., pattern=r"^(event|topic):\d{1,10}$")) -> dict[str, Any]:
-    """The story panel's extras: the owner's feedback, the story so far across every lane, its X performance, the AI editor's verdict."""
-    from app.models.newsdesk import NdValidation
+    """The story panel's extras: the owner's feedback, the story so far across every lane, its X performance."""
     from app.newsdesk import feedback, memory, performance
 
     try:
         snap = feedback.snapshot(db, target)
     except feedback.FeedbackError as e:
         raise HTTPException(404, str(e)) from None
-    ch = db.scalar(select(NdValidation).where(NdValidation.kind == "chief", NdValidation.ref == target)) if target.startswith("event:") else None
-    cd = ch.data if ch is not None else {}
     return {"feedback": feedback.current(db, target)["verdicts"], "published": bool(snap.get("published")),
             "picture": bool((snap.get("picture") or {}).get("kind")), "memory": memory.story_of(db, str(snap.get("title") or "")),
-            "performance": _part(lambda: performance.of_target(db, target)),
-            "chief": {k: cd.get(k) for k in ("status", "verdict", "why_care", "best_angle", "problems")} if ch is not None else None}
+            "performance": _part(lambda: performance.of_target(db, target))}
 
 
 @router.get("")
-def overview(db: DbSession, runtime: Runtime, q: str = Query("", max_length=120), lane: str = Query("", max_length=20),
-             category: str = Query("", max_length=20), min_viral: float = Query(0, ge=0, le=100), min_evidence: float = Query(0, ge=0, le=100),
-             hours: int = Query(24, ge=1, le=72)) -> dict[str, Any]:
-    return feed.overview(db, runtime.settings, q=q, lane=lane, category=category, min_viral=min_viral, min_evidence=min_evidence, hours=hours)
+def overview(db: DbSession, runtime: Runtime, hours: int = Query(24, ge=1, le=72)) -> dict[str, Any]:
+    return feed.overview(db, runtime.settings, hours=hours)
 
 
 def _topic(db: DbSession, topic_id: int) -> TtTopic:

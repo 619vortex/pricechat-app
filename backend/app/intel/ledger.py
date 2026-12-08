@@ -11,9 +11,9 @@ or, for a caller that only reports spend afterwards: `can_spend(db, est)` then `
 The cap counts today's (UTC) recorded calls AND open reservations, so concurrent callers can't both slip under it. An unknown model is
 charged at Opus prices (an unknown price can only make the cap stricter).
 
-TODO (later phase, not wired yet): route the six existing raw-httpx Anthropic call sites through this ledger and retire the two
-inconsistent price tables (committee/llm.py COSTS, newsdesk/chief.py): newsdesk/writer.py, newsdesk/network.py, newsdesk/telegram.py,
-trending/writer.py, terminal/feed.py, newsdesk/editor.py, newsdesk/chief.py (+ portfolio/condition.py, committee/llm.py).
+TODO (later phase, not wired yet): route the six existing raw-httpx Anthropic call sites through this ledger and retire the
+inconsistent price table (committee/llm.py COSTS): newsdesk/writer.py, newsdesk/network.py, newsdesk/telegram.py,
+trending/writer.py, terminal/feed.py, newsdesk/editor.py (+ portfolio/condition.py, committee/llm.py).
 """
 
 from __future__ import annotations

@@ -162,8 +162,7 @@ def social_status(s: TtSettings) -> list[dict[str, Any]]:
     return out
 
 
-def overview(db: Session, settings: Settings, *, q: str = "", lane: str = "", category: str = "", min_viral: float = 0, min_evidence: float = 0,
-             hours: int = 24, limit: int = 120) -> dict[str, Any]:
+def overview(db: Session, settings: Settings, *, hours: int = 24, limit: int = 120) -> dict[str, Any]:
     now = utcnow()
     s = engine.settings_row(db)
     db.commit()
@@ -175,14 +174,6 @@ def overview(db: Session, settings: Settings, *, q: str = "", lane: str = "", ca
     rows.sort(key=lambda r: (order.get(r["lane"], 9), -float((r["viral"] or {}).get("score") or 0), -(r["trend_score"] or 0)))
     rows = collapse(rows)
     counts = {k: sum(1 for r in rows if r["lane"] == k) for k in LANES}
-    needle = q.strip().lower()
-    if needle:
-        rows = [r for r in rows if needle in r["title"].lower() or any(needle in str(x.get("title") or "").lower() or needle in str(x.get("outlet") or "").lower() for x in r["sources"])]
-    if lane:
-        rows = [r for r in rows if r["lane"] == lane]
-    if category:
-        rows = [r for r in rows if r["category"] == category]
-    rows = [r for r in rows if float((r["viral"] or {}).get("score") or 0) >= min_viral and float((r["evidence"] or {}).get("score") or 0) >= min_evidence]
     events = [desk_event_out(e) for e in db.scalars(select(NdEvent).where(NdEvent.created_at >= now - WINDOW).order_by(NdEvent.id.desc()).limit(60))]
     published = []
     for p in db.scalars(select(NdPost).where(NdPost.published_at >= now - WINDOW, NdPost.status.in_(("published", "dry_run", "uncertain"))).order_by(NdPost.published_at.desc()).limit(30)):
@@ -195,9 +186,7 @@ def overview(db: Session, settings: Settings, *, q: str = "", lane: str = "", ca
     desk_only = merge_desk(db, rows, now)
     return {"now": now.isoformat(), "counts": counts, "stories": rows[:limit], "total": len(rows), "controls": controls(db, s), "desk_only": desk_only,
             "automation": automation_state(db, s, now), "today": published_today(db, published, now),
-            "desk_events": events, "published": published[:40], "incidents": (state.get("incidents") or [])[:20],
-            "ledger": engine.ledger_summary(state.get("ledger") or []), "ledger_rows": (state.get("ledger") or [])[:30],
-            "sources": social_status(s), "last_scan": (state.get("last_run") or {}).get("at"), "alerts": (state.get("terminal_alerts") or [])[-20:][::-1]}
+            "desk_events": events, "sources": social_status(s), "last_scan": (state.get("last_run") or {}).get("at"), "alerts": (state.get("terminal_alerts") or [])[-20:][::-1]}
 
 
 # --- one story -------------------------------------------------------------------------------------------------------------------------
