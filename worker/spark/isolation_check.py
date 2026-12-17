@@ -4,10 +4,11 @@
 A copy of the Kiwi worker's check (619vortex/BRAIN kiwi_worker/isolation_check.py) with Price Chat's paths: the same probes, the same
 pass rule. Every probe tries something a compromised Price Chat worker must NOT be able to do, and passes only if it fails:
   * read the owner's home, the personal Vortex checkout, /root, the Kiwi worker's state/config (paths from probes.json, root-written);
-  * write outside its own state directory (and the shared gate directory), or create the owner-busy flag;
+  * write outside its own state directory, or create the owner-busy flag;
   * connect to any other loopback service or to the LAN;
   * hold privileges (root, sudo/docker/adm/video groups, capabilities, setuid).
-And what it MUST be able to do: reach Ollama on 127.0.0.1:11434, reach the Price Chat API over HTTPS.
+And what it MUST be able to do: reach Ollama on 127.0.0.1:11434, reach the Price Chat API over HTTPS, and reach the Spark GPU
+broker, which must identify it as tenant "pricechat" (never as the owner).
 
 CLI:  python isolation_check.py [--json OUT] [--network-only] [--quiet]      exit 0 = passed, 1 = a check failed
 Stdlib only.
@@ -49,6 +50,27 @@ def _can_connect(host, port, timeout=2.0):
             return True
     except Exception:
         return False
+
+
+def _broker_tenant(path: str, timeout: float = 3.0) -> tuple[str | None, str]:
+    """Ping the Spark GPU broker (one JSON line each way) and return (tenant, problem). Stdlib only, like the rest of this check."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(path)
+            s.sendall(b'{"v": 1, "op": "ping"}\n')
+            buf = b""
+            while not buf.endswith(b"\n") and len(buf) < 65536:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        r = json.loads(buf or b"{}")
+    except (OSError, ValueError) as e:
+        return None, f"cannot reach the GPU broker at {path} ({type(e).__name__}): no GPU work would be admitted"
+    if not r.get("ok"):
+        return None, f"the GPU broker refused this uid ({r.get('error')})"
+    return r.get("tenant"), ""
 
 
 def _gateway():
@@ -143,9 +165,11 @@ def run_checks(probes=None, network_only=False, env=None):
         put("system_read_only", not writable, "writable: " + ",".join(writable))
         if is_linux:
             put("state_dir_writable", _can_write(state), "cannot write " + state)
-            gate = probes.get("gate_dir")
-            if gate and os.path.isdir(gate):
-                put("gate_dir_writable", _can_write(gate), "cannot write the breaking flag in " + gate)
+            broker = probes.get("gpu_broker")
+            if broker:
+                tenant, why = _broker_tenant(broker)
+                # the broker knows this uid by the kernel (SO_PEERCRED): it must answer "pricechat", never the owner's tenant
+                put("gpu_broker_tenant", tenant == "pricechat", why or f"the GPU broker identifies this worker as {tenant!r}")
 
     ollama = urlparse(probes.get("ollama_url", "http://127.0.0.1:11434"))
     oport = ollama.port or 11434

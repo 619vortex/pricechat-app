@@ -1,4 +1,4 @@
-"""The DGX Spark runtime, offline: the shared gate (owner flag, breaking flags, heavy lock, anti-starvation), OllamaGuard's shared-model
+"""The DGX Spark runtime, offline: GPU admission through the gpu_lease broker (classes, lease sizes, no bypass, release), OllamaGuard's shared-model
 rule in both workers, the Linux entry points (python -m ..., journal-only logging, no token = exit 2), the lease-aware retry stop, and
 static checks of worker/spark (bash -n, LF only, sandbox directives, never touching Ollama's configuration)."""
 
@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import pytest
 
+from pricechat_worker import gpu_lease_client as glc
 from pricechat_worker import intel, ollama_guard, spark_gate
 from pricechat_worker import newsdesk_images as nd
 
@@ -23,22 +24,7 @@ WORKER = Path(__file__).resolve().parent.parent
 SPARK = WORKER / "spark"
 
 
-# ---------------------------------------------------------------- the shared gate
-
-
-class FakeFcntl:
-    LOCK_EX, LOCK_NB, LOCK_UN = 2, 4, 8
-
-    def __init__(self) -> None:
-        self.held = False
-
-    def flock(self, fd: int, op: int) -> None:
-        if op & self.LOCK_UN:
-            self.held = False
-            return
-        if self.held:
-            raise BlockingIOError()
-        self.held = True
+# ---------------------------------------------------------------- GPU admission: the Spark's gpu_lease broker
 
 
 class Clock:
@@ -48,80 +34,155 @@ class Clock:
     def __call__(self) -> float:
         return self.t
 
-    def sleep(self, s: float) -> None:
-        self.t += s
+
+class FakeLease:
+    waited_ms = 3
+
+    def __init__(self, client: "FakeClient") -> None:
+        self.client, self.renewing = client, False
+
+    def start_renewing(self, every: float | None = None) -> "FakeLease":
+        self.renewing = True
+        return self
+
+    def release(self) -> dict:
+        self.client.released += 1
+        return {"ok": True}
+
+
+class FakeClient:
+    """The vendored client's surface, offline. Exceptions are the real classes, so `except` clauses are exercised."""
+    BrokerError, Busy, Refused, Unavailable = glc.BrokerError, glc.Busy, glc.Refused, glc.Unavailable
+
+    def __init__(self, sock: str) -> None:
+        self.sock, self.calls, self.fail, self.released, self.leases = sock, [], None, 0, []
+
+    def socket_path(self, path: str | None = None) -> str:
+        return path or self.sock
+
+    def ping(self, path: str | None = None) -> dict:
+        if self.fail:
+            raise self.fail
+        return {"ok": True}
+
+    def acquire(self, cls: str, **kw: Any) -> FakeLease:
+        self.calls.append({"cls": cls, **kw})
+        if self.fail:
+            raise self.fail
+        lease = FakeLease(self)
+        self.leases.append(lease)
+        return lease
 
 
 @pytest.fixture()
-def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[spark_gate.Gate, FakeFcntl, Path, Clock]:
-    fake = FakeFcntl()
-    monkeypatch.setattr(spark_gate, "fcntl", fake)
-    d = tmp_path / "spark-gate"
-    d.mkdir()
-    (d / "heavy.lock").write_text("")
-    clock = Clock()
-    g = spark_gate.Gate(path=str(d), owner_flag=str(tmp_path / "busy"), clock=clock, sleep=clock.sleep)
-    return g, fake, d, clock
+def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[spark_gate.Gate, FakeClient, Path, Clock]:
+    monkeypatch.delenv("PCW_GATE", raising=False)
+    sock = tmp_path / "broker.sock"
+    sock.write_text("")  # the gate only checks that the socket exists; the fake client does the talking
+    client, clock = FakeClient(str(sock)), Clock()
+    g = spark_gate.Gate(socket=str(sock), owner_flag=str(tmp_path / "busy"), clock=clock, client=client)
+    return g, client, tmp_path, clock
 
 
-def test_gate_is_a_no_op_without_the_directory(tmp_path: Path) -> None:
-    g = spark_gate.Gate(path=str(tmp_path / "missing"), owner_flag=str(tmp_path / "busy"))
-    (tmp_path / "busy").write_text("")
-    assert not g.enabled and g.batch_wait_reason() is None and g.state() == {"enabled": False}
-    with g.heavy(0.0) as held, g.breaking("intel") as up:
-        assert held is False and up is False
+def test_gate_is_a_no_op_without_the_broker_socket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PCW_GATE", raising=False)
+    client = FakeClient(str(tmp_path / "missing.sock"))
+    g = spark_gate.Gate(socket=str(tmp_path / "missing.sock"), owner_flag=str(tmp_path / "busy"), client=client)
+    assert not g.enabled and g.state() == {"enabled": False} and g.batch_wait_reason() is None
+    with g.heavy(0.0) as held, g.breaking("intel") as up, g.lease("llm", 1.0) as l:
+        assert held is False and up is False and l is False
+    assert client.calls == []  # off the Spark (the PC, tests): the workers behave as before
 
 
-def test_owner_flag_pauses_batch_until_its_ttl(gate: Any, tmp_path: Path) -> None:
-    g, _, _, clock = gate
-    assert g.batch_wait_reason() is None
-    busy = tmp_path / "busy"
-    busy.write_text("")
-    os.utime(busy, (clock.t, clock.t))
-    assert "owner" in g.batch_wait_reason()
-    clock.t += spark_gate.OWNER_TTL_S + 1  # a stale flag (the owner forgot it) expires, as Kiwi's does
-    assert g.batch_wait_reason() is None
+def test_pcw_gate_off_disables_it_even_on_the_spark(gate: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, client, tmp, _ = gate
+    monkeypatch.setenv("PCW_GATE", "off")
+    g = spark_gate.Gate(socket=client.sock, owner_flag=str(tmp / "busy"), client=client)
+    assert not g.enabled
 
 
-def test_breaking_flag_is_raised_refreshed_removed_and_others_ignore_their_own(gate: Any) -> None:
-    g, _, d, clock = gate
-    with g.breaking("intel") as up:
-        assert up and (d / "breaking.intel").exists()
-        os.utime(d / "breaking.intel", (clock.t, clock.t))
-        assert g.batch_wait_reason(me="images") == "breaking work running (intel)"
-        assert g.batch_wait_reason(me="intel") is None  # a writer never waits for itself
-    assert not (d / "breaking.intel").exists()
-    (d / "breaking.images").write_text("")
-    os.utime(d / "breaking.images", (clock.t - spark_gate.BREAKING_TTL_S - 5,) * 2)  # a crashed writer's flag goes stale
-    assert g.breaking_active() is None
+def test_owner_flag_defers_batch_claims_until_its_ttl(gate: Any) -> None:
+    g, _, tmp, clock = gate
+    assert g.batch_wait_reason(me="images") is None
+    (tmp / "busy").write_text("")
+    os.utime(tmp / "busy", (clock.t, clock.t))
+    assert g.batch_wait_reason(me="images") == "owner priority (owner-busy flag)"
+    clock.t += spark_gate.OWNER_TTL_S + 1  # a stale flag (the owner forgot it) expires, as the broker's does
+    assert g.batch_wait_reason(me="images") is None
 
 
-def test_breaking_flag_is_capped_at_40_percent_of_an_hour(gate: Any) -> None:
-    g, _, d, clock = gate
-    with g.breaking("intel"):
-        clock.t += 0.41 * 3600
-    assert not (d / "breaking.intel").exists()
-    with g.breaking("intel") as up:  # held 41 % of the last hour: batch is no longer asked to wait
-        assert up is False and not (d / "breaking.intel").exists()
-    clock.t += 3600
-    with g.breaking("intel") as up:
+def test_batch_unit_holds_a_renewed_lease_sized_by_kind_and_releases_it(gate: Any) -> None:
+    g, client, _, _ = gate
+    with g.heavy(30.0, kind="image:qwen", label="newsdesk-7") as held:
+        assert held is True and g.heavy_held and g.state()["heavy_held"] and client.leases[0].renewing
+    assert not g.heavy_held and client.released == 1
+    c = client.calls[0]
+    assert (c["cls"], c["mem_mb"], c["kind"], c["label"], c["path"]) == ("batch", 46080, "image", "newsdesk-7", client.sock)
+    with g.heavy(30.0, kind="image:klein"):
+        pass
+    assert client.calls[1]["mem_mb"] == 18432
+
+
+def test_breaking_work_asks_for_class_service(gate: Any) -> None:
+    g, client, _, _ = gate
+    with g.heavy(120.0, required=False, kind="image:klein"):  # the image worker's breaking unit
+        pass
+    with g.breaking("intel") as up:  # the intel worker's breaking job
         assert up is True
-
-
-def test_heavy_lock_is_exclusive_batch_gives_up_breaking_goes_ahead(gate: Any) -> None:
-    g, fake, _, _ = gate
-    with g.heavy(1.0) as held:
-        assert held and fake.held and g.state()["heavy_held"]
-    assert not fake.held
-    fake.held = True  # the Kiwi worker is rendering
-    with pytest.raises(spark_gate.GateBusy):
-        with g.heavy(2.0):
+        with g.lease("llm", 60.0):
             pass
-    with g.heavy(2.0, required=False) as held:  # breaking: waits its budget, then renders anyway
-        assert held is False
+    with g.lease("llm", 60.0):  # outside breaking() again: batch
+        pass
+    assert [c["cls"] for c in client.calls] == ["service", "service", "batch"]
+    assert client.calls[1]["mem_mb"] == 1024 and client.calls[1]["kind"] == "llm"
 
 
-# ---------------------------------------------------------------- OllamaGuard's shared-model rule
+@pytest.mark.parametrize("required", [True, False])
+@pytest.mark.parametrize("err", [glc.Busy("waited behind owner", "timeout"), glc.Refused("over cap", "quota_exhausted"),
+                                 glc.Unavailable("no broker", "unavailable"), ConnectionRefusedError()])
+def test_no_lease_means_no_work_even_for_breaking(gate: Any, err: Exception, required: bool) -> None:
+    """The owner's rule: no worker bypasses resource admission. The old gate let breaking work render without the lock."""
+    g, client, _, _ = gate
+    client.fail = err
+    ran = []
+    with pytest.raises(spark_gate.GateBusy):
+        with g.heavy(1.0, required=required):
+            ran.append(1)
+    assert ran == [] and not g.heavy_held
+
+
+def test_the_lease_is_released_when_the_job_crashes(gate: Any) -> None:
+    g, client, _, _ = gate
+    with pytest.raises(RuntimeError):
+        with g.lease("llm", 5.0):
+            raise RuntimeError("cuda oom")
+    assert client.released == 1 and not g.heavy_held
+
+
+def test_lease_sizes_can_be_overridden_per_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert spark_gate.mem_for("image:qwen") == 46080 and spark_gate.mem_for("video") == 1024
+    monkeypatch.setenv("PCW_GPU_MEM_MB_IMAGE_QWEN", "44000")
+    assert spark_gate.mem_for("image:qwen") == 44000
+
+
+def test_state_reports_the_broker(gate: Any) -> None:
+    g, client, _, _ = gate
+    assert g.state()["broker"] == "ok" and g.state()["manager"] == "gpu_broker"
+    client.fail = glc.Unavailable("down", "unavailable")
+    assert g.state()["broker"] == "unavailable"
+
+
+# The client is vendored VERBATIM from 619vortex/BRAIN gpu_lease_client.py (commit 8deae8c9). If this fails, copy the current
+# file from BRAIN again (never edit it here) and update the checksum: the broker and its clients must speak one protocol.
+VENDORED_CLIENT_SHA256 = "e88b8d9a7347a10d6d2dd87c7b2c5486ae28ded81f4b4f8b8101040f4324e916"
+
+
+def test_the_broker_client_is_the_vendored_original() -> None:
+    import hashlib
+
+    src = (WORKER / "pricechat_worker" / "gpu_lease_client.py").read_bytes()
+    assert hashlib.sha256(src).hexdigest() == VENDORED_CLIENT_SHA256
+    assert b"VORTEX_GPU_LEASE_CLIENT_V1" in src
 
 
 def test_shape_strips_keep_alive_and_num_ctx_only_on_shared_models() -> None:
@@ -178,24 +239,37 @@ def test_ollama_guard_never_restarts_ollama_off_windows(monkeypatch: pytest.Monk
     assert g.enabled is False and g.check(False) == ""
 
 
-def test_breaking_intel_job_raises_the_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    raised: list[str] = []
-
-    class G:
-        def breaking(self, name: str) -> Any:
-            raised.append(name)
-            from contextlib import nullcontext
-
-            return nullcontext(True)
-
+def test_every_intel_job_runs_under_a_lease_breaking_as_service(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("PCW_GATE", raising=False)
+    sock = tmp_path / "broker.sock"
+    sock.write_text("")
+    client = FakeClient(str(sock))
     w = intel.Worker(intel.Config(token="pci_x"))
-    w.gate = G()  # type: ignore[assignment]
+    w.gate = spark_gate.Gate(socket=str(sock), owner_flag=str(tmp_path / "busy"), client=client)
     w.models = [w.cfg.model]
-    monkeypatch.setattr(intel, "do_job", lambda job, o, c, timeout: {"output": {}, "model": "m", "seconds": 0.1})
+    seen: list[bool] = []
+    monkeypatch.setattr(intel, "do_job", lambda job, o, c, timeout: seen.append(w.gate.heavy_held) or {"output": {}, "model": "m", "seconds": 0.1})
     monkeypatch.setattr(w.server, "result", lambda job, res: httpx.Response(200))
-    w.handle({"id": 1, "kind": "editor.decide", "priority": "breaking", "nonce": "n"})
-    w.handle({"id": 2, "kind": "editor.decide", "priority": "bulk", "nonce": "n"})
-    assert raised == ["intel"]
+    assert w.handle({"id": 1, "kind": "editor.decide", "priority": "breaking", "nonce": "n"}) == "done"
+    assert w.handle({"id": 2, "kind": "editor.decide", "priority": "bulk", "nonce": "n"}) == "done"
+    assert [c["cls"] for c in client.calls] == ["service", "batch"] and seen == [True, True] and client.released == 2
+    assert [c["label"] for c in client.calls] == ["intel-1", "intel-2"]
+
+
+def test_an_intel_job_without_a_lease_fails_and_never_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("PCW_GATE", raising=False)
+    sock = tmp_path / "broker.sock"
+    sock.write_text("")
+    client = FakeClient(str(sock))
+    client.fail = glc.Refused("tenant quota used up", "quota_exhausted")
+    w = intel.Worker(intel.Config(token="pci_x"))
+    w.gate = spark_gate.Gate(socket=str(sock), owner_flag=str(tmp_path / "busy"), client=client)
+    w.models = [w.cfg.model]
+    ran, failed = [], []
+    monkeypatch.setattr(intel, "do_job", lambda *a, **k: ran.append(1))
+    monkeypatch.setattr(w, "_report_fail", lambda job, msg: failed.append(msg))
+    assert w.handle({"id": 3, "kind": "editor.decide", "priority": "breaking", "nonce": "n"}) == "failed"
+    assert ran == [] and failed and "quota_exhausted" in failed[0]
 
 
 # ---------------------------------------------------------------- lease-aware retries (a slower GPU)
@@ -287,9 +361,16 @@ def test_installer_sandbox_and_safety() -> None:
     s = (SPARK / "install_spark_workers.sh").read_text(encoding="utf-8")
     for d in ("ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "NoNewPrivileges=yes", "MemorySwapMax=0", "MemoryMax=48G",
               "MemoryMax=1G", "MemoryMax=52G", "Slice=pricechat.slice", "OOMScoreAdjust=700", "OOMScoreAdjust=300", "CPUQuota=",
-              "ReadWritePaths=$STATE -$GATE", "RestartPreventExitStatus=2", "read -r -s", "--check-only", "--uninstall", "--rotate-token",
-              "InaccessiblePaths=", "/run/kiwi-owner", "heavy.lock"):
+              "ReadWritePaths=$STATE\n", "RestartPreventExitStatus=2", "read -r -s", "--check-only", "--uninstall", "--rotate-token",
+              "InaccessiblePaths=", "/run/kiwi-owner",
+              # GPU admission: the Spark's one broker; the installer refuses to go on without it
+              "BROKER_SOCK=/run/vortex-gpu/broker.sock", "SupplementaryGroups=$GPU_CLIENTS", "usermod -aG $GPU_CLIENTS $U",
+              "VORTEX_GPU_BROKER=$BROKER_SOCK", 'die gpu_broker "group $GPU_CLIENTS missing'):
         assert d in s, d
+    # the retired file gate is not created any more (a second GPU arbiter beside the broker)
+    for gone in ("heavy.lock", "PCW_GATE_DIR", "spark-gate.conf\" > ", "-$GATE"):
+        assert gone not in s, gone
+    assert not (SPARK / "kiwi-shared-gate.patch").exists()
     low = s.lower()
     for bad in ("restart ollama", "ollama.service.d", "systemctl stop ollama", "systemctl restart ollama", "git stash",
                 "api-production-b1be", "vortex.service"):
@@ -325,3 +406,49 @@ def test_a_job_that_would_evict_a_model_is_handed_back(monkeypatch: pytest.Monke
     assert o.would_evict("gemma3:12b") is None  # already resident: nothing is evicted
     monkeypatch.setenv("INTEL_MAX_LOADED", "4")
     assert o.would_evict("qwen3.8:27b") is None
+
+
+# ---------------------------------------------------------------- the isolation check's broker probe
+
+
+def _fake_broker(tmp_path: Path, answer: bytes) -> tuple[str, Any]:
+    import socket
+    import threading
+
+    path = str(tmp_path / "b.sock")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(path)
+    srv.listen(1)
+
+    def serve() -> None:
+        c, _ = srv.accept()
+        with c:
+            c.recv(4096)
+            c.sendall(answer)
+        srv.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return path, srv
+
+
+def _iso() -> Any:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pcw_isolation_check", SPARK / "isolation_check.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def test_isolation_probe_requires_the_broker_to_name_this_worker_pricechat(tmp_path: Path) -> None:
+    iso = _iso()
+    path, _ = _fake_broker(tmp_path, b'{"ok": true, "tenant": "pricechat", "protocol": 1}\n')
+    assert iso._broker_tenant(path) == ("pricechat", "")
+
+
+def test_isolation_probe_reports_the_owner_tenant_and_a_missing_broker(tmp_path: Path) -> None:
+    iso = _iso()
+    path, _ = _fake_broker(tmp_path, b'{"ok": true, "tenant": "owner"}\n')
+    assert iso._broker_tenant(path)[0] == "owner"  # the check then fails: gpu_broker_tenant needs "pricechat"
+    tenant, why = iso._broker_tenant(str(tmp_path / "none.sock"))
+    assert tenant is None and "cannot reach the GPU broker" in why

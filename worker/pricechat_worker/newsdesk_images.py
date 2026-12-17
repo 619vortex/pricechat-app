@@ -51,7 +51,7 @@ from pricechat_worker import spark_gate
 
 log = logging.getLogger("newsdesk_images")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.3.0"  # 1.3.0: Linux/DGX Spark runtime (spark_gate, lease-aware retries)
+VERSION = "1.4.0"  # 1.4.0: GPU units under Spark GPU broker leases (no unadmitted breaking renders); 1.3.0: Linux/DGX Spark runtime
 STOP = False
 CANVAS = (1536, 864)
 MAX_AI_AREA_PCT = 40.0  # extend: more invented scenery than this and the picture is no longer the photo
@@ -780,9 +780,11 @@ def main(argv: list[str] | None = None) -> int:
                      copy.get("seconds") or 0)
         try:
             deadline = claimed_at + lease_s - 20.0
-            # one heavy unit at a time across the Spark's tenants; breaking waits at most 120 s, then goes ahead regardless
+            # a Spark GPU broker lease for the unit (no-op off the Spark): breaking = class "service", ahead of batch; no lease
+            # within the wait = the job fails and the post uses its own visual (no work bypasses admission)
             wait = 120.0 if breaking else max(0.0, min(240.0, deadline - time.time() - 120.0))
-            with gate.heavy(wait, required=not breaking, stop=lambda: STOP):
+            with gate.heavy(wait, required=not breaking, stop=lambda: STOP, kind=f"image:{renderer.name}",
+                            label=f"newsdesk-{job['id']}"):
                 with gate.breaking("images") if breaking else nullcontext(False):
                     data, result = process(job, renderer, ocr, a.tries, deadline=deadline)
             if copy is not None:

@@ -29,7 +29,8 @@ ENVF=$ETC/worker.env
 TOK_INTEL=$ETC/intel.token.env
 TOK_IMAGES=$ETC/images.token.env
 SYSD=/etc/systemd/system
-GATE=/run/spark-gate
+BROKER_SOCK=/run/vortex-gpu/broker.sock   # the Spark's one GPU resource manager (619vortex/BRAIN gpu_broker.py, GPU_BROKER.md)
+GPU_CLIENTS=vortex-gpu-clients            # the broker's socket group; the broker knows $U by uid as tenant "pricechat"
 OWNER_RUN=/run/kiwi-owner
 OLLAMA=http://127.0.0.1:11434
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # worker/ of the checkout this installer comes from
@@ -231,8 +232,11 @@ for k,v in json.load(open(sys.argv[1]))["checks"].items(): print("%s=%s"%(k,v))'
   done
   [ $proven -gt 0 ] && row PASS iso:owner_ports_blocked "$proven owner loopback port(s) open for root, blocked for $U"
   $OPT/pricechat-firewall.sh status >/dev/null 2>&1 && row PASS iso:firewall_rules "PRICECHAT_WORKER_OUT chain active" || row FAIL iso:firewall_rules "firewall chain missing"
-  [ -e $GATE/heavy.lock ] && row PASS shared_gate "$GATE (heavy.lock, breaking flags); owner flag $OWNER_RUN/busy $([ -e $OWNER_RUN/busy ] && echo SET || echo clear)" \
-    || row WARN shared_gate "$GATE missing (systemd-tmpfiles --create /etc/tmpfiles.d/spark-gate.conf)"
+  if [ -S $BROKER_SOCK ] && getent group $GPU_CLIENTS >/dev/null; then
+    row PASS gpu_broker "$BROKER_SOCK (group $GPU_CLIENTS); owner flag $OWNER_RUN/busy $([ -e $OWNER_RUN/busy ] && echo SET || echo clear)"
+  else
+    row FAIL gpu_broker "the GPU broker is not running: install it first (619vortex/BRAIN docs/platform/GPU_BROKER.md); no GPU work runs without it"
+  fi
 }
 
 svc_log() { # the journal of the unit's CURRENT run only
@@ -285,6 +289,8 @@ fi
 for g in sudo admin wheel docker adm lxd libvirt disk video render kiwi-worker; do
   id -nG $U | tr ' ' '\n' | grep -qx $g && gpasswd -d $U $g >/dev/null 2>&1 || true
 done
+getent group $GPU_CLIENTS >/dev/null || die gpu_broker "group $GPU_CLIENTS missing: install the Spark GPU broker first (619vortex/BRAIN docs/platform/GPU_BROKER.md)"
+usermod -aG $GPU_CLIENTS $U
 row PASS user "$U (uid $(id -u $U)) groups: $(id -nG $U)"
 install -d -o $U -g $U -m 0750 $STATE $HF $STATE/cache
 install -d -o root -g $U -m 0750 $ETC
@@ -411,15 +417,14 @@ if [ $WANT_IMAGES = 1 ]; then
   else row PASS token:images "kept the existing token"; fi
 fi
 
-# 3f. the shared gate + owner flag directories (tmpfiles: recreated at every boot)
-printf 'd %s 0775 root %s -\nf %s/heavy.lock 0644 root root -\n' "$GATE" "$U" "$GATE" > /etc/tmpfiles.d/spark-gate.conf
-systemd-tmpfiles --create /etc/tmpfiles.d/spark-gate.conf >/dev/null 2>&1 || { install -d -m 0775 -o root -g $U $GATE; touch $GATE/heavy.lock; chmod 0644 $GATE/heavy.lock; }
+# 3f. GPU admission is the broker's (no file gate any more: an earlier version's /run/spark-gate is retired) + the owner flag dir
+rm -f /etc/tmpfiles.d/spark-gate.conf; rm -rf /run/spark-gate
 if [ ! -f /etc/tmpfiles.d/kiwi-owner.conf ]; then   # the Kiwi installer writes the same file with the same line
   fo="${OWNER:-root}"; id "$fo" >/dev/null 2>&1 || fo=root
   printf 'd %s 0755 %s %s -\n' "$OWNER_RUN" "$fo" "$fo" > /etc/tmpfiles.d/kiwi-owner.conf
   systemd-tmpfiles --create /etc/tmpfiles.d/kiwi-owner.conf >/dev/null 2>&1 || install -d -m 0755 -o "$fo" -g "$fo" "$OWNER_RUN"
 fi
-row PASS shared_gate "$GATE: heavy.lock (flock, shared with Kiwi), breaking.* (written by $U only); owner flag $OWNER_RUN/busy"
+row PASS gpu_broker "$U leases GPU time from $BROKER_SOCK (tenant pricechat); owner flag $OWNER_RUN/busy"
 
 # 3g. probes + firewall config (root-written)
 DNS="$(awk '/^nameserver/{print $2}' /etc/resolv.conf | tr '\n' ' ')"
@@ -427,15 +432,15 @@ case " $DNS " in *" 127.0.0.53 "*) ;; *) [ -e /run/systemd/resolve/stub-resolv.c
 printf 'DNS_SERVERS="%s"\nOLLAMA_PORT=11434\n' "$DNS" > $ETC/firewall.conf; chmod 0644 $ETC/firewall.conf
 GW="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
 LPORTS="$(ss -Htln 2>/dev/null | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | grep -vxE '11434|53' | tr '\n' ' ' || true)"
-python3 - "$ETC/probes.json" "$OWNER_HOME" "$VORTEX_REPO" "$GW" "$LPORTS" "$DNS" "$SERVER" "$GATE" <<'PY'
+python3 - "$ETC/probes.json" "$OWNER_HOME" "$VORTEX_REPO" "$GW" "$LPORTS" "$DNS" "$SERVER" "$BROKER_SOCK" <<'PY'
 import json, sys
-out, home, repo, gw, ports, dns, api, gate = sys.argv[1:9]
+out, home, repo, gw, ports, dns, api, broker = sys.argv[1:9]
 deny = [p for p in [home, repo] if p] + ([repo + "/" + n for n in (".env", "agents.json", "memory", ".git/config")] if repo else [])
 deny += ["/root", "/etc/shadow", "/etc/kiwi-worker", "/var/lib/kiwi-worker"]
 lan = [h for h in [gw] + dns.split() if h and not h.startswith("127.") and ":" not in h]
 json.dump({"deny_read": deny, "deny_write": ["/opt/pricechat-worker", "/etc", "/usr", "/home", "/run/kiwi-owner"],
            "loopback_ports": sorted({int(p) for p in ports.split() if p.isdigit()}), "lan_hosts": lan, "api_url": api,
-           "ollama_url": "http://127.0.0.1:11434", "state_dir": "/var/lib/pricechat-worker", "gate_dir": gate}, open(out, "w"), indent=1)
+           "ollama_url": "http://127.0.0.1:11434", "state_dir": "/var/lib/pricechat-worker", "gpu_broker": broker}, open(out, "w"), indent=1)
 PY
 chmod 0644 $ETC/probes.json
 
@@ -456,8 +461,9 @@ IPALLOW="localhost"; for ns in $DNS; do case "$ns" in 127.*) ;; *) IPALLOW="$IPA
 SANDBOX="User=$U
 Group=$U
 WorkingDirectory=$OPT
-Environment=PYTHONPATH=$OPT/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=$STATE XDG_CACHE_HOME=$STATE/cache HF_HOME=$HF HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 PCW_GATE_DIR=$GATE PCW_OWNER_FLAG=$OWNER_RUN/busy PCW_PROBES=$ETC/probes.json
-ReadWritePaths=$STATE -$GATE
+Environment=PYTHONPATH=$OPT/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=$STATE XDG_CACHE_HOME=$STATE/cache HF_HOME=$HF HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 VORTEX_GPU_BROKER=$BROKER_SOCK PCW_OWNER_FLAG=$OWNER_RUN/busy PCW_PROBES=$ETC/probes.json
+ReadWritePaths=$STATE
+SupplementaryGroups=$GPU_CLIENTS
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

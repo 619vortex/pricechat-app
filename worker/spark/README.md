@@ -31,7 +31,7 @@ ollama ps
 systemctl show ollama -p Environment --value | tr ' ' '\n' | grep -E 'OLLAMA_(MAX_LOADED_MODELS|NUM_PARALLEL|KEEP_ALIVE|CONTEXT_LENGTH|HOST)=' || echo "ollama: default settings"
 ss -Htln | awk '{print $4}' | sort -u
 df -h /var/lib | tail -1; free -g | head -2
-id pricechat-worker 2>&1; ls -ld /run/kiwi-owner /run/spark-gate 2>&1
+id pricechat-worker 2>&1; ls -ld /run/kiwi-owner /run/vortex-gpu 2>&1; ls -l /run/vortex-gpu/broker.sock 2>&1
 ```
 
 **What you should see:**
@@ -77,7 +77,7 @@ git -C ~/pricechat-worker-src log --oneline -1; ls ~/pricechat-worker-src/worker
 
 **What you should see:**
 - One commit line.
-- `install_spark_workers.sh  isolation_check.py  kiwi-shared-gate.patch  pricechat-firewall.sh  README.md  requirements-*.txt`.
+- `install_spark_workers.sh  isolation_check.py  pricechat-firewall.sh  README.md  requirements-*.txt`.
 
 **Later updates:** run the same `read` / `export` lines, then
 `git -c credential.helper= -c credential.helper='!f(){ echo username=x-access-token; echo "password=$GH_PAT"; }; f' -C ~/pricechat-worker-src pull`,
@@ -117,7 +117,7 @@ sudo bash ~/pricechat-worker-src/worker/spark/install_spark_workers.sh
   - gives it its own venv in `/opt/pricechat-worker` (root-owned, read-only to the worker);
   - adds the egress firewall chain `PRICECHAT_WORKER_OUT`: only 127.0.0.1:11434, DNS, and 443 to public addresses;
   - adds systemd units in `pricechat.slice`;
-  - adds the shared gate `/run/spark-gate`.
+  - joins the GPU broker's client group `vortex-gpu-clients` (the broker must be installed first: the installer stops otherwise).
 - **Models:**
   - records which Ollama models were already there; those are **yours**, so it never sends them `keep_alive` or `num_ctx`;
   - runs `ollama pull qwen3.8:27b` (~17 GB) and `ollama pull nomic-embed-text` (~0.3 GB) **only if they are missing**. That only
@@ -255,9 +255,10 @@ Get-ScheduledTask -TaskName "Price Chat Intel Worker", "Price Chat News Desk GPU
 ```
 
 **Pause Price Chat for your own heavy work:**
-- `touch /run/kiwi-owner/busy` is the same flag the Kiwi worker uses. It stops Kiwi claims and Price Chat's batch picture renders.
-- `rm /run/kiwi-owner/busy` resumes them.
-- The flag also expires 15 minutes after its last touch.
+- `touch /run/kiwi-owner/busy` is read by the GPU broker: it grants no new lease to any customer tenant (Kiwi and Price Chat) while it
+  is fresh. Price Chat jobs that can't get a lease fail back to Railway's queue; pictures fall back to the post's own visual.
+- `rm /run/kiwi-owner/busy` resumes them. The flag also expires 15 minutes after its last touch.
+- Or, from your Vortex: `python3 -c "import gpu_lease_client as g; g.pause(True, ttl_s=3600)"` (owner only; `g.pause(False)` resumes).
 
 ---
 
@@ -287,24 +288,30 @@ The Spark has 128 GB of unified memory, shared by the CPU and GPU.
 - The intel worker also refuses a job instead of loading its model when Ollama already holds `OLLAMA_MAX_LOADED_MODELS` models, so it
   never evicts yours.
 
-### The shared gate (one mechanism, the Kiwi worker's)
+### GPU admission: the Spark's GPU broker (one resource manager for every tenant)
 
-- **`/run/kiwi-owner/busy`** is the owner flag (Kiwi's, unchanged).
-  - It pauses **batch** work of every tenant: Kiwi claims, and Price Chat's picture claims.
-  - It does not pause intel jobs, which are small and run on an already-loaded model.
-- **`/run/spark-gate/heavy.lock`** is an flock.
-  - One heavy GPU unit at a time across Price Chat's pictures and Kiwi's `image.generate`.
-  - A breaking picture waits at most 120 s for it. A batch picture fails back to Railway's queue if the lock doesn't come free in
-    time.
-- **`/run/spark-gate/breaking.*`** is touched while breaking work runs: intel jobs with priority `breaking`, and klein pictures.
-  - It goes stale after 120 s.
-  - Batch work doesn't **start** a new unit while it is fresh: Qwen slot renders, Kiwi `image.generate` and `doc.analyze`.
-  - A writer may hold it at most 40 % of any hour, and a waiting batch worker claims one job anyway after 15 minutes, so batch is never
-    starved.
-- **Kiwi's side** is a small, compatible change to `kiwi_worker/gpu.py`: `kiwi-shared-gate.patch` in this folder. It is uncommitted
-  in `D:/vx/kw-int`.
-  - Without `/run/spark-gate`, Kiwi behaves exactly as before.
-  - Kiwi customer chat is never held by it.
+Owner decision 2026-12-17: `gpu_lease` (619vortex/BRAIN `gpu_broker.py`, `docs/platform/GPU_BROKER.md`) is the single resource
+manager on the Spark, for the owner's Vortex, Kiwi and Price Chat. No worker bypasses its admission. The earlier file gate
+(`/run/spark-gate`, its `heavy.lock` and `breaking.*` flags, and `kiwi-shared-gate.patch`) is retired; the installer removes it.
+
+- **Identity:** the broker listens on `/run/vortex-gpu/broker.sock` (group `vortex-gpu-clients`) and knows the caller by its uid
+  (`SO_PEERCRED`): `pricechat-worker` is tenant `pricechat`. Nothing the worker sends can change that. The isolation check proves it
+  (`iso:gpu_broker_tenant` must answer `pricechat`).
+- **Every GPU job takes a lease** (`worker/pricechat_worker/spark_gate.py`, over the vendored `gpu_lease_client.py`):
+  - pictures: one lease per unit, sized `image:qwen` 46080 MB or `image:klein` 18432 MB;
+  - intel: one lease per job, `llm` 1024 MB (its model is resident in Ollama);
+  - breaking work (klein pictures, intel jobs with priority `breaking`) asks for class `service`, everything else `batch`. The broker
+    serves `service` first, ages waiters so nothing starves, and always puts the owner first.
+  - Leases are renewed in the background and released at the end; a crashed process's socket closes and the broker ends its lease.
+  - Sizes can be tuned with `PCW_GPU_MEM_MB_<KIND>` (e.g. `PCW_GPU_MEM_MB_IMAGE_QWEN=44000`) in `/etc/pricechat-worker/worker.env`.
+- **No lease, no work.** If no lease comes in time (breaking pictures wait up to 120 s), or the broker refuses (`mem_cap`,
+  `quota_exhausted`, owner pause) or isn't reachable, the job fails back to Railway's queue; a picture then uses the post's own visual.
+  The old gate let breaking pictures render without the lock after 120 s; that bypass is gone.
+- **The broker's tenant config** (`/etc/vortex-gpu/tenants.json`, root-owned) sets Price Chat's limits. Its `mem_cap_mb` must be at
+  least **46080** (Qwen-Image's lease), or every Qwen picture is refused (`mem_cap`). The example file in BRAIN ships 24576.
+- **Owner busy:** the broker reads `/run/kiwi-owner/busy` itself; while it is fresh no customer lease is granted. The workers also
+  read it only to avoid claiming a job that would just wait.
+- **Off the Spark** (the Windows PC, tests, `PCW_GATE=off`) none of this runs and the workers behave as before.
 
 ### Lease safety (checked in `backend/app`, commit 734f039)
 

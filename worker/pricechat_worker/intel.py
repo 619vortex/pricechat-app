@@ -52,7 +52,7 @@ from pricechat_worker import ollama_guard, spark_gate
 
 log = logging.getLogger("intel")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.5.0"  # 1.5.0: Linux/DGX Spark runtime (spark_gate, shared-model rule)
+VERSION = "1.6.0"  # 1.6.0: every job under a Spark GPU broker lease (spark_gate over gpu_lease_client); 1.5.0: Linux/DGX Spark runtime
 STOP = False
 
 PREFIX = "/api/intel-worker"
@@ -467,16 +467,17 @@ class Worker:
             if (full := self.ollama.would_evict(want)) is not None:
                 raise JobError(full)
             try:
-                # breaking work raises the Spark's shared breaking flag while it runs: batch work of every tenant (Qwen slot pictures,
-                # Kiwi image.generate / doc.analyze) starts no new unit meanwhile (no-op off the Spark)
+                # every job runs under a Spark GPU broker lease (no-op off the Spark): breaking = class "service", served ahead of
+                # batch work of every tenant; no lease within the wait = the job fails (no work bypasses admission)
                 with self.gate.breaking("intel") if job.get("priority") == "breaking" else contextlib.nullcontext(False):
-                    result = do_job(job, self.ollama, self.cfg, timeout=max(5.0, left - 5.0))
+                    with self.gate.lease("llm", timeout=min(60.0, max(1.0, left - LEASE_MARGIN_S)), label=f"intel-{jid}"):
+                        result = do_job(job, self.ollama, self.cfg, timeout=max(5.0, lease_left(job) - 5.0))
             except httpx.TimeoutException:
                 self.guard.timed_out()
                 raise
             self.guard.ok()
-        except (JobError, httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
-            msg = str(exc) if isinstance(exc, JobError) else f"{type(exc).__name__}: {exc}"
+        except (JobError, spark_gate.GateBusy, httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            msg = str(exc) if isinstance(exc, (JobError, spark_gate.GateBusy)) else f"{type(exc).__name__}: {exc}"
             log.warning("job %s (%s) failed: %s", jid, job.get("kind"), msg)
             self.failed += 1
             self._report_fail(job, msg)
