@@ -43,6 +43,15 @@ echo "Deploying $(git log --oneline -1) (production had ${prev:-nothing recorded
 if [ "$via" = api ]; then
   python "$root/scripts/railway_api.py" preflight || { echo "Refused: fix the Railway service settings above first (nothing was deployed)." >&2; exit 1; }
 fi
+# 2026-12-17: the target must be production (pricechat / api / production). Two stray "backend" projects ran the whole scheduler for weeks
+# after CLI uploads from unlinked worktrees. api: the live target is checked (railway_api.py up checks it again); cli: the folder's link.
+if [ "$part" != "--frontend-only" ]; then
+  if [ "$via" = api ]; then
+    python "$root/scripts/railway_api.py" check-target || { echo "Refused: the deploy target is not production (nothing was deployed)." >&2; exit 1; }
+  elif [ "$via" != actions ]; then  # the CLI route
+    python "$root/scripts/railway_api.py" check-link "$linked" || { echo "Refused: $linked is not linked to production (nothing was deployed)." >&2; exit 1; }
+  fi
+fi
 if [ "$part" != "--frontend-only" ]; then
   if [ "$via" = api ]; then
     good="$(python "$root/scripts/railway_api.py" last-good | tr -d '\r')"

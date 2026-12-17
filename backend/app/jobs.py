@@ -1394,6 +1394,16 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
 
         specs.append(JobSpec("intel.shadow", "Intelligence: semantic gate shadow", "Fills in what the shared semantic gate would have decided for the candidates both lanes judged, from finished analyses. Shadow only: never publishes, holds or rejects",
                              300, intel_shadow, initial_delay_seconds=60, timeout_seconds=120))
+    if s.datasources_collect_enabled:  # Admin › Data Sources: sources added in Admin, collected when due. OFF by default (not registered)
+        async def datasources_collect(ctx: JobContext) -> dict[str, Any]:
+            import asyncio
+
+            from app.datasources import collect
+
+            return await asyncio.to_thread(collect.run_due, ctx.db, s)
+
+        specs.append(JobSpec("datasources.collect", "Data Sources: scheduled collection", "Every minute: collects the sources added in Admin › Data Sources whose schedule is due (enabled, test passed, licence allows internal use) into Market Memory. Built-in sources keep their own jobs. Never publishes",
+                             60, datasources_collect, initial_delay_seconds=120, timeout_seconds=300))
     if s.growth_collect_enabled:  # Growth Engine G0 Market Memory: OFF by default, and then not even registered (docs/growth/)
         async def growth_collect(ctx: JobContext) -> dict[str, Any]:
             import asyncio
@@ -1454,6 +1464,34 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "a friendly question (shadow: drafts only). Never the same person within 60 days; never a DM or a follow-up; opt-out "
                              "by button or /reconnect_off. Tracks replies and returns for 7 days",
                              300, reconnect_tick, initial_delay_seconds=240, timeout_seconds=120))
+    if s.intel_investigate != "off":  # the investigation loop (app/intel/investigate): OFF by default, then not even registered
+        async def intel_investigate(ctx: JobContext) -> dict[str, Any]:
+            import asyncio
+
+            from app.intel import investigate
+
+            return await asyncio.to_thread(investigate.tick, ctx.db, s, ctx.now)
+
+        specs.append(JobSpec("intel.investigate", "Investigations (shadow)", "Every 5 minutes: opens a case for each detected anomaly (discovery's "
+                             "market and official-series findings once a day, official releases, the market lane's confirmed moves), then advances "
+                             "up to six open cases: plan -> tool calls (official data, SEC filings, release calendars, Hyperliquid as internal "
+                             "evidence) -> evidence -> catalyst rule -> every number recomputed from a fresh read -> a draft with its chart and "
+                             "licence verdict for Admin review. Planner: the intel.think worker when one answers, else deterministic. Never publishes",
+                             300, intel_investigate, initial_delay_seconds=600, timeout_seconds=600))
+    if s.originals_discovery != "off":  # X originals discovery (app/growth/discovery): OFF by default, then not even registered
+        async def growth_discovery(ctx: JobContext) -> dict[str, Any]:
+            import asyncio
+
+            from app.growth import discovery
+
+            day = ctx.now.date().isoformat()
+            if ctx.trigger != "manual" and (ctx.now.hour < 3 or discovery.LAST_RUN.get("day") == day):
+                return {"skipped": "once a day, after 03:00 UTC"}
+            discovery.LAST_RUN["day"] = day
+            return await asyncio.to_thread(discovery.run_job, ctx.db, s, ctx.now)
+
+        specs.append(JobSpec("growth.discovery", "Originals discovery", "Hourly: once a day (after 03:00 UTC) reads public-domain primary data (FRED public-domain series, U.S. Treasury, SEC EDGAR filings), runs every detector, the fact gate, the originality rubric and the licence gate, and ranks a slate of original stories. shadow: the slate stays in this result; slate: the best are queued in Admin › X › Originals for approval. Never publishes",
+                             3600, growth_discovery, initial_delay_seconds=1800, timeout_seconds=1800))
     if s.growth_center_mode == "on":  # Growth Center, measurement only (app/growth_center): not even registered while off
         async def growth_center_tick(ctx: JobContext) -> dict[str, Any]:
             from app.growth_center import service as gc

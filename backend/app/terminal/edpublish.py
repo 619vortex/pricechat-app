@@ -58,14 +58,14 @@ def armed(settings: Any, state: dict[str, Any], now: datetime) -> tuple[bool, st
 
 def _credit(d: EdDecision) -> dict[str, Any] | None:
     """The source we would credit: an official / primary one first, then a news outlet whose terms permit commercial reuse."""
-    from app.newsdesk import sources as nds
+    from app.datasources import licence, registry
 
     srcs = [m for m in (d.sources or []) if m.get("kind") != "benchmark"]
     for m in srcs:
         if int(m.get("tier", 2)) == 0 or m.get("kind") == "primary":
             return m
-    for m in srcs:
-        if nds.FEED_LICENCE.get(str(m.get("name") or "").strip()) == nds.PERMITTED:
+    for m in srcs:  # the one licence gate: the outlet's terms permit commercial reuse with credit (FEED_LICENCE "permitted")
+        if licence.allowed(registry.feed_key(m.get("name")), "publish"):
             return m
     return None
 

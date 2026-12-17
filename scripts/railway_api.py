@@ -14,6 +14,15 @@ unless asked for one named variable.
   python scripts/railway_api.py up <commit>              upload backend/ of <commit> (git archive) = `railway up backend --path-as-root`
   python scripts/railway_api.py wait <id> [--migrations] follow it until SUCCESS / FAILED, then check startup, migrations and health
   python scripts/railway_api.py rollback <deployment id> redeploy an earlier deployment (Railway's own rollback)
+  python scripts/railway_api.py check-target             read only: PROJECT/SERVICE/ENVIRONMENT are pricechat/api/production (exit 1 if not)
+  python scripts/railway_api.py check-link [dir]         read only: the Railway CLI link that applies to dir (default: cwd) is production
+
+2026-12-17 incident: two stray Railway projects, both named "backend" (b894e0b2 from 11-10, 2d8d241f from 11-19), each ran a full copy
+of the backend and its whole scheduler for weeks (~$21.5 a month), because a bare CLI upload ran in a worktree that wasn't linked to
+production (the CLI then deploys to whatever that folder is linked to, or offers to create a project). Both were deleted on 2026-12-17.
+Now `up` refuses unless the target answers as project "pricechat" / service "api" / environment "production" with the ids below, and
+deploy-production.sh's CLI route runs `check-link` first. The backend itself also refuses to run jobs on any other Railway service
+(backend/app/scheduler/instance.py). docs/ops/railway-deploy-guard.md.
 
 2026-12-01 incident: the service's Custom Start Command and Pre-Deploy Command had been set to "github-actions-deploy" in the Railway
 dashboard, so every new deploy failed ("command not found") while the old one kept serving. `preflight` refuses a deploy when the start
@@ -114,10 +123,96 @@ def last_good() -> dict | None:
     return next((d for d in deployments(20) if d["status"] == "SUCCESS"), None)
 
 
+# --- deploy target guard (2026-12-17) ------------------------------------------------------------------------------------------------
+
+PRODUCTION_NAMES = {"project": "pricechat", "service": "api", "environment": "production"}
+PRODUCTION_IDS = {"project": "c2a48c3b-60de-4eec-80a3-1e7cf5ff3e26", "service": "31aa4104-6d97-471f-b6cf-d7ab27633767",
+                  "environment": "7c06bad6-768e-4625-9a69-7251e6225a89"}  # pinned separately from PROJECT/SERVICE/ENVIRONMENT on purpose
+KNOWN_STRAYS = {"b894e0b2-51ba-4eba-9062-e03d56a17228": "stray 'backend' (11-10, deleted 12-17)",
+                "2d8d241f-56ba-4ad9-b0fa-aa04573e6d23": "stray 'backend' (11-19, deleted 12-17)"}
+
+
+def ids_problems(project: str = PROJECT, service: str = SERVICE, environment: str = ENVIRONMENT) -> list[str]:
+    """The ids this script would deploy to must be production's (catches an edited constant or a copied script)."""
+    got = {"project": project, "service": service, "environment": environment}
+    out = [f"{k} id is {v!r}, production's is {PRODUCTION_IDS[k]!r}" for k, v in got.items() if v != PRODUCTION_IDS[k]]
+    out += [f"{v} is a known stray project: {KNOWN_STRAYS[v]}" for v in got.values() if v in KNOWN_STRAYS]
+    return out
+
+
+def env_problems(env: dict | None = None) -> list[str]:
+    """Railway variables in THIS shell that point somewhere else (the CLI honours RAILWAY_PROJECT_ID / RAILWAY_SERVICE_ID ...)."""
+    env = os.environ if env is None else env
+    keys = {"RAILWAY_PROJECT_ID": "project", "RAILWAY_SERVICE_ID": "service", "RAILWAY_ENVIRONMENT_ID": "environment"}
+    return [f"{k}={env[k]} in this shell is not production's {PRODUCTION_IDS[w]}" for k, w in keys.items()
+            if env.get(k, "").strip() and env[k].strip() != PRODUCTION_IDS[w]]
+
+
+def target_info() -> dict:
+    """Read only: what PROJECT is, and its services and environments (names and ids)."""
+    q = ("query($p:String!){project(id:$p){id name services{edges{node{id name}}} environments{edges{node{id name}}}}}")
+    pr = gql(q, {"p": PROJECT})["project"]
+    return {"project": {"id": pr["id"], "name": pr["name"]},
+            "services": [e["node"] for e in pr["services"]["edges"]], "environments": [e["node"] for e in pr["environments"]["edges"]]}
+
+
+def target_problems(info: dict, project: str = PROJECT, service: str = SERVICE, environment: str = ENVIRONMENT) -> list[str]:
+    """[] when the live target is pricechat / api / production with the pinned ids."""
+    out = ids_problems(project, service, environment)
+    pr = info.get("project") or {}
+    if pr.get("id") != project or pr.get("name") != PRODUCTION_NAMES["project"]:
+        out.append(f"project {pr.get('id')!r} is named {pr.get('name')!r}; expected {PRODUCTION_NAMES['project']!r}")
+    svc = next((x for x in info.get("services") or [] if x.get("id") == service), None)
+    if svc is None or svc.get("name") != PRODUCTION_NAMES["service"]:
+        out.append(f"service {service} is {svc.get('name') if svc else 'not in this project'!r}; expected {PRODUCTION_NAMES['service']!r}")
+    env = next((x for x in info.get("environments") or [] if x.get("id") == environment), None)
+    if env is None or env.get("name") != PRODUCTION_NAMES["environment"]:
+        out.append(f"environment {environment} is {env.get('name') if env else 'not in this project'!r}; expected 'production'")
+    return out
+
+
+def _norm(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path.replace("\\", "/"))).rstrip("\\/")
+
+
+def link_for(path: str, projects: dict) -> tuple[str, dict] | None:
+    """The Railway CLI link that applies to `path`: the folder's own, else its nearest linked parent (as the CLI resolves it)."""
+    links = {_norm(k): (k, v) for k, v in (projects or {}).items()}
+    cur = _norm(os.path.abspath(path))
+    while True:
+        if cur in links:
+            return links[cur]
+        parent = _norm(os.path.dirname(cur))
+        if parent == cur or not parent:
+            return None
+        cur = parent
+
+
+def link_problems(path: str, config: dict | None = None) -> list[str]:
+    """[] when a CLI upload from `path` would go to production (reads ~/.railway/config.json's "projects": ids only, no tokens)."""
+    if config is None:
+        config = json.load(open(CONFIG, encoding="utf-8"))
+    hit = link_for(path, config.get("projects") or {})
+    if hit is None:
+        return [f"{path} is not linked to any Railway project: a bare CLI upload here would offer to create a NEW project (that is "
+                "how the 11-10 and 11-19 strays were made). Use scripts/deploy-production.sh"]
+    where, link = hit
+    out = ids_problems(link.get("project", ""), link.get("service") or "", link.get("environment", ""))
+    return [f"the link at {where} ({link.get('name')!r}): {p}" for p in out]
+
+
+def check_target() -> None:
+    problems = env_problems() + target_problems(target_info())
+    if problems:
+        raise SystemExit("Refused (deploy target is not production):\n" + "\n".join(problems))
+
+
 def up(commit: str) -> str:
-    """Upload backend/ at `commit` as the build context (only tracked files: git archive), as `railway up backend --path-as-root`."""
+    """Upload backend/ at `commit` as the build context (only tracked files: git archive), the API equivalent of the CLI upload with
+    --path-as-root. Refuses unless the target is production (check_target, read only) - 2026-12-17."""
     import subprocess
 
+    check_target()
     tar = subprocess.run(["git", "-C", REPO, "archive", "--format=tar.gz", f"{commit}:backend"], capture_output=True, check=True).stdout
     url = f"https://backboard.railway.com/project/{PROJECT}/environment/{ENVIRONMENT}/up?serviceId={SERVICE}"
     req = urllib.request.Request(url, data=tar, method="POST", headers={"Authorization": "Bearer " + token(), "Content-Type": "multipart/form-data",
@@ -186,6 +281,13 @@ def main(argv: list[str]) -> None:
         print(d["id"] if d else "")
     elif cmd == "up":
         print(up(argv[1]))
+    elif cmd == "check-target":
+        check_target()
+        print("target ok: pricechat / api / production")
+    elif cmd == "check-link":
+        problems = env_problems() + link_problems(argv[1] if len(argv) > 1 else os.getcwd())
+        print("\n".join(problems) if problems else "link ok: production (pricechat / api / production)")
+        raise SystemExit(1 if problems else 0)
     elif cmd == "wait":
         ok, why = wait(argv[1], migrations="--migrations" in argv)
         print(("ok: " if ok else "FAILED: ") + why)

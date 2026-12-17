@@ -227,8 +227,9 @@ def test_job_is_skipped_while_off(client: TestClient) -> None:
     from app.jobs import build_jobs
 
     names = {s.name for s in build_jobs(client.app.state.runtime)}
-    assert "newsdesk.benchmark" in names  # under newsdesk.: production's SCHEDULER_ONLY_JOBS runs it with no env change
-    assert client.post("/api/jobs/newsdesk.benchmark/run").json()["status"] == "skipped"
+    assert "newsdesk.benchmark" in names  # still registered (data and settings kept), but retired on 2026-12-17: never runs
+    out = client.post("/api/jobs/newsdesk.benchmark/run").json()
+    assert out["status"] == "disabled" and out["error"].startswith("Retired:")
 
 
 import pytest as _pytest_reads

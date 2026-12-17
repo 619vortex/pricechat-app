@@ -266,12 +266,13 @@ def flow(db: Session, now: datetime, *, growth: bool = True) -> dict[str, int]:
     if growth:
         try:
             from app.growth import detectors
+            from app.growth import sources as gsrc
             from app.growth.drafts import EXCLUDED
             from app.growth.memory import Memory
 
             found, _errors = detectors.run_all(Memory.from_db(db), None, only=sorted(EXCLUDED))
             for f in found:
-                cleared = bool(f.sources) and bool(f.publishable)
+                cleared = gsrc.publish_ok(list(f.sources))
                 try:
                     body = f.text() if f.templates else f.headline
                 except Exception:  # noqa: BLE001 - a template that can't be filled: the headline alone
@@ -341,10 +342,16 @@ def originals(db: Session, now: datetime) -> int:
     n = 0
     for d in db.scalars(select(GrDraft).where(GrDraft.status == "pending", GrDraft.created_at >= now - timedelta(hours=72))):
         names = [str(x.get("name") if isinstance(x, dict) else x) for x in (d.sources or [])]
-        cleared = bool(names) and all(gsrc.commercial_ok(x) for x in names)
+        cleared = gsrc.publish_ok(names)  # the one licence gate: a draft from an unconfirmed source (Hyperliquid) is internal, not pending
         head = str((d.finding or {}).get("headline") or d.text.split("\n")[0])[:300]
+        ver = (d.finding or {}).get("verification") or {}
+        disc = ver.get("by") == "discovery"
+        if disc:  # an originals-discovery draft: the post's own first line is the headline; its fact check and routing travel with it
+            head = d.text.split("\n")[0][:300]
+        extra = {"discovery": True, "routing": ver.get("routing") or {}, "fact_check_ok": bool((ver.get("fact_check") or {}).get("ok")),
+                 "series_name": ver.get("series")} if disc else {}
         if _add(db, f"gr:{d.id}:v{d.version}", "original", head, d.text, subject=str((d.finding or {}).get("subject") or ""),
-                facts={"draft": d.id, "calculation": d.calculation, "format": d.format}, sources=names, origin=f"gr_draft:{d.id}", cleared=cleared,
+                facts={"draft": d.id, "calculation": d.calculation, "format": d.format, **extra}, sources=names, origin=f"gr_draft:{d.id}", cleared=cleared,
                 score=float(d.score or 0) * 100 if (d.score or 0) <= 1 else float(d.score or 0), found_at=_utc(d.created_at) or now):
             n += 1
     return n
@@ -442,14 +449,19 @@ def series_number(db: Session, name: str) -> int:
 
 
 def confirmed_sources(settings: Any) -> set[str]:
-    raw = str(getattr(settings, "confirmed_data_sources", "") or "")
-    return {x.strip().lower() for x in raw.split(",") if x.strip()}
+    """The owner-confirmed sources (CONFIRMED_DATA_SOURCES + Admin › Data Sources confirmations): app.datasources.licence."""
+    from app.datasources import licence
+
+    return licence.effective_confirmed(settings)
 
 
 def rights_missing(r: TmFinding, settings: Any) -> list[str]:
-    """The sources behind it without confirmed redistribution rights (owner, 2026-11-30: none may be published until they are)."""
-    ok = confirmed_sources(settings)
-    return [str(x) for x in (r.sources or []) if str(x).lower() not in ok]
+    """The sources behind it without confirmed redistribution rights (owner, 2026-11-30: none may be published until they are). The one
+    licence gate (app.datasources.licence, use "publish"): terms cleared AND owner-confirmed, strictest wins; "SEC EDGAR" and "sec_edgar"
+    are the same source."""
+    from app.datasources import licence
+
+    return licence.rights_missing([str(x) for x in (r.sources or [])], settings)
 
 
 def x_text(r: TmFinding, number: int | None = None) -> str:
@@ -498,6 +510,24 @@ async def picture(db: Session, r: TmFinding, now: datetime, *, transport: Any = 
     title = r.headline or ""
     return await lanepictures.for_story(title, r.body or "", [], "markets" if move else "news", platform="telegram", db=db, now=now,
                                         transport=transport, reader=reader, key=f"finding:{r.id}", move=move)
+
+
+async def discovery_picture(db: Session, r: TmFinding) -> Any:
+    """A discovery original's picture is its own data chart (growth.graphics, the Finding's figures), never a photo or a headline card."""
+    from types import SimpleNamespace
+
+    from app.growth import graphics
+    from app.models.market_memory import GrDraft
+
+    d = db.get(GrDraft, int((r.facts or {}).get("draft") or 0))
+    if d is None or not d.chart:
+        return SimpleNamespace(ok=False, why="the draft's chart is missing", image=None, credit="", kind="", meta={}, preview=None)
+    try:
+        png, meta = graphics.render_graphic(d.chart, "x", d.finding)
+    except Exception as e:  # noqa: BLE001 - a chart that can't be drawn honestly is no picture
+        return SimpleNamespace(ok=False, why=f"chart: {type(e).__name__}", image=None, credit="", kind="", meta={}, preview=None)
+    return SimpleNamespace(ok=True, why="", image=png, credit="Price Chat", kind="chart", meta={"kind": "discovery_chart", **{k: v for k, v in meta.items()
+                           if isinstance(v, (str, int, float, bool))}}, preview=None)
 
 
 def _caption(r: TmFinding) -> tuple[str, str]:
@@ -559,6 +589,13 @@ async def approve(db: Session, settings: Any, client: Any, finding_id: int, who:
         return {"ok": False, "why": "a data source behind it isn't cleared for publication"}
     if str(getattr(settings, "terminal_findings_publish", "off")) != "telegram":
         return {"ok": False, "why": "publishing findings is off (TERMINAL_FINDINGS_PUBLISH)"}
+    disc = (r.facts or {}).get("discovery") is True
+    if disc:  # originals discovery (owner, 2026-12-17): its own routing flag, off by default, and only an eligible, fact-checked draft
+        if str(getattr(settings, "originals_price_updates", "off")) != "approved":
+            return {"ok": False, "why": "routing discovery originals to Price Updates is off (ORIGINALS_PRICE_UPDATES)"}
+        pu = ((r.facts or {}).get("routing") or {}).get("price_updates") or {}
+        if not (r.facts or {}).get("fact_check_ok") or not pu.get("eligible"):
+            return {"ok": False, "why": "not eligible for Price Updates: " + (", ".join(pu.get("why_not") or []) or "figures not recomputed from source")}
     if (stop := engine.emergency_stop(db)):
         return {"ok": False, "why": stop}
     if (why := recheck(db, r, now)):
@@ -577,7 +614,7 @@ async def approve(db: Session, settings: Any, client: Any, finding_id: int, who:
     if rights is None:
         return {"ok": False, "why": problem}
     s = tgl.settings_row(db)
-    pic = await picture(db, r, now)  # owner, 2026-12-04 (mandatory): no image, no publication. Never a headline card (owner, 2026-12-01)
+    pic = await (discovery_picture(db, r) if disc else picture(db, r, now))  # owner, 2026-12-04 (mandatory): no image, no publication. Never a headline card (owner, 2026-12-01)
     if not pic.ok:
         return {"ok": False, "why": f"no picture: {pic.why} (owner, 2026-12-04: no image, no publication)"}
     if pic.image and pic.credit:

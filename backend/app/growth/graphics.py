@@ -171,7 +171,10 @@ def _source(fd: dict[str, Any], m: dict[str, Any]) -> str:
     if not attr:
         attr = [str(m.get("source") or "")]
     as_of = fd.get("as_of") or m.get("as_of")
-    when = [f"as of {gfmt.day(date.fromisoformat(str(as_of)[:10]))} (daily, UTC)"] if as_of else []
+    if m.get("as_of_label"):  # a monthly statistic or a filing says what its date is ("latest month: Nov 2026"), never "daily"
+        when = [str(m["as_of_label"])]
+    else:
+        when = [f"as of {gfmt.day(date.fromisoformat(str(as_of)[:10]))} (daily, UTC)"] if as_of else []
     return " · ".join([a for a in attr if a] + when)
 
 

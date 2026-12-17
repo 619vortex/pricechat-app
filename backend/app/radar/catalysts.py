@@ -94,7 +94,19 @@ def parse_bea(body: dict[str, Any]) -> list[dict[str, Any]]:
 # reads with a bot challenge (403) and Tesla/Microsoft have no feed; we do not get around a challenge.
 EFTS_URL = "https://efts.sec.gov/LATEST/search-index"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
-SEC_UA = "PriceChatNewsDesk/1.0 (+https://pricechat.live)"
+SEC_UA = "PriceChatNewsDesk/1.0 (+https://pricechat.live)"  # the default; settings.sec_user_agent (env SEC_USER_AGENT) wins
+
+
+def sec_ua() -> str:
+    """The User-Agent for sec.gov (SEC fair access asks for a company name and a contact address): settings.sec_user_agent."""
+    try:
+        from app.config.settings import get_settings
+
+        return str(get_settings().sec_user_agent or SEC_UA)
+    except Exception:  # noqa: BLE001
+        return SEC_UA
+
+
 SEC_DOC = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
 EDGAR_MAX_DOCS = 20  # filings read per refresh (every 6 hours): well inside sec.gov's fair-access limits
 ANNOUNCE = re.compile(r"(will|to|plans to|expects to|intends to)\s+(report|release|announce|publish)[^.]{0,160}?results[^.]{0,200}?"
@@ -151,7 +163,7 @@ def parse_announcement(text: str) -> datetime | None:
 async def fetch_edgar_earnings(client: Any, now: datetime) -> list[dict[str, Any]]:
     """Recent 8-K filings that announce a results date, from companies the radar knows (an entity of type company), read from the filing."""
     # only companies the radar follows: their CIKs from SEC's own ticker file, matched on the company's name
-    t = await client.get(TICKERS_URL, headers={"User-Agent": SEC_UA}, timeout=20)
+    t = await client.get(TICKERS_URL, headers={"User-Agent": sec_ua()}, timeout=20)
     t.raise_for_status()
     first: dict[str, str] = {}  # SEC's file is ordered by size: the first filer named for a company is the company (not a fund of the same name)
     for v in (t.json() or {}).values():
@@ -164,7 +176,7 @@ async def fetch_edgar_earnings(client: Any, now: datetime) -> list[dict[str, Any
         for i in range(0, len(ciks), 50):
             q = {"q": phrase, "forms": "8-K", "ciks": ",".join(ciks[i:i + 50]), "dateRange": "custom",
                  "startdt": (now - timedelta(days=45)).strftime("%Y-%m-%d"), "enddt": now.strftime("%Y-%m-%d")}
-            r = await client.get(EFTS_URL, params=q, headers={"User-Agent": SEC_UA}, timeout=20)
+            r = await client.get(EFTS_URL, params=q, headers={"User-Agent": sec_ua()}, timeout=20)
             r.raise_for_status()
             hits += (r.json().get("hits") or {}).get("hits") or []
     out: list[dict[str, Any]] = []
@@ -181,7 +193,7 @@ async def fetch_edgar_earnings(client: Any, now: datetime) -> list[dict[str, Any
             continue
         url = SEC_DOC.format(cik=cik, acc=acc.replace("-", ""), doc=doc)
         try:
-            d = await client.get(url, headers={"User-Agent": SEC_UA}, timeout=20)
+            d = await client.get(url, headers={"User-Agent": sec_ua()}, timeout=20)
             d.raise_for_status()
         except Exception:  # noqa: BLE001 - one filing unreadable: skip it
             continue

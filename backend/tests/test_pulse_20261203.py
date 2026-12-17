@@ -524,8 +524,9 @@ def test_daily_report_section_only_when_pulse_is_on(db: Session, mode: Any) -> N
 
 def test_jobs_are_registered_and_skip_while_off(client: Any, mode: Any) -> None:
     mode("off")
-    assert client.post("/api/jobs/newsdesk.pulse/run").json()["status"] == "skipped"
-    assert client.post("/api/jobs/newsdesk.pulse_metrics/run").json()["status"] == "skipped"
+    for name in ("newsdesk.pulse", "newsdesk.pulse_metrics"):  # retired 2026-12-17 (app/scheduler/retired.py): registered, never run
+        out = client.post(f"/api/jobs/{name}/run").json()
+        assert out["status"] == "disabled" and out["error"].startswith("Retired:")
 
 
 def test_dashboard_route_shows_modes_measurements_and_recommended(client: Any, db: Session, mode: Any, own_words: None) -> None:

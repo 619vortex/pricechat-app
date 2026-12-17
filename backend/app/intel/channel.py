@@ -39,8 +39,10 @@ HEARTBEAT_FRESH = timedelta(seconds=60)
 LEASE = timedelta(seconds=120)
 MAX_CLAIM = 4
 WORKER_NAME = "Owner PC"
-KINDS = ("intel.analyze", "intel.embed", "growth.write", "editor.decide", "radar.think")  # radar.think: the Intelligence Radar (app/radar/pc.py), PC only, never cloud  # editor.decide: the AI editor (app/terminal/editor.py), shadow  # growth.write: the Growth Engine's Originals writer (app/growth/writer.py)
-CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide", "radar.think")  # answered by the PC's chat model with a JSON schema
+THINK_WORKER_NAME = "Spark (intel.think)"  # a second token (INTEL_THINK_TOKEN_SHA256) that may claim intel.think jobs ONLY
+KINDS = ("intel.analyze", "intel.embed", "growth.write", "editor.decide", "radar.think", "intel.think")  # radar.think: the Intelligence Radar (app/radar/pc.py), PC only, never cloud  # editor.decide: the AI editor (app/terminal/editor.py), shadow  # growth.write: the Growth Engine's Originals writer (app/growth/writer.py)
+# intel.think (2026-12-17): the investigator's next action (app/intel/think.py, docs/intel/THINK_CONTRACT.md); never answered by the cloud
+CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide", "radar.think", "intel.think")  # answered by the PC's chat model with a JSON schema
 GROWTH_TEXT_MAX = 1000
 PRIORITIES = ("breaking", "slot", "bulk")
 
@@ -79,13 +81,19 @@ def worker_for(db: Session, token: str | None, settings: Any = None) -> IntelWor
     """The worker this bearer token belongs to, or None (unknown, malformed, rotated out, or switched off)."""
     if not token or not token.startswith(TOKEN_PREFIX) or len(token) > 200:
         return None
-    configured = (_settings(settings).intel_worker_token_sha256 or "").strip().lower()
+    s = _settings(settings)
+    configured = (s.intel_worker_token_sha256 or "").strip().lower()
+    think_only = (getattr(s, "intel_think_token_sha256", None) or "").strip().lower()
     h = hash_token(token)
-    if not configured or not secrets.compare_digest(configured, h):
+    if configured and secrets.compare_digest(configured, h):
+        name = WORKER_NAME
+    elif think_only and secrets.compare_digest(think_only, h):
+        name = THINK_WORKER_NAME
+    else:
         return None
     w = db.scalar(select(IntelWorker).where(IntelWorker.token_hash == h))
     if w is None:  # first contact with the configured token: its record (heartbeat, off switch) is made now
-        w = IntelWorker(name=WORKER_NAME, token_hash=h, enabled=True, info={})
+        w = IntelWorker(name=name, token_hash=h, enabled=True, info={})
         db.add(w)
         try:
             db.commit()
@@ -193,9 +201,11 @@ def offer(job: IntelJob, nonce: str, settings: Any = None) -> dict[str, Any]:
         out.update({"system": prompt.SYSTEM, "user": prompt.user_message(str(p.get("title") or ""), str(p.get("summary") or ""),
                                                                           [str(o) for o in p.get("outlets") or []]),
                     "schema": prompt.json_schema(), "prompt_version": prompt.PROMPT_VERSION})
-    elif job.kind in ("growth.write", "editor.decide", "radar.think"):  # prompt and schema built when the job was queued (growth.writer / terminal.editor)
+    elif job.kind in ("growth.write", "editor.decide", "radar.think", "intel.think"):  # prompt and schema built when the job was queued (growth.writer / terminal.editor / intel.think)
         out.update({"system": str(p.get("system") or ""), "user": str(p.get("user") or ""), "schema": p.get("schema") or {},
                     "prompt_version": str(p.get("prompt_version") or "")})
+        if job.kind == "intel.think":  # native tool calling (scripts/intel_think_worker.py); a structured-output worker uses schema
+            out.update({"tools": p.get("tools") or [], "messages": p.get("messages") or []})
     else:
         out.update({"text": str(p.get("text") or ""), "purpose": p.get("purpose") or "document", "dim": int(_settings(settings).intel_embed_dim)})
     return out
@@ -215,6 +225,8 @@ def claim(db: Session, w: IntelWorker, n: int, now: datetime, settings: Any = No
     # 2026-12-01: the Intelligence Radar ("rd:" keys) comes last of all, and gets nothing at all while an AI editor decision is waiting
     editor_queued = db.scalar(select(IntelJob.id).where(IntelJob.kind == "editor.decide", IntelJob.status == "queued", IntelJob.route == "pc").limit(1))
     q = select(IntelJob).where(IntelJob.status == "queued", IntelJob.route == "pc")
+    if w.name == THINK_WORKER_NAME:  # the Spark's think-only token: investigator steps and nothing else
+        q = q.where(IntelJob.kind == "intel.think")
     if editor_queued is not None:
         q = q.where(or_(IntelJob.key.is_(None), ~IntelJob.key.like("rd:%")))
     candidates = list(db.scalars(
@@ -261,6 +273,12 @@ def validate_output(kind: str, output: Any, settings: Any = None) -> Any:
             return editor.validate(output)
         except ValueError as e:
             raise ChannelError(422, f"editor decision fails the schema ({e})") from e
+    if kind == "intel.think":  # the investigator's next action: shape only here; app.intel.think.validate checks tools, args and evidence ids
+        if not isinstance(output, dict) or len(json.dumps(output, default=str)) > 8000:
+            raise ChannelError(422, "intel.think output must be one JSON object (a tool call or a conclusion)")
+        if output.get("action") not in ("call", "conclude") and "name" not in output:
+            raise ChannelError(422, "intel.think output must be {\"action\": \"call\"|\"conclude\", ...} or a tool call")
+        return output
     if kind == "radar.think":  # the Intelligence Radar: a narrative's name or a contradiction's verdict (app.radar.pc.validate)
         from app.radar import pc
 

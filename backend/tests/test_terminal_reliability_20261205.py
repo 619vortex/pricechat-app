@@ -183,7 +183,7 @@ def test_experiments_with_their_jobs_off_are_reported_as_not_running(monkeypatch
     monkeypatch.setenv("SCHEDULER_DISABLED_JOBS", "newsdesk.editor,newsdesk.findings,newsdesk.radar,intel.tick,intel.shadow")
     get_settings.cache_clear()
     try:
-        assert feed.experiments_running() == {"editor": False, "findings": False, "benchmark": True, "radar": False}
+        assert feed.experiments_running() == {"editor": False, "findings": False, "benchmark": False, "radar": False}  # benchmark: retired 2026-12-17
     finally:
         monkeypatch.delenv("SCHEDULER_DISABLED_JOBS")
         get_settings.cache_clear()

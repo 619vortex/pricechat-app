@@ -494,9 +494,9 @@ def lane_records(db: Session, since: datetime) -> list[dict[str, Any]]:
 
 # ================================================================== the job
 
-async def _get(client: httpx.AsyncClient, url: str) -> tuple[Any, str | None]:
+async def _get(client: httpx.AsyncClient, url: str, headers: dict[str, str] | None = None) -> tuple[Any, str | None]:
     try:
-        r = await client.get(url, headers=UA, timeout=TIMEOUT, follow_redirects=True)
+        r = await client.get(url, headers=headers or UA, timeout=TIMEOUT, follow_redirects=True)
     except httpx.HTTPError as e:
         return None, type(e).__name__
     if r.status_code != 200:
@@ -527,7 +527,9 @@ async def read_sources(db: Session, client: httpx.AsyncClient, now: datetime, st
     found: list[dict[str, Any]] = []
 
     async def sec() -> None:
-        text, err = await _get(client, SEC_8K)
+        from app.radar.catalysts import sec_ua  # SEC fair access: settings.sec_user_agent (SEC_USER_AGENT)
+
+        text, err = await _get(client, SEC_8K, {**UA, "User-Agent": sec_ua()})
         if err:
             return _health(state, "sec", now, err)
         filings = parse_sec(text)

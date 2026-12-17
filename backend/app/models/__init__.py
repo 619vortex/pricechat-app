@@ -26,7 +26,7 @@ from app.models.members import (
 )
 from app.models.conversation import ConversationMessage
 from app.models.memory import Memory, MemoryEmbedding
-from app.models.routing import ModelRoute, ScheduledJob
+from app.models.routing import ModelRoute, ScheduledJob, SchedulerLease
 from app.models.safety import ActionLimit, SafetyPolicy
 from app.models.social import Interaction, SocialAccount, SocialPost
 from app.models.social_intel import (
@@ -67,6 +67,7 @@ __all__ = [
     "ModelRoute",
     "ProvenanceLink",
     "ScheduledJob",
+    "SchedulerLease",
     "TelegramBotState",
     "TelegramMessage",
     "TelegramMessageVector",
@@ -125,3 +126,5 @@ from app.models.pulse import PlCandidate, PlDecision, PlPost, PlState, PlSubscri
 from app.models.ai_consent import TgAiConsent, TgAiConsentEvent  # noqa: E402,F401  (Community AI consent 0147)
 from app.models.growth_center import GcJoin, GcLesson, GcLink, GcSalt, GcSignup, GcVisit, GcVisitor  # noqa: E402,F401  (Growth Center, measurement only, 0150)
 from app.models.kiwi import KiwiActiveDay, KiwiEvent, KiwiJob, KiwiNotify, KiwiUsage  # noqa: E402,F401  (Kiwi Services 0152, jobs 0153)
+from app.models.datasources import DataSource  # noqa: E402,F401  (Data Sources registry 0155)
+from app.models.investigations import InvCase, InvDraft, InvEvidence, InvStep  # noqa: E402,F401  (investigations 0156)

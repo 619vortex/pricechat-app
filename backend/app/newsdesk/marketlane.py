@@ -1054,6 +1054,10 @@ async def tick(db: Session, settings: Any, client: Any, now: datetime | None = N
     if first:
         first, more = confirm(first, second)
         problems.update(more)
+        if first and str(getattr(settings, "intel_investigate", "off") or "off") != "off":  # a case per confirmed move (own session; never
+            from app.intel.investigate import offer_lane_moves  # changes what this lane posts; errors are swallowed there)
+
+            offer_lane_moves(db, settings, first, now)
     holds = dict(state.get("hold") or {})
     for key, why in problems.items():
         holds[key] = {"until": _ts(now + HOLD_FOR), "why": why}

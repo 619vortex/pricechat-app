@@ -71,7 +71,7 @@ def problems(text: str, f: Finding, *, as_edited: bool = False) -> list[str]:
         return ["empty text"]
     if len(t) > MAX_LEN:
         out.append(f"{len(t)} characters (limit {MAX_LEN})")
-    if re.search(r"\{[a-z0-9_]+\}", t):
+    if re.search(r"\{[A-Za-z0-9_]+\}", t):
         out.append("an unfilled placeholder is left in the text")
     low = t.lower()
     for phrase in f.required_phrases():

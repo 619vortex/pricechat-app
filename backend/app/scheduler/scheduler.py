@@ -84,9 +84,15 @@ class JobOutcome:
 
 class Scheduler:
     def __init__(self, session_factory: sessionmaker[Session], specs: list[JobSpec], tick_seconds: float = 5.0,
-                 disabled: set[str] | None = None, alert: JobAlert | None = None) -> None:
+                 disabled: set[str] | None = None, alert: JobAlert | None = None, instance: Any = None, lease: Any = None) -> None:
         self.session_factory = session_factory
         self.alert = alert
+        # ops hygiene (2026-12-17): may this process run jobs at all (app/scheduler/instance.py), and the one-scheduler-per-database
+        # lease (app/scheduler/lease.py). Both None (tests, scripts): no guard, no lease, the old behaviour.
+        self.instance = instance
+        self.refused: str | None = None if instance is None or instance.authorised else instance.reason
+        self.lease = lease
+        self.standby = False  # True while another scheduler holds the lease: this one runs nothing
         # jobs that must never run in THIS process (SCHEDULER_DISABLED_JOBS), e.g. Telegram reading on a laptop while
         # production reads the same bot: neither on schedule, nor chained, nor by hand
         self.disabled = set(disabled or ())
@@ -178,7 +184,7 @@ class Scheduler:
 
     def request_run(self, name: str, delay_seconds: int = 5) -> None:
         """Bring a job's next run forward (used to chain pipeline stages). Never delays a job."""
-        if name not in self.specs or name in self.disabled:
+        if name not in self.specs or name in self.disabled or self.refused:
             return
         soon = utcnow() + timedelta(seconds=delay_seconds)
         if self.is_running(name):  # its row is rewritten when this run ends: remember the request until then
@@ -194,7 +200,16 @@ class Scheduler:
 
     async def run_job(self, name: str, trigger: str = "schedule") -> JobOutcome:
         spec = self.specs[name]
+        if self.refused:
+            return JobOutcome(name, "disabled", {}, f"This server may not run background jobs: {self.refused}")
+        if self.standby:
+            other = getattr(self.lease, "other", None) or "another scheduler"
+            return JobOutcome(name, "disabled", {}, f"Standby: {other} holds the scheduler lease for this database")
         if name in self.disabled:
+            from app.scheduler.retired import RETIRED_JOBS
+
+            if name in RETIRED_JOBS:
+                return JobOutcome(name, "disabled", {}, f"Retired: {RETIRED_JOBS[name]}")
             return JobOutcome(name, "disabled", {}, "Turned off on this server (SCHEDULER_DISABLED_JOBS)")
         lock = self._locks[name]
         if lock.locked():
@@ -389,9 +404,34 @@ class Scheduler:
                 logger.warning("Job %s's own loop stopped (%s); restarting it", name, type(exc).__name__ if exc else "cancelled")
             self._lanes[name] = asyncio.create_task(self._lane(name))
 
+    async def _hold_lease(self) -> bool:
+        """True while this scheduler may run jobs (no lease configured, or we hold it). Losing it stops the own-lane loops."""
+        if self.lease is None:
+            return True
+        held = await asyncio.to_thread(self.lease.hold)
+        self.standby = not held
+        if not held and self._lanes:
+            for task in self._lanes.values():
+                task.cancel()
+            await asyncio.gather(*self._lanes.values(), return_exceptions=True)
+            self._lanes = {}
+        return held
+
+    def status(self) -> dict[str, Any]:
+        """Role, lease and refusal reason, for the owner's health page (no secrets)."""
+        inst = self.instance
+        state = ("refused" if self.refused else "off" if self._loop_task is None else "standby" if self.standby else "running")
+        return {"state": state, "role": getattr(inst, "role", None), "authorised": None if inst is None else inst.authorised,
+                "reason": getattr(inst, "reason", None), "on_railway": getattr(inst, "on_railway", None),
+                "lease": self.lease.status() if self.lease is not None else None}
+
     async def _loop(self) -> None:
         while True:
             try:
+                if not await self._hold_lease():
+                    self.last_tick_at = utcnow()  # alive, deliberately idle
+                    await asyncio.sleep(self.tick_seconds)
+                    continue
                 self._ensure_lanes()
                 await self.tick()
                 self.last_tick_at = utcnow()
@@ -400,6 +440,8 @@ class Scheduler:
             await asyncio.sleep(self.tick_seconds)
 
     def start(self) -> None:
+        if self.refused:  # a stray / unauthorised copy: no rows written, no loop (main.py logs the one error line)
+            return
         self.sync_jobs()
         if self._loop_task is None:
             self._loop_task = asyncio.create_task(self._loop())
@@ -422,6 +464,8 @@ class Scheduler:
             task.cancel()
         if self._running:
             await asyncio.gather(*self._running, return_exceptions=True)
+        if self.lease is not None:
+            await asyncio.to_thread(self.lease.release)
 
 
 def _expected(exc: Exception) -> bool:

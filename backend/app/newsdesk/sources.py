@@ -216,9 +216,11 @@ def feeds_for(stored: list[dict[str, Any]], state: dict[str, Any]) -> list[dict[
     permit commercial reuse, FEED_LICENCE, plus COMPLIANT_FEEDS; a stored feed the audit doesn't name is left out until it is checked)."""
     stored = [f for f in stored if f.get("url") not in RETIRED_FEEDS]
     if state.get("feeds_policy") == "compliant":
+        from app.datasources import licence, registry  # the one licence gate (outlet terms permit reuse = FEED_LICENCE "permitted")
+
         out, have = [], set()
         for f in [*stored, *EXTRA_FEEDS, *WORLDMONITOR_FEEDS, *COMPLIANT_FEEDS]:
-            if f.get("url") not in have and licence_of(f) == PERMITTED:
+            if f.get("url") not in have and licence.allowed(registry.feed_key(f.get("name")), "publish"):
                 have.add(f.get("url"))
                 out.append(f)
         return out

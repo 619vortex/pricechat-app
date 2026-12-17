@@ -30,6 +30,8 @@ const TerminalNewsDesk = lazy(() => import("./pages/x/NewsDesk").then((m) => ({ 
 const TerminalTrending = lazy(() => import("./pages/x/TrendingTopics").then((m) => ({ default: m.TrendingTopics })));
 const WorldMonitorPage = lazy(() => import("./pages/WorldMonitorPage").then((m) => ({ default: m.WorldMonitorPage })));
 const IntelShadowPage = lazy(() => import("./pages/IntelShadowPage").then((m) => ({ default: m.IntelShadowPage })));
+const DataSourcesAdminPage = lazy(() => import("./pages/DataSourcesAdmin").then((m) => ({ default: m.DataSourcesAdminPage })));
+const InvestigationsAdminPage = lazy(() => import("./pages/InvestigationsAdmin").then((m) => ({ default: m.InvestigationsAdminPage })));
 const VortexPage = lazy(() => import("./pages/VortexPage").then((m) => ({ default: m.VortexPage })));
 const OriginalsPage = lazy(() => import("./pages/x/OriginalsPage").then((m) => ({ default: m.OriginalsPage })));
 const FinanceAdminPage = lazy(() => import("./pages/FinanceAdmin").then((m) => ({ default: m.FinanceAdminPage })));
@@ -75,6 +77,8 @@ export function AdminApp() {
             <Route path="vpn" element={<VpnAdminPage />} />
             <Route path="kiwi-services" element={<KiwiServicesAdminPage />} />
             <Route path="intelligence" element={<IntelShadowPage />} />
+            <Route path="data-sources" element={<DataSourcesAdminPage />} />
+            <Route path="intelligence/investigations" element={<InvestigationsAdminPage />} />
             <Route path="vortex" element={<VortexPage />} />
             <Route path="finance" element={<FinanceAdminPage />} />
             <Route path="telegram-pulse" element={<TelegramPulsePage />} />

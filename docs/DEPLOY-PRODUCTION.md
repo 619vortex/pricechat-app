@@ -27,6 +27,13 @@ That is all. No Railway token, no railway.exe (Windows Smart App Control blocks 
 If step 5 fails, the website is not touched and `PROD_COMMIT` is not changed. When a new deployment never becomes healthy Railway keeps
 serving the previous one; if production is broken anyway: `python scripts/railway_api.py rollback <rollback target>`.
 
+### Never run a bare `railway up`
+
+Not in any folder, not "just once". In a worktree that isn't linked to production, the CLI deploys to whatever that folder is linked
+to, or creates a new project. Two stray `backend` projects (11-10 and 11-19, removed 2026-12-17) ran a full copy of the scheduler for
+weeks that way. The script now checks the target (`railway_api.py check-target` / `check-link`), and the backend runs no background
+job on any Railway service except production's. docs/ops/railway-deploy-guard.md.
+
 ### Never change these in the Railway dashboard
 
 Service `api` › Settings › Deploy: **Custom Start Command** and **Pre-Deploy Command** stay empty (the start command lives in

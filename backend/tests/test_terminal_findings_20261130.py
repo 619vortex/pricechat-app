@@ -139,9 +139,10 @@ def test_liquidation_imbalance_is_internal_because_the_feeds_are_not_cleared(db:
     assert f.status == "internal" and not f.cleared and "were longs" in f.headline
 
 
-def test_growth_originals_are_mirrored_read_only(db: Session) -> None:
+def test_growth_originals_are_mirrored_read_only(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.models.market_memory import GrDraft
 
+    monkeypatch.setattr(get_settings(), "confirmed_data_sources", "hyperliquid,SEC EDGAR")
     d = GrDraft(finding_key="k1", format="extremes", detector="rarity", status="pending", text="Ether's 30-day move is its rarest since 2023.",
                 original_text="t", writer="template", finding={"headline": "Ether's rarest 30-day move since 2023", "subject": "ETH"},
                 sources=[{"name": "hyperliquid"}], calculation="c", score=0.8)
@@ -152,6 +153,20 @@ def test_growth_originals_are_mirrored_read_only(db: Session) -> None:
     assert f.cleared and f.status == "pending" and f.headline.startswith("Ether's rarest")
     db.refresh(d)
     assert d.status == "pending"  # the X experiment's draft is never changed
+
+
+def test_growth_originals_from_an_unconfirmed_source_are_internal(db: Session) -> None:
+    """2026-12-17: one licence gate. Hyperliquid isn't in confirmed_data_sources by default, so its drafts are mirrored as internal (they
+    could never be approved), not as pending findings that wait for an approval that can't succeed."""
+    from app.models.market_memory import GrDraft
+
+    db.add(GrDraft(finding_key="k2", format="extremes", detector="rarity", status="pending", text="Ether's 30-day move is its rarest since 2023.",
+                   original_text="t", writer="template", finding={"headline": "Ether's rarest 30-day move since 2023", "subject": "ETH"},
+                   sources=[{"name": "hyperliquid"}], calculation="c", score=0.8))
+    db.commit()
+    findings.tick(db, NOW, growth_flow=False)
+    f = rows(db, kind="original")[0]
+    assert not f.cleared and f.status == "internal"
 
 
 @pytest.mark.usefixtures("all_consented")  # COMMUNITY_AI_REUSE on (off by default: tests/test_community_ai_consent_20261203.py)
@@ -346,3 +361,41 @@ def _preview_reads_on(monkeypatch):
     from app.terminal import benchmark as _bench
 
     monkeypatch.setattr(_bench, "reads_on", lambda settings=None: True)
+
+
+def test_discovery_originals_route_to_price_updates_only_with_their_own_flag(db: Session, channel: list[dict[str, Any]],
+                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """Originals discovery (2026-12-17): its drafts are mirrored as pending originals with their fact check and routing; approving one
+    posts nothing while ORIGINALS_PRICE_UPDATES is off (the default), and with it on goes out with the draft's own data chart."""
+    from datetime import date
+
+    from app.growth import discovery, primary
+    from app.growth.detectors import compare
+    from app.growth.memory import Memory
+    from app.models.market_memory import GrDraft
+
+    def months(n: int, f: Any) -> list[tuple[date, float]]:
+        return [(date(1990 + i // 12, i % 12 + 1, 1), float(f(i))) for i in range(n)]
+
+    data = {"fred:CPIAUCSL": months(443, lambda i: 100 * 1.02 ** (i / 12))}
+    data |= {f"fred:{sid}": months(443, lambda i: 1.0) for sid in primary.EVERYDAY}
+    f = compare.real_price(Memory.from_points(data), date(2026, 12, 17))[0]
+    c = discovery.evaluate(f, now=NOW, settings=SimpleNamespace(confirmed_data_sources="bls"))
+    c["fact_check"] = {"ok": True, "numbers": []}
+    c["routing"] = discovery.routing(c, SimpleNamespace(confirmed_data_sources="bls"))
+    from app.growth import drafts
+
+    d = drafts.create(db, f, use_writer=False, verification={"ok": True, "by": "discovery", "fact_check": c["fact_check"], "routing": c["routing"]})
+    assert d is not None
+    monkeypatch.setattr(get_settings(), "confirmed_data_sources", "bls,SEC EDGAR")
+    findings.tick(db, NOW, growth_flow=False)
+    r = rows(db, kind="original")[0]
+    assert r.status == "pending" and r.facts["discovery"] is True and r.facts["fact_check_ok"]
+    monkeypatch.setattr(get_settings(), "terminal_findings_publish", "telegram")
+    out = asyncio.run(findings.approve(db, get_settings(), object(), r.id, "owner", now=NOW))
+    assert out["ok"] is False and "ORIGINALS_PRICE_UPDATES" in out["why"] and channel == []
+    monkeypatch.setattr(get_settings(), "originals_price_updates", "approved")
+    out = asyncio.run(findings.approve(db, get_settings(), object(), r.id, "owner", now=NOW))
+    assert out["ok"] is True and channel[0]["card"][:4] == b"\x89PNG" and "Chart: Price Chat" in channel[0]["plain"]
+    db.refresh(d)
+    assert d.status == "pending"  # the Growth draft itself is never changed by the mirror

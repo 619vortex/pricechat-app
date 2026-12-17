@@ -614,6 +614,8 @@ class Watchdog:
     async def _loop(self) -> None:
         while True:
             await asyncio.sleep(WATCH_EVERY)
+            if getattr(self.scheduler, "standby", False):  # another scheduler holds the lease (app/scheduler/lease.py): it watches
+                continue
             try:
                 await self.check()
             except Exception:  # noqa: BLE001 - the watchdog must never die
@@ -684,7 +686,21 @@ def deep_checks(db: Session, runtime: Any, watchdog: Any = None, window: ErrorWi
         out["scheduler"] = _c("ok" if age is not None and age < limit else "warn" if age is None or age < limit * 5 else "fail",
                               "alive" if age is not None and age < limit else "no recent tick", last_tick_age_s=age,
                               running=sched._active)
-    if sched is not None:
+    if sched is not None and hasattr(sched, "status"):
+        # ops hygiene (2026-12-17): may this process run jobs (role, refusal reason) and the one-scheduler lease (app/scheduler/)
+        st = sched.status()
+        lease = st.get("lease") or {}
+        if st["state"] == "refused":
+            out["scheduler_instance"] = _c("fail" if st.get("on_railway") else "warn", f"refused: {st['reason']}", **st)
+        elif st["state"] == "standby":
+            out["scheduler_instance"] = _c("warn", f"standby: {lease.get('other_holder') or 'another scheduler'} holds the lease", **st)
+        elif st["state"] == "off":
+            out["scheduler_instance"] = _c("off", f"role {st['role']}, scheduler not started", **st)
+        else:
+            out["scheduler_instance"] = _c("ok", f"role {st['role']}" + (", lease held" if lease.get("held") else ""), **st)
+    if sched is not None and getattr(sched, "standby", False):
+        out["job_backlog"] = _c("off", "standby: the lease holder runs the jobs")
+    elif sched is not None:
         names = [n for n in sched.specs if n not in sched.disabled]
         late_before = now - timedelta(minutes=5)
         overdue = [r.name for r in db.scalars(select(ScheduledJob).where(ScheduledJob.enabled.is_(True), ScheduledJob.name.in_(names),

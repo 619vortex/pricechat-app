@@ -9,9 +9,9 @@ from typing import Any
 
 from app.growth import sources as src
 
-FORMATS = ("extremes", "history", "breadth", "crowded", "relative")
+FORMATS = ("extremes", "history", "breadth", "crowded", "relative", "everyday", "filings", "macro")
 FORMAT_LABEL = {"extremes": "Market extremes", "history": "Historical comparison", "breadth": "Market breadth", "crowded": "Crowded trades",
-                "relative": "Relative performance"}
+                "relative": "Relative performance", "everyday": "Everyday prices", "filings": "SEC filings", "macro": "Public finances"}
 CHART_KINDS = ("rank_table", "rebased_lines", "spread_lines", "histogram_marker", "seasonality_bars", "drawdown_overlay", "rolling_line",
                "heat_grid", "ratio_line", "move_card", "series_with_marker")
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
@@ -39,6 +39,10 @@ class Finding:
     freshness: float = 1.0
     notes: list[str] = field(default_factory=list)
     coverage: list[str] = field(default_factory=list)  # extra phrases every wording must keep (e.g. "perpetual"): see required_phrases
+    # why it happened (owner, 2026-12-17: investigate every unusual move in primary sources; never invent a cause). {} = not a move (a
+    # filing or a statistic is its own primary source). A market-anomaly finding sets {"status": "verified", "url", "source", "title"} or
+    # {"status": "none confirmed", "searched": [what was checked]}; discovery's fact gate refuses a move without one.
+    catalyst: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         assert self.format in FORMATS, self.format
@@ -59,7 +63,12 @@ class Finding:
 
     @property
     def publishable(self) -> bool:
+        """Terms research cleared every source: it may be collected and drafted for review (Growth's own queue)."""
         return src.publishable(self.sources)
+
+    def rights_missing(self, settings: object = None) -> list[str]:
+        """The sources that keep it from being PUBLISHED: the one licence gate (terms cleared AND owner-confirmed, strictest wins)."""
+        return src.rights_missing(self.sources, settings)
 
     def fill(self, template: str) -> str:
         values = {k: v["text"] for k, v in self.numbers.items()} | self.words

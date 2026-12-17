@@ -116,6 +116,16 @@ class Memory:
 
 
 def _default_source(key: str) -> str:
+    if key.startswith("fred:"):  # a public-domain FRED series is credited to its agency (BLS, EIA) or to FRED (Fed, BEA)
+        from app.growth.sources import AGENCY_SOURCE, FRED_PUBLIC_DOMAIN
+
+        return AGENCY_SOURCE.get(FRED_PUBLIC_DOMAIN.get(key.split(":")[1], ""), "fred")
+    if key.startswith("tsy:"):
+        return "treasury"
+    from app.growth.primary import COLLECTORS  # a registered primary collector credits its own registry source
+
+    if key.split(":", 1)[0] in COLLECTORS:
+        return COLLECTORS[key.split(":", 1)[0]].source
     if key.startswith("cb:"):
         return "coinbase"
     if key == "fng":

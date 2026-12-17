@@ -18,6 +18,9 @@ os.environ["SCHEDULER_ENABLED"] = "false"
 os.environ["OWNER_ALERT_DIGEST"] = "false"  # alerts immediate in tests; test_reliability_20261129 turns the digest on
 os.environ["SCHEDULER_DISABLED_JOBS"] = ""  # this machine's .env may switch jobs off (production runs them): tests see every job
 os.environ["SCHEDULER_ONLY_JOBS"] = ""
+for _k in ("RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID", "RAILWAY_ENVIRONMENT_ID", "SCHEDULER_NODE_ROLE", "SCHEDULER_NODE_TOKEN",
+           "SCHEDULER_NODE_TOKEN_SHA256", "SCHEDULER_RAILWAY_ALLOW"):  # tests run as "local" (app/scheduler/instance.py)
+    os.environ.pop(_k, None)
 os.environ["GOOGLE_MEMBER_CLIENT_ID"] = ""  # tests configure the sign-in client themselves
 os.environ["GOOGLE_MEMBER_CLIENT_SECRET"] = ""
 os.environ["RESEND_API_KEY"] = ""

@@ -230,6 +230,12 @@ class Settings(BaseSettings):
     intel_enabled: bool = False
     intel_daily_usd_cap: float = Field(3.0, ge=0)  # the shared AI ledger's hard daily cap (owner approved $3/day); over it: rules
     intel_worker_token_sha256: str | None = None  # sha256 of the PC's pci_ token (python -m app.intel.tokens); the token stays on the PC
+    # owner, 2026-12-17 (Milestone 1): a second pci_ token, for the Spark, that may claim intel.think jobs ONLY (app/intel/channel.py)
+    intel_think_token_sha256: str | None = None
+    # The investigation loop (app/intel/investigate.py): off = the intel.investigate job isn't registered and the market lane's hook does
+    # nothing; shadow = cases open from detections, the loop investigates, verifies and drafts for Admin review. NOTHING publishes in any
+    # mode. Production needs the owner's OK to switch it on.
+    intel_investigate: str = Field("off", pattern="^(off|shadow)$")
     intel_cloud_model: str = "claude-haiku-5-5"  # intel.analyze when the PC can't (offline, timeout, breaking cloud-first)
     intel_breaking_cloud_first: bool = True  # breaking: cloud answers; the PC (if online) gets a shadow copy for comparison
     intel_embed_dim: int = Field(768, ge=16, le=4096)  # nomic-embed-text v1.5
@@ -265,8 +271,29 @@ class Settings(BaseSettings):
     # Originals approval queue. Nothing here publishes: an approved draft is only marked approved; the owner posts it by hand.
     growth_enabled: bool = False
     growth_collect_enabled: bool = False
+    # Admin › Data Sources: scheduled collection of the sources added in Admin (app/datasources/collect.py). Off: not even registered.
+    datasources_collect_enabled: bool = False
     growth_drafts_per_format: int = Field(5, ge=1, le=10)  # drafts kept per format per generation run
     growth_max_drafts_per_run: int = Field(15, ge=1, le=50)
+    # owner, 2026-12-17 (X originals, PROPOSAL, app/growth/discovery): off = nothing runs; shadow = the daily discovery job reads the primary
+    # public-domain sources (FRED public-domain series, Treasury, SEC EDGAR), runs every detector, the fact gate (every figure recomputed
+    # from a fresh read of its source), the originality rubric and the licence gate, and queues the interesting candidates as pending Growth
+    # drafts (the approval-only Originals queue, mirrored in Terminal Findings); slate = the generic band too. Never publishes in any mode.
+    originals_discovery: str = Field("off", pattern="^(off|shadow|slate)$")
+    # Routing of approved discovery originals (PROPOSAL, owner decides each, both off): originals_price_updates=approved lets Terminal
+    # Findings post an approved, eligible discovery original (with its own chart) to Price Updates; off = it refuses. originals_x=approved
+    # only records X eligibility today (no X originals lane exists yet; it needs its own owner OK).
+    originals_price_updates: str = Field("off", pattern="^(off|approved)$")
+    originals_x: str = Field("off", pattern="^(off|approved)$")
+    # Free official-data keys for the discovery collectors (app/growth/official.py; never logged, redacted from every stored URL). EIA's
+    # API v2 needs one: without it the EIA collector skips quietly (logged once). BLS and FRED work without one (BLS v1 / FRED's keyless
+    # fredgraph.csv); a key only raises their limits (BLS v2: 500 queries a day, 20 years a query).
+    eia_api_key: SecretStr | None = None
+    bls_api_key: SecretStr | None = None
+    fred_api_key: SecretStr | None = None
+    # The User-Agent every sec.gov / data.sec.gov request sends (SEC fair access asks for the company name and a contact address). Not a
+    # secret; an env var so the owner can set the monitored mailbox.
+    sec_user_agent: str = "PriceChatNewsDesk/1.0 (+https://pricechat.live)"
     growth_verify_sources: bool = True  # G2: a finding's stored inputs are re-read from their source before it is drafted (app/growth/verify.py)
     # Price Chat Predictions (app/predictions): free daily / weekly market calls for XP (never money). The feature flag:
     # off: nothing runs and every member route answers 404. preview: the full experience, but the group posts go to
@@ -524,15 +551,29 @@ class Settings(BaseSettings):
     # The opposite: when set, ONLY these jobs run here (comma list; an entry ending in "." is a prefix, e.g. "newsdesk." on
     # production while the laptop keeps Telegram / AI work). Combined with the above.
     scheduler_only_jobs: str = ""
+    # Which process may run background jobs at all (app/scheduler/instance.py, 2026-12-17). Production needs none of these: on Railway
+    # its own project/service/environment ids are authorised in code. SCHEDULER_NODE_ROLE (platform | intel, intel = the Spark, not
+    # implemented) works only with SCHEDULER_NODE_TOKEN whose sha256 is listed in SCHEDULER_NODE_TOKEN_SHA256. SCHEDULER_RAILWAY_ALLOW:
+    # extra authorised Railway services, "project:service:environment" (comma list).
+    scheduler_node_role: str = ""
+    scheduler_node_token: SecretStr | None = None
+    scheduler_node_token_sha256: str = ""
+    scheduler_railway_allow: str = ""
+    # One running scheduler per database (app/scheduler/lease.py). Off: no lease (an emergency switch, not for normal use).
+    scheduler_lease: bool = True
 
     @property
     def disabled_jobs(self) -> set[str]:
         return {j.strip() for j in self.scheduler_disabled_jobs.replace(";", ",").split(",") if j.strip()}
 
     def jobs_off(self, names: Iterable[str]) -> set[str]:
-        """Every job that must not run on this server: the disabled list, plus everything outside the only-list."""
+        """Every job that must not run on this server: the disabled list, the retired jobs (app/scheduler/retired.py), plus everything
+        outside the only-list."""
+        from app.scheduler.retired import RETIRED_JOBS
+
+        names = list(names)
         only = [j.strip() for j in self.scheduler_only_jobs.replace(";", ",").split(",") if j.strip()]
-        off = set(self.disabled_jobs)
+        off = set(self.disabled_jobs) | {n for n in names if n in RETIRED_JOBS}
         if only:
             off |= {n for n in names if not any(n == j or (j.endswith(".") and n.startswith(j)) for j in only)}
         return off

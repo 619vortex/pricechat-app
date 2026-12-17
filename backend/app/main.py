@@ -67,10 +67,12 @@ from app.api.routes import (
     vpn,
     kiwi_services,
     kiwi_worker,
+    datasources,
     newsdesk,
     newsdesk_worker,
     intel,
     intel_worker,
+    investigations,
     originals,
     terminal,
     trending,
@@ -203,20 +205,32 @@ def create_app(
                 await alerts.job_outcome(db, spec.name, spec.label, status, error, previous, failures,
                                          settings=app_settings, transport=runtime.telegram.transport)
 
-        runtime.scheduler = Scheduler(SessionLocal, specs, disabled=off, alert=owner_alert)
+        # ops hygiene (2026-12-17): only an authorised process runs jobs (a stray CLI-upload copy keeps its API up and runs nothing),
+        # and one scheduler per database holds the lease (app/scheduler/instance.py, lease.py)
+        from app.scheduler import instance as sched_instance
+        from app.scheduler.lease import SchedulerLeaseHolder
+
+        decision = sched_instance.decide(app_settings)
+        lease = (SchedulerLeaseHolder(SessionLocal, name=decision.role or "platform")
+                 if decision.authorised and app_settings.scheduler_lease and initialize_database else None)
+        runtime.scheduler = Scheduler(SessionLocal, specs, disabled=off, alert=owner_alert, instance=decision, lease=lease)
+        if not decision.authorised:
+            logger.error("BACKGROUND JOBS REFUSED on this server: %s. The API stays up; no background job runs here.", decision.reason)
+        elif decision.on_railway or decision.role != "local":
+            logger.info("Background jobs authorised: role %s (%s)", decision.role, decision.reason)
         if off:
             logger.warning("Background jobs turned off on this server: %s", ", ".join(sorted(off)))
-        if initialize_database:
+        if initialize_database and decision.authorised:
             runtime.scheduler.sync_jobs()
         if background_jobs and app_settings.scheduler_enabled and initialize_database:
-            runtime.scheduler.start()
+            runtime.scheduler.start()  # refused: does nothing
         from app import observability
 
         # error rate / slow + stalled jobs -> one owner alert each (and one "recovered"); runs where the scheduler does
         watchdog = observability.Watchdog(SessionLocal, app.state.http_errors, settings=app_settings,
                                           transport=runtime.telegram.transport, scheduler=runtime.scheduler)
         app.state.watchdog = watchdog
-        if background_jobs and app_settings.scheduler_enabled and initialize_database:
+        if background_jobs and app_settings.scheduler_enabled and initialize_database and decision.authorised:
             watchdog.start()
         if initialize_database:
             with SessionLocal() as db:
@@ -364,7 +378,7 @@ def create_app(
     for module in (
         health, overview, agent, brand, model, knowledge, content, connectors, activity, settings, api_keys,
         telegram, telegram_account, community, opportunities, jobs, x, social, growth, analytics, youtube, website,
-        members, members_admin, admin, brand_manager, newsdesk, newsdesk_worker, intel, intel_worker, originals, trending, terminal, desktop, short_market, invites, invite_manager, system, tradingbot, tradingos, trading, kiwibrain, arbitrage, burner, workers, rewards, home, seo, vpn, kiwi_services, kiwi_worker, vortex, committee, webhooks, kalshi, predictions, reconnect, earn_gummy, gummy_welcome, gummy_brain, tg_ads, finance, pulse, growth_center,
+        members, members_admin, admin, brand_manager, newsdesk, newsdesk_worker, intel, intel_worker, investigations, originals, trending, terminal, desktop, short_market, invites, invite_manager, system, tradingbot, tradingos, trading, kiwibrain, arbitrage, burner, workers, rewards, home, seo, vpn, kiwi_services, kiwi_worker, vortex, committee, webhooks, kalshi, predictions, reconnect, earn_gummy, gummy_welcome, gummy_brain, tg_ads, finance, pulse, growth_center, datasources,
     ):
         app.include_router(module.router, prefix="/api")
 

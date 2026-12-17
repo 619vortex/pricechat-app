@@ -4,6 +4,7 @@ This is the only module that reads secret values. Callers receive plain strings
 and must never log, return or forward them (in particular: never into a prompt).
 """
 
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -95,6 +96,54 @@ def info(name: str, settings: Settings | None = None) -> SecretInfo:
     if env is not None and env.get_secret_value().strip():
         return SecretInfo(name, True, "env", None)
     return SecretInfo(name, False, None, None)
+
+
+# --- data-source keys (Admin › Data Sources › Auth, 2026-12-17) -------------------------------------------------------------------
+# A data API's key lives in the same encrypted store under a dynamic name "ds.<source>.<field>", so adding a keyed API needs no code
+# change and no Railway variable. Values are only ever read by the data layer (app/datasources, growth.primary.secret) and never returned.
+DS_NAME = re.compile(r"^ds\.[a-z0-9_:-]{1,60}\.[a-z0-9_]{1,32}$")
+# a built-in source's .env / Railway variable (Settings attribute), the fallback when nothing is saved in Admin
+DS_ENV: dict[str, str] = {"ds.eia.api_key": "eia_api_key", "ds.bls.api_key": "bls_api_key", "ds.fred.api_key": "fred_api_key"}
+
+
+def ds_name(source: str, field: str = "api_key") -> str:
+    name = f"ds.{source}.{field}"
+    if not DS_NAME.match(name):
+        raise ValueError("invalid data-source credential name")
+    return name
+
+
+def ds_resolve(source: str, field: str = "api_key", settings: Settings | None = None) -> str | None:
+    settings = settings or get_settings()
+    name = ds_name(source, field)
+    value = secret_store(settings).get(name)
+    if value:
+        return value
+    env = getattr(settings, DS_ENV.get(name, ""), None) if name in DS_ENV else None
+    if env is not None:
+        raw = env.get_secret_value().strip() if hasattr(env, "get_secret_value") else str(env).strip()
+        return raw or None
+    return None
+
+
+def ds_info(source: str, field: str = "api_key", settings: Settings | None = None) -> SecretInfo:
+    settings = settings or get_settings()
+    name = ds_name(source, field)
+    saved = secret_store(settings).saved_at(name)
+    if saved is not None:
+        return SecretInfo(name, True, "dashboard", saved)
+    env = getattr(settings, DS_ENV[name], None) if name in DS_ENV else None
+    if env is not None and (env.get_secret_value() if hasattr(env, "get_secret_value") else str(env)).strip():
+        return SecretInfo(name, True, "env", None)
+    return SecretInfo(name, False, None, None)
+
+
+def ds_set(source: str, field: str, value: str, settings: Settings | None = None) -> None:
+    secret_store(settings or get_settings()).set(ds_name(source, field), value)
+
+
+def ds_delete(source: str, field: str, settings: Settings | None = None) -> None:
+    secret_store(settings or get_settings()).delete(ds_name(source, field))
 
 
 def telegram_token(settings: Settings | None = None) -> str | None:

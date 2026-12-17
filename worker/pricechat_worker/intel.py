@@ -65,7 +65,7 @@ MAX_ERROR = 480  # FailIn.error max_length is 500
 EMBED_PREFIX = {"document": "search_document: ", "query": "search_query: "}
 BEAT_STUCK_S = 300.0  # the heartbeat thread made no pass for this long (one pass: Ollama 5 s + the guard + Railway 30 s)
 STEP_STUCK_S = 900.0  # the main loop: its longest rest is 300 s, its longest job a 120 s lease
-CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide", "radar.think")  # radar.think: Intelligence Radar names/judgements (2026-12-01); growth.write: Originals writer; editor.decide: the AI editor (JSON decision)
+CHAT_KINDS = ("intel.analyze", "growth.write", "editor.decide", "radar.think", "intel.think")  # intel.think: the investigator's next action as JSON (2026-12-17); radar.think: Intelligence Radar names/judgements (2026-12-01); growth.write: Originals writer; editor.decide: the AI editor (JSON decision)
 
 
 class JobError(Exception):
