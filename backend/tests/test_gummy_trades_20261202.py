@@ -137,3 +137,56 @@ def test_other_on_chain_activity_goes_out_as_one_message_and_dust_alone_stays_qu
     plan["x5"] = dust
     asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
     assert len(bot.sent) == 1  # dust alone: no message
+
+
+class SlowRpc(Rpc):
+    """The public RPC under rate limits: every getTransaction costs `cost` seconds on the run's clock."""
+
+    def __init__(self, sigs: list[str], cost: float) -> None:
+        super().__init__(sigs)
+        self.now, self.cost, self.reads = 0.0, cost, []
+
+    def clock(self) -> float:
+        return self.now
+
+    def call(self, method: str, params: list[Any]) -> Any:
+        if method == "getTransaction":
+            self.now += self.cost
+            self.reads.append(params[0])
+        return super().call(method, params)
+
+
+def test_a_slow_rpc_never_sticks_the_feed_the_next_run_carries_on(db: Session) -> None:
+    """2026-12-17: earn.gummy_trades failed 3 runs in a row (55 s timeout): 25 rate-limited reads per run, the cursor saved only
+    at the end, so every run re-read the same transactions. Now a run reads for FETCH_BUDGET_S, oldest first, and moves the cursor."""
+    rpc, bot = SlowRpc(["start"], cost=20.0), Bot()
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}, clock=rpc.clock))  # remembers where the chain is
+    rpc.sigs = ["trade1", "trade2", "none", "start"]  # newest first
+    out = asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}, clock=rpc.clock))
+    assert rpc.reads == ["none", "trade2"] and out["new"] == 2 and out["deferred"] == 1  # 20 s + 20 s > 30 s: stop, oldest first
+    assert len(bot.sent) == 1
+    out = asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}, clock=rpc.clock))
+    assert rpc.reads == ["none", "trade2", "trade1"] and out["deferred"] == 0 and len(bot.sent) == 2  # the rest, from the cursor
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}, clock=rpc.clock))
+    assert rpc.reads == ["none", "trade2", "trade1"] and len(bot.sent) == 2  # nothing read or posted twice
+
+
+def test_a_run_cut_off_while_posting_never_repeats_a_post(db: Session) -> None:
+    """The scheduler cancels a run at 55 s. The cursor is saved before posting, so the next run doesn't post the same trades again."""
+
+    class CutOff(Bot):
+        async def send_photo(self, chat: Any, png: bytes, caption: str, **kw: Any) -> dict[str, Any]:
+            await super().send_photo(chat, png, caption, **kw)
+            raise asyncio.CancelledError  # what the scheduler's timeout raises inside the run
+
+    rpc, bot = Rpc(["start"]), CutOff()
+    asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
+    rpc.sigs = ["trade1", "trade2", "none", "start"]
+    try:
+        asyncio.run(g.run(db, bot, SETTINGS, rpc, {"price_usd": 0.000375}))
+    except asyncio.CancelledError:
+        pass
+    assert len(bot.sent) == 1  # one post went out before the cut
+    again = Bot()
+    out = asyncio.run(g.run(db, again, SETTINGS, rpc, {"price_usd": 0.000375}))
+    assert again.sent == [] and out == {"new": 0}  # nothing repeated (the other trade's post is lost, never doubled)
