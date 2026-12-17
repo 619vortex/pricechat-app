@@ -89,7 +89,7 @@ def test_mode_default_off_and_services_in_the_menu_order(db: Session) -> None:
 
 
 def test_only_a_service_with_a_handler_can_be_available(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("video", "docs", "stocks"):  # ai, sec, images and audio are built since step 2 (test_kiwi_ai_20261217.py)
+    for key in ("video", "stocks"):  # ai, sec, images, audio and docs are built since step 2 (test_kiwi_ai_20261217.py)
         with pytest.raises(registry.StatusError, match="isn't built"):
             registry.set_status(db, key, "available")
     with pytest.raises(registry.StatusError):
@@ -121,9 +121,10 @@ def test_menu_photo_with_two_buttons_a_row_and_hourglasses(db: Session, svc_live
     run(bot.handle_command(db, t, UID, UID, "/services"))
     kind, chat, caption, kb, png = t.last
     assert kind == "photo" and chat == UID and png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert caption == "🥝 <b>Kiwi Services</b>\nUseful tools in one place. Your Telegram is your account."
+    assert caption == ("🥝 <b>Kiwi Services</b>\nUseful tools, right here in Telegram. Your Telegram is your account.\n"
+                       "Tap a service to start. ⏳ = coming soon.")
     assert kb_texts(t.last) == [["🛡️ KiwiVPN", "🧠 AI Assistant ⏳"], ["📊 Stock Analysis ⏳", "📑 Company Research ⏳"],
-                                ["🎨 Images ⏳", "🎬 Video ⏳"], ["🎙️ Audio ⏳", "📝 Documents ⏳"], ["👤 My Account"]]
+                                ["🎨 Images ⏳", "🎬 Video ⏳"], ["🎙️ Audio ⏳", "📄 Documents ⏳"], ["👤 My Account"]]
     assert all(len(b["callback_data"].encode()) <= 64 for row in kb for b in row)
     run(bot.handle_command(db, t, UID, UID, "/start services_promo"))
     run(bot.handle_command(db, t, UID, UID, "/start services"))
@@ -295,7 +296,7 @@ def test_limit_screen_and_kiwi_plus_interest(db: Session, svc_live: None) -> Non
         ledger.consume(db, m, "ai", 1, "message", now=now)
     title, sub, caption, kb = ktg.limit_screen(db, "ai", ledger.check(db, m, "ai", 1, now), now)
     assert (title, sub) == ("See you tomorrow", "Daily allowance used")
-    assert caption == ("🧠 You've used today's 10 AI messages.\nThey're back at 00:00 UTC (in 6 h).\n"
+    assert caption == ("🧠 That's all your AI messages for today (10 of 10 used).\nThey're back at 00:00 UTC (in 6 h).\n"
                        "Kiwi Plus with higher limits is coming. Want to hear first?")
     assert kb[0][0] == {"text": "✨ Tell me about Kiwi Plus", "callback_data": "svc:plus"}
     t = KTG()
@@ -419,7 +420,7 @@ def test_admin_report_and_settings(client: TestClient, db: Session, svc_live: No
     assert {"settings", "registered", "active", "services", "vpn", "cost", "limits", "promo", "notify", "health", "vortex"} <= set(d)
     assert len(d["registered"]["per_day"]) == 14 and d["active"] == {"dau": 0, "wau": 0, "mau": 0}
     assert d["cost"]["has_data"] is False and [f["slot"] for f in d["promo"]["funnel"]] == ["vpn", "services", "ai"]
-    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == ["account", "ai", "audio", "images", "sec", "vpn"]
+    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == ["account", "ai", "audio", "docs", "images", "sec", "vpn"]
     r = client.put("/api/kiwi/admin/settings", json={"status": {"video": "available"}})
     assert r.status_code == 400 and "isn't built" in r.json()["detail"]
     r = client.put("/api/kiwi/admin/settings", json={"allowances": {"member": {"ai": {"limit": 5, "period": "day"}}},

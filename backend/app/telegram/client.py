@@ -403,6 +403,27 @@ class TelegramBotClient:
         await self._call("banChatMember", {"chat_id": chat_id, "user_id": user_id})
         await self._call("unbanChatMember", {"chat_id": chat_id, "user_id": user_id, "only_if_banned": True})
 
+    async def download_file(self, file_id: str, max_bytes: int) -> bytes:
+        """A file a person sent the bot (Kiwi Documents), at most max_bytes (Bot API downloads stop at 20 MB anyway). getFile, then
+        the file itself, streamed and cut off past the limit. Errors never carry the URL (it holds the token)."""
+        got = await self._call("getFile", {"file_id": str(file_id)})
+        path = str((got or {}).get("file_path") or "")
+        if not path or int((got or {}).get("file_size") or 0) > max_bytes:
+            raise TelegramRequestError("File too big or not available.")
+        url = f"{self.api_base}/file/bot{self._token}/{path}"
+        out = bytearray()
+        try:
+            async with self._client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    raise TelegramRequestError(f"File download refused (HTTP {response.status_code}).")
+                async for part in response.aiter_bytes():
+                    out += part
+                    if len(out) > max_bytes:
+                        raise TelegramRequestError("File too big.")
+        except httpx.TransportError as exc:
+            raise TelegramUnavailableError(f"Cannot reach Telegram ({type(exc).__name__})") from None
+        return bytes(out)
+
     async def aclose(self) -> None:
         await self._client.aclose()
 

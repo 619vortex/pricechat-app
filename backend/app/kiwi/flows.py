@@ -1,16 +1,24 @@
-"""Kiwi AI services in the bot's private chat (step 2, owner 2026-12-17): AI Assistant, Company Research, Images, Audio.
+"""Kiwi AI services in the bot's private chat (step 2, owner 2026-12-17): AI Assistant, Company Research, Images, Audio, Documents.
 
-Path: the person opens a service from the Kiwi Services menu (svc:o:<key>) -> the bot waits for their next private message (a short
-in-memory session) -> checks (private chat, Passport, allowance, one job in flight per kind, the worker online for that kind with a
-passing security report, the image safety filter) -> a kiwi_jobs row is queued and "Working on it…" is shown with a chat action ->
-the Spark's customer worker claims it over HTTPS and posts the result -> deliver() sends it into the chat (replacing the "working"
-message), writes the ledger row (timings, GPU seconds, tokens, model, cost from Admin's prices) and wipes the job's text.
+Path: the person opens a service from the Kiwi Services menu (svc:o:<key>) -> the bot waits for their next private message or file (a
+short in-memory session) -> checks (private chat, Passport, allowance, one job in flight per kind, the worker online for that kind
+with a passing security report, the image safety filter, the document's type and size) -> a kiwi_jobs row is queued and ONE status
+message is shown and edited in place while it waits ("●○○ Queued · 0:04" with a Cancel button, then "●●○ Working on it… · 0:12")
+-> the Spark's customer worker claims it over HTTPS and posts the result -> deliver() removes the status message and sends the result
+as a new message (so the person gets a notification), writes the ledger row (timings, GPU seconds, tokens, model, cost from Admin's
+prices) and wipes the job's text and file.
 
-Nothing is used from an allowance unless a result is delivered. A refused or failed job says so plainly. A worker that is offline
-(or whose security check failed) means "temporarily unavailable, try again soon" before anything is queued.
+Nothing is used from an allowance unless a result is delivered. A refused, failed, expired or cancelled job says so plainly and
+offers "Try again". A worker that is offline (or whose security check failed) means "temporarily unavailable" before anything is
+queued; a queued job whose worker goes away expires within about a minute (jobs.expire_stale), with a message and nothing used.
 
-AI Assistant memory: the last MAX_TURNS messages of THIS conversation, in this process's memory only, cleared on "New chat", on
-leaving (any /command or the menu) and after IDLE without a message. Never written to the database or logs.
+Documents (doc.analyze): a PDF, DOCX or TXT up to jobs.MAX_DOC is downloaded from Telegram, checked by its first bytes, and held in
+the job's file column only until the worker's result (the worker fetches it from GET /api/kiwi/worker/jobs/{id}/input while it holds
+the lease). The summary uses one "documents" unit; up to MAX_DOC_QUESTIONS follow-up questions about it are free. For follow-ups the
+worker returns the document's extracted text ("context"), kept in THIS process's memory only with the session (never the database).
+
+Memory (AI Assistant chat, the document's text, the last input for "Try again"): in this process's memory only, cleared on "New
+chat", on leaving (any /command or the menu) and after IDLE without a message. Never written to the database or logs.
 """
 
 import asyncio
@@ -38,33 +46,52 @@ MAX_MESSAGE = 2000
 MAX_IMAGE = 400
 MAX_AUDIO = 600
 MAX_QUESTION = 300
-ACTION_EVERY = 4.5  # Telegram shows a chat action for about 5 s
-ACTION_FOR = 240.0
-ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice"}
-UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip"}
+MAX_DOC_QUESTION = 500
+MAX_DOC_QUESTIONS = 5  # free follow-up questions per document
+DOC_CONTEXT = 20_000  # characters of a document's text kept (in memory) for follow-up questions
+ACTION_EVERY = 4.5  # Telegram shows a chat action for about 5 s; the status message is checked this often
+TICK = 10.0  # the status message's clock is refreshed at most this often
+TRACK_FOR = 10 * 60.0  # the longest a status message is kept up to date (queue 5 min + the longest lease)
+ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice", "docs": "typing"}
+UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document"}
 MENU_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
 RESULT_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:m"}]  # under a result: a new menu card, the result stays
 NEW_CHAT = {"text": "🆕 New chat", "callback_data": "svc:new:ai"}
-WORKING = {"ai": "🧠 Thinking…", "sec": "📑 Reading the SEC filings…", "images": "🎨 Painting your picture…",
-           "audio": "🎙️ Recording your clip…"}
-UNAVAILABLE = "⏳ {name} is temporarily unavailable. Please try again in a few minutes. Nothing was used from your allowance."
+NEW_DOC = {"text": "📄 New document", "callback_data": "svc:new:docs"}
+WORKING = {"ai": "Thinking…", "sec": "Reading the SEC filings…", "images": "Painting your picture…",
+           "audio": "Recording your clip…", "docs": "Reading your document…"}
+UNAVAILABLE = "⏳ {name} is temporarily offline. Please try again in a few minutes. Nothing was used from your allowance."
+NOTHING_USED = "Nothing was used from your allowance."
 SORRY = {
-    "unsafe": "🙅 I can't make that one: it goes against the content rules. Try something different. Nothing was used from your allowance.",
-    "not_found": "🔎 I couldn't find that company at the SEC. Check the ticker (e.g. AAPL) and try again. Nothing was used from your allowance.",
-    "timeout": "😓 Sorry, that took too long on our side. Please try again. Nothing was used from your allowance.",
-    "no_worker": "😓 Sorry, {name} is busy or offline right now. Please try again in a few minutes. Nothing was used from your allowance.",
+    "unsafe": "🙅 I can't make that one: it goes against the content rules. Try something different.",
+    "not_found": "🔎 I couldn't find that company at the SEC. Check the ticker (e.g. AAPL) and try again.",
+    "timeout": "😓 Sorry, that took too long on our side. Please try again.",
+    "no_worker": "😓 Sorry, {name} is busy or offline right now. Please try again in a few minutes.",
+    "gpu_busy": "😓 Sorry, {name} is very busy right now. Please try again in a minute.",
+    "too_long": "📄 That document is too long for me (over {pages} pages or too much text). Try a shorter one.",
+    "unsupported_format": "📄 I couldn't read that file. Send a PDF, Word (.docx) or .txt file.",
+    "empty_doc": "📄 I couldn't find any text in that file. Scanned pages (pictures of text) aren't supported yet.",
+    "bad_file": "😓 Sorry, something went wrong with the result. Please try again.",
 }
-SORRY_ANY = "😓 Sorry, something went wrong on our side. Please try again. Nothing was used from your allowance."
+SORRY_ANY = "😓 Sorry, something went wrong on our side. Please try again."
+PREVIEW_NOTE = "🧪 <i>Preview: you're one of the first to try it.</i>"
 INTRO = {
-    "ai": "🧠 <b>AI Assistant</b>\nAsk me anything in plain words: just send a message. I remember this chat until you tap New chat "
-          "or leave for 30 minutes.",
+    "ai": "🧠 <b>AI Assistant</b>\nAsk me anything in plain words: just type your message.\nI remember this chat until you tap "
+          "🆕 New chat.",
     "sec": "📑 <b>Company Research</b>\nSend a US stock ticker, e.g. <code>AAPL</code>, or a ticker and a question, e.g. "
            "<code>TSLA what changed in the last 10-Q?</code>\nStraight from SEC filings, in plain words.",
-    "images": "🎨 <b>Images</b>\nDescribe the picture in one line (up to 400 characters), e.g. <i>a kiwi bird surfing at sunset, "
-              "watercolor</i>. No real people, nothing adult or violent.",
-    "audio": "🎙️ <b>Audio</b>\nSend the text to read aloud (up to 600 characters) and you'll get a voice message.",
+    "images": "🎨 <b>Images</b>\nDescribe a picture in one line and I'll paint it.\nNo real people, nothing adult, violent or hateful.",
+    "audio": "🎙️ <b>Audio</b>\nSend some text (up to 600 characters) and get it back as a natural voice message.",
+    "docs": "📄 <b>Documents</b>\nSend a PDF, Word (.docx) or .txt file, up to 10 MB and 40 pages.\nYou'll get a short summary and "
+            "the key points, then you can ask me about it.\n🔒 The file is deleted once your summary is ready.",
 }
-LEAVE_HINT = "Typing a /command leaves this service."
+EXAMPLES: dict[str, tuple[str, ...]] = {
+    "ai": ("Explain the Bitcoin halving in simple words", "Write a friendly reminder to a client who hasn't paid"),
+    "images": ("A kiwi bird surfing at sunset, watercolor", "A cozy cabin in snowy mountains at night, digital art"),
+    "audio": ("Good morning! Here's a quick reminder: the team call starts at ten.",),
+}
+DOC_TYPES = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             "txt": "text/plain"}
 
 
 # --- sessions (memory only) -----------------------------------------------------------------------------------------------
@@ -76,9 +103,12 @@ class Sess:
     history: list[dict[str, str]] = field(default_factory=list)
     at: float = field(default_factory=time.monotonic)
     convo: int = 0  # bumps on New chat: a late answer for an old conversation isn't added to the new one
+    last: dict[str, Any] | None = None  # the last input queued (for "Try again"); never a file
+    doc: dict[str, Any] | None = None  # Documents: {"name", "text", "asked"} after a summary, for follow-up questions
 
 
 _SESS: dict[int, Sess] = {}
+_CONTEXT: dict[str, str] = {}  # doc.analyze job id -> the document's text from the worker, until delivery (memory only)
 
 
 def _live(uid: int) -> Sess | None:
@@ -90,7 +120,7 @@ def _live(uid: int) -> Sess | None:
 
 
 def awaiting(uid: int) -> bool:
-    """The person is inside a Kiwi AI service: their next plain private message is its input."""
+    """The person is inside a Kiwi AI service: their next plain private message (or file) is its input."""
     return _live(uid) is not None
 
 
@@ -247,8 +277,36 @@ def allowance_line(db: Session, member: Any, service: str, used_now: int = 0) ->
 
 
 def buttons(service: str, result: bool = False) -> list[list[dict[str, str]]]:
+    """Under a successful result: AI Assistant's New chat, Documents' New document, Images' Another one; always the way back."""
     back = RESULT_BACK if result else MENU_BACK
-    return [[NEW_CHAT], back] if service == "ai" else [back]
+    if not result:
+        return [back]
+    extra = {"ai": NEW_CHAT, "docs": NEW_DOC, "images": {"text": "🔁 Another one", "callback_data": "svc:r:images"}}.get(service)
+    return [[extra], back] if extra else [back]
+
+
+def retry_buttons(service: str) -> list[list[dict[str, str]]]:
+    """Under a failed, expired or cancelled job: Try again (the same input; a document has to be sent again) and the way back."""
+    again = NEW_DOC if service == "docs" else {"text": "🔁 Try again", "callback_data": f"svc:r:{service}"}
+    return [[again], RESULT_BACK]
+
+
+def _clock(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def status_text(key: str, state: str, elapsed: float) -> str:
+    """The one status message, edited in place: ●○○ Queued -> ●●○ Working on it -> (the result replaces it)."""
+    s = registry.BY_KEY[key]
+    head = f"{s.emoji} <b>{htmlmod.escape(s.name)}</b>"
+    if state == "working":
+        return f"{head}\n●●○ {WORKING[key]} · {_clock(elapsed)}\nIt will arrive right here."
+    return f"{head}\n●○○ Queued · {_clock(elapsed)}\nWaiting for a free slot. You can cancel while it waits."
+
+
+def status_buttons(job_id: str, state: str) -> list[list[dict[str, str]]] | None:
+    return [[{"text": "✖️ Cancel", "callback_data": f"svc:x:{job_id}"}]] if state == "queued" else None
 
 
 # --- opening a service (from the menu) ------------------------------------------------------------------------------------
@@ -269,47 +327,74 @@ def open_screen(db: Session, uid: int, key: str) -> tuple[str, str, str, list[li
         return kiwi_tg.limit_screen(db, key, chk)
     if not jobs.kind_online(db, registry.KINDS[key]):
         leave(uid)
-        return s.name, "Back soon", UNAVAILABLE.format(name=htmlmod.escape(s.name)).replace(" Nothing was used from your allowance.", ""), [MENU_BACK]
+        return (s.name, "Back soon", f"{s.emoji} <b>{htmlmod.escape(s.name)}</b> is temporarily offline.\nPlease try again in a few "
+                "minutes. Nothing was used from your allowance.", [MENU_BACK])
     start(uid, key)
     line = allowance_line(db, member, key)
-    sub = "Preview" if registry.status(db, key) == "preview" else "Open"
-    return s.name, sub, INTRO[key] + (f"\n<i>{line}</i>" if line else "") + f"\n{LEAVE_HINT}", buttons(key)
+    preview = registry.status(db, key) == "preview"
+    parts = [INTRO[key]]
+    if EXAMPLES.get(key):
+        parts.append("Type your own, or tap an example:")
+    if line:
+        parts.append(f"<i>{line}</i>")
+    if preview:
+        parts.append(PREVIEW_NOTE)
+    kb = [[{"text": f"💡 {ex}"[:60], "callback_data": f"svc:ex:{key}:{i}"}] for i, ex in enumerate(EXAMPLES.get(key, ()))]
+    return s.name, "Preview" if preview else "Open", "\n".join(parts), kb + [MENU_BACK]
 
 
-def new_chat_screen(db: Session, uid: int) -> tuple[str, str, str, list[list[dict[str, str]]]]:
+def new_screen(db: Session, uid: int, key: str = "ai") -> tuple[str, str, str, list[list[dict[str, str]]]]:
+    """AI Assistant's New chat (forgets the conversation) / Documents' New document (forgets the last document)."""
     old = _live(uid)
     leave(uid)
-    screen = open_screen(db, uid, "ai")
+    screen = open_screen(db, uid, key)
     s = _live(uid)
     if s is not None and old is not None:
         s.convo = old.convo + 1
     return screen
 
 
+def new_chat_screen(db: Session, uid: int) -> tuple[str, str, str, list[list[dict[str, str]]]]:
+    return new_screen(db, uid, "ai")
+
+
 # --- a message inside a service ----------------------------------------------------------------------------------------------
 
 
-async def handle_text(db: Session, client: Any, chat_id: int, uid: int, text: str) -> bool:
-    """A plain private message while the person is inside a Kiwi AI service. True when it was ours (always, inside a session)."""
+async def _entry(db: Session, client: Any, chat_id: int, uid: int) -> tuple[Sess, Any] | None:
+    """The common checks before an input is read: inside a session, private chat, the service still open to them, a Passport."""
     from app.kiwi import tg as kiwi_tg
     from app.vpn import tg as vpn_tg
 
     sess = _live(uid)
     if sess is None or int(chat_id) != int(uid):
-        return False
+        return None
     key = sess.service
-    name = registry.BY_KEY[key].name
+    s = registry.BY_KEY[key]
     if not registry.open_for(db, uid) or not kiwi_tg.usable(db, key, uid):  # closed meanwhile (Admin) or mode off
         leave(uid)
-        await client.send_message(chat_id, f"{registry.BY_KEY[key].emoji} {htmlmod.escape(name)} is closed right now.", [MENU_BACK], html=True)
-        return True
+        await client.send_message(chat_id, f"{s.emoji} {htmlmod.escape(s.name)} is closed right now.", [MENU_BACK], html=True)
+        return sess, None
     sess.at = time.monotonic()
-    text = (text or "").strip()
     member = vpn_tg.member_of(db, uid)
     if member is None:
         leave(uid)
         await client.send_message(chat_id, "👤 Activate your Kiwi account first.", [[{"text": "✅ Activate", "callback_data": "svc:act"}], MENU_BACK])
+        return sess, None
+    return sess, member
+
+
+async def handle_text(db: Session, client: Any, chat_id: int, uid: int, text: str) -> bool:
+    """A plain private message while the person is inside a Kiwi AI service. True when it was ours (always, inside a session)."""
+    got = await _entry(db, client, chat_id, uid)
+    if got is None:
+        return False
+    sess, member = got
+    if member is None:
         return True
+    key = sess.service
+    text = (text or "").strip()
+    units = 1
     # the input, per service
     if key == "ai":
         if len(text) > MAX_MESSAGE:
@@ -317,11 +402,11 @@ async def handle_text(db: Session, client: Any, chat_id: int, uid: int, text: st
             return True
         data: dict[str, Any] = {"messages": _trim([*sess.history, {"role": "user", "content": text}]), "lang": "en"}
     elif key == "sec":
-        got = parse_sec(text)
-        if got is None:
+        parsed = parse_sec(text)
+        if parsed is None:
             await client.send_message(chat_id, "📑 Send a ticker first, e.g. <code>AAPL</code> or <code>MSFT latest 8-K?</code>", html=True)
             return True
-        data = {"ticker": got[0], "question": got[1]}
+        data = {"ticker": parsed[0], "question": parsed[1]}
     elif key == "images":
         if len(text) > MAX_IMAGE:
             await client.send_message(chat_id, f"✂️ Please keep the description under {MAX_IMAGE} characters.")
@@ -333,71 +418,300 @@ async def handle_text(db: Session, client: Any, chat_id: int, uid: int, text: st
                                                "and no children. Try a different description.", buttons(key, True))
             return True
         data = {"prompt": text, "size": "1024x1024"}
+    elif key == "docs":
+        if sess.doc is None:
+            await client.send_message(chat_id, "📄 Send me a file first: a PDF, Word (.docx) or .txt document, as a file.")
+            return True
+        if sess.doc["asked"] >= MAX_DOC_QUESTIONS:
+            await client.send_message(chat_id, f"📄 That's {MAX_DOC_QUESTIONS} questions about this document. Send a new document "
+                                               "to keep going.", [[NEW_DOC], RESULT_BACK])
+            return True
+        if len(text) > MAX_DOC_QUESTION:
+            await client.send_message(chat_id, f"✂️ Please keep a question under {MAX_DOC_QUESTION} characters.")
+            return True
+        data = {"mode": "ask", "filename": sess.doc["name"], "question": text, "context": sess.doc["text"],
+                "history": sess.history[-4:]}
+        units = 0  # follow-up questions about a summarised document are free (up to MAX_DOC_QUESTIONS)
     else:  # audio
         if len(text) > MAX_AUDIO:
             await client.send_message(chat_id, f"✂️ Please keep it under {MAX_AUDIO} characters (yours has {len(text)}).")
             return True
         data = {"text": text, "voice": "default"}
-    kind = registry.KINDS[key]
-    if jobs.in_flight(db, uid, kind):
-        await client.send_message(chat_id, "⏳ Still working on your last one: one moment, please.")
-        return True
-    chk = ledger.check(db, member, key, 1)
-    if not chk["ok"]:
-        ledger.consume(db, member, key, 1, UNIT[key], "limited", tg_user_id=uid)
-        db.commit()
-        leave(uid)
-        title, sub, caption, kb = kiwi_tg.limit_screen(db, key, chk)
-        await client.send_message(chat_id, caption, kb, html=True)
-        return True
-    if not jobs.kind_online(db, kind):
-        await client.send_message(chat_id, UNAVAILABLE.format(name=htmlmod.escape(name)), buttons(key, True), html=True)
-        return True
-    if key == "ai":
-        sess.history = data["messages"]
-    await submit(db, client, chat_id, uid, member.id, key, data)
+    job = await queue(db, client, chat_id, uid, member, key, data, units=units)
+    if job is not None:
+        if key == "ai":
+            sess.history = data["messages"]
+        elif key == "docs":
+            sess.history = [*sess.history, {"role": "user", "content": text}][-8:]
     return True
 
 
-async def submit(db: Session, client: Any, chat_id: int, uid: int, member_id: int | None, key: str, data: dict[str, Any]) -> KiwiJob:
-    job = jobs.create(db, key, member_id, uid, chat_id, data)
+async def queue(db: Session, client: Any, chat_id: int, uid: int, member: Any, key: str, data: dict[str, Any], units: int = 1,
+                file: bytes | None = None, mime: str = "") -> KiwiJob | None:
+    """The checks every request passes before it is queued: one in flight per kind, the allowance (unless the request is free),
+    the worker online for the kind. A refusal is told plainly and nothing is queued or used."""
+    from app.kiwi import tg as kiwi_tg
+
+    kind = registry.KINDS[key]
+    name = registry.BY_KEY[key].name
+    if jobs.in_flight(db, uid, kind):
+        await client.send_message(chat_id, "⏳ Still working on your last one: one moment, please.")
+        return None
+    if units:
+        chk = ledger.check(db, member, key, units)
+        if not chk["ok"]:
+            ledger.consume(db, member, key, units, UNIT[key], "limited", tg_user_id=uid)
+            db.commit()
+            leave(uid)
+            title, sub, caption, kb = kiwi_tg.limit_screen(db, key, chk)
+            await client.send_message(chat_id, caption, kb, html=True)
+            return None
+    if not jobs.kind_online(db, kind):
+        await client.send_message(chat_id, UNAVAILABLE.format(name=htmlmod.escape(name)), retry_buttons(key), html=True)
+        sess = _live(uid)
+        if sess is not None and file is None:
+            sess.last = dict(data)
+        return None
+    sess = _live(uid)
+    if sess is not None:
+        sess.last = dict(data) if file is None else None
+    return await submit(db, client, chat_id, uid, member.id, key, data, file=file, mime=mime)
+
+
+async def submit(db: Session, client: Any, chat_id: int, uid: int, member_id: int | None, key: str, data: dict[str, Any],
+                 file: bytes | None = None, mime: str = "") -> KiwiJob:
+    job = jobs.create(db, key, member_id, uid, chat_id, data, file=file, mime=mime)
     db.commit()
     jobs.wake()
     try:
-        sent = await client.send_message(chat_id, WORKING[key])
+        sent = await client.send_message(chat_id, status_text(key, "queued", 0), status_buttons(job.id, "queued"), html=True)
         job.status_msg_id = (sent or {}).get("message_id")
         db.commit()
     except Exception as e:  # noqa: BLE001 - the job still runs; the result comes as a new message
         db.rollback()
-        logger.warning("Kiwi: 'working' message not sent (%s)", type(e).__name__)
-    _start_actions(client, chat_id, job.id, ACTIONS[key])
+        logger.warning("Kiwi: status message not sent (%s)", type(e).__name__)
+    _start_tracking(client, chat_id, job.id, key, job.status_msg_id)
     logger.info("Kiwi job queued: %s %s", job.kind, job.id)  # never the text
     return job
 
 
-# --- chat actions while the Spark works ----------------------------------------------------------------------------------
-
-_DONE: set[str] = set()
+# --- Documents ---------------------------------------------------------------------------------------------------------------
 
 
-async def _actions(client: Any, chat_id: int, job_id: str, action: str) -> None:
-    end = time.monotonic() + ACTION_FOR
+def doc_format(name: str, mime: str) -> str | None:
+    """pdf | docx | txt from the file's name or declared type (checked again from its bytes after the download)."""
+    n, m = (name or "").lower(), (mime or "").lower()
+    if n.endswith(".pdf") or m == DOC_TYPES["pdf"]:
+        return "pdf"
+    if n.endswith(".docx") or m == DOC_TYPES["docx"]:
+        return "docx"
+    if n.endswith((".txt", ".md", ".csv")) or m in ("text/plain", "text/markdown", "text/csv"):
+        return "txt"
+    return None
+
+
+def doc_bytes_ok(fmt: str, blob: bytes) -> bool:
+    """The file really is what it says: a PDF header, a Word zip (word/document.xml inside), or readable text."""
+    if not blob:
+        return False
+    if fmt == "pdf":
+        return blob[:5] == b"%PDF-"
+    if fmt == "docx":
+        return blob[:4] == b"PK\x03\x04" and b"word/document.xml" in blob
+    if b"\x00" in blob[:4096] and not blob.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return False
+    for enc in ("utf-8-sig", "utf-16", "cp1252"):
+        try:
+            blob[:65536].decode(enc)
+            return True
+        except UnicodeDecodeError:
+            continue
+    return False
+
+
+def safe_name(name: str, fmt: str) -> str:
+    base = re.sub(r"[^\w .()\-]+", "_", (name or "").strip())[:80].strip(" ._") or "document"
+    return base if base.lower().endswith("." + fmt) or fmt == "txt" else f"{base}.{fmt}"
+
+
+async def handle_document(db: Session, client: Any, chat_id: int, uid: int, document: tuple[str, str, str, int], caption: str = "") -> bool:
+    """A file sent privately while the person is inside a Kiwi service. Documents: checked, downloaded, queued as doc.analyze.
+    Any other service: told where files go. True when it was ours."""
+    got = await _entry(db, client, chat_id, uid)
+    if got is None:
+        return False
+    sess, member = got
+    if member is None:
+        return True
+    if sess.service != "docs":
+        s = registry.BY_KEY[sess.service]
+        await client.send_message(chat_id, f"📄 {htmlmod.escape(s.name)} doesn't read files. For documents, open "
+                                           "<b>Documents</b> in Kiwi Services.", [MENU_BACK], html=True)
+        return True
+    file_id, name, mime, size = document
+    fmt = doc_format(name, mime)
+    if fmt is None:
+        await client.send_message(chat_id, "📄 I can read PDF, Word (.docx) and .txt files. Please send one of those, as a file.")
+        return True
+    if size > jobs.MAX_DOC:
+        await client.send_message(chat_id, f"📄 That file is {size / 1024 / 1024:.1f} MB. The limit is {jobs.MAX_DOC // (1024 * 1024)} MB: "
+                                           "please send a smaller one.")
+        return True
+    kind = registry.KINDS["docs"]
+    if jobs.in_flight(db, uid, kind):  # before the download: one document at a time
+        await client.send_message(chat_id, "⏳ Still working on your last one: one moment, please.")
+        return True
     try:
-        while job_id not in _DONE and time.monotonic() < end:
-            fn = getattr(client, "send_chat_action", None)
-            if fn is None:
-                return
-            await fn(chat_id, action)
+        blob = await client.download_file(file_id, jobs.MAX_DOC)
+    except Exception as e:  # noqa: BLE001 - too big after all, gone, or Telegram unreachable
+        logger.warning("Kiwi: document not downloaded (%s)", type(e).__name__)
+        await client.send_message(chat_id, "😓 I couldn't download that file. Please send it again.")
+        return True
+    if not doc_bytes_ok(fmt, blob):
+        await client.send_message(chat_id, f"📄 That doesn't look like a real {fmt.upper()} file. Please check it and send it again.")
+        return True
+    data = {"mode": "summary", "filename": safe_name(name, fmt), "format": fmt, "question": (caption or "").strip()[:MAX_DOC_QUESTION]}
+    job = await queue(db, client, chat_id, uid, member, "docs", data, file=blob, mime=DOC_TYPES[fmt])
+    if job is not None:
+        sess.doc, sess.history = None, []  # a new document: the old one's text and questions are forgotten
+    return True
+
+
+def remember_context(job: KiwiJob, meta: dict[str, Any]) -> None:
+    """The worker's result for a document summary may carry "context": the document's text, for follow-up questions. Kept in this
+    process's memory until delivery moves it into the session (never the database, never logged)."""
+    ctx = meta.get("context") if isinstance(meta, dict) else None
+    if job.kind != "doc.analyze" or job.status != "done" or not isinstance(ctx, str) or not ctx.strip():
+        return
+    if len(_CONTEXT) > 200:
+        _CONTEXT.pop(next(iter(_CONTEXT)))
+    _CONTEXT[job.id] = ctx[:DOC_CONTEXT]
+
+
+# --- examples, Try again, Cancel (buttons) --------------------------------------------------------------------------------
+
+
+async def example(db: Session, client: Any, chat_id: int, uid: int, key: str, i: int) -> bool:
+    """An example button under a service's card: sent as if the person had typed it. False when there is no such example."""
+    ex = EXAMPLES.get(key, ())
+    if not 0 <= i < len(ex):
+        return False
+    s = _live(uid)
+    if s is None or s.service != key:
+        start(uid, key)
+    return await handle_text(db, client, chat_id, uid, ex[i])
+
+
+async def retry(db: Session, client: Any, chat_id: int, uid: int, key: str) -> bool:
+    """"Try again" / "Another one": the last input of this service again, when it's still in memory. False when it isn't (the caller
+    opens the service's card instead)."""
+    from app.vpn import tg as vpn_tg
+
+    s = _live(uid)
+    if s is None or s.service != key or not s.last or int(chat_id) != int(uid):
+        return False
+    member = vpn_tg.member_of(db, uid)
+    if member is None:
+        return False
+    s.at = time.monotonic()
+    data = dict(s.last)
+    units = 0 if key == "docs" and data.get("mode") == "ask" else 1
+    if key == "ai":  # the conversation as it is now, then the question that didn't get an answer
+        if not data.get("messages"):
+            return False
+        h = list(s.history)
+        while h and h[-1]["role"] == "user":
+            h.pop()
+        data["messages"] = _trim([*h, data["messages"][-1]])
+    job = await queue(db, client, chat_id, uid, member, key, data, units=units)
+    if job is not None and key == "ai":
+        s.history = data["messages"]
+    return True
+
+
+async def cancel(db: Session, client: Any, chat_id: int, uid: int, job_id: str, mid: int | None) -> str:
+    """The Cancel button on a queued job's status message: only the person's own job, only while it's queued. Returns the toast."""
+    try:
+        job = jobs.cancel(db, job_id, uid)
+    except jobs.NotFound:
+        db.rollback()
+        return "That request is gone."
+    except jobs.Conflict:
+        db.rollback()
+        return "Too late to cancel: it's already being made."
+    db.commit()
+    _DONE.add(job.id)
+    s = _live(uid)
+    if s is not None and s.service == job.service and job.service in ("ai", "docs") and s.history and s.history[-1]["role"] == "user":
+        s.history = s.history[:-1]  # the cancelled question isn't part of the conversation
+    text = f"✖️ Cancelled. {NOTHING_USED}"
+    try:
+        if mid:
+            await client.edit_message_text(chat_id, mid, text, buttons=retry_buttons(job.service))
+        else:
+            await client.send_message(chat_id, text, retry_buttons(job.service))
+    except Exception:  # noqa: BLE001 - the job is cancelled either way
+        pass
+    logger.info("Kiwi job cancelled: %s %s", job.kind, job.id)
+    return "Cancelled"
+
+
+# --- the status message while the Spark works -----------------------------------------------------------------------------
+
+_DONE: set[str] = set()  # jobs delivered or cancelled in this process: their status message is no longer touched
+
+
+def _peek_db(job_id: str) -> str | None:
+    from app.db import session as dbs
+
+    db = dbs.SessionLocal()
+    try:
+        return jobs.status_of(db, job_id)
+    finally:
+        db.close()
+
+
+_PEEK = _peek_db  # tests replace this
+
+
+async def _track(client: Any, chat_id: int, job_id: str, key: str, mid: int | None) -> None:
+    """Keeps the status message true: Queued (with Cancel) -> Working on it, with the elapsed time, and the chat action while the
+    worker runs. Stops when the job is delivered, cancelled or finished, or after TRACK_FOR. Cosmetic only: never raises."""
+    t0 = time.monotonic()
+    shown, shown_at = "queued", t0
+    try:
+        while time.monotonic() - t0 < TRACK_FOR:
             await asyncio.sleep(ACTION_EVERY)
-    except Exception:  # noqa: BLE001 - cosmetic only (a closed client, a rate limit)
+            if job_id in _DONE:
+                return
+            st = await asyncio.to_thread(_PEEK, job_id)
+            if job_id in _DONE or st is None or st in jobs.FINISHED:
+                return
+            state = "working" if st == "leased" else "queued"
+            if state == "working":
+                fn = getattr(client, "send_chat_action", None)
+                if fn is not None:
+                    await fn(chat_id, ACTIONS[key])
+            now = time.monotonic()
+            if mid and (state != shown or now - shown_at >= TICK) and job_id not in _DONE:
+                try:
+                    await client.edit_message_text(chat_id, mid, status_text(key, state, now - t0), html=True,
+                                                   buttons=status_buttons(job_id, state))
+                except Exception:  # noqa: BLE001 - "not modified", a rate limit, or the message is already gone
+                    pass
+                shown, shown_at = state, now
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - cosmetic only (a closed client, the database busy)
         return
     finally:
-        _DONE.discard(job_id)
+        if len(_DONE) > 1000:
+            _DONE.clear()
 
 
-def _start_actions(client: Any, chat_id: int, job_id: str, action: str) -> None:
+def _start_tracking(client: Any, chat_id: int, job_id: str, key: str, mid: int | None) -> None:
     try:
-        asyncio.get_running_loop().create_task(_actions(client, chat_id, job_id, action))
+        asyncio.get_running_loop().create_task(_track(client, chat_id, job_id, key, mid))
     except RuntimeError:
         pass
 
@@ -425,11 +739,19 @@ def _mime_ok(kind: str, blob: bytes | None) -> str | None:
     return None
 
 
+def _sorry(job: KiwiJob, name: str) -> str:
+    msg = SORRY.get(job.error, SORRY_ANY).format(name=name, pages=jobs.LIMITS["doc.analyze"]["max_pages"])
+    return f"{msg}\n{NOTHING_USED}"
+
+
 async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None = None) -> bool:
-    """Send a finished job to the person (once: delivered_at), write the ledger row, wipe the job. True when delivered."""
+    """Send a finished job to the person (once: delivered_at), write the ledger row, wipe the job. True when delivered.
+
+    The status message is removed and the result comes as a NEW message: the person gets a notification, and a late edit of the
+    status message can never overwrite the result."""
     from app.vpn import tg as vpn_tg
 
-    if job.delivered_at is not None or job.status not in jobs.FINISHED:
+    if job.delivered_at is not None or job.status not in jobs.FINISHED or job.status == "canceled":
         return False
     now = now or utcnow()
     key, chat = job.service, job.chat_id
@@ -441,24 +763,39 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
     mime = _mime_ok(job.kind, blob) if job.kind in ("image.generate", "audio.tts") else None
     if ok and job.kind in ("image.generate", "audio.tts") and mime is None:
         ok, job.status, job.error = False, "failed", "bad_file"
-    if ok and job.kind in ("ai.chat", "sec.research") and not text.strip():
+    if ok and job.kind in ("ai.chat", "sec.research", "doc.analyze") and not text.strip():
         ok, job.status, job.error = False, "failed", "empty"
+    ask = job.kind == "doc.analyze" and (job.input or {}).get("mode") == "ask"
+    units = 0 if ask else 1
     if len(_DONE) > 1000:
         _DONE.clear()
     _DONE.add(job.id)
-    line = allowance_line(db, member, key, 1 if ok else 0) if member is not None else ""
+    s = _live(job.tg_user_id)
+    mine = s is not None and s.service == key
+    if ask:
+        left = max(0, MAX_DOC_QUESTIONS - ((s.doc or {}).get("asked", 0) + (1 if ok else 0))) if mine and s.doc else 0
+        line = f"{left} question{'s' if left != 1 else ''} left about this document" if mine and s.doc else ""
+    else:
+        line = allowance_line(db, member, key, 1 if ok else 0) if member is not None else ""
     foot = f"\n\n<i>{line}</i>" if line else ""
-    kb = buttons(key, result=True)
+    kb = buttons(key, result=True) if ok else retry_buttons(key)
+    context = _CONTEXT.pop(job.id, "") if ok and job.kind == "doc.analyze" and not ask else ""
     try:
+        await _drop(client, chat, job.status_msg_id)
         if not ok:
-            msg = SORRY.get(job.error, SORRY_ANY).format(name=name)
-            await _replace(client, chat, job.status_msg_id, htmlmod.escape(msg), kb)
-        elif job.kind == "ai.chat":
-            await _send_text(client, chat, job.status_msg_id, htmlmod.escape(text.strip()), foot, kb)
-        elif job.kind == "sec.research":
-            await _send_text(client, chat, job.status_msg_id, clean_html(text), foot, kb)
+            await client.send_message(chat, htmlmod.escape(_sorry(job, name)), kb, html=True)
+        elif job.kind in ("ai.chat", "sec.research"):  # the contract's Telegram-HTML subset (<b>, <i>, <a href>); the rest escaped
+            await _send_text(client, chat, clean_html(text), foot, kb)
+        elif job.kind == "doc.analyze":
+            fname = htmlmod.escape(str((job.input or {}).get("filename") or "your document"))
+            if ask:
+                body = clean_html(text)
+            else:
+                body = f"📄 <b>{fname}</b>\n\n{clean_html(text)}"
+                if context and mine:
+                    body += f"\n\n💬 Ask me anything about it: up to {MAX_DOC_QUESTIONS} questions, free."
+            await _send_text(client, chat, body, foot, kb)
         else:
-            await _drop(client, chat, job.status_msg_id)
             caption = (clean_html(text)[:700] + foot) if text.strip() else foot.strip()
             if job.kind == "image.generate":
                 await client.send_photo(chat, blob, caption, kb, html=True)
@@ -468,18 +805,28 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
                 await client.send_audio(chat, blob, mime or "audio/mpeg", caption, kb, html=True)
     except Exception as e:  # noqa: BLE001 - retried by the kiwi.jobs sweep until the wipe window ends
         db.rollback()
+        _DONE.discard(job.id)
+        if context:
+            _CONTEXT[job.id] = context
         logger.warning("Kiwi job %s not delivered (%s)", job.id, type(e).__name__)
         return False
     meta = {"kind": job.kind, "job": job.id, "model": job.model or None, "run_ms": job.run_ms, "queue_ms": job.queue_ms,
             "total_ms": job.total_ms, "error": job.error or None}
-    row = ledger.consume(db, member, key, 1, UNIT[key], "ok" if ok else "failed", tg_user_id=job.tg_user_id,
+    row = ledger.consume(db, member, key, units, "question" if ask else UNIT[key], "ok" if ok else "failed", tg_user_id=job.tg_user_id,
                          gpu_seconds=job.gpu_seconds or 0.0, tokens_in=job.tokens_in or 0, tokens_out=job.tokens_out or 0,
                          meta={k: v for k, v in meta.items() if v is not None}, now=now, gpu_only=True)
     job.cost_usd = row.cost_usd
-    if ok and job.kind == "ai.chat":
-        s = _live(job.tg_user_id)
-        if s is not None and s.service == "ai" and s.history and s.history[-1]["role"] == "user":
+    if mine and key in ("ai", "docs") and s.history and s.history[-1]["role"] == "user":
+        if ok:
             s.history = _trim([*s.history, {"role": "assistant", "content": text.strip()[:MAX_MESSAGE]}])
+        else:
+            s.history = s.history[:-1]  # the failed question isn't part of the conversation
+    if mine and key == "docs" and ok:
+        if ask and s.doc:
+            s.doc["asked"] += 1
+        elif not ask:
+            s.doc = {"name": str((job.input or {}).get("filename") or "document"), "text": context, "asked": 0} if context else None
+            s.history = []
     job.delivered_at = now
     jobs.wipe(job, now)
     db.commit()
@@ -495,33 +842,20 @@ async def _drop(client: Any, chat: int, mid: int | None) -> None:
             pass
 
 
-async def _replace(client: Any, chat: int, mid: int | None, text: str, kb: Any) -> None:
-    if mid:
-        try:
-            await client.edit_message_text(chat, mid, text, html=True, buttons=kb)
-            return
-        except Exception:  # noqa: BLE001 - the new message still comes
-            pass
-    await client.send_message(chat, text, kb, html=True)
-
-
-async def _send_text(client: Any, chat: int, mid: int | None, body: str, foot: str, kb: Any) -> None:
+async def _send_text(client: Any, chat: int, body: str, foot: str, kb: Any) -> None:
     parts = chunks(body)
     parts[-1] += foot
     for i, part in enumerate(parts):
         last = i == len(parts) - 1
-        if i == 0:
-            await _replace(client, chat, mid, part, kb if last else None)
-        else:
-            await client.send_message(chat, part, kb if last else None, html=True)
+        await client.send_message(chat, part, kb if last else None, html=True)
 
 
 # --- the kiwi.jobs sweep ------------------------------------------------------------------------------------------------
 
 
 async def sweep(db: Session, client: Any, now: datetime | None = None) -> dict[str, int]:
-    """Every 30 s: lost leases requeued once then failed, unclaimed jobs expired, finished jobs (re)delivered, anything left
-    wiped after WIPE_AFTER, idle sessions dropped."""
+    """Every 30 s: lost leases requeued once then failed, unclaimed jobs expired (early when their worker is gone), finished jobs
+    (re)delivered, anything left wiped after WIPE_AFTER, idle sessions dropped."""
     now = now or utcnow()
     failed = jobs.requeue_lost(db, now)
     expired = jobs.expire_stale(db, now)

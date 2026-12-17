@@ -166,13 +166,14 @@ def test_ai_assistant_end_to_end_through_telegram_and_the_fake_worker(client: Te
     api.tap(OWNER_UID, "svc:o:ai")  # Kiwi Services › AI Assistant
     sync(db, api)
     card = api.sent("editMessageMedia", "sendPhoto")[-1]
-    assert b"AI Assistant" in card[1] and b"10 of 10 AI messages left today" in card[1] and b"New chat" in card[1]
+    assert b"AI Assistant" in card[1] and b"10 of 10 AI messages left today" in card[1] and b"svc:ex:ai:0" in card[1]
     assert flows.awaiting(OWNER_UID)
 
     api.text(OWNER_UID, QUESTION)  # the question: a plain private message
     sync(db, api)
     working = api.sent("sendMessage")[-1][1]
-    assert working["text"] == flows.WORKING["ai"] and working["chat_id"] == OWNER_UID
+    assert working["text"] == flows.status_text("ai", "queued", 0) and working["chat_id"] == OWNER_UID
+    assert "●○○ Queued · 0:00" in working["text"] and working["reply_markup"]["inline_keyboard"][0][0]["text"] == "✖️ Cancel"
     job = db.scalar(select(KiwiJob))
     assert job.status == "queued" and job.kind == "ai.chat" and job.status_msg_id is not None
 
@@ -182,11 +183,12 @@ def test_ai_assistant_end_to_end_through_telegram_and_the_fake_worker(client: Te
     assert got["kind"] == "ai.chat" and got["lease_s"] == 180 and got["limits"] == {"timeout_s": 120, "max_tokens": 700}
     assert got["input"] == {"messages": [{"role": "user", "content": QUESTION}], "lang": "en"}
 
-    answer = "A stablecoin is a token that tries to stay worth one dollar <always>."
+    answer = "A <b>stablecoin</b> is a token that tries to stay worth one dollar &lt;always&gt; <script>x</script>."
     r = result(client, got["id"], ok_meta(answer))
     assert r.status_code == 200 and r.json() == {"ok": True, "delivered": True}
-    edit = api.sent("editMessageText")[-1][1]
-    assert edit["message_id"] == job.status_msg_id and "&lt;always&gt;" in edit["text"]  # untrusted text escaped
+    assert api.sent("deleteMessage")[-1][1]["message_id"] == job.status_msg_id  # the status message goes, the answer is a new message
+    edit = api.sent("sendMessage")[-1][1]
+    assert "<b>stablecoin</b>" in edit["text"] and "&lt;always&gt;" in edit["text"] and "<script" not in edit["text"]  # the subset only
     assert "<i>9 of 10 AI messages left today</i>" in edit["text"]
     assert [b["text"] for row in edit["reply_markup"]["inline_keyboard"] for b in row] == ["🆕 New chat", "‹ Kiwi Services"]
 
@@ -283,31 +285,44 @@ def test_a_failed_job_apologises_and_uses_nothing(client: TestClient, db: Sessio
     run(flows.handle_text(db, api.client(), OWNER_UID, OWNER_UID, "hi"))
     got = claim(client).json()["job"]
     assert result(client, got["id"], {"ok": False, "error": "model_error", "timings": {"run_ms": 50}}).status_code == 200
-    assert api.sent("editMessageText")[-1][1]["text"].startswith("😓 Sorry")
+    failed = api.sent("sendMessage")[-1][1]
+    assert failed["text"].startswith("😓 Sorry") and "Nothing was used" in failed["text"]
+    assert [b["text"] for row in failed["reply_markup"]["inline_keyboard"] for b in row] == ["🔁 Try again", "‹ Kiwi Services"]
     assert ledger.check(db, m, "ai", 1)["remaining"] == 10
     assert db.scalar(select(KiwiUsage.outcome)) == "failed"
 
 
-def test_chat_action_repeats_while_the_spark_works(db: Session) -> None:
-    seen: list[str] = []
+def test_status_message_moves_from_queued_to_working_with_the_clock_then_stops(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, Any]] = []
+    state = {"st": "queued"}
 
     class C:
         async def send_chat_action(self, chat: Any, action: str) -> None:
-            seen.append(action)
+            seen.append(("action", action))
+
+        async def edit_message_text(self, chat: Any, mid: Any, text: str, html: bool = False, buttons: Any = None) -> None:
+            seen.append(("edit", (text, buttons)))
 
     async def go() -> None:
-        flows._start_actions(C(), 1, "job-x", "record_voice")
+        flows._start_tracking(C(), 1, "job-x", "audio", 55)
         await asyncio.sleep(0.05)
-        flows._DONE.add("job-x")
+        state["st"] = "leased"
         await asyncio.sleep(0.05)
+        flows._DONE.add("job-x")  # delivered: the status message is never touched again
+        n = len(seen)
+        await asyncio.sleep(0.05)
+        assert len(seen) == n
 
-    old = flows.ACTION_EVERY
-    flows.ACTION_EVERY = 0.01
-    try:
-        run(go())
-    finally:
-        flows.ACTION_EVERY = old
-    assert seen and set(seen) == {"record_voice"} and len(seen) < 20  # repeated, then stopped by the delivery
+    monkeypatch.setattr(flows, "ACTION_EVERY", 0.01)
+    monkeypatch.setattr(flows, "TICK", 0.0)
+    monkeypatch.setattr(flows, "_PEEK", lambda job_id: state["st"])
+    run(go())
+    edits = [x[1] for x in seen if x[0] == "edit"]
+    assert "●○○ Queued" in edits[0][0] and edits[0][1][0][0]["callback_data"] == "svc:x:job-x"  # Cancel while it waits
+    assert "●●○ Recording your clip…" in edits[-1][0] and edits[-1][1] is None  # working: no Cancel
+    assert {a for k, a in seen if k == "action"} == {"record_voice"}  # the chat action only while the worker runs
+    assert all("Queued" in t for t, _ in edits[:1])
+    flows._DONE.discard("job-x")
 
 
 # --- tokens and isolation ---------------------------------------------------------------------------------------------
@@ -361,7 +376,7 @@ def test_offline_or_insecure_worker_means_temporarily_unavailable_and_nothing_us
     t = api.client()
     flows.start(OWNER_UID, "ai")
     run(flows.handle_text(db, t, OWNER_UID, OWNER_UID, "hello"))  # never heard from the worker
-    assert "temporarily unavailable" in api.sent("sendMessage")[-1][1]["text"] and db.scalar(select(KiwiJob)) is None
+    assert "temporarily offline" in api.sent("sendMessage")[-1][1]["text"] and db.scalar(select(KiwiJob)) is None
     heartbeat(client, passed=False)  # online, but its security check failed: no jobs for it
     assert not jobs.kind_online(db, "ai.chat")
     run(flows.handle_text(db, t, OWNER_UID, OWNER_UID, "hello"))

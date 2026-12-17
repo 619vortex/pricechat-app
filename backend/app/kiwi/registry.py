@@ -6,7 +6,7 @@ can only be "available" when a handler for it exists in code (HANDLERS). Today o
 else can be switched on by mistake, and a stored "available" without a handler (say, after a rollback) still reads "soon": an
 unavailable service is never advertised as working.
 
-The AI services (ai, sec, images, audio; step 2) run on the Spark's customer worker (app/kiwi/jobs.py). "preview" needs only their
+The AI services (ai, sec, images, audio, docs; step 2) run on the Spark's customer worker (app/kiwi/jobs.py). "preview" needs only their
 handler; "available" (public AI access) additionally needs the owner's explicit confirmation in the request AND the worker online for
 that service's kind with a passing security report (owner: public AI access only after testing and his approval).
 
@@ -44,7 +44,8 @@ SERVICES: tuple[Service, ...] = (
     Service("images", "🎨", "Images", "Describe a picture in one line and it arrives in the chat.", "pictures"),
     Service("video", "🎬", "Video", "Short video clips from a one-line description.", "videos"),
     Service("audio", "🎙️", "Audio", "Turn a few lines of text into a natural voice clip.", "audio clips"),
-    Service("docs", "📝", "Documents", "Send a document and get a short, clear summary of it.", "document analyses"),
+    Service("docs", "📄", "Documents", "Send a PDF, Word or text file and get a short summary and the key points, then ask about it.",
+            "documents"),
     Service("account", "👤", "My Account", "Your Kiwi Passport, plan, usage and alerts."),
 )
 BY_KEY = {s.key: s for s in SERVICES}
@@ -58,9 +59,10 @@ HANDLERS: dict[str, str] = {
     "sec": "app.kiwi.flows.submit",  # sec.research
     "images": "app.kiwi.flows.submit",  # image.generate
     "audio": "app.kiwi.flows.submit",  # audio.tts
+    "docs": "app.kiwi.flows.handle_document",  # doc.analyze (an uploaded PDF / DOCX / TXT)
 }
 # The services that run as jobs on the customer worker, and the job kind of each (docs/kiwi/WORKER_CONTRACT.md).
-KINDS: dict[str, str] = {"ai": "ai.chat", "sec": "sec.research", "images": "image.generate", "audio": "audio.tts"}
+KINDS: dict[str, str] = {"ai": "ai.chat", "sec": "sec.research", "images": "image.generate", "audio": "audio.tts", "docs": "doc.analyze"}
 SERVICE_OF_KIND = {v: k for k, v in KINDS.items()}
 DEFAULT_STATUS = {k: ("available" if k in ("vpn", "account") else "soon") for k in BY_KEY}
 

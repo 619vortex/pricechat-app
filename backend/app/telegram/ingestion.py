@@ -100,7 +100,7 @@ class TelegramIngestor:
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
-        self._kiwi_inputs: list[tuple[int, int, str]] = []  # Kiwi AI services: (private chat, user, text), never stored
+        self._kiwi_inputs: list[tuple[int, int, str, object]] = []  # Kiwi AI services: (private chat, user, text, document), never stored
         self._comedy_replies: list[tuple[int, int, int]] = []  # (group, user, replied-to message)
         self._gw_starts: list[tuple] = []  # (private chat, user[, ggfriend|ggforget])  # GUMMY Welcome: (private chat, user) who opened t.me/<bot>?start=gw
         self._gw_msgs: list[tuple[int, int, int, str]] = []  # GUMMY Welcome: (group chat, user, message id, text) stored this batch
@@ -327,11 +327,11 @@ class TelegramIngestor:
                          getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))
             report.ignored_other += 1
             return
-        if (person and not fc and parsed.chat.chat_type == "private" and not parsed.edited and parsed.text.strip()
+        if (person and not fc and parsed.chat.chat_type == "private" and not parsed.edited and (parsed.text.strip() or parsed.document)
                 and not parsed.text.strip().startswith("/") and self._kiwi_awaiting(parsed.author_id)):
-            # Kiwi AI services (app/kiwi/flows.py): the person is inside AI Assistant / Company Research / Images / Audio, so this
-            # private message is its input (handled after the commit; never stored as a message)
-            self._kiwi_inputs.append((parsed.chat.chat_id, parsed.author_id, parsed.text.strip()[:4000]))
+            # Kiwi AI services (app/kiwi/flows.py): the person is inside AI Assistant / Company Research / Images / Audio / Documents,
+            # so this private message (or the file they sent) is its input (handled after the commit; never stored as a message)
+            self._kiwi_inputs.append((parsed.chat.chat_id, parsed.author_id, parsed.text.strip()[:4000], parsed.document))
             report.ignored_other += 1
             return
         if person and parsed.chat.chat_type == "private" and parsed.text.strip().startswith("/"):
@@ -451,9 +451,12 @@ class TelegramIngestor:
         from app.kiwi import flows
 
         pending, self._kiwi_inputs = self._kiwi_inputs, []
-        for chat_id, user_id, text in pending:
+        for chat_id, user_id, text, document in pending:
             try:
-                await flows.handle_text(self.db, self.client, chat_id, user_id, text)
+                if document is not None:
+                    await flows.handle_document(self.db, self.client, chat_id, user_id, document, text)
+                else:
+                    await flows.handle_text(self.db, self.client, chat_id, user_id, text)
             except Exception as exc:  # noqa: BLE001
                 self.db.rollback()
                 logger.warning("Kiwi service input not handled (%s)", type(exc).__name__)

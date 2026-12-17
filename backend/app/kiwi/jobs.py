@@ -29,10 +29,12 @@ from app.models.kiwi import KiwiJob
 HEARTBEAT_KEY = "kiwi_worker"
 ONLINE_WINDOW = timedelta(seconds=90)
 QUEUE_MAX = timedelta(minutes=5)  # a job nobody claims in this time expires (the person is told; nothing is used)
+OFFLINE_GRACE = timedelta(seconds=60)  # a queued job whose kind has had no online worker this long expires early (worker gone)
 WIPE_AFTER = timedelta(minutes=10)
 RETAIN = timedelta(days=90)  # numbers-only rows kept this long for Admin
 MAX_ATTEMPTS = 2  # one requeue after a lost lease, then failed
 MAX_FILE = 8 * 1024 * 1024
+MAX_DOC = 10 * 1024 * 1024  # an uploaded document (doc.analyze): kept in kiwi_jobs.file until the worker's result, then wiped
 MAX_WAIT = 25  # long-poll seconds
 FALLBACK_LOOK = 5.0  # seconds between database looks while a claim waits (in case a job was made in another process)
 KINDS = tuple(registry.KINDS.values())
@@ -41,9 +43,10 @@ LIMITS: dict[str, dict[str, int]] = {
     "sec.research": {"timeout_s": 180, "max_tokens": 1200},
     "image.generate": {"timeout_s": 150},
     "audio.tts": {"timeout_s": 120},
+    "doc.analyze": {"timeout_s": 180, "max_tokens": 900, "max_pages": 40, "max_chars": 60000},
 }
 OPEN = ("queued", "leased")
-FINISHED = ("done", "failed", "expired")
+FINISHED = ("done", "failed", "expired", "canceled")  # canceled: the person cancelled it while queued (never claimable, nothing used)
 
 
 class NotFound(Exception):
@@ -179,10 +182,12 @@ def secure_worker(db: Session, worker_id: str, now: datetime | None = None) -> d
 
 
 def create(db: Session, service: str, member_id: int | None, tg_user_id: int, chat_id: int, data: dict[str, Any],
-           now: datetime | None = None) -> KiwiJob:
-    """Queue one job (the caller commits, then calls wake())."""
+           now: datetime | None = None, file: bytes | None = None, mime: str = "") -> KiwiJob:
+    """Queue one job (the caller commits, then calls wake()). `file`: an uploaded document for doc.analyze, held in the job's file
+    column (the worker fetches it from GET /jobs/{id}/input while it holds the lease); the result replaces it and the wipe drops it."""
     job = KiwiJob(id=str(uuid.uuid4()), kind=registry.KINDS[service], service=service, member_id=member_id, tg_user_id=int(tg_user_id),
-                  chat_id=int(chat_id), status="queued", input=data, created_at=now or utcnow())
+                  chat_id=int(chat_id), status="queued", input=data, created_at=now or utcnow(), file=file or None,
+                  file_mime=(mime or "")[:32] if file else "")
     db.add(job)
     db.flush()
     return job
@@ -209,9 +214,13 @@ def requeue_lost(db: Session, now: datetime | None = None) -> list[KiwiJob]:
 
 
 def expire_stale(db: Session, now: datetime | None = None) -> list[KiwiJob]:
-    """Queued jobs nobody claimed within QUEUE_MAX: expired (the caller tells their owners: nothing is used)."""
+    """Queued jobs nobody claimed within QUEUE_MAX, or older than OFFLINE_GRACE while no secure worker is online for their kind (the
+    worker went away): expired (the caller tells their owners: nothing is used). Nobody waits five minutes for a worker that's gone."""
     now = now or utcnow()
-    out = list(db.scalars(select(KiwiJob).where(KiwiJob.status == "queued", KiwiJob.created_at < now - QUEUE_MAX).execution_options(populate_existing=True)))
+    online = online_kinds(db, now)
+    out = [j for j in db.scalars(select(KiwiJob).where(KiwiJob.status == "queued", KiwiJob.created_at < now - OFFLINE_GRACE)
+                                 .execution_options(populate_existing=True))
+           if _aware(j.created_at) < now - QUEUE_MAX or j.kind not in online]
     for job in out:
         job.status, job.error, job.finished_at = "expired", "no_worker", now
     db.flush()
@@ -238,8 +247,43 @@ def claim_one(db: Session, worker_id: str, kinds: list[str], now: datetime | Non
         if got.rowcount == 1:
             db.flush()
             db.refresh(job)
-            return {"id": job.id, "kind": job.kind, "lease_s": lease_s(job.kind), "input": job.input or {}, "limits": dict(LIMITS[job.kind])}
+            out = {"id": job.id, "kind": job.kind, "lease_s": lease_s(job.kind), "input": job.input or {}, "limits": dict(LIMITS[job.kind])}
+            if job.kind == "doc.analyze" and job.file:  # the upload: fetched by the lease holder (GET /jobs/{id}/input)
+                out["file"] = {"url": f"/api/kiwi/worker/jobs/{job.id}/input", "bytes": len(job.file), "mime": job.file_mime}
+            return out
     return None
+
+
+def job_input(db: Session, job_id: str, worker_id: str, now: datetime | None = None) -> tuple[bytes, str]:
+    """An uploaded document, for the worker that holds the job's lease (and only while it does). NotFound otherwise."""
+    now = now or utcnow()
+    job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
+    if (job is None or job.kind != "doc.analyze" or job.status != "leased" or not job.file or not worker_id
+            or job.worker_id != worker_id[:64] or (job.lease_until is not None and _aware(job.lease_until) < now)):
+        raise NotFound(job_id)
+    return job.file, job.file_mime or "application/octet-stream"
+
+
+def cancel(db: Session, job_id: str, tg_user_id: int, now: datetime | None = None) -> KiwiJob:
+    """The person cancels their own job while it is still queued: it can never be claimed, nothing is used, the input is wiped.
+    NotFound: no such job or not theirs. Conflict: a worker already took it (or it finished). The caller commits."""
+    now = now or utcnow()
+    job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
+    if job is None or int(job.tg_user_id) != int(tg_user_id):
+        raise NotFound(job_id)
+    got = db.execute(update(KiwiJob).where(KiwiJob.id == job_id, KiwiJob.status == "queued").values(
+        status="canceled", error="canceled", finished_at=now, delivered_at=now).execution_options(synchronize_session=False))
+    if got.rowcount != 1:
+        raise Conflict(job_id)
+    db.flush()
+    db.refresh(job)
+    wipe(job, now)
+    db.flush()
+    return job
+
+
+def status_of(db: Session, job_id: str) -> str | None:
+    return db.scalar(select(KiwiJob.status).where(KiwiJob.id == job_id))
 
 
 def resolve(db: Session, job_id: str, meta: dict[str, Any], file: bytes | None, mime: str, worker_id: str | None = None,
@@ -250,7 +294,7 @@ def resolve(db: Session, job_id: str, meta: dict[str, Any], file: bytes | None, 
     job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
     if job is None or job.status == "expired":
         raise NotFound(job_id)
-    if job.status in ("done", "failed"):
+    if job.status in ("done", "failed", "canceled"):
         raise Conflict(job_id)
     if job.status != "leased" or (worker_id and job.worker_id and worker_id != job.worker_id):
         raise NotFound(job_id)

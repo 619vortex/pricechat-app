@@ -63,6 +63,9 @@ class ParsedMessage:
     reply_text: str = ""
     # the addresses behind hidden links ("click here" with a text_link entity): the link rule reads them like visible links
     link_urls: tuple[str, ...] = ()
+    # a document's handle (file_id, name, MIME type, size): only Kiwi Documents reads it, in a private chat, to fetch the file the
+    # person sent for analysis. Nothing of it is stored (the file itself is never kept as a message).
+    document: tuple[str, str, str, int] | None = None
 
 
 def _hidden_links(msg: dict[str, Any]) -> tuple[str, ...]:
@@ -127,6 +130,15 @@ def _forward(msg: dict[str, Any]) -> tuple[str | None, datetime | None]:
     return None, None
 
 
+def _document(msg: dict[str, Any]) -> tuple[str, str, str, int] | None:
+    d = msg.get("document")
+    if not isinstance(d, dict) or not isinstance(d.get("file_id"), str):
+        return None
+    size = d.get("file_size")
+    return (d["file_id"][:256], str(d.get("file_name") or "")[:128], str(d.get("mime_type") or "")[:80],
+            int(size) if isinstance(size, int) else 0)
+
+
 def parse_update(update: dict[str, Any]) -> ParsedMessage | MembershipChange | None:
     """Return the parsed message, a membership change, or None for updates we don't use."""
     if not isinstance(update, dict) or not isinstance(update.get("update_id"), int):
@@ -188,4 +200,5 @@ def parse_update(update: dict[str, Any]) -> ParsedMessage | MembershipChange | N
         as_channel=bool(sender_chat.get("id")) and sender_chat.get("id") != chat_id and not auto,
         reply_text=str(reply.get("text") or reply.get("caption") or "")[:2000],
         link_urls=_hidden_links(msg),
+        document=_document(msg),
     )

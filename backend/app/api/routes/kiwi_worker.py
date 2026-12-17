@@ -9,6 +9,8 @@ too. Tokens, prompts and answers are never logged.
 POST /heartbeat              every 30 s: kinds whose self-test passed, models, GPU, the security block. Returns accept_kinds.
 POST /claim                  long poll (up to 25 s; optional "wait" 0-25): 204 nothing, 200 {"job": {...}}. Only for a worker online
                              with a passing security block, only kinds it listed.
+GET  /jobs/{id}/input        doc.analyze only: the uploaded document's bytes, for the worker holding the lease (?worker_id=...);
+                             404 for anyone else, after the lease, or once the job is resolved. The bytes are never logged.
 POST /jobs/{id}/result       multipart: "meta" (JSON) + optional "file" (<= 8 MB). 404 unknown / expired / not leased (to this worker
                              when meta names it), 409 already resolved. The result is delivered into the Telegram chat at once.
 """
@@ -131,6 +133,16 @@ async def claim(body: ClaimIn, request: Request, authorization: Bearer = None) -
         await jobs.wait(min(jobs.FALLBACK_LOOK, left))
 
 
+@router.get(f"{P}/jobs/{{job_id}}/input", response_model=None)
+def job_input(job_id: str, request: Request, db: DbSession, worker_id: str = "", authorization: Bearer = None) -> Response:
+    _auth(request, authorization)
+    try:
+        blob, mime = jobs.job_input(db, job_id, worker_id)
+    except jobs.NotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such job.") from None
+    return Response(content=blob, media_type=mime, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @router.post(f"{P}/jobs/{{job_id}}/result")
 async def result(job_id: str, request: Request, db: DbSession, runtime: Runtime, meta: str = Form(..., max_length=100_000),
                  file: UploadFile | None = File(None), authorization: Bearer = None) -> dict[str, Any]:
@@ -155,6 +167,7 @@ async def result(job_id: str, request: Request, db: DbSession, runtime: Runtime,
     except jobs.Conflict:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Already resolved.") from None
+    flows.remember_context(job, m)  # doc.analyze: the document's text for follow-up questions (this process's memory only)
     db.commit()
     client = telegram_client(runtime)
     try:

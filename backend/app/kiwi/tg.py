@@ -5,6 +5,8 @@ caption), edited in place. Callbacks "svc:*" (64 bytes at most):
   svc:n:<key>       Notify me on / off             svc:acct      My Account          svc:hist   Usage history
   svc:act           activate (group check + Passport, the same path as Kiwi VPN)          svc:plus   "Tell me about Kiwi Plus"
   svc:new:ai        AI Assistant: a new chat (forgets the conversation)      svc:m   the menu, from under a result (kept)
+  svc:new:docs      Documents: a new document (forgets the last one)         svc:ex:<key>:<i>   send example i of a service
+  svc:r:<key>       Try again / Another one: the last input of that service   svc:x:<job id>     cancel a queued job (its owner only)
 
 Step 2: the AI services (ai, sec, images, audio) open their input screen (app/kiwi/flows.py) for whoever may use them: "available"
 for everyone, "preview" for the owner and Kiwi VPN testers only (Coming Soon for everyone else). Any other button leaves the service.
@@ -80,7 +82,8 @@ def menu_screen(db: Session, uid: int) -> Screen:
     btn = [{"text": registry.label(k, "available" if usable(db, k, uid) else "soon"), "callback_data": f"svc:o:{k}"} for k in keys]
     kb = [btn[i:i + 2] for i in range(0, len(btn), 2)] + [[{"text": "👤 My Account", "callback_data": "svc:acct"}]]
     return ("Kiwi Services", "One account · Price Chat members",
-            "🥝 <b>Kiwi Services</b>\nUseful tools in one place. Your Telegram is your account.", kb)
+            "🥝 <b>Kiwi Services</b>\nUseful tools, right here in Telegram. Your Telegram is your account.\n"
+            "Tap a service to start. ⏳ = coming soon.", kb)
 
 
 def soon_screen(db: Session, key: str, uid: int) -> Screen:
@@ -135,7 +138,9 @@ def account_screen(db: Session, uid: int, now: datetime | None = None) -> Screen
         s = registry.BY_KEY[k]
         if usable(db, k, uid):
             chk = ledger.check(db, member, k, 0, now)
-            lines.append(f"{s.emoji} {s.name}: {chk['used']:g} of {chk['limit']} {s.unit}" if chk["limit"] else f"{s.emoji} {s.name}: open")
+            when = {"day": "today", "week": "this week", "month": "this month"}.get(chk.get("period") or "day", "today")
+            lines.append(f"{s.emoji} {s.name}: {int(chk['remaining']):d} of {chk['limit']} left {when}" if chk["limit"] is not None
+                         else f"{s.emoji} {s.name}: not included in your plan")
         else:
             soon = True
     if soon:
@@ -180,11 +185,12 @@ def limit_screen(db: Session, key: str, chk: dict[str, Any], now: datetime | Non
     now = now or utcnow()
     s = registry.BY_KEY[key]
     period = chk.get("period") or "day"
-    which = {"day": "today's", "week": "this week's", "month": "this month's"}[period]
+    which = {"day": "today", "week": "this week", "month": "this month"}[period]
     reset = datetime.fromisoformat(chk["reset_at"]) if chk.get("reset_at") else now
     when = "at 00:00 UTC" if period == "day" else f"on {reset:%A} {reset.day} {reset:%b} at 00:00 UTC"
     title = {"day": "See you tomorrow", "week": "See you next week", "month": "See you next month"}[period]
-    caption = (f"{s.emoji} You've used {which} {chk.get('limit')} {escape(s.unit)}.\nThey're back {when} (in {_in(reset - now)}).\n"
+    caption = (f"{s.emoji} That's all your {escape(s.unit)} for {which} ({chk.get('limit')} of {chk.get('limit')} used).\n"
+               f"They're back {when} (in {_in(reset - now)}).\n"
                "Kiwi Plus with higher limits is coming. Want to hear first?")
     return (title, {"day": "Daily", "week": "Weekly", "month": "Monthly"}[period] + " allowance used", caption,
             [[{"text": "✨ Tell me about Kiwi Plus", "callback_data": "svc:plus"}], MENU_BACK])
@@ -246,12 +252,29 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
         await client.answer_callback(cq.get("id"), "One moment, please.")
         return
     chat_id, mid, photo = chat["id"], msg.get("message_id"), bool(msg.get("photo"))
-    if parts[0] in ("new", "m") and not photo:  # a button under an AI result: the result stays, a new card comes below it
+    key = parts[1] if len(parts) > 1 else ""
+    if parts[0] in ("new", "m", "r"):  # a button under a result (a picture too): the result stays, a new card comes below it
         mid = None
     if parts[0] == "m":
         parts = ["menu"]
     toast = ""
-    key = parts[1] if len(parts) > 1 else ""
+    if parts[0] in ("x", "r", "ex"):  # Cancel a queued job, Try again, an example: messages of their own, never the card
+        from app.kiwi import flows
+
+        if parts[0] == "x":
+            await client.answer_callback(cq.get("id"), await flows.cancel(db, client, chat_id, uid, key, msg.get("message_id")))
+            return
+        if key in registry.KINDS and usable(db, key, uid):
+            await client.answer_callback(cq.get("id"), "")
+            if parts[0] == "r":
+                done = await flows.retry(db, client, chat_id, uid, key)
+            else:
+                i = parts[2] if len(parts) > 2 else ""
+                done = i.isdigit() and await flows.example(db, client, chat_id, uid, key, int(i))
+            if not done:  # nothing in memory to repeat (the session ended): the service's card, as a new message
+                await _show(client, chat_id, None, flows.open_screen(db, uid, key), False)
+            return
+        parts = ["menu"]
     if parts[0] == "o" and key == "vpn" and usable(db, "vpn", uid):
         await client.answer_callback(cq.get("id"), "")
         if mid is not None:
@@ -270,11 +293,11 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
 
         ledger.event(db, "view", uid, service=key, src="menu")
         screen = flows.open_screen(db, uid, key)
-    elif parts[0] == "new" and usable(db, "ai", uid):
+    elif parts[0] == "new" and key in ("ai", "docs") and usable(db, key, uid):
         from app.kiwi import flows
 
-        screen = flows.new_chat_screen(db, uid)
-        toast = "🆕 New chat"
+        screen = flows.new_screen(db, uid, key)
+        toast = "🆕 New chat" if key == "ai" else ""
     elif parts[0] == "o" and key in registry.TOOLS:
         ledger.event(db, "view", uid, service=key, src="menu")
         screen = soon_screen(db, key, uid)
