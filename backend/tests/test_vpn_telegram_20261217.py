@@ -134,7 +134,8 @@ def owner_chat(db: Session, chat: int = OWNER_UID) -> None:
 
 def test_modes(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     assert Settings.model_fields["vpn_telegram_mode"].default == "off"
-    assert Settings.model_fields["vpn_promo_utc_hour"].default == 14 and Settings.model_fields["vpn_promo_min_users"].default == 0
+    assert Settings.model_fields["vpn_promo_utc_hour"].default == 14 and Settings.model_fields["vpn_promo_min_users"].default == 10
+    assert Settings.model_fields["vpn_promo_min_active"].default == 5
     owner_chat(db)
     tester = member_at(db, "egg", "tester", paid=False)
     members.link_identity(db, tester, "telegram", str(OTHER), "t", None)
@@ -303,7 +304,7 @@ def test_screens_never_say_free_and_never_hold_a_key(db: Session, live: None, fa
     android = screens[3]
     assert "Install <a href=\"https://play.google.com/store/apps/details?id=com.wireguard.android\">WireGuard</a>" in android[2]
     assert "/api/members/vpn/setup/" in url_of(android, "Get my config")
-    assert "App Store" in screens[4][2] and url_of(screens[5], "Kiwi for Windows") == "https://pricechat.live/vpn"
+    assert "App Store" in screens[4][2] and url_of(screens[5], "KiwiVPN for Windows") == "https://pricechat.live/downloads/KiwiVPN-Setup.exe"
 
 
 def test_no_private_key_ever_goes_through_telegram(client: TestClient, db: Session, live: None, fake: FakeNode, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -511,7 +512,9 @@ def _at(hour: int) -> dt.datetime:
     return d.replace(hour=hour, minute=5, second=0, microsecond=0)
 
 
-def test_promo_once_a_day_in_the_group_with_real_numbers(db: Session, live: None, fake: FakeNode) -> None:  # noqa: F811
+def test_promo_once_a_day_in_the_group_with_real_numbers(db: Session, live: None, fake: FakeNode, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr(get_settings(), "vpn_promo_min_users", 1, raising=False)  # the defaults (10 / 5) hide numbers this small
+    monkeypatch.setattr(get_settings(), "vpn_promo_min_active", 1, raising=False)
     de, _ = open_community(db, fake)
     t = TG({UID: "member", OTHER: "member"})
     registered(db, t, UID)
@@ -618,6 +621,10 @@ def test_trial_wording_never_reaches_the_bot(db: Session, live: None, fake: Fake
     open_community(db, fake)
     t = TG({UID: "member"})
     m = registered(db, t)
-    vpn.update_settings(db, {"trial_enabled": True})  # not community mode any more: the website would say "start your free trial"
+    vpn.update_settings(db, {"trial_enabled": True})  # the website's trial: members don't need it any more (owner 2026-12-18)
+    text = tg.dashboard_screen(db, m, vpn.account_of(db, m))[0]
+    assert "✅ Active" in text and "free" not in text.lower() and "trial" not in text.lower()
+    vpn.account_of(db, m).status = "blocked"  # any refusal reads without trial or "free" wording
+    db.commit()
     text = tg.dashboard_screen(db, m, vpn.account_of(db, m))[0]
     assert "⏸ Paused" in text and "free" not in text.lower()

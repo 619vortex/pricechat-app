@@ -70,7 +70,8 @@ def _payments_on(db: DbSession, request: Request, acct: VpnAccount | None = None
 
 def _community_due(db: DbSession, member_id: int) -> bool:
     """Free for the community: this Passport's cached "in the group" answer is missing or old enough to ask Telegram again."""
-    return service.is_free(service.settings(db)) and service.community_only() and community.needs_check(db, member_id)
+    s = service.settings(db)
+    return (service.is_free(s) and service.community_only() or service.members_free(s)) and community.needs_check(db, member_id)
 
 
 def _community_now(db: DbSession, member_id: int) -> None:
@@ -316,7 +317,7 @@ def public_info(request: Request, db: DbSession) -> dict[str, Any]:
     enabled, payments = s.enabled, service.can_pay(s, None, preview)  # payments' test mode: a signed-out visitor sees none
     db.commit()
     trial = (enabled or preview) and s.trial_enabled
-    free = service.is_free(s)
+    free = service.is_free(s) or service.members_free(s)  # members_free: no payment and no trial for verified members
     out = {"enabled": enabled or preview, "test_mode": preview and not enabled, "payments": payments, "trial": trial, "free": free, "billing": billing.options() if payments else None}
     if free and service.community_only():  # free, but only for community members: the page says so before sign-in
         out["community"] = {"join_url": community.join_url(), "cap_gb": s.monthly_cap_gb}

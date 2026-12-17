@@ -147,7 +147,11 @@ class Settings(BaseSettings):
     # live = everyone, the promo in the community group.
     vpn_telegram_mode: str = Field("off", pattern="^(off|preview|live)$")
     vpn_promo_utc_hour: int = Field(14, ge=0, le=23)  # the vpn.promo job posts once a day from this UTC hour
-    vpn_promo_min_users: int = Field(0, ge=0)  # fewer registered members than this: the promo card shows no numbers
+    # The public promo's numbers (owner 2026-12-18: nothing rather than zero or a made-up figure when the data is too small): fewer
+    # genuine registered members than this and the card shows no numbers at all; fewer genuine users today than min_active and
+    # the "used today" figure is left out. Genuine = not the owner, testers or review seats (app/vpn/launch.py internal()).
+    vpn_promo_min_users: int = Field(10, ge=1)
+    vpn_promo_min_active: int = Field(5, ge=1)
     # Kiwi Services in the bot (owner 2026-12-17, app/kiwi/): off | preview (the owner and VPN testers) | live (everyone)
     kiwi_services_mode: str = Field("off", pattern="^(off|preview|live)$")
     # The website's chat bubble: a read-only preview of the PUBLIC Telegram group (first names only). Off = no bubble.

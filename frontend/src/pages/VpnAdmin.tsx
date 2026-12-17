@@ -653,22 +653,50 @@ function Support() {
 }
 
 
-/** GET /api/vpn/admin/telegram (backend app/vpn/launch.py): Kiwi VPN's launch in the Telegram bot. Active users are accounts the sync saw
-    really using the VPN (new bytes or a fresh handshake), never bot opens. */
+/** GET /api/vpn/admin/telegram (backend app/vpn/launch.py + readiness.py): Kiwi VPN's launch in the Telegram bot.
+    Genuine active users = accounts the sync saw really using the VPN (new bytes or a fresh handshake), never bot opens, and never the
+    owner, testers or review seats. The conversion funnel and retention are separate panels: opening /vpn is never usage. */
+export type ReadinessCheck = { key: string; label: string; status: "pass" | "warn" | "fail" | "info"; detail: string };
+export type FunnelStage = { stage: string; label: string; people: number; from_previous: number | null };
+export type RetentionTotal = { cohort: number; returned: number; rate: number | null };
+export type CohortRow = { day: string; registered: number; connected: number; d1: number | null; d7: number | null; d30: number | null };
+export type ServerMetric = { id: number; name: string; country_code: string; public: boolean; online: boolean; active_today: number; connected_now: number;
+  live_tunnels: number; devices: number; capacity: number; safe_devices: number; devices_left: number; safe_concurrent: number; concurrent_left: number;
+  bytes_today: number | null; bytes_month: number; allowance_gb: number; allowance_assumed: boolean; allowance_share: number };
 export type VpnTelegramReport = {
   mode: "off" | "preview" | "live"; open: boolean; community_free: boolean;
   cap: { monthly_cap_gb: number; cap_set: boolean; warning: string | null };
   registered: { total: number; eligible: number; via_bot: number; per_day: { day: string; registrations: number; via_bot: number; active: number }[] };
   active: { dau: number; wau: number; mau: number; connected_now: number };
-  bandwidth: { month: string; total_bytes: number; servers: { id: number; name: string; country_code: string; public: boolean; online: boolean; status: string | null;
+  internal?: { accounts: number; owner_telegram_known: boolean; active_today: number };
+  bandwidth: { month: string; total_bytes: number; genuine_bytes?: number; servers: { id: number; name: string; country_code: string; public: boolean; online: boolean; status: string | null;
     devices: number | null; capacity: number; live: number | null; traffic_month_bytes: number; traffic_included_gb: number; traffic_share: number | null }[] };
   fleet: { advice?: string[] } & Record<string, unknown>;
   promo: { posts: number; last_day: string | null };
   clicks: { total: number; by_src: Record<string, number> };
   funnel: { clicked: number; registered: number; first_setup: number; first_connect: number; click_to_registered: number | null; registered_to_connected: number | null };
+  conversion?: { stages: FunnelStage[]; per_day: ({ day: string } & Record<string, number | string>)[] };
+  retention?: { d1: RetentionTotal; d7: RetentionTotal; d30: RetentionTotal; cohorts: CohortRow[] };
+  server_metrics?: ServerMetric[];
+  readiness?: { ready: boolean; checks: ReadinessCheck[] };
 };
-const pct = (x: number | null) => (x === null ? "–" : `${Math.round(x * 100)}%`);
+const pct = (x: number | null | undefined) => (x === null || x === undefined ? "–" : `${Math.round(x * 100)}%`);
 const MODE_TEXT = { off: "Off · the old /vpn text", preview: "Preview · you and testers only", live: "Live · everyone" } as const;
+const CHECK_TONE = { pass: "good", warn: "warn", fail: "bad", info: "neutral" } as const;
+const CHECK_WORD = { pass: "OK", warn: "Check", fail: "Fix", info: "Info" } as const;
+const gb = (b: number | null) => (b === null ? "–" : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`);
+
+export function Readiness({ r }: { r: NonNullable<VpnTelegramReport["readiness"]> }) {
+  return (
+    <Card title="Live readiness" actions={<Badge tone={r.ready ? "good" : "bad"}>{r.ready ? "Nothing blocks going live" : "Not ready"}</Badge>}>
+      <div className="table-wrap"><table className="table">
+        <tbody>{r.checks.map((c) => (
+          <tr key={c.key}><td><Badge tone={CHECK_TONE[c.status]}>{CHECK_WORD[c.status]}</Badge></td><td><b>{c.label}</b></td><td className="small">{c.detail}</td></tr>
+        ))}</tbody>
+      </table></div>
+    </Card>
+  );
+}
 
 export function TelegramLaunch() {
   const r = useApi(() => request<VpnTelegramReport>("/vpn/admin/telegram"), 60_000);
@@ -676,9 +704,13 @@ export function TelegramLaunch() {
   if (r.failure) return <ApiErrorBanner error={r.failure} />;
   if (!d) return <Loading />;
   const most = Math.max(1, ...d.registered.per_day.map((x) => Math.max(x.registrations, x.active)));
+  const stages = d.conversion?.stages ?? [];
+  const ret = d.retention;
+  const cohorts = (ret?.cohorts ?? []).filter((c) => c.registered > 0).reverse();
   return (
     <div className="stack">
-      <Card title="Telegram launch" actions={<Badge tone={d.mode === "live" ? "good" : d.mode === "preview" ? "warn" : "neutral"}>{MODE_TEXT[d.mode]}</Badge>}>
+      {d.readiness && <Readiness r={d.readiness} />}
+      <Card title="Genuine active users" actions={<Badge tone={d.mode === "live" ? "good" : d.mode === "preview" ? "warn" : "neutral"}>{MODE_TEXT[d.mode]}</Badge>}>
         {d.cap.warning && <p className="vpna-warn" role="alert">{d.cap.warning}</p>}
         {!d.open && <p className="vpna-warn">Kiwi VPN is closed: nobody but you and testers can connect.</p>}
         <div className="stats">
@@ -687,8 +719,11 @@ export function TelegramLaunch() {
           <Stat label="7 days" value={d.active.wau} />
           <Stat label="30 days" value={d.active.mau} />
           <Stat label="Connected now" value={d.active.connected_now} tone={d.active.connected_now > 0 ? "good" : "neutral"} />
-          <Stat label="Data this month" value={trafficText(d.bandwidth.total_bytes)} />
+          <Stat label="Members' data this month" value={trafficText(d.bandwidth.genuine_bytes ?? d.bandwidth.total_bytes)} hint={`all traffic ${trafficText(d.bandwidth.total_bytes)}`} />
         </div>
+        <p className="muted small">Used = a WireGuard handshake or new bytes seen by the 5-minute sync on that UTC day. Opening the bot never counts.
+          {d.internal ? ` Not counted: ${d.internal.accounts} internal account${d.internal.accounts === 1 ? "" : "s"} (you, testers, review seats)${d.internal.active_today ? `, ${d.internal.active_today} used it today` : ""}.` : ""}
+          {d.internal && !d.internal.owner_telegram_known ? " Your Telegram isn't linked in Owner alerts, so your own phone would count as a member." : ""}</p>
       </Card>
       <Card title="Last 14 days">
         <div className="vpna-days" aria-label="Registrations and active users per day">
@@ -703,15 +738,42 @@ export function TelegramLaunch() {
         <p className="muted small">Green: new registrations. Lime: members who really used the VPN that day.</p>
       </Card>
       <Card title="Funnel">
-        <div className="stats">
-          <Stat label="Opened from a link or /vpn" value={d.funnel.clicked} hint={Object.entries(d.clicks.by_src).map(([k, v]) => `${k} ${v}`).join(" · ") || "no clicks yet"} />
-          <Stat label="Registered" value={d.funnel.registered} hint={`${pct(d.funnel.click_to_registered)} of them`} />
-          <Stat label="Set up a device" value={d.funnel.first_setup} />
-          <Stat label="First connection" value={d.funnel.first_connect} hint={`${pct(d.funnel.registered_to_connected)} of registered`} />
-          <Stat label="Promo posts" value={d.promo.posts} hint={d.promo.last_day ? `last ${d.promo.last_day}` : "none yet"} />
-        </div>
+        {stages.length === 0 || stages[0].people === 0 ? <Empty>Nobody has opened /vpn yet{d.mode === "preview" ? " (in preview only you and testers can, and they aren't counted)" : ""}.</Empty> : (
+          <div className="stats">
+            {stages.map((s) => <Stat key={s.stage} label={s.label} value={s.people} hint={s.from_previous === null ? "people, all time" : `${pct(s.from_previous)} of the step before`} />)}
+          </div>
+        )}
+        <p className="muted small">Distinct people in the bot, all time. Sources: {Object.entries(d.clicks.by_src).map(([k, v]) => `${k} ${v}`).join(" · ") || "no clicks yet"} · promo posts {d.promo.posts}{d.promo.last_day ? ` (last ${d.promo.last_day})` : ""}.</p>
+      </Card>
+      <Card title="Retention">
+        {!ret || (ret.d1.cohort === 0 && cohorts.length === 0) ? <Empty>No registrations to measure yet.</Empty> : <>
+          <div className="stats">
+            {(["d1", "d7", "d30"] as const).map((k) => (
+              <Stat key={k} label={`Back on day ${k.slice(1)}`} value={pct(ret[k].rate)} hint={ret[k].cohort ? `${ret[k].returned} of ${ret[k].cohort} registered` : "too early to measure"} />
+            ))}
+          </div>
+          {cohorts.length > 0 && <div className="table-wrap"><table className="table">
+            <thead><tr><th>Registered on</th><th>Registered</th><th>Ever connected</th><th>Day 1</th><th>Day 7</th><th>Day 30</th></tr></thead>
+            <tbody>{cohorts.map((c) => (
+              <tr key={c.day}><td>{c.day}</td><td>{c.registered}</td><td>{c.connected}</td><td>{c.d1 ?? "–"}</td><td>{c.d7 ?? "–"}</td><td>{c.d30 ?? "–"}</td></tr>
+            ))}</tbody>
+          </table></div>}
+          <p className="muted small">Returned = really used the VPN on exactly that day after registering. “–” = not measurable yet.</p>
+        </>}
       </Card>
       <Card title="Servers">
+        {d.server_metrics ? <div className="table-wrap"><table className="table">
+          <thead><tr><th>Server</th><th>Members today</th><th>Connected now</th><th>Devices · left (safe)</th><th>Tunnels now · left (safe)</th><th>Today</th><th>This month</th></tr></thead>
+          <tbody>{d.server_metrics.map((x) => (
+            <tr key={x.id}>
+              <td>{x.name} <span className="muted small">{x.country_code}{x.public ? "" : " · not public"}{x.online ? "" : " · offline"}</span></td>
+              <td>{x.active_today}</td><td>{x.connected_now}</td>
+              <td>{x.devices} · {x.devices_left} of {x.safe_devices}</td>
+              <td>{x.live_tunnels} · {x.concurrent_left} of {x.safe_concurrent}</td>
+              <td>{gb(x.bytes_today)}</td>
+              <td>{gb(x.bytes_month)} of {x.allowance_gb.toLocaleString("en-US")} GB{x.allowance_assumed ? " (assumed)" : ""} · {pct(x.allowance_share)}</td>
+            </tr>))}</tbody>
+        </table></div> : null}
         <div className="table-wrap"><table className="table">
           <thead><tr><th>Server</th><th>Health</th><th>Devices / capacity</th><th>Connected now</th><th>Data this month</th></tr></thead>
           <tbody>{d.bandwidth.servers.map((x) => (
@@ -724,6 +786,7 @@ export function TelegramLaunch() {
             </tr>))}</tbody>
         </table></div>
         {(d.fleet.advice ?? []).map((a) => <p key={a} className="vpna-warn small">{a}</p>)}
+        <p className="muted small">Safe = the launch estimate for a 1-vCPU server (150 devices, 60 tunnels in use at once). Members count once per server; tunnels include yours.</p>
       </Card>
     </div>
   );

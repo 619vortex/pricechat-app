@@ -31,11 +31,13 @@ logger = logging.getLogger(__name__)
 
 TTL = timedelta(minutes=15)
 MAX_OPEN = 3
-PLATFORMS = {"android": "Android", "ios": "iPhone"}
+PLATFORMS = {"android": "Android", "ios": "iPhone", "windows": "Windows PC"}  # windows: WireGuard for Windows + the .conf (the
+# signed KiwiVPN app is the first choice on Windows and needs no setup link: it signs in itself)
 PATH = "/api/members/vpn/setup/"
 EXPIRED = "This link has expired. Open /vpn in Telegram for a new one."
 APPS = {"android": "https://play.google.com/store/apps/details?id=com.wireguard.android",
-        "ios": "https://apps.apple.com/app/wireguard/id1441195209"}
+        "ios": "https://apps.apple.com/app/wireguard/id1441195209",
+        "windows": "https://www.wireguard.com/install/"}
 
 
 def _hash(token: str) -> str:
@@ -249,13 +251,25 @@ def expired_page(nonce: str, message: str = EXPIRED, bot: str | None = None) -> 
 
 def get_page(db: Session, token: str, nonce: str) -> tuple[int, str]:
     """GET: never spends the token. Shows what will be set up and one button (a form POST to this same address)."""
+    from app.vpn import launch
+
     row = find(db, token)
     if row is None:
         return 410, expired_page(nonce, bot=bot_link())
+    try:  # the funnel's "opened the setup page" (Telegram id and account only); never stops the page
+        launch.record(db, "link_open", _tg_of(db, row.member_id) if row.member_id is not None else None, row.member_id, row.account_id, src=row.platform)
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
     server = db.get(VpnServer, row.server_id) if row.server_id is not None else None
-    label = PLATFORMS.get(row.platform, row.platform)
+    label = {"windows": "Windows"}.get(row.platform, PLATFORMS.get(row.platform, row.platform))
+    tip = {"ios": "<p class=\"warn\">Opened inside Telegram? Tap the Safari icon (or ⋯ › Open in Safari) first, so the download "
+                  "can be saved. Then press the button.</p>",
+           "android": "<p class=\"muted\">If the download doesn't start inside Telegram, tap ⋮ › Open in Chrome first.</p>",
+           "windows": ""}.get(row.platform, "")
     body = (f"<div class=\"card\"><h1>Set up {html.escape(row.device_name)}</h1><p>📍 {html.escape(_place(server))}</p>"
-            f"<p>Install the WireGuard app first:</p><a class=\"btn alt\" href=\"{APPS[row.platform]}\">Get WireGuard for {label}</a>"
+            f"<ol><li>Install WireGuard (once).</li><li>Press <b>Get my config</b>.</li><li>Open the file in WireGuard and switch it on.</li></ol>"
+            f"<a class=\"btn alt\" href=\"{APPS[row.platform]}\">Get WireGuard for {label}</a>{tip}"
             "<form method=\"post\"><button class=\"btn\" type=\"submit\">🔐 Get my config</button></form>"
             "<p class=\"muted\">The config is made when you press the button and is shown only once. This link works once and "
             "for 15 minutes.</p></div>")
@@ -273,7 +287,11 @@ def post_page(db: Session, token: str, nonce: str) -> tuple[int, str]:
     qr = segno.make(out["config"], error="m").png_data_uri(scale=5, border=2)
     data = base64.b64encode(out["config"].encode()).decode()
     fn = html.escape(out["filename"])
-    if out["platform"] == "ios":
+    if out["platform"] == "windows":
+        steps = ("<li>Click <b>Download</b> to save the file.</li>"
+                 "<li>In WireGuard click <b>Import tunnel(s) from file</b> and pick it.</li>"
+                 "<li>Click <b>Activate</b>.</li>")
+    elif out["platform"] == "ios":
         steps = ("<li>Tap <b>Download</b>, then <b>Open in WireGuard</b> (or open the file from Files and share it to WireGuard).</li>"
                  "<li>Or on another screen: in WireGuard tap <b>+</b> › <b>Create from QR code</b> and scan the code.</li>"
                  "<li>Allow the VPN configuration, then switch it on.</li>")

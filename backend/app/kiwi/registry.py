@@ -108,16 +108,32 @@ def save(db: Session, **parts: Any) -> None:
     row.value, row.updated_at = {**(row.value or {}), **parts}, utcnow()
 
 
-def status(db: Session, key: str, data: dict[str, Any] | None = None) -> str:
+def status(db: Session, key: str, data: dict[str, Any] | None = None, online: set[str] | None = None) -> str:
+    """What a service is right now. Two guards (owner 2026-12-18, public launch): a service without a handler in code is "soon",
+    whatever is stored; and an AI service stored as "available" is "soon" (Coming Soon, with Notify me) whenever the customer worker
+    isn't online for its kind with a passing security report: it reopens by itself when the worker is back. Preview is unaffected
+    (the owner's own testing)."""
     if key not in BY_KEY:
         raise KeyError(key)
     want = ((data if data is not None else stored(db)).get("status") or {}).get(key, DEFAULT_STATUS[key])
-    return want if want in ("available", "preview") and key in HANDLERS else "soon"
+    if want not in ("available", "preview") or key not in HANDLERS:
+        return "soon"
+    if want == "available" and key in KINDS:
+        if online is None:
+            from app.kiwi import jobs
+
+            online = jobs.online_kinds(db)
+        if KINDS[key] not in online:
+            return "soon"
+    return want
 
 
 def statuses(db: Session) -> dict[str, str]:
+    from app.kiwi import jobs
+
     data = stored(db)
-    return {k: status(db, k, data) for k in BY_KEY}
+    online = jobs.online_kinds(db)
+    return {k: status(db, k, data, online) for k in BY_KEY}
 
 
 def available(db: Session, key: str) -> bool:

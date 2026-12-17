@@ -120,6 +120,7 @@ class Rules:
     people: dict[int, Member] | None = None
     free: bool = False  # payments are off: nobody needs paid time
     community: dict[int, str] | None = None  # member id -> community.standing, while free goes to community members only
+    members_free: bool = False  # members_free(): verified community members need no payment and no trial
 
 
 def account_of(db: Session, who: Who) -> VpnAccount:
@@ -140,9 +141,10 @@ def rules(db: Session, member_ids: list[int] | None = None) -> Rules:
         grants = {} if ent is None else {g.member_id: g for g in db.scalars(select(MemberEntitlement).where(
             MemberEntitlement.entitlement_id == ent.id, MemberEntitlement.member_id.in_(member_ids)))}
     people = {m.id: m for m in db.scalars(select(Member).where(Member.id.in_(member_ids)))} if member_ids else ({} if member_ids is not None else None)
-    free = is_free(settings(db))
-    standing = community.standing(db, sorted(people)) if free and community_only() and people is not None else None  # the cache: no Telegram call
-    return Rules(ent, grants, people, free=free, community=standing)
+    s = settings(db)
+    free, mfree = is_free(s), members_free(s)
+    standing = community.standing(db, sorted(people)) if (free and community_only() or mfree) and people is not None else None  # the cache: no Telegram call
+    return Rules(ent, grants, people, free=free, community=standing, members_free=mfree)
 
 
 def access(db: Session, acct: VpnAccount, r: Rules | None = None, now: datetime | None = None) -> str:
@@ -195,6 +197,8 @@ def community_standing(db: Session, member: Member | None, r: Rules | None = Non
 def _free_for(db: Session, member: Member | None, r: Rules | None) -> bool:
     """Free access right now: payments and the trial off, and with the community scope a Passport whose linked Telegram account is
     in the group (from the cache). An anonymous key never gets free access in that scope."""
+    if r.members_free if r is not None else members_free(settings(db)):
+        return member is not None and community_standing(db, member, r) == community.MEMBER
     if not (r.free if r is not None else is_free(settings(db))):
         return False
     if not community_only():
@@ -211,10 +215,23 @@ def community_reason(db: Session, acct: VpnAccount) -> str:
     return COMMUNITY_CHECKING if st == community.CHECKING else COMMUNITY_JOIN.format(group=where) if st == community.NOT_MEMBER else COMMUNITY_LINK.format(group=where)
 
 
+def payments_live(s: VpnSettings) -> bool:
+    """Members can really pay: payments on in Admin AND public (VPN_PAYMENTS_PUBLIC). Test mode doesn't count."""
+    return bool(s.payments_enabled and payments_public())
+
+
 def is_free(s: VpnSettings) -> bool:
     """Free for every member: only with both payments and the trial switched off in Admin. Payments in test mode (VPN_PAYMENTS_PUBLIC
     unset) count as off here, so switching them on to test changes nothing for anyone else."""
-    return not (s.payments_enabled and payments_public()) and not s.trial_enabled
+    return not payments_live(s) and not s.trial_enabled
+
+
+def members_free(s: VpnSettings) -> bool:
+    """Owner 2026-12-18 ("remove the 30-day trial expiration and the $9.99 payment dead end"): while payments aren't live and access is
+    for the community (VPN_FREE_SCOPE=community), a verified @thepricechat member has the monthly allowance with no payment and no
+    end date, whatever the trial switch says (it then only matters for people outside the group, on the website). The cap resets on
+    the 1st; leaving the group ends it at the next membership check (community.CHECK_EVERY). The payment code is kept, switched off."""
+    return community_only() and not payments_live(s)
 
 
 def payments_public() -> bool:
@@ -243,6 +260,8 @@ def no_access_reason(db: Session, acct: VpnAccount) -> str:
         why = _trial_guards(db, member, s) if member is not None and s.trial_guard_mode == "enforce" else []
         return why[0][1] if why else START_TRIAL
     if not can_pay(s, acct):
+        if members_free(s):  # never a payment dead end while it's free for members: the way in is the group
+            return community_reason(db, acct)
         return PAID_UNAVAILABLE
     return TIME_ENDED if acct.paid_until is not None else TRIAL_ENDED if acct.trial_started_at is not None else NOT_SUBSCRIBED
 
@@ -275,7 +294,7 @@ def plan_out(db: Session, acct: VpnAccount, s: VpnSettings, state: str, now: dat
             return dated("tester", _aware(acct.tester_until))
         if is_royal(member):
             return {"kind": "royal", "until": None, "days_left": None}
-        if is_free(s) and (not community_only() or community_standing(db, member) == community.MEMBER):
+        if (is_free(s) or members_free(s)) and (not community_only() or community_standing(db, member) == community.MEMBER):
             return {"kind": "free", "until": None, "days_left": None}
         if paid is not None and paid > now:
             return dated("paid", paid)
@@ -614,7 +633,7 @@ def overview(db: Session, who: Who, preview: bool = False) -> dict[str, Any]:
     out["trial"] = {"available": why is None, "days": TRIAL_DAYS, "code": why[0] if why else None, "reason": why[1] if why else None}
     # free for the community: where this Passport stands (the page's link / join buttons), from the cache
     out["community"] = ({"status": community_standing(db, member), "join_url": community.join_url()}
-                        if is_free(s) and community_only() and member is not None else None)
+                        if (is_free(s) and community_only() or members_free(s)) and member is not None else None)
     db.commit()  # first call seeds the settings row
     return out
 
@@ -1659,6 +1678,9 @@ def sync_all(db: Session, now: datetime | None = None) -> dict[str, Any]:
     now = now or utcnow()
     results = [sync_server(db, v, now) for v in list(db.scalars(select(VpnServer).where(VpnServer.enabled.is_(True)).order_by(VpnServer.id)))]
     caps = enforce_caps(db, now)
+    from app.vpn import launch
+
+    launch.record_traffic(db, now)  # bytes per server per day for Admin (best effort)
     billing.scrub(db, now)
     health.prune(db, now)
     db.commit()

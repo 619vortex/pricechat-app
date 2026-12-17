@@ -316,6 +316,9 @@ def test_notify_sends_exactly_one_message_when_a_service_opens(db: Session, svc_
         db.add(KiwiNotify(tg_user_id=uid, service="ai", created_at=dt.datetime.now(UTC)))
     db.commit()
     t = KTG()
+    from app.kiwi import jobs as kjobs
+
+    monkeypatch.setattr(kjobs, "online_kinds", lambda db, now=None: {"ai.chat"})  # public needs the worker online (2026-12-18)
     assert run(notify.run(db, t, pause=0)) == "sent 0"  # still coming soon: nothing
     registry.save(db, status={"ai": "available"})  # public (Admin's guard for AI services: test_kiwi_ai_20261217.py)
     db.commit()
@@ -368,6 +371,9 @@ def test_promo_numbers_are_kiwi_numbers_or_none(db: Session, svc_live: None, fak
     a = registered(db, t, UID)
     _member(db, t, OTHER)
     stap(db, t, OTHER, "svc:act")
+    assert promo.kiwi_numbers(db) == []  # the defaults (10 registered, 5 today): two members are too few to publish
+    monkeypatch.setattr(get_settings(), "vpn_promo_min_users", 1, raising=False)
+    monkeypatch.setattr(get_settings(), "vpn_promo_min_active", 1, raising=False)
     assert promo.kiwi_numbers(db) == [("2", "members registered")]  # nobody used anything today: no "0 used"
     ledger.consume(db, a, "ai", 1, "message")
     db.commit()

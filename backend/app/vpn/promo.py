@@ -6,7 +6,9 @@ Only the Kiwi VPN slot exists today. A slot is: a title, a few example lines, a 
 the database), a caption, and a button (its text and /start payload).
 
 VPN_TELEGRAM_MODE: live -> the community group; preview -> the owner's private chat; off -> nothing.
-VPN_PROMO_MIN_USERS: fewer registered members than this and the card shows no numbers at all (never a made-up figure).
+VPN_PROMO_MIN_USERS (default 10): fewer genuine registered members than this and the card shows no numbers at all; VPN_PROMO_MIN_ACTIVE
+(default 5): fewer genuine users today and "used today" is left out. Never a zero, never a made-up figure. Genuine = what the admin
+counts: the owner, testers and review seats are never in it (app/vpn/launch.py internal()).
 
 Kiwi Services (KIWI_SERVICES_MODE not off, 2026-12-17): the "services" slot ("Explore Kiwi Services", button "🥝 Explore
 Services") joins the rotation. A slot is eligible only when its service is available (the services slot always is, in the
@@ -65,17 +67,26 @@ def _vpn_lines(db: Session) -> list[str]:
 
 
 def vpn_numbers(db: Session, now: datetime | None = None) -> list[tuple[str, str]]:
-    """Registered members (Kiwi VPN accounts of members in the group) and accounts that really used the VPN today."""
+    """Registered members (Kiwi VPN accounts of members in the group) and accounts that really used the VPN today (a handshake or new
+    bytes seen by the sync), both genuine only; each shown only from its floor up."""
     from app.vpn import launch
 
     reg = launch.registered(db)["eligible"]
-    if reg <= 0 or reg < int(getattr(get_settings(), "vpn_promo_min_users", 0) or 0):
+    if reg < min_users():
         return []
     out = [(f"{reg:,}", "members registered")]
     dau = launch.active_users(db, 1, now)
-    if dau > 0:
+    if dau >= min_active():
         out.append((f"{dau:,}", "used KiwiVPN today"))
     return out
+
+
+def min_users() -> int:
+    return max(1, int(getattr(get_settings(), "vpn_promo_min_users", 10) or 1))
+
+
+def min_active() -> int:
+    return max(1, int(getattr(get_settings(), "vpn_promo_min_active", 5) or 1))
 
 
 def _vpn_caption(db: Session) -> str:
@@ -93,11 +104,11 @@ def kiwi_numbers(db: Session, now: datetime | None = None) -> list[tuple[str, st
     from app.kiwi import ledger
 
     reg = ledger.registered(db)["eligible"]
-    if reg <= 0 or reg < int(getattr(get_settings(), "vpn_promo_min_users", 0) or 0):
+    if reg < min_users():
         return []
     out = [(f"{reg:,}", "members registered")]
     dau = ledger.active_members(db, 1, now)
-    if dau > 0:
+    if dau >= min_active():
         out.append((f"{dau:,}", "used Kiwi today"))
     return out
 

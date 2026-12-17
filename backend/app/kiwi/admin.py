@@ -325,12 +325,14 @@ def _vpn_usage(db: Session, now: datetime) -> dict[str, Any]:
     from app.vpn import tg as vtg
 
     month = vpn._month(now)  # noqa: SLF001 - the VPN's own month key
+    skip = launch.internal(db, now)["accounts"]  # the owner, testers and review seats: not customers
     per: dict[int, int] = defaultdict(int)
     for model in (VpnDevice, VpnBrowser):
         q = (select(model.account_id, func.sum(model.rx_bytes + model.tx_bytes)).join(VpnAccount, VpnAccount.id == model.account_id)
              .where(model.usage_month == month, VpnAccount.is_owner.is_(False), VpnAccount.member_id.is_not(None)).group_by(model.account_id))
         for aid, n in db.execute(q):
-            per[int(aid)] += int(n or 0)
+            if int(aid) not in skip:
+                per[int(aid)] += int(n or 0)
     cap = vpn.settings(db).monthly_cap_gb
     allowance = cap if cap > 0 else vtg.DEFAULT_CAP_GB
     gbs = sorted((b / ledger.GB for b in per.values() if b > 0), reverse=True)

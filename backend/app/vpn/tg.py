@@ -253,19 +253,23 @@ def setup_menu() -> tuple[str, list[list[dict[str, str]]]]:
               {"text": "🪟 Windows", "callback_data": "vpn:setup:windows"}], BACK])
 
 
+WINDOWS_APP = f"{SITE}/downloads/KiwiVPN-Setup.exe"  # the signed KiwiVPN for Windows installer (frontend/public/downloads)
+
+
 def windows_screen() -> tuple[str, list[list[dict[str, str]]]]:
-    return ("🪟 <b>Windows</b>\n1. Download Kiwi for Windows at pricechat.live/vpn.\n2. Open it and sign in with Telegram.\n"
-            "3. Press Allow, then Connect.",
-            [[{"text": "⬇️ Kiwi for Windows", "url": f"{SITE}/vpn"}], BACK])
+    return ("🪟 <b>Windows</b>\n1. Download KiwiVPN for Windows (signed installer) and run it.\n2. Sign in with your Telegram account.\n"
+            "3. Press Connect.\nAlready use WireGuard? Get a config file instead.",
+            [[{"text": "⬇️ KiwiVPN for Windows", "url": WINDOWS_APP}],
+             [{"text": "Use WireGuard instead", "callback_data": "vpn:setup:wgwin"}], BACK])
 
 
 def phone_screen(platform: str, url: str, server: VpnServer | None, name: str) -> tuple[str, list[list[dict[str, str]]]]:
-    store = "Play Store" if platform == "android" else "App Store"
-    icon = "🤖" if platform == "android" else "🍎"
+    store = {"android": "Play Store", "ios": "App Store", "windows": "website"}[platform]
+    icon = {"android": "🤖", "ios": "🍎", "windows": "🪟"}[platform]
     text = (f"{icon} <b>{escape(name)}</b> · 📍 {place(server)}\n"
             f"1. Install <a href=\"{APPS[platform]}\">WireGuard</a> from the {store}.\n"
             "2. Tap 🔐 Get my config (works once, for 15 minutes).\n"
-            "3. Import it in WireGuard and switch it on.")
+            + ("3. Open the file in WireGuard and switch it on." if platform != "windows" else "3. In WireGuard: Import tunnel(s) from file, then Activate."))
     return text, [[{"text": "🔐 Get my config", "url": url}], [{"text": f"⬇️ WireGuard ({store})", "url": APPS[platform]}], BACK]
 
 
@@ -494,6 +498,8 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
             screen = setup_menu()
         elif parts[0] == "setup" and parts[1] == "windows":
             screen = windows_screen()
+        elif parts[0] == "setup" and parts[1] == "wgwin":  # WireGuard for Windows with a config file
+            screen = await make_link(db, uid, "windows")
         elif parts[0] == "setup" and parts[1] in setup.PLATFORMS:
             screen = await make_link(db, uid, parts[1])
         elif parts[0] == "loc" and len(parts) == 1:

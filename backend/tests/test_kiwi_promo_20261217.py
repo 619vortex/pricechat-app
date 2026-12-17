@@ -62,6 +62,9 @@ def test_sixty_days_with_constant_numbers_post_every_day_but_sunday(db: Session,
 def test_ai_slot_only_for_public_ai_services_and_names_only_those(db: Session, svc_live: None, fake: FakeNode,  # noqa: F811
                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     open_community(db, fake)
+    from app.kiwi import jobs as kjobs
+
+    monkeypatch.setattr(kjobs, "online_kinds", lambda db, now=None: {"ai.chat"})  # public needs the worker online (2026-12-18)
     registry.save(db, status={"ai": "preview", "images": "preview"})
     db.commit()
     assert not promo.eligible(db, "ai", "live")  # preview is never promoted

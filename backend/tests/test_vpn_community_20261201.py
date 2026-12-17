@@ -189,11 +189,13 @@ def test_owner_testers_royal_trial_paid_and_grants_are_unaffected(db: Session, s
     assert vpn.plan_out(db, vpn.account_of(db, trial), vpn.settings(db), "active")["kind"] == "trial"  # not "free": they aren't in the group
 
 
-def test_paid_off_but_trial_on_is_not_free_at_all(db: Session, scope: None) -> None:
+def test_paid_off_but_trial_on_is_free_for_members(db: Session, scope: None) -> None:
+    """Reversed by the owner 2026-12-18 ("remove the 30-day trial expiration and the $9.99 payment dead end"): payments off is enough;
+    the trial switch no longer stands between a verified member and access (tests/test_kiwi_public_launch_20261218.py)."""
     vpn.update_settings(db, {"enabled": True, "trial_enabled": True, "payments_enabled": False})  # production today
     m = member_at(db, "egg", "intrial", paid=False)
     verified(db, m, 5005)
-    assert vpn.access(db, vpn.account_of(db, m)) == "lapsed" and vpn.no_access_reason(db, vpn.account_of(db, m)) == vpn.START_TRIAL
+    assert vpn.access(db, vpn.account_of(db, m)) == "active" and not vpn.is_free(vpn.settings(db)) and vpn.members_free(vpn.settings(db))
 
 
 # --- leaving, outages, the sync -----------------------------------------------------------------------------------------

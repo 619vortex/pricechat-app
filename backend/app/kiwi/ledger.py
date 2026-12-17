@@ -281,13 +281,23 @@ def _vpn_days(db: Session, since: date, member_ids: list[int] | None = None) -> 
 
 
 def active_rows(db: Session, since: date, member_ids: list[int] | None = None) -> list[tuple[date, int, str]]:
-    """(day, member, service) of genuine use since a day: Kiwi services and Kiwi VPN."""
+    """(day, member, service) of genuine use since a day: Kiwi services and Kiwi VPN. Without member_ids (the aggregate numbers) the
+    owner, testers and review seats are left out (app/vpn/launch.py internal()); a named member's own history keeps everything."""
     q = select(KiwiActiveDay.day, KiwiActiveDay.member_id, KiwiActiveDay.service).where(KiwiActiveDay.day >= since)
     if member_ids is not None:
         q = q.where(KiwiActiveDay.member_id.in_(member_ids))
     rows = {(d, m, s) for d, m, s in db.execute(q).all()}
     rows |= {(d, m, "vpn") for d, m in _vpn_days(db, since, member_ids)}
+    if member_ids is None:
+        skip = _internal_members(db)
+        rows = {r for r in rows if r[1] not in skip}
     return sorted(rows)
+
+
+def _internal_members(db: Session) -> set[int]:
+    from app.vpn import launch
+
+    return launch.internal(db)["members"]
 
 
 def active_members(db: Session, days: int, now: datetime | None = None, service: str | None = None) -> int:
@@ -327,13 +337,17 @@ def member_history(db: Session, member_id: int, days: int = 7, now: datetime | N
 
 
 def registered_firsts(db: Session) -> dict[int, datetime]:
-    """Member -> when they first had a Kiwi account: a Kiwi VPN account (not the owner's) or activation in the bot's Kiwi Services."""
+    """Member -> when they first had a Kiwi account: a Kiwi VPN account (not the owner's) or activation in the bot's Kiwi Services.
+    The owner's own Passport, testers and review seats are left out (genuine members only)."""
     out: dict[int, datetime] = {}
+    skip = _internal_members(db)
     for mid, at in db.execute(select(VpnAccount.member_id, VpnAccount.created_at).where(
             VpnAccount.member_id.is_not(None), VpnAccount.is_owner.is_(False), VpnAccount.status == "active")):
         out[mid] = min(out.get(mid, _aware(at)), _aware(at))
     for mid, at in db.execute(select(KiwiEvent.member_id, KiwiEvent.at).where(KiwiEvent.kind == "registered", KiwiEvent.member_id.is_not(None))):
         out[mid] = min(out.get(mid, _aware(at)), _aware(at))
+    for mid in skip:
+        out.pop(mid, None)
     return out
 
 
