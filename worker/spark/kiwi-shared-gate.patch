@@ -1,0 +1,259 @@
+diff --git a/kiwi_worker/gpu.py b/kiwi_worker/gpu.py
+index 53361ea8..43ada563 100644
+--- a/kiwi_worker/gpu.py
++++ b/kiwi_worker/gpu.py
+@@ -41,7 +41,7 @@ import subprocess
+ import threading
+ import time
+ from collections import deque
+-from contextlib import contextmanager
++from contextlib import contextmanager, nullcontext
+ from urllib.parse import urlparse
+ 
+ # priorities (lower = more urgent), shared vocabulary with COMPUTE_PLANE.md
+@@ -52,6 +52,10 @@ PRIO_NEWSDESK_BATCH = 30
+ PRIO_BACKGROUND = 40
+ 
+ DEFAULT_OWNER_FLAG = "/run/kiwi-owner/busy"
++# The Spark's shared gate with Price Chat's workers (worker/pricechat_worker/spark_gate.py in 619vortex/pricechat-app). Root-owned,
++# created by Price Chat's Spark installer; absent = everything below is a no-op and Kiwi behaves exactly as before.
++DEFAULT_SHARED_DIR = "/run/spark-gate"
++BREAKING_TTL_S = 120
+ 
+ 
+ class GpuBusy(Exception):
+@@ -322,6 +326,77 @@ class OllamaGuard:
+                 "max_loaded": self.max_loaded}
+ 
+ 
++# ---------------------------------------------------------------- the Spark's shared gate
++class SharedGate:
++    """Cross-tenant signals on the Spark, read-only for Kiwi:
++      heavy.lock   flock(2): ONE heavy in-process GPU unit at a time across Kiwi and Price Chat's picture worker
++                   (opened read-only: flock needs no write access; the file is root-owned 0644)
++      breaking.*   touched by Price Chat while breaking-news work runs (stale after 120 s): Kiwi's batch kinds
++                   (yield_kinds: image.generate, doc.analyze) do not START a unit while one is fresh. Customer
++                   chat is never held by it.
++    """
++
++    def __init__(self, path=None, ttl_s=BREAKING_TTL_S, clock=time.time, poll_s=0.25):
++        self.path = path if path is not None else os.environ.get("KIWI_SHARED_GATE_DIR", DEFAULT_SHARED_DIR)
++        self.ttl_s, self.clock, self.poll_s = ttl_s, clock, poll_s
++        try:
++            import fcntl  # noqa: F401
++            self._fcntl = fcntl
++        except ImportError:  # Windows dev boxes
++            self._fcntl = None
++
++    def enabled(self):
++        return bool(self.path) and self._fcntl is not None and os.path.isdir(self.path)
++
++    def breaking(self):
++        """A reason string while Price Chat's breaking work runs, else None."""
++        if not self.enabled():
++            return None
++        try:
++            names = sorted(n for n in os.listdir(self.path) if n.startswith("breaking."))
++        except OSError:
++            return None
++        now = self.clock()
++        for n in names:
++            try:
++                if now - os.stat(os.path.join(self.path, n)).st_mtime <= self.ttl_s:
++                    return "breaking news on the Spark (shared gate: %s)" % n.split(".", 1)[1]
++            except OSError:
++                continue
++        return None
++
++    @contextmanager
++    def heavy(self, deadline):
++        """Hold the shared heavy-GPU lock until the block ends. Raises GpuBusy past deadline (monotonic)."""
++        if not self.enabled():
++            yield False
++            return
++        try:
++            fd = os.open(os.path.join(self.path, "heavy.lock"), os.O_RDONLY)
++        except OSError:
++            yield False  # no lock file: nothing to coordinate with
++            return
++        got = False
++        try:
++            while True:
++                try:
++                    self._fcntl.flock(fd, self._fcntl.LOCK_EX | self._fcntl.LOCK_NB)
++                    got = True
++                    break
++                except BlockingIOError:
++                    if time.monotonic() >= deadline:
++                        raise GpuBusy("shared heavy-GPU lock held by another tenant on the Spark")
++                    time.sleep(self.poll_s)
++            yield True
++        finally:
++            if got:
++                try:
++                    self._fcntl.flock(fd, self._fcntl.LOCK_UN)
++                except OSError:
++                    pass
++            os.close(fd)
++
++
+ # ---------------------------------------------------------------- admission
+ class Lease:
+     def __init__(self, tenant, kind, est_mem_mb, priority):
+@@ -350,13 +425,16 @@ class LocalGate:
+     Unknown measurements admit (the cgroup MemoryMax is the hard stop)."""
+ 
+     def __init__(self, llm_slots=2, headroom_mb=4096, wait_s=60, free_fn=free_mem_mb, kind_mem_mb=None,
+-                 resident_fn=None, blocked_fn=None, heavy_kinds=("image.generate",), poll_s=2.0):
++                 resident_fn=None, blocked_fn=None, heavy_kinds=("image.generate",), poll_s=2.0,
++                 shared=None, yield_kinds=("image.generate", "doc.analyze")):
+         self.slots = {"llm": threading.BoundedSemaphore(llm_slots), "gpu": threading.BoundedSemaphore(1)}
+         self.headroom_mb, self.wait_s, self.free_fn = headroom_mb, wait_s, free_fn
+         self.kind_mem_mb = dict(kind_mem_mb or {})
+         self.resident_fn, self.blocked_fn = resident_fn, blocked_fn
+         self.heavy_kinds = set(heavy_kinds)
+         self.poll_s = poll_s
++        self.shared = shared if shared is not None else SharedGate()
++        self.yield_kinds = set(yield_kinds)
+         self.ledger = {"jobs": 0, "gpu_ms": 0, "refused": 0}
+         self.active = {"llm": 0, "gpu": 0}
+         self._lock = threading.Lock()
+@@ -368,7 +446,7 @@ class LocalGate:
+         for k, v in kw.items():
+             if not hasattr(self, k) or k in ("slots", "ledger", "active"):
+                 raise AttributeError(k)
+-            if k == "heavy_kinds":
++            if k in ("heavy_kinds", "yield_kinds"):
+                 v = set(v)
+             elif k == "kind_mem_mb":
+                 v = dict(v)
+@@ -397,6 +475,10 @@ class LocalGate:
+             r = self.blocked_fn(kind)
+             if r:
+                 return r
++        if kind in self.yield_kinds and self.shared is not None:
++            r = self.shared.breaking()
++            if r:
++                return r
+         need, r = self._need_mb(kind, est_mem_mb)
+         if r:
+             return r
+@@ -424,6 +506,13 @@ class LocalGate:
+                     self._count(refused=1)
+                     raise GpuBusy(why)
+                 time.sleep(self.poll_s)
++            # heavy kinds also take the Spark's shared lock (one heavy unit across tenants); no-op without /run/spark-gate
++            shared = self.shared.heavy(deadline) if (res == "gpu" and self.shared is not None) else nullcontext(False)
++            try:
++                shared.__enter__()
++            except GpuBusy:
++                self._count(refused=1)
++                raise
+             lease.waited_ms = int((time.monotonic() - lease.t0) * 1000)
+             start = time.monotonic()
+             with self._lock:
+@@ -436,6 +525,7 @@ class LocalGate:
+                 with self._lock:
+                     self.active[res] -= 1
+                 self._count(jobs=1, gpu_ms=lease.gpu_ms)
++                shared.__exit__(None, None, None)
+         finally:
+             sem.release()
+ 
+diff --git a/test_kiwi_shared_gate.py b/test_kiwi_shared_gate.py
+new file mode 100644
+index 00000000..1971466d
+--- /dev/null
++++ b/test_kiwi_shared_gate.py
+@@ -0,0 +1,91 @@
++"""Kiwi worker - the Spark's shared gate with Price Chat's workers (offline tests).
++
++/run/spark-gate is faked with a temp dir and flock with an in-memory fake, so these run on any OS. Without the directory the gate is a
++no-op (the existing behaviour, which test_kiwi_resources.py keeps covering)."""
++
++from __future__ import annotations
++
++import os
++import sys
++import time
++from pathlib import Path
++
++import pytest
++
++REPO = Path(__file__).resolve().parent
++sys.path.insert(0, str(REPO))
++
++from kiwi_worker import gpu  # noqa: E402
++
++
++class FakeFcntl:
++    LOCK_EX, LOCK_NB, LOCK_UN = 2, 4, 8
++
++    def __init__(self):
++        self.held = False
++
++    def flock(self, fd, op):
++        if op & self.LOCK_UN:
++            self.held = False
++            return
++        if self.held:
++            raise BlockingIOError()
++        self.held = True
++
++
++def _shared(tmp_path, fake=None):
++    (tmp_path / "heavy.lock").write_text("")
++    g = gpu.SharedGate(path=str(tmp_path), poll_s=0.01)
++    g._fcntl = fake or FakeFcntl()
++    return g
++
++
++def test_absent_dir_is_a_no_op(tmp_path):
++    g = gpu.SharedGate(path=str(tmp_path / "missing"))
++    assert not g.enabled() and g.breaking() is None
++    with g.heavy(time.monotonic()) as held:
++        assert held is False
++
++
++def test_breaking_flag_fresh_and_stale(tmp_path):
++    g = _shared(tmp_path)
++    assert g.breaking() is None
++    f = tmp_path / "breaking.intel"
++    f.write_text("")
++    assert "intel" in g.breaking()
++    old = time.time() - 300
++    os.utime(f, (old, old))
++    assert g.breaking() is None
++
++
++def test_batch_kinds_yield_to_breaking_chat_does_not(tmp_path):
++    g = _shared(tmp_path)
++    (tmp_path / "breaking.images").write_text("")
++    gate = gpu.LocalGate(free_fn=lambda: 100000, shared=g)
++    assert "breaking" in gate.why_not("image.generate")
++    assert "breaking" in gate.why_not("doc.analyze")
++    assert gate.why_not("ai.chat") is None
++
++
++def test_heavy_kind_takes_the_shared_lock_and_times_out_when_held(tmp_path):
++    fake = FakeFcntl()
++    g = _shared(tmp_path, fake)
++    gate = gpu.LocalGate(free_fn=lambda: 100000, shared=g, wait_s=0.05, poll_s=0.01)
++    with gate.acquire(kind="image.generate"):
++        assert fake.held
++    assert not fake.held
++    fake.held = True  # Price Chat's picture worker holds it
++    with pytest.raises(gpu.GpuBusy):
++        with gate.acquire(kind="image.generate"):
++            pass
++    assert gate.ledger["refused"] == 1
++    with gate.acquire(kind="ai.chat"):  # llm kinds never take the heavy lock
++        pass
++
++
++def test_default_gate_without_spark_dir_behaves_as_before(monkeypatch, tmp_path):
++    monkeypatch.setenv("KIWI_SHARED_GATE_DIR", str(tmp_path / "nope"))
++    gate = gpu.LocalGate(free_fn=lambda: 100000)
++    assert gate.why_not("image.generate") is None
++    with gate.acquire(kind="image.generate") as lease:
++        assert lease.kind == "image.generate"

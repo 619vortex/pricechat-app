@@ -30,6 +30,7 @@ or diffusers runs slower; nothing fails.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import hmac
 import json
@@ -47,11 +48,11 @@ from typing import Any, Callable
 
 import httpx
 
-from pricechat_worker import ollama_guard
+from pricechat_worker import ollama_guard, spark_gate
 
 log = logging.getLogger("intel")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.4.0"
+VERSION = "1.5.0"  # 1.5.0: Linux/DGX Spark runtime (spark_gate, shared-model rule)
 STOP = False
 
 PREFIX = "/api/intel-worker"
@@ -192,6 +193,30 @@ class Ollama:
         except (httpx.HTTPError, ValueError, AttributeError):
             return []
 
+    def loaded(self) -> list[str] | None:
+        """Models Ollama holds in memory now (/api/ps), None when unknown."""
+        try:
+            r = self.c.get(f"{self.base}/api/ps", timeout=5.0)
+            r.raise_for_status()
+            return [str(m.get("name") or m.get("model") or "") for m in (r.json().get("models") or [])]
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+
+    def would_evict(self, model: str) -> str | None:
+        """The Spark's OllamaGuard residency rule (INTEL_MAX_LOADED = Ollama's OLLAMA_MAX_LOADED_MODELS, set by the installer): when
+        Ollama already holds that many models and ours isn't one of them, loading it would evict another, possibly the owner's.
+        None = go (always on the PC, where INTEL_MAX_LOADED is unset)."""
+        try:
+            cap = int(os.environ.get("INTEL_MAX_LOADED") or 0)
+        except ValueError:
+            cap = 0
+        if cap <= 0:
+            return None
+        names = self.loaded()
+        if names is None or has_model(names, model) or len(names) < cap:
+            return None
+        return f"Ollama already holds {len(names)} model(s) (max {cap}): loading {model} would evict one, possibly the owner's"
+
     def chat(self, model: str, system: str, user: str, schema: dict[str, Any], timeout: float) -> dict[str, Any]:
         body: dict[str, Any] = {"model": model, "stream": False, "format": schema, "keep_alive": self.keep_alive,
                                 "options": {"temperature": 0, "num_ctx": 4096},
@@ -199,20 +224,45 @@ class Ollama:
         think = think_for(model)
         if think is not None:
             body["think"] = think
-        r = self.c.post(f"{self.base}/api/chat", json=body, timeout=timeout)
+        r = self.c.post(f"{self.base}/api/chat", json=shape(body), timeout=timeout)
         if r.status_code >= 400:
             raise JobError(f"ollama chat HTTP {r.status_code}: {r.text[:200]}")
         return r.json()
 
     def embed(self, model: str, text: str, timeout: float) -> list[float]:
         body = {"model": model, "input": text, "truncate": True, "keep_alive": self.keep_alive}
-        r = self.c.post(f"{self.base}/api/embed", json=body, timeout=timeout)
+        r = self.c.post(f"{self.base}/api/embed", json=shape(body), timeout=timeout)
         if r.status_code >= 400:
             raise JobError(f"ollama embed HTTP {r.status_code}: {r.text[:200]}")
         vecs = r.json().get("embeddings") or []
         if not vecs or not isinstance(vecs[0], list):
             raise JobError("ollama returned no embedding")
         return vecs[0]
+
+
+def shared_models() -> set[str]:
+    """Ollama models shared with other tenants (the DGX Spark: the owner's personal Vortex), from PCW_OLLAMA_SHARED_MODELS (comma list;
+    "*" = every model). The Spark installer fills it with the models that were in Ollama before Price Chat pulled its own. Empty on the PC."""
+    return {m.strip() for m in (os.environ.get("PCW_OLLAMA_SHARED_MODELS") or "").split(",") if m.strip()}
+
+
+def is_shared(model: str, shared: set[str] | None = None) -> bool:
+    shared = shared_models() if shared is None else shared
+    if "*" in shared:
+        return True
+    return any(model == s or model == s + ":latest" or s == model + ":latest" for s in shared)
+
+
+def shape(body: dict[str, Any], shared: set[str] | None = None) -> dict[str, Any]:
+    """OllamaGuard's rule (619vortex/BRAIN kiwi_worker/gpu.py): on a model shared with the owner, never send keep_alive or num_ctx. A
+    different num_ctx makes Ollama reload the model the owner is using, and keep_alive would change how long the owner's model stays."""
+    if not is_shared(str(body.get("model") or ""), shared):
+        return body
+    out = dict(body)
+    out.pop("keep_alive", None)
+    if isinstance(out.get("options"), dict):
+        out["options"] = {k: v for k, v in out["options"].items() if k != "num_ctx"}
+    return out
 
 
 def think_for(model: str) -> Any:
@@ -305,6 +355,12 @@ def gpu_name() -> str:
 
 def boot_at() -> str:
     """When this PC started (UTC), "" when unknown."""
+    if sys.platform.startswith("linux"):  # the DGX Spark
+        try:
+            up = float(Path("/proc/uptime").read_text().split()[0])
+            return (datetime.now(timezone.utc) - timedelta(seconds=up)).replace(microsecond=0).isoformat()
+        except (OSError, ValueError, IndexError):
+            return ""
     if sys.platform != "win32":
         return ""
     try:
@@ -366,11 +422,20 @@ class Worker:
         self.backoff = cfg.poll_s
         self._lock = threading.Lock()
         self.watchdog = Watchdog({"heartbeat": BEAT_STUCK_S, "main loop": STEP_STUCK_S})
+        self.gate = spark_gate.get()
 
     # heartbeat
     def info(self) -> dict[str, Any]:
         return {"version": VERSION, "busy": self.busy or not self.models, "gpu": self.cfg.gpu, "boot_at": boot_at(),
                 "model_ok": has_model(self.models, self.cfg.model), "ollama_restarts": self.guard.actions}
+
+    def reported_models(self) -> list[str]:
+        """What the heartbeat tells Railway. INTEL_REPORT_MODELS=own (the Spark): only this worker's two models, so the owner's personal
+        model list never leaves the box."""
+        if (os.environ.get("INTEL_REPORT_MODELS") or "").strip().lower() != "own":
+            return self.models
+        return [m for m in self.models if has_model([m], self.cfg.model) or has_model([m], self.cfg.embed_model)
+                or m in (self.cfg.model, self.cfg.embed_model)]
 
     def beat(self) -> dict[str, Any]:
         """One heartbeat (refreshes the installed-model list first). Raises httpx.HTTPError / TokenRefused."""
@@ -380,7 +445,7 @@ class Worker:
                 self.guard.check(bool(self.models))  # starts or restarts Ollama when it stopped answering (2026-12-02)
             except Exception:  # noqa: BLE001 - recovery never stops the heartbeat
                 log.exception("ollama guard")
-            got = self.server.heartbeat(self.models, self.info())
+            got = self.server.heartbeat(self.reported_models(), self.info())
             self.last_beat = time.monotonic()
             return got
 
@@ -399,8 +464,13 @@ class Worker:
             want = self.cfg.model if job.get("kind") in CHAT_KINDS else self.cfg.embed_model
             if not has_model(installed, want):
                 raise JobError(f"model {want} is not installed in Ollama" if installed else "ollama is not reachable")
+            if (full := self.ollama.would_evict(want)) is not None:
+                raise JobError(full)
             try:
-                result = do_job(job, self.ollama, self.cfg, timeout=max(5.0, left - 5.0))
+                # breaking work raises the Spark's shared breaking flag while it runs: batch work of every tenant (Qwen slot pictures,
+                # Kiwi image.generate / doc.analyze) starts no new unit meanwhile (no-op off the Spark)
+                with self.gate.breaking("intel") if job.get("priority") == "breaking" else contextlib.nullcontext(False):
+                    result = do_job(job, self.ollama, self.cfg, timeout=max(5.0, left - 5.0))
             except httpx.TimeoutException:
                 self.guard.timed_out()
                 raise
@@ -507,6 +577,15 @@ class Worker:
             self.sleep(min(1.0, end - time.monotonic()))
 
 
+def log_handlers(name: str) -> list[logging.Handler]:
+    """stderr, plus a log file in PCW_LOG_DIR (default: worker/). PCW_LOG_DIR=- (the Spark): stderr only, which systemd's journal keeps."""
+    out: list[logging.Handler] = [logging.StreamHandler()]
+    d = (os.environ.get("PCW_LOG_DIR") or "").strip()
+    if d != "-":
+        out.append(logging.FileHandler(Path(d or ROOT) / name, encoding="utf-8"))
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     load_env(ROOT / "worker.env")
     ap = argparse.ArgumentParser(prog="intel")
@@ -515,7 +594,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--once", action="store_true", help="one claim round, then exit")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[logging.StreamHandler(), logging.FileHandler(ROOT / "intel.log", encoding="utf-8")])
+                        handlers=log_handlers("intel.log"))
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx logs URLs only, never headers; still, only problems are worth a line
     cfg = Config(server=a.server, model=a.model)
     if not cfg.token:
