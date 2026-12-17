@@ -50,11 +50,30 @@ Response 200 { "ok": true }; 404 for unknown/expired id or a job not leased to t
 ai.chat        { "messages": [{"role":"user|assistant","content":"..."}] (last <= 8 turns, <= 6000 chars total),
                  "lang": "en" }   // the worker adds its own fixed customer system prompt; no tools, no memory,
                                   // no browsing, no file access, no personal Vortex data.
-sec.research   { "ticker": "AAPL", "question": "optional, <= 300 chars" }
-               // worker: SEC EDGAR only (public domain): company facts (fundamentals: revenue, net income, EPS,
-               // cash, debt, shares; last 4 quarters + last 2 years), latest 10-K/10-Q/8-K (dates + links +
-               // plain-words summary), insider Form 4 summary (last 90 days). Polite rate (<= 5 req/s) with a
-               // SEC User-Agent from the worker's config. "not_found" if the ticker is unknown.
+sec.research   { "ticker": "AAPL", "question": "optional, <= 300 chars",
+                 "section": "overview|insiders|holders|filings",   // optional (v1.1), default "overview"
+                 "company": "optional name, <= 60 chars" }          // optional (v1.1): "bank of america", "Coca-Cola"
+               // worker: SEC EDGAR only (public domain). Resolves the company name first when one is given (then the
+               // question is ignored: the whole message was the name), else the ticker, else the ticker as a name
+               // ("apple" -> AAPL). "ticker" may be "" when "company" is set. Sections:
+               //   overview  revenue (latest quarter, 12 months, YoY, 3-year growth), gross/operating/net margins,
+               //             net income, EPS, cash, debt (with a year earlier), equity, free cash flow, buybacks,
+               //             dividends, shares (diluted count change); banks: net interest income, provisions,
+               //             deposits, loans, ROE; a one-line Form 4 summary; latest 10-K/10-Q/8-K with links;
+               //             optional answer to "question" (gemma, from these facts only). Optional "file":
+               //             image/png chart (quarterly revenue and net income) when the worker has Pillow.
+               //   insiders  Form 4, last 90 days: open-market buys (P) and sales (S) with values, people, 10b5-1
+               //             plans; other codes counted; latest trades.
+               //   holders   5%+ owners from structured Schedule 13G/13D (XML since Dec 2024), newest per holder,
+               //             only those whose subject is this company. Not 13F (filed per manager; no free
+               //             per-company index without the bulk data sets).
+               //   filings   material filings of the last 12 months with links (no Form 4, no 13D/13G).
+               // Every figure carries its period and form; quarters derived from cumulative periods and 12-month
+               // sums are labelled; values that look like XBRL scale errors are skipped with a note. The FIRST LINE
+               // of every text is "<emoji> <b>Name</b> · TICKER[ · section]": Price Chat reads the ticker there
+               // for its follow-up buttons. Errors: "not_found" (unknown company), "bad_input", "source_error"
+               // (EDGAR down). Polite rate (<= 5 req/s) with a SEC User-Agent (contact e-mail) from the worker's
+               // config; public SEC data cached 6-24 h in the worker's state dir; the question is never stored.
 image.generate { "prompt": "...<= 400 chars", "size": "1024x1024" }   // Apache-2.0 / commercially licensed model only
 audio.tts      { "text": "...<= 600 chars", "voice": "default" }       // Apache-2.0 / commercially licensed model only
 doc.analyze    summary: { "mode": "summary", "filename": "report.pdf", "format": "pdf|docx|txt",
@@ -94,3 +113,9 @@ Compatible additions only; a worker that follows the contract above needs none o
   job older than 60 s whose kind has no online, secure worker expires early ("no_worker"); nothing is used.
 - Results are sent as a new Telegram message (the "Queued / Working on it" status message is removed).
 - Testing without the Spark: backend/scripts/kiwi_fake_worker.py (canned answers; never against production).
+- Company Research (owner/feat/kiwi2-sec): a message becomes {"ticker","question"} ("$tsla …", "TSLA …", one word) or, for
+  several words starting in lower case, {"ticker","question","company"} (flows.sec_input). Under a report: Insiders / Holders /
+  Filings / Overview (svc:sec:<i|h|f|o>:<TICKER>, a new job with "section") and Another company (svc:sec:n). The ticker for the
+  buttons is read from the report's first line. Insiders, Holders and Filings use no allowance (units 0 in the ledger); an
+  overview is one company report. A PNG "file" on a sec.research result is sent as a chart photo under the report, with the
+  buttons under it; a result without a file is the report alone, as before.

@@ -7,6 +7,8 @@ caption), edited in place. Callbacks "svc:*" (64 bytes at most):
   svc:new:ai        AI Assistant: a new chat (forgets the conversation)      svc:m   the menu, from under a result (kept)
   svc:new:docs      Documents: a new document (forgets the last one)         svc:ex:<key>:<i>   send example i of a service
   svc:r:<key>       Try again / Another one: the last input of that service   svc:x:<job id>     cancel a queued job (its owner only)
+  svc:sec:<c>:<T>   Company Research follow-up under a report (c: i insiders, h holders, f filings, o overview; T ticker)
+  svc:sec:n         Company Research: another company (a new card; the report stays)
 
 Step 2: the AI services (ai, sec, images, audio) open their input screen (app/kiwi/flows.py) for whoever may use them: "available"
 for everyone, "preview" for the owner and Kiwi VPN testers only (Coming Soon for everyone else). Any other button leaves the service.
@@ -284,7 +286,9 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
                 pass
         await vpn_tg.open_dashboard(db, client, chat_id, uid, "services")
         return
-    if not (parts[0] == "o" and key in registry.KINDS) and parts[0] != "new":
+    if parts[0] == "sec":  # under a research report or its chart: both stay, the next part comes below
+        mid = None
+    if not (parts[0] == "o" and key in registry.KINDS) and parts[0] not in ("new", "sec"):
         from app.kiwi import flows
 
         flows.leave(uid)  # any other button leaves an AI service (and forgets its chat)
@@ -293,6 +297,10 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
 
         ledger.event(db, "view", uid, service=key, src="menu")
         screen = flows.open_screen(db, uid, key)
+    elif parts[0] == "sec" and usable(db, "sec", uid):
+        from app.kiwi import flows
+
+        screen = await flows.sec_button(db, client, chat_id, uid, parts[1:])
     elif parts[0] == "new" and key in ("ai", "docs") and usable(db, key, uid):
         from app.kiwi import flows
 

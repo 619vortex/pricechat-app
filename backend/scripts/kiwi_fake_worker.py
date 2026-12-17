@@ -49,8 +49,12 @@ def answer(job: dict[str, Any], doc: bytes | None = None) -> tuple[dict[str, Any
         meta["text"] = f"(Fake worker) I got your message. This conversation has {n} message(s) so far."
         return meta, None
     if kind == "sec.research":
-        meta["text"] = (f"<b>{inp.get('ticker', '?')}</b> · fake report\nRevenue: n/a (fake worker)\n"
+        # the first line is "<emoji> <b>Name</b> · TICKER[ · section]" like the real worker's (follow-up buttons read it)
+        ticker = str(inp.get("ticker") or "FAKE").upper()[:10] or "FAKE"
+        section = str(inp.get("section") or "overview")
+        meta["text"] = (f"📑 <b>Fake Company</b> · {ticker} · {section}\nRevenue: n/a (fake worker, no SEC data)\n"
                         '<a href="https://www.sec.gov/edgar/search/">SEC EDGAR</a>')
+        meta["gpu_seconds"], meta["timings"]["gpu_ms"] = 0, 0  # SEC research uses no GPU unless a question is asked
         return meta, None
     if kind == "doc.analyze":
         if inp.get("mode") == "ask":

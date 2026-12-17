@@ -64,7 +64,7 @@ UNAVAILABLE = "⏳ {name} is temporarily offline. Please try again in a few minu
 NOTHING_USED = "Nothing was used from your allowance."
 SORRY = {
     "unsafe": "🙅 I can't make that one: it goes against the content rules. Try something different.",
-    "not_found": "🔎 I couldn't find that company at the SEC. Check the ticker (e.g. AAPL) and try again.",
+    "not_found": "🔎 I couldn't find that company at the SEC. Try its US ticker (e.g. AAPL) or its name (e.g. Coca-Cola).",
     "timeout": "😓 Sorry, that took too long on our side. Please try again.",
     "no_worker": "😓 Sorry, {name} is busy or offline right now. Please try again in a few minutes.",
     "gpu_busy": "😓 Sorry, {name} is very busy right now. Please try again in a minute.",
@@ -78,8 +78,9 @@ PREVIEW_NOTE = "🧪 <i>Preview: you're one of the first to try it.</i>"
 INTRO = {
     "ai": "🧠 <b>AI Assistant</b>\nAsk me anything in plain words: just type your message.\nI remember this chat until you tap "
           "🆕 New chat.",
-    "sec": "📑 <b>Company Research</b>\nSend a US stock ticker, e.g. <code>AAPL</code>, or a ticker and a question, e.g. "
-           "<code>TSLA what changed in the last 10-Q?</code>\nStraight from SEC filings, in plain words.",
+    "sec": "📑 <b>Company Research</b>\nSend a US company's ticker or name:\n<code>AAPL</code> · <code>NVDA</code> · "
+           "<code>Coca-Cola</code>\nOr ask about it: <code>$TSLA how much cash do they have?</code>\n\nYou get revenue and growth, "
+           "profits, cash and debt, then Insiders, Holders and Filings in one tap. Straight from SEC filings.",
     "images": "🎨 <b>Images</b>\nDescribe a picture in one line and I'll paint it.\nNo real people, nothing adult, violent or hateful.",
     "audio": "🎙️ <b>Audio</b>\nSend some text (up to 600 characters) and get it back as a natural voice message.",
     "docs": "📄 <b>Documents</b>\nSend a PDF, Word (.docx) or .txt file, up to 10 MB and 40 pages.\nYou'll get a short summary and "
@@ -180,6 +181,7 @@ def unsafe_image(prompt: str) -> str | None:
 
 
 TICKER = re.compile(r"^\$?([A-Za-z]{1,5}(?:[.\-][A-Za-z]{1,2})?)$")
+COMPANY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .&'\-]{1,59}$")
 
 
 def parse_sec(text: str) -> tuple[str, str] | None:
@@ -190,6 +192,104 @@ def parse_sec(text: str) -> tuple[str, str] | None:
     if not m:
         return None
     return m.group(1).upper(), (words[1].strip() if len(words) > 1 else "")[:MAX_QUESTION]
+
+
+def sec_input(text: str) -> dict[str, str] | None:
+    """A message in Company Research -> the job input. "$tsla …", "TSLA …" or one word: a ticker (and a question). Several
+    words starting in lower case ("bank of america", "apple what's their debt?") are sent as both a company name and a
+    ticker + question: the worker tries the name first, then the ticker (docs/kiwi/WORKER_CONTRACT.md)."""
+    t = (text or "").strip()
+    words = t.split(maxsplit=1)
+    if not words:
+        return None
+    first = words[0]
+    got = parse_sec(t)
+    explicit = first.startswith("$") or (first.isupper() and got is not None)
+    if got is not None and (explicit or len(words) == 1):
+        return {"ticker": got[0], "question": got[1]}
+    name = re.sub(r"[?!]+$", "", t).strip()
+    if COMPANY.match(name):
+        return {"ticker": got[0] if got else "", "question": got[1] if got else "", "company": name}
+    return {"ticker": got[0], "question": got[1]} if got else None
+
+
+# --- Company Research follow-ups --------------------------------------------------------------------------------------------
+# Under a report: Insiders / Holders / Filings / Overview for the same company (svc:sec:<i|h|f|o>:<TICKER>) and Another company
+# (svc:sec:n). The ticker comes from the report's first line, "<emoji> <b>Name</b> · TICKER", which the worker always writes
+# (WORKER_CONTRACT.md). Insiders, Holders and Filings are part of the same company report: they don't use the allowance.
+
+SEC_SECTIONS = {"o": "overview", "i": "insiders", "h": "holders", "f": "filings"}
+SEC_CODE = {v: k for k, v in SEC_SECTIONS.items()}
+SEC_BUTTON = {"o": "📊 Overview", "i": "👤 Insiders", "h": "🏦 Holders", "f": "📄 Filings"}
+SEC_ANOTHER = {"text": "🔎 Another company", "callback_data": "svc:sec:n"}
+_SEC_HEAD = re.compile(r"^\S+ <b>[^<\n]{1,120}</b> · ([A-Z][A-Z0-9.\-]{0,9})(?: · |$|\n)")
+_SEC_TICKER = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
+
+
+def sec_section(data: dict[str, Any] | None) -> str:
+    s = str((data or {}).get("section") or "overview")
+    return s if s in SEC_CODE else "overview"
+
+
+def sec_units(data: dict[str, Any] | None) -> int:
+    """An overview is one company report; its follow-up sections are free."""
+    return 1 if sec_section(data) == "overview" else 0
+
+
+def sec_ticker(text: str, data: dict[str, Any] | None = None) -> str | None:
+    m = _SEC_HEAD.match((text or "").strip())
+    if m:
+        return m.group(1)
+    t = str((data or {}).get("ticker") or "").upper()
+    return t if _SEC_TICKER.match(t) and not (data or {}).get("company") else None
+
+
+def sec_buttons(ticker: str | None, section: str = "overview") -> list[list[dict[str, str]]]:
+    rows: list[list[dict[str, str]]] = []
+    if ticker and _SEC_TICKER.match(ticker):
+        here = SEC_CODE.get(section, "o")
+        btn = [{"text": SEC_BUTTON[c], "callback_data": f"svc:sec:{c}:{ticker}"} for c in ("i", "h", "f", "o") if c != here]
+        rows += [btn[:2], btn[2:]]
+    return rows + [[SEC_ANOTHER], RESULT_BACK]
+
+
+async def sec_button(db: Session, client: Any, chat_id: int, uid: int,
+                     args: list[str]) -> tuple[str, str, str, list[list[dict[str, str]]]] | None:
+    """svc:sec:n -> the Company Research card (a new message); svc:sec:<code>:<TICKER> -> that section as a new job, through
+    queue() (one in flight, the allowance unless the section is free, the worker online; each refusal sends its own message).
+    Returns a screen to show, or None when queue() has already answered (the status message, or why nothing was queued)."""
+    from app.kiwi import tg as kiwi_tg
+    from app.vpn import tg as vpn_tg
+
+    code = args[0] if args else "n"
+    ticker = args[1] if len(args) > 1 else ""
+    if code not in SEC_SECTIONS or not _SEC_TICKER.match(ticker):
+        return open_screen(db, uid, "sec")
+    member = vpn_tg.member_of(db, uid)
+    if member is None:
+        return kiwi_tg.account_screen(db, uid)
+    sess = _live(uid)
+    if sess is None or sess.service != "sec":
+        start(uid, "sec")  # typing another ticker after a follow-up still works
+    else:
+        sess.at = time.monotonic()
+    data = {"ticker": ticker, "question": "", "section": SEC_SECTIONS[code]}
+    await queue(db, client, chat_id, uid, member, "sec", data, units=sec_units(data))
+    return None
+
+
+async def _send_sec(db: Session, client: Any, job: KiwiJob, text: str, foot: str) -> None:
+    """The report (a new message: deliver() has dropped the status message), then the chart if the worker sent one (a PNG, checked from its bytes), with the
+    follow-up buttons under the last message."""
+    data = job.input or {}
+    body = clean_html(text)
+    kb = sec_buttons(sec_ticker(body, data), sec_section(data))
+    chart = job.file if job.file and _mime_ok("image.generate", job.file) else None
+    if chart is None:
+        await _send_text(client, job.chat_id, body, foot, kb)
+        return
+    await _send_text(client, job.chat_id, body, "", None)
+    await client.send_photo(job.chat_id, chart, "📊 Revenue and net income by quarter · SEC 10-Q / 10-K" + foot, kb, html=True)
 
 
 # --- text helpers -------------------------------------------------------------------------------------------------------
@@ -402,11 +502,13 @@ async def handle_text(db: Session, client: Any, chat_id: int, uid: int, text: st
             return True
         data: dict[str, Any] = {"messages": _trim([*sess.history, {"role": "user", "content": text}]), "lang": "en"}
     elif key == "sec":
-        parsed = parse_sec(text)
-        if parsed is None:
-            await client.send_message(chat_id, "📑 Send a ticker first, e.g. <code>AAPL</code> or <code>MSFT latest 8-K?</code>", html=True)
+        got = sec_input(text)
+        if got is None:
+            await client.send_message(chat_id, "📑 Send a ticker or a company name, e.g. <code>AAPL</code> or <code>Coca-Cola</code>.",
+                                      html=True)
             return True
-        data = {"ticker": parsed[0], "question": parsed[1]}
+        data = got
+        units = sec_units(data)
     elif key == "images":
         if len(text) > MAX_IMAGE:
             await client.send_message(chat_id, f"✂️ Please keep the description under {MAX_IMAGE} characters.")
@@ -615,7 +717,7 @@ async def retry(db: Session, client: Any, chat_id: int, uid: int, key: str) -> b
         return False
     s.at = time.monotonic()
     data = dict(s.last)
-    units = 0 if key == "docs" and data.get("mode") == "ask" else 1
+    units = 0 if key == "docs" and data.get("mode") == "ask" else sec_units(data) if key == "sec" else 1
     if key == "ai":  # the conversation as it is now, then the question that didn't get an answer
         if not data.get("messages"):
             return False
@@ -766,7 +868,7 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
     if ok and job.kind in ("ai.chat", "sec.research", "doc.analyze") and not text.strip():
         ok, job.status, job.error = False, "failed", "empty"
     ask = job.kind == "doc.analyze" and (job.input or {}).get("mode") == "ask"
-    units = 0 if ask else 1
+    units = 0 if ask else sec_units(job.input) if job.kind == "sec.research" else 1  # SEC follow-up sections are free
     if len(_DONE) > 1000:
         _DONE.clear()
     _DONE.add(job.id)
@@ -776,7 +878,7 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
         left = max(0, MAX_DOC_QUESTIONS - ((s.doc or {}).get("asked", 0) + (1 if ok else 0))) if mine and s.doc else 0
         line = f"{left} question{'s' if left != 1 else ''} left about this document" if mine and s.doc else ""
     else:
-        line = allowance_line(db, member, key, 1 if ok else 0) if member is not None else ""
+        line = allowance_line(db, member, key, units if ok else 0) if member is not None else ""
     foot = f"\n\n<i>{line}</i>" if line else ""
     kb = buttons(key, result=True) if ok else retry_buttons(key)
     context = _CONTEXT.pop(job.id, "") if ok and job.kind == "doc.analyze" and not ask else ""
@@ -784,8 +886,10 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
         await _drop(client, chat, job.status_msg_id)
         if not ok:
             await client.send_message(chat, htmlmod.escape(_sorry(job, name)), kb, html=True)
-        elif job.kind in ("ai.chat", "sec.research"):  # the contract's Telegram-HTML subset (<b>, <i>, <a href>); the rest escaped
+        elif job.kind == "ai.chat":  # the contract's Telegram-HTML subset (<b>, <i>, <a href>); the rest escaped
             await _send_text(client, chat, clean_html(text), foot, kb)
+        elif job.kind == "sec.research":  # the report, its chart (if any) and the follow-up buttons
+            await _send_sec(db, client, job, text, foot)
         elif job.kind == "doc.analyze":
             fname = htmlmod.escape(str((job.input or {}).get("filename") or "your document"))
             if ask:
