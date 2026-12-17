@@ -288,12 +288,20 @@ def _nurse(g: dict[str, Any], uid: str, name: str, now: float, out: dict[str, An
     if uid in c["uids"]:
         k, n = nursing(g, now) or (0, 0)
         out["nurse"] = G.ALREADY.format(k=k, n=n)
+        if g.get("simple"):
+            from app.gummy_game import simple
+
+            out["nurse"] = simple.NURSE_AGAIN
         return
     c["uids"].append(uid)
     c["by"].append(name)
     k, n = nursing(g, now) or (0, 0)
     if k < n:
         out["nurse"] = G.STEP.format(k=k, n=n, more=G.MORE_ONE if n - k == 1 else G.MORE.format(left=n - k))
+        if g.get("simple"):
+            from app.gummy_game import simple
+
+            out["nurse"] = simple.NURSE
         return
     p = g["pet"]
     p["critical"] = None
@@ -483,7 +491,10 @@ def _cure(g: dict[str, Any], name: str, action: str, now: float, out: dict[str, 
     if left:
         out["toast"].append(f"🩹 That helps! {left} more to cure the {W.ILLNESS[ill['key']]['name']}.")
         if action not in BUTTONS:  # it came through 💊 Cure: a nursing line, not the old button's (which may call him "perfectly healthy")
-            _replace_line(g, out, (rnd or random.Random(now)).choice(W.CURE_STEP[_who()]).format(name=name, left=left))
+            step = (rnd or random.Random(now)).choice(W.CURE_STEP[_who()])
+            if g.get("simple"):  # simple mode: no counts
+                step = step.replace(" {left} more to go.", "")
+            _replace_line(g, out, step.format(name=name, left=left))
             g["pet"]["react"]["k"] = "cure"  # the medicine animation, whatever kind of care the cure needed
         return
     g["pet"]["ill"] = None
@@ -692,6 +703,10 @@ def buttons(g: dict[str, Any], now: float, prefix: str) -> list[list[dict[str, s
     ❓ How to play · ☰ More. The colour shows what he wants most."""
     if g["dead"]:
         return engine.buttons(g, prefix)
+    if g.get("simple"):  # simple mode (simple.py): Feed · Play · Wash · Hug, then only what's needed
+        from app.gummy_game import simple
+
+        return simple.buttons(g, now, prefix)
     from app.gummy_game import care, levels
 
     lv_on = levels.on(g)
@@ -796,6 +811,10 @@ def caption(g: dict[str, Any], now: float, score: str = "") -> str:
         first = f"{who.emoji} <b>{who.name}</b>: “{engine._esc(need(g, now)[1])}”"
     from app.gummy_game import care, levels
 
+    if g.get("simple"):  # simple mode (simple.py): thought, what just happened, sometimes a call to help
+        from app.gummy_game import simple
+
+        return simple.caption(g, now, first, cake)
     if levels.on(g) and not g["dead"] and care.menu_open(g, now):
         first = care.caption_first(g, now)
     return "\n".join(x for x in (first + cake, together(g, now), score or score_line(g, now)) if x)

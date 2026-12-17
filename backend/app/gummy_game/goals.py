@@ -62,6 +62,19 @@ def make(uid: str, day: int, areas: tuple[str, ...]) -> dict[str, int]:
     return {a: 2 if a in ("feed", "cuddle", "educate") and rnd.random() < 0.5 else 1 for a in picked}
 
 
+SIMPLE_AREAS = ("feed", "slap", "wash", "cuddle")  # simple mode: Feed, Play, Wash and Hug only
+PLAY_KINDS = ("slap", "educate", "exercise")  # every choice in simple mode's Play menu counts as Play
+ICONS = {"feed": "🍽", "slap": "🎾", "wash": "🧼", "cuddle": "🫂", "heal": "💊", "educate": "🧩", "exercise": "🕺"}
+
+
+def make_simple(uid: str, day: int) -> dict[str, int]:
+    """Simple mode (decision 2, owner 2026-12-17): 3 or 4 taps a day, one each of Feed, Play, Wash and Hug, fixed by player and day."""
+    order = list(SIMPLE_AREAS)
+    random.Random(f"{characters.current().key}:{uid}").shuffle(order)
+    n = 3 + (day + int(uid)) % 2
+    return {a: 1 for a in [order[(day * 3 + i) % len(order)] for i in range(n)]}
+
+
 def areas_of(game: dict[str, Any]) -> tuple[str, ...]:
     from app.gummy_game import pet
 
@@ -71,8 +84,9 @@ def areas_of(game: dict[str, Any]) -> tuple[str, ...]:
 def ensure(game: dict[str, Any], p: dict[str, Any], uid: str, now: float) -> dict[str, Any]:
     d = day_of(now)
     g = p.get("goals")
-    if not g or g.get("day") != d:
-        g = p["goals"] = {"day": d, "need": make(uid, d, areas_of(game)), "done": {}, "complete": False}
+    if not g or g.get("day") != d:  # today's goals, once made, are honoured whatever the mode
+        need = make_simple(uid, d) if game.get("simple") else make(uid, d, areas_of(game))
+        g = p["goals"] = {"day": d, "need": need, "done": {}, "complete": False}
     return g
 
 
@@ -83,6 +97,8 @@ def tally(g: dict[str, Any]) -> tuple[int, int]:
 def after_act(db: Session, game: dict[str, Any], p: dict[str, Any], uid: str, name: str, action: str, now: float) -> list[str]:
     """After a tap that counted. Returns toast lines."""
     g = ensure(game, p, uid, now)
+    if game.get("simple") and action in PLAY_KINDS and "slap" in g["need"] and (action not in g["need"] or g["done"].get(action, 0) >= g["need"][action]):
+        action = "slap"  # a puzzle or a dance-off is Play too
     if action not in g["need"] or g["done"].get(action, 0) >= g["need"][action]:
         return []
     g["done"][action] = g["done"].get(action, 0) + 1
@@ -523,11 +539,62 @@ def reward_lines(db: Session, settings: Any, p: dict[str, Any], uid: str, now: f
             "Nothing to buy. Being away costs nothing."]
 
 
+def simple_panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], uid: str, now: float) -> tuple[str, list[list[dict[str, str]]]]:
+    """Simple mode's 🎁 Today's gift (in the ☰ menu): one line of progress, the taps as icons, one line about the reward, and the same CLAIM,
+    Withdraw and Passport buttons as the full panel. Every check (claim, treasury, Passport, withdrawals) is the same."""
+    from app.members import gummy_passport, gummy_welcome
+    from app.models.gummy_life import GgReward
+
+    who = characters.current()
+    g = ensure(game, p, uid, now)
+    total = sum(int(n) for n in g["need"].values())
+    have = sum(min(int(n), int(g["done"].get(a, 0))) for a, n in g["need"].items())
+    left = total - have
+    lines = [f"🎁 <b>Today's gift</b>: look after {who.name} {total} times" + (f" ({left} to go)" if left else " ✓"), ""]
+    icons = []
+    for a, n in g["need"].items():
+        for i in range(int(n)):
+            icons.append(ICONS.get(a, "•") + ("✓" if int(g["done"].get(a, 0)) > i else ""))
+    lines += ["  ".join(icons), ""]
+    m = gummy_welcome.member_of_tg(db, int(uid))
+    rows: list[list[dict[str, str]]] = []
+    claimed = bool(db.scalar(select(GgReward.id).where(GgReward.character == who.key, GgReward.kind == "claim", GgReward.tg_user_id == int(uid),
+                                                     GgReward.ref == str(g["day"]))))
+    if mode(settings) != "live":
+        lines.append("🎉 All done! See you tomorrow." if g["complete"] else "Look after him with the buttons under his picture.")
+    elif claimed:
+        lines.append(f"✅ Claimed today: +{AMOUNT} {who.name}. See you tomorrow!")
+    elif g["complete"] and m is None:
+        lines.append(f"🎉 All done! A free Kiwi Passport is all you need to claim {AMOUNT} {who.name}.")
+    elif g["complete"]:
+        t = treasury(db, now, settings)
+        lines.append(f"🎉 All done! Your {AMOUNT} {who.name} is ready." if t["open"] else f"🎉 All done! {t['why']}")
+        if t["open"]:
+            rows.append([{"text": f"🎁 CLAIM {AMOUNT} {who.name}", "callback_data": who.prefix + "claim", "style": "success"}])
+    else:
+        lines.append(f"Finish to unlock {AMOUNT} {who.name}." + (" Claiming needs a free Kiwi Passport." if m is None else ""))
+    if m is None:
+        b = gummy_passport.kiwi_button(db, settings, int(uid)) or {"text": "🥝 Get a free Kiwi Passport", "url": f"{gummy_passport.SITE}/join?via=telegram&src=goals"}
+        rows.append([b])
+    elif mode(settings) == "live":
+        bal = balance(db, m.id)
+        if bal >= int(config(db)["min_withdraw"]):
+            rows.append([{"text": f"💸 Withdraw {bal} {who.name}", "callback_data": who.prefix + "withdraw"}])
+    return "\n".join(lines), rows
+
+
 async def open_panel(db: Session, client: Any, settings: Any, chat_id: int, uid: int) -> None:
     """/start gggoals: the player asked for it."""
     from app.gummy_game import service
 
     if mode(settings) == "off" or service.mode(settings) == "off":
+        return
+    from app.gummy_game import simple
+
+    if simple.mode(settings) == "live":  # simple mode: the ☰ menu's home (its 🎁 Today's gift page has the goals)
+        from app.gummy_game import menu
+
+        await menu.open_menu(db, client, settings, chat_id, uid)
         return
     _, v, _ = service.load(db)
     ps, rows = service.players(db)

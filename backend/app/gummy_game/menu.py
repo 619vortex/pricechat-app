@@ -14,6 +14,7 @@ from app.gummy_game import characters, engine, home, pet
 from app.gummy_game import pet_words as W
 
 PAGES = ("home", "room", "care", "wear", "food", "album", "us", "top", "how", "x")
+SIMPLE_PAGES = ("home", "wear", "album", "gift")  # simple mode (GAME_SIMPLE): any other page lands on home
 
 
 def start_word() -> str:
@@ -37,6 +38,8 @@ def _bar(v: float, full: float) -> str:
 
 def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str, dict[str, Any]], uid: str, now: float) -> tuple[str, list[list[dict[str, str]]]]:
     """(text, buttons): Telegram HTML, under 1024 characters (it's a picture's caption)."""
+    if g.get("simple"):
+        return simple_page(db, settings, name, g, ps, uid, now)
     who, p, esc = characters.current(), g["pet"], engine._esc
     me = ps.get(uid) or engine.new_player("")
     back = [_b("‹ Back", "m:home")]
@@ -149,6 +152,75 @@ def page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str,
                               *([[_b("🐦 GUMMY's X", "m:x")]] if x_life.mode(settings) != "off" else [])]
 
 
+def simple_page(db: Session, settings: Any, name: str, g: dict[str, Any], ps: dict[str, dict[str, Any]], uid: str, now: float) -> tuple[str, list[list[dict[str, str]]]]:
+    """Simple mode's ☰ menu: home (picture, one thought, his level), 👗 Wardrobe, 🖼 Album, 🎁 Today's gift. Nothing else."""
+    from app.gummy_game import goals, levels
+
+    who, p, esc = characters.current(), g["pet"], engine._esc
+    me = ps.get(uid) or engine.new_player("")
+    back = [_b("‹ Back", "m:home")]
+    gifts = goals.mode(settings) != "off" and not g["dead"]
+    if name not in SIMPLE_PAGES or (name == "gift" and not gifts):
+        name = "home"
+    level = ""
+    if levels.on(g):
+        lv, into, need = levels.level_of(float(g["evo_xp"]))
+        level = f"level {lv} {_bar(into, need)}"
+    if name == "wear":
+        own = [k for k in W.OUTFITS if k in p["wardrobe"]]
+        hidden = len(W.OUTFITS) - len(own)
+        lines = [f"👗 <b>{who.name}'s wardrobe</b>", f"Wearing: {W.OUTFITS[p['worn']]['name']}" if p["worn"] else "Wearing: nothing. He's a bear.",
+                 "", "Tap one and he wears it for everyone to see." if own else "Nothing yet. Keep looking after him: outfits turn up as surprises."]
+        if hidden:
+            lines += ["", "Still to discover: " + "❓" * min(hidden, 12)]
+        b = [_b(("✓ " if k == p["worn"] else "") + W.OUTFITS[k]["name"].removeprefix("a ").removeprefix("an ").removeprefix("the ").capitalize(), "m:wear:" + k) for k in own]
+        kb = [b[i:i + 2] for i in range(0, len(b), 2)]
+        if p["worn"]:
+            kb.append([_b("Take it off", "m:wear:")])
+        return "\n".join(lines), [*kb, back]
+    if name == "album":
+        forms = [engine.RULES["evolutions"][k]["name"] for k in range(int(g["stage"]))] + [pet.stage_name(g)]
+        lines = [f"🖼 <b>{who.name}'s album</b>", ""]
+        if level:
+            lines += [f"⭐ {level.capitalize()}", ""]
+        lines.append("His forms: " + " → ".join(esc(x) for x in forms))
+        lines.append(f"Generation {p['gen']}")
+        for h in p["hall"][-3:]:
+            lines.append(f"🥚 Generation {h['gen']}: {esc(h['name'])}")
+        return "\n".join(lines), [back]
+    if name == "gift":
+        text, rows = goals.simple_panel(db, settings, g, me, uid, now)
+        return text, [*rows, back]
+    lines = [f"{who.emoji} <b>{who.name}</b>" + (f" · {level}" if level else "")]
+    if g["dead"]:
+        lines.append(engine.text("dead", "💀 <b>DEAD</b>"))
+    elif engine.is_night(now) or pet.napping(g, now):
+        lines.append("💤 " + W.ASLEEP[who.key])
+    else:
+        lines.append(f"💭 “{esc(pet.need(g, now)[1])}”")
+    if gifts:
+        q = goals.ensure(g, me, uid, now)
+        total = sum(int(n) for n in q["need"].values())
+        left = total - sum(min(int(n), int(q["done"].get(a, 0))) for a, n in q["need"].items())
+        lines += ["", f"🎁 Today's gift: look after {who.name} {total} times" + (f" ({left} to go)" if left else " ✓")]
+    return "\n".join(lines), [[_b("👗 Wardrobe", "m:wear"), _b("🖼 Album", "m:album")], *([[_b("🎁 Today's gift", "m:gift")]] if gifts else [])]
+
+
+async def refresh(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, show: str) -> None:
+    """Show a page again on the menu message the button was on (after a claim)."""
+    from app.gummy_game import service
+
+    msg = cq.get("message") or {}
+    chat = msg.get("chat") or {}
+    _, v, _ = service.load(db)
+    ps, _ = service.players(db)
+    text, kb = page(db, settings, show, v["game"], ps, str(uid), time.time())
+    try:
+        await client.edit_caption(chat["id"], msg["message_id"], text, kb, html=True)
+    except Exception:  # noqa: BLE001 - nothing new to show
+        pass
+
+
 async def open_menu(db: Session, client: Any, settings: Any, chat_id: int, uid: int) -> None:
     """/start ggmenu | bkmenu."""
     from app.gummy_game import service
@@ -176,6 +248,8 @@ async def handle(db: Session, client: Any, settings: Any, cq: dict[str, Any], ac
         await client.answer_callback(cq.get("id"), "")
         return
     show, now = parts[1], time.time()
+    if v["game"].get("simple") and show not in (*SIMPLE_PAGES, "wear", "do"):
+        show = "home"  # simple mode: an old button for a page that's gone lands on home
     if show == "league":  # the shared scoreboard is its own message
         from app.gummy_game import league
 
@@ -185,12 +259,16 @@ async def handle(db: Session, client: Any, settings: Any, cq: dict[str, Any], ac
     old = service.look(v["game"], now)
     if show == "do" and len(parts) == 3 and parts[2] in (*pet.CARE, *home.CHORES, "revive", "cure"):
         await service.handle_callback(db, client, settings, {**cq, "data": characters.current().prefix + parts[2]})
-        show = "room" if parts[2] in home.CHORES else "care"
+        show = "home" if v["game"].get("simple") else "room" if parts[2] in home.CHORES else "care"
     elif show == "wear" and len(parts) == 3:
         if await service._not_your_team(db, client, settings, cq, uid, now):
             return
         row, v, rnd = service.load(db)
         ok, toast = pet.wear(v["game"], name, parts[2], now)
+        if not ok and v["game"].get("simple") and "Again in" in toast:
+            from app.gummy_game import simple
+
+            toast = simple.DRESS_WAIT
         if ok:
             service.save(db, row, v, rnd)
             db.commit()
@@ -204,7 +282,7 @@ async def handle(db: Session, client: Any, settings: Any, cq: dict[str, Any], ac
 
         await client.answer_callback(cq.get("id"), x_life.vote(db, settings, uid, parts[2])[:200])
         show = "x"
-    elif show in PAGES:
+    elif show in PAGES or (show in SIMPLE_PAGES and v["game"].get("simple")):
         await client.answer_callback(cq.get("id"), "")
     else:
         await client.answer_callback(cq.get("id"), "")

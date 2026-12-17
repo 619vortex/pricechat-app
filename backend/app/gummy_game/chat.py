@@ -51,7 +51,16 @@ def _schedule_delete(db: Any, chat: Any, mid: int | None) -> None:
 
 
 async def on_action(db: Any, client: Any, v: dict[str, Any], line: str, now: float | None = None) -> None:
-    """A successful tap: add its line to the ticker (a new ticker message when the last burst ended). Mutates v; the caller saves."""
+    """A successful tap: add its line to the ticker (a new ticker message when the last burst ended). Mutates v; the caller saves.
+    Simple mode: no ticker; the line becomes the game message's second line (simple.say)."""
+    g = v.get("game") or {}
+    if g.get("simple"):
+        from app.gummy_game import simple
+
+        simple.say(g, line, now or time.time())
+        if v.get("msg"):
+            v["msg"]["dirty"] = True
+        return
     msg = v.get("msg") or {}
     chat = msg.get("chat")
     if not chat or client is None:
@@ -97,7 +106,9 @@ async def flush_ticker(client: Any, v: dict[str, Any], now: float | None = None)
 
 async def announce(client: Any, v: dict[str, Any], lines: list[str], now: float | None = None,
                    extra: list[dict[str, str]] | None = None) -> int:
-    """Big moments: one message each, kept in the chat, at most BIG_PER_HOUR an hour. Mutates v."""
+    """Big moments: one message each, kept in the chat, at most BIG_PER_HOUR an hour. Mutates v. Simple mode: simple_announce."""
+    if (v.get("game") or {}).get("simple"):
+        return await simple_announce(client, v, lines, now, extra)
     chat = (v.get("msg") or {}).get("chat")
     big = [x for x in lines if is_big(x)]
     if not chat or not big or client is None:
@@ -120,4 +131,47 @@ async def announce(client: Any, v: dict[str, Any], lines: list[str], now: float 
             log.info("%s big moment not posted (%s)", characters.current().name, type(exc).__name__)
             break
     v["big"] = sent_at
+    return n
+
+
+async def simple_announce(client: Any, v: dict[str, Any], lines: list[str], now: float | None = None,
+                          extra: list[dict[str, str]] | None = None) -> int:
+    """Simple mode's big moments: only a level-up, an evolution, a situation's result and the weekly trophy (plus the serious-illness and death
+    alerts, which are never held back but count), at most simple.BIG_PER_DAY a Dubai day in each group, each with his picture and one bold
+    line. Mutates v."""
+    from app.gummy_game import service, simple
+
+    chat = (v.get("msg") or {}).get("chat")
+    if not chat or client is None:
+        return 0
+    now = now or time.time()
+    day = engine.day_key(now)
+    st = v.get("big_day") or {}
+    if st.get("day") != day:
+        st = {"day": day, "n": 0}
+    n = 0
+    for line in lines:
+        k = simple.kind(line, v)
+        if k is None or (st["n"] >= simple.BIG_PER_DAY and k not in simple.ALWAYS):
+            continue
+        from app.tradingos import autodelete
+
+        try:
+            who = characters.current()
+            if k == "trophy" and v.get("trophy_pic"):  # the winner's picture, in both groups
+                pic = v["trophy_pic"]
+                with characters.use(pic["who"]):
+                    gif = await service.gif(pic["look"])
+            else:
+                gif = await service.gif(service.look(v["game"], now))
+            buttons = (_play(v) or []) + ([extra] if extra and n == 0 else [])
+            with characters.use(who), autodelete.keep():  # big moments stay in the chat
+                await client.send_animation(chat, gif, f"<b>{html.escape(line, quote=False)}</b>", buttons or None, html=True)
+            st["n"] += 1
+            n += 1
+        except Exception as exc:  # noqa: BLE001
+            log.info("%s big moment not posted (%s)", characters.current().name, type(exc).__name__)
+            break
+    v["big_day"] = st
+    v.pop("trophy_pic", None)
     return n

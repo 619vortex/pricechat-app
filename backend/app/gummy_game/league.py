@@ -715,6 +715,13 @@ def tick(db: Session, settings: Any, v: dict[str, Any], now: float | None = None
     before = repr(st)
     if st.get("first_week") is None:
         st["first_week"] = week_of(day) + (0 if (day + 3) % 7 == 0 else 1)  # season 1 starts on a Monday; until then it's the pre-season
+    from app.gummy_game import simple
+
+    if simple.mode(settings) == "live":  # simple mode: no daily lines or result post; the week ends the night Sunday does (simple.py)
+        _results(db, st, v, me, day, out, sm, now, simple=True)
+        if repr(st) != before:
+            _save(db, st)
+        return out
     for slot in SAY_HOURS:
         if slot - 1 <= h < slot:  # an hour ahead: his line is asked of the PC
             ask(db, st, me, live(db, now, v, settings), f"{day}:{slot}")
@@ -733,8 +740,10 @@ def tick(db: Session, settings: Any, v: dict[str, Any], now: float | None = None
 
 
 def _results(db: Session, st: dict[str, Any], v: dict[str, Any], me: str, day: int, out: dict[str, list[str]], sm: str = "off",
-             now: float | None = None) -> None:
-    """sm: LEAGUE_STRATEGY; live: yesterday is scored by the strategic rules, and today's plan is said with the result."""
+             now: float | None = None, simple: bool = False) -> None:
+    """sm: LEAGUE_STRATEGY; live: yesterday is scored by the strategic rules, and today's plan is said with the result.
+    simple (GAME_SIMPLE): scored the same, as soon as the day is over (midnight Dubai); no day result is said, and the week's result is
+    one picture post of the winner with his words (simple_trophy)."""
     last = st.get("last") or {}
     vs = votes(db) if sm == "live" else None
     if last.get("day") != day - 1:
@@ -764,7 +773,9 @@ def _results(db: Session, st: dict[str, Any], v: dict[str, Any], me: str, day: i
     if d is not None:
         until = engine.DAY * (day + 1) + (RESULT_HOUR - engine.RULES["night"]["tz_offset_hours"]) * engine.HOUR  # until the next result
         g["league_crown"] = until if d.winner == me else 0
-        if SIMPLE and vs is None:
+        if simple:
+            pass  # simple mode: no daily result post (the crown is still on his picture)
+        elif SIMPLE and vs is None:
             wk = week_of(d.ref)
             so_far = season_now(db, d.ref) if st.get("first_week") is not None and wk >= st["first_week"] else None
             out["big"].append(simple_day_line(me, d, so_far["wins"] if so_far and so_far["n"] else None))
@@ -772,7 +783,11 @@ def _results(db: Session, st: dict[str, Any], v: dict[str, Any], me: str, day: i
             out["big"].append(day_line(me, d, plan_of(vs, me, day) if vs is not None else None))
     s = next((x for x in rows(db, "season") if x.ref == last["season"]), None) if last.get("season") is not None else None
     if s is not None:
-        if SIMPLE:
+        if simple:
+            if s.winner in (me, None):
+                trophy(g, s.ref, engine.DAY * (day + 7) + (RESULT_HOUR - engine.RULES["night"]["tz_offset_hours"]) * engine.HOUR, now)
+            out["big"].append(simple_trophy(db, v, me, s, now))
+        elif SIMPLE:
             out["big"].append(week_line(me, s))
             if s.winner in (me, None):  # the trophy, his until the next week's result (a perfect tie: both hold it)
                 trophy(g, s.ref, engine.DAY * (day + 7) + (RESULT_HOUR - engine.RULES["night"]["tz_offset_hours"]) * engine.HOUR, now)
@@ -780,6 +795,30 @@ def _results(db: Session, st: dict[str, Any], v: dict[str, Any], me: str, day: i
             out["big"].append(season_line(me, s))
         if s.winner == me:
             _prize(db, g, s)
+
+
+def simple_trophy(db: Session, v: dict[str, Any], me: str, s: Any, now: float | None = None) -> str:
+    """Simple mode's weekly result: the winner's words (g2_words.WEEK_QUOTE), no numbers, and his picture for the post (v["trophy_pic"],
+    read by chat.simple_announce)."""
+    from app.gummy_game import g2_words as G
+    from app.gummy_game import simple
+
+    if s.winner is None:
+        return simple.TROPHY_SHARED
+    try:
+        from app.gummy_game import service
+
+        if s.winner == me:
+            v["trophy_pic"] = {"who": me, "look": service.look(v["game"], now or time.time())}
+        else:
+            with characters.use(s.winner):
+                _, wv, _ = service.load(db)
+                v["trophy_pic"] = {"who": s.winner, "look": service.look(wv["game"], now or time.time())}
+    except Exception as exc:  # noqa: BLE001 - the post then shows his own picture
+        log.info("trophy picture skipped (%s)", type(exc).__name__)
+    if s.winner == me:
+        return simple.TROPHY_WIN[me].format(quote=G.WEEK_QUOTE[me]["win"])
+    return simple.TROPHY_LOSE[me].format(quote=G.WEEK_QUOTE[me]["lose"])
 
 
 def trophy(g: dict[str, Any], week: int, until: float, now: float | None = None) -> None:

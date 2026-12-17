@@ -67,6 +67,12 @@ def load(db: Session) -> tuple[Any, dict[str, Any], engine.Rnd]:
         pet.upgrade(g, now)  # G2: a game saved before it loads without loss (new keys get defaults)
         g["today_n"] = {"day": engine.day_key(now), "n": len(((v.get("daily") or {}).get(str(engine.day_key(now))) or {}).get("players") or [])}
         equal_rules(g)
+        from app.gummy_game import simple
+
+        if simple.mode() == "live":  # GAME_SIMPLE (simple.py): everything that shows the game reads it from here
+            g["simple"] = True
+        else:
+            g.pop("simple", None)
     return row, v, engine.Rnd(int(v.get("rng") or 1))
 
 
@@ -247,6 +253,8 @@ def _pixel() -> bool:
 
 
 def needs_code(game: dict[str, Any]) -> str:
+    if game.get("simple"):  # simple mode draws no need bars: "s", so a need's step never redraws the picture
+        return "s"
     st = game.get("stats") or {}
     return "".join(str(min(3, max(0, int(float(st.get(k, 50) or 0) // 25)))) for k in NEEDS)
 
@@ -267,8 +275,9 @@ def _gif(lk: str) -> bytes:
             from app.gummy_game import levels, pixel_art
 
             lv = levels.parse(ncode.split(".", 1)[1]) if "." in ncode else None
+            full = {"full": True} if ncode.startswith("s") else {}  # simple mode: no need bars, the room reaches the bottom
             return pixel_art.gif(int(stage), cond, kiwi == "k", outfit, characters.current().key, vis == "v", branch, react, marks,
-                                 room[0] if room else "", needs, **({"lv": lv} if lv else {}))
+                                 room[0] if room else "", needs, **({"lv": lv} if lv else {}), **full)
         react = react.split("+", 1)[0]  # a care menu's sparkle is the pixel picture's only
         from app.gummy_game import art
 
@@ -572,6 +581,10 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         from app.gummy_game import levels, levels_words
 
         how = levels_words.HOW_TO if levels.on(hv["game"]) else pet_words.HOW_TO
+        if hv["game"].get("simple"):  # simple mode (an old message's ❓ button): five seconds, no mechanics
+            from app.gummy_game import simple
+
+            how = simple.HOW
         await client.answer_callback(cq.get("id"), how[characters.current().key][:POPUP] if pet.on(hv["game"]) else engine.help_text(), alert=True)
         return
     ps, rows = players(db)
@@ -604,10 +617,29 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
     if action == "join":
         await _join(db, client, settings, cq, uid, name, now)
         return
+    if action.startswith("sv:"):  # a vote on today's situation (simple mode, situations.py)
+        await _vote(db, client, settings, cq, action, uid, now)
+        return
     if await _not_your_team(db, client, settings, cq, uid, now):
         return
     row, v, rnd = load(db)
-    from app.gummy_game import home
+    from app.gummy_game import home, simple
+
+    simple_on = simple.on(v["game"])
+    direct = action == "hug"  # a choice made without its menu (Hug, a Wash with one choice) leaves anybody's open menu alone
+    if simple_on:  # simple mode: Hug is one tap (the care option "cuddle"), Tidy does the job, a Wash with one choice just does it
+        from app.gummy_game import care, levels
+
+        g0 = v["game"]
+        menus_on = levels.on(g0) and pet.on(g0) and not g0["dead"]
+        if action == "hug":
+            action = "x:cuddle" if menus_on else "cuddle"
+        elif action == "o:tidy":
+            action = "tidy"
+        elif action == "o:wash" and menus_on and not care.closed_reason(g0, "wash", now):
+            have = simple.choices(g0, "wash", now)
+            if len(have) == 1:
+                action, direct = "x:" + have[0], True
 
     option = ""
     if action.startswith(("o:", "x:")):  # the care menus (care.py, with the shared levels)
@@ -619,6 +651,8 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
             return
         engine.tick(g0, now, rnd)
         busy = care.guarded(g0, str(uid), now)
+        if busy and simple_on:
+            busy = simple.GUARD.format(name=(g0["levels"].get("menu") or {}).get("name") or "Someone", what=levels_words.MENU_WORD[care.menu_open(g0, now)])
         if busy and (action == "o:back" or (action.startswith("o:") and action[2:] != care.menu_open(g0, now))):
             await client.answer_callback(cq.get("id"), cut(busy))  # don't pull somebody's menu away from them
             return
@@ -638,6 +672,8 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
                 action = "feed"  # he's full: the pet says so below, nothing counts
             else:
                 why = care.closed_reason(g0, m, now)
+                if why and simple_on and m in ("play", "wash"):
+                    why = simple.refuse(m)  # in character, no mechanics words
                 if why:
                     await client.answer_callback(cq.get("id"), cut(why))
                     return
@@ -661,14 +697,15 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
                 return
             o = care.OPTIONS[key]
             if o["lv"] > levels.level(g0):
-                await client.answer_callback(cq.get("id"), levels_words.LOCKED.format(lv=o["lv"]))
+                await client.answer_callback(cq.get("id"), simple.LATER[characters.current().key] if simple_on else levels_words.LOCKED.format(lv=o["lv"]))
                 return
             if not care.offered(g0, key, now) or not care.helps(g0, key):  # a stale button, or a tap that would do him no good
-                await client.answer_callback(cq.get("id"), levels_words.USELESS)
+                await client.answer_callback(cq.get("id"), simple.refuse("hug" if key == "cuddle" else o["menu"]) if simple_on else levels_words.USELESS)
                 return
             left = care.rest_left(ps.get(str(uid)) or {}, key, now)
             if left:
-                await client.answer_callback(cq.get("id"), care.wait_text(key, left))
+                await client.answer_callback(cq.get("id"), simple.rest_text(ps.get(str(uid)), o["action"], now, int(now // 60)) if simple_on
+                                             else care.wait_text(key, left))
                 return
             option, action = key, o["action"]
 
@@ -722,9 +759,12 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
 
     out = engine.act(g, ps, str(uid), name, action, now, rnd, effects=care.effects(option, g) if option else None)
     out["announce"] = ticked + out["announce"]
+    if out["ok"] and simple_on:
+        g["last_care"] = now  # situations.played
     if out["ok"] and option:
         ps[str(uid)].setdefault("last", {})["x:" + option] = now
-        care.close(g)
+        if not (simple_on and direct):
+            care.close(g)
     note = ""
     if out["ok"] and playing and action in league.CARE and not g["dead"]:
         strat_live = seen is not None and smode == "live"
@@ -767,7 +807,13 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         out["announce"] = out["announce"] + extra_fun["announce"]
         activity.record(db, uid, action, _private(cq), now)
     touched = {str(uid)} | {h for h in ps if h in rows and ps[h].get("boss_wins") != (rows[h].data or {}).get("boss_wins", 0)} | set(saved_by)
-    if pet.on(g):
+    if pet.on(g) and simple_on:  # simple mode: what he did, nothing else (no XP, achievements or timers); a level-up says so
+        text = cured or line
+        if out.get("wait"):
+            text = simple.rest_text(ps[str(uid)], action, now, int(now // 60))
+        else:
+            text = fit(text, nurse, *[x for x in out["announce"] if simple.is_level_line(x)][:1])
+    elif pet.on(g):
         text = (note + "\n" if note else "") + (cured or line)
         if out.get("wait"):  # says what they can do meanwhile, and stays until they close it
             can = engine.ready(ps[str(uid)], list(pet.BUTTONS), now)
@@ -802,11 +848,32 @@ async def handle_callback(db: Session, client: Any, settings: Any, cq: dict[str,
         except Exception as exc:  # noqa: BLE001 - counting never stops the game
             db.rollback()
             log.warning("ads count skipped (%s)", type(exc).__name__)
-    await client.answer_callback(cq.get("id"), text[:POPUP], alert=bool(out["new_achievements"] or nudge or out.get("wait")))
+    alert = bool(nudge) if simple_on else bool(out["new_achievements"] or nudge or out.get("wait"))
+    await client.answer_callback(cq.get("id"), text[:POPUP], alert=alert)
     if out["ok"]:
         await _to_chat(db, client, [line], out["announce"], settings)
         await flush(db, client, force=bool(option))  # a care menu choice: the main row comes back at once
     await _refresh_panel(db, client, settings, cq, uid, ps, v)
+
+
+async def _vote(db: Session, client: Any, settings: Any, cq: dict[str, Any], action: str, uid: int, now: float) -> None:
+    """🗳 a situation's vote (simple mode): one a person; the small hidden XP it gives can level him up (that's said in the chat)."""
+    from app.gummy_game import situations
+
+    row, v, rnd = load(db)
+    try:
+        choice = int(action[3:])
+    except ValueError:
+        choice = -1
+    moments: list[str] = []
+    ok, text = situations.vote(v["game"], str(uid), choice, now, moments)
+    if ok:
+        save(db, row, v, rnd)
+        db.commit()
+    await client.answer_callback(cq.get("id"), cut(text))
+    if moments:
+        await _to_chat(db, client, [], moments, settings)
+        await flush(db, client)
 
 
 async def _join(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, name: str, now: float) -> None:
@@ -837,9 +904,18 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
     p.setdefault("first_member", p["member"])
     shown = f"{engine.RULES['member_badge']} {name}" if p["member"] else name
     out = home.act(v["game"], p, str(uid), shown, chore, now, random.Random())
+    from app.gummy_game import simple
+
+    simple_on = simple.on(v["game"])
     if not out["ok"]:
-        await client.answer_callback(cq.get("id"), cut(out["toast"]))
+        toast = out["toast"]
+        if simple_on:  # no timers or counts
+            toast = simple.rest_text(p, chore, now, int(now // 60)) if toast.startswith("Again in") else simple.scrub(toast)
+        await client.answer_callback(cq.get("id"), cut(toast))
         return
+    if simple_on:
+        out["toast"] = simple.scrub(out["toast"])
+        v["game"]["last_care"] = now
     done = out.get("chore") or chore
     extra: dict[str, list[str]] = {"toast": [], "announce": []}
     from app.gummy_game import care, levels, levels_words
@@ -847,7 +923,7 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
     if levels.on(v["game"]):  # the shared levels: a real room job
         care.close(v["game"])
         got = levels.add(v["game"], levels.tidy_xp(v["game"], done, now), extra["announce"], now)
-        if got:
+        if got and not simple_on:
             out["toast"] = fit(out["toast"], levels_words.GAINED.format(x=int(got), me=characters.current().name, lv=levels.level(v["game"])))
     pet._bond(v["game"], p, done, now, extra)
     out["announce"] += engine.coop(v["game"], str(uid), done, now)  # tidying counts for today's cooperation mission too
@@ -869,8 +945,10 @@ async def _chore(db: Session, client: Any, settings: Any, cq: dict[str, Any], ch
 async def _not_your_team(db: Session, client: Any, settings: Any, cq: dict[str, Any], uid: int, now: float) -> bool:
     """One team per person (teams.py). Before a care counts for a bear the person hasn't joined this season, they're asked: in the group a
     popup and a 🚩 Join button under the game for a few minutes; in the private chat the same question as a message with the button."""
-    from app.gummy_game import teams
+    from app.gummy_game import simple, teams
 
+    if simple.mode(settings) == "live":  # simple mode: anyone can look after both bears (teams stay as they are)
+        return False
     no = teams.refusal(db, settings, uid, now)
     if no is None:
         return False
@@ -939,6 +1017,11 @@ async def _goal_button(db: Session, client: Any, settings: Any, cq: dict[str, An
         m = member_of_tg(db, uid)
         toast = goals.request_withdraw(db, settings, m, now)[1] if m is not None else "You need a Kiwi Passport first."
     await client.answer_callback(cq.get("id"), toast[:200], alert=bool(toast))
+    if v["game"].get("simple") and _private(cq) and (cq.get("message") or {}).get("animation"):
+        from app.gummy_game import menu
+
+        await menu.refresh(db, client, settings, cq, uid, "gift")  # simple mode: the ☰ menu's 🎁 Today's gift page
+        return
     await _refresh_panel(db, client, settings, cq, uid, ps, v)
 
 
@@ -963,6 +1046,10 @@ async def _pet_button(db: Session, client: Any, settings: Any, cq: dict[str, Any
     big: list[str] = []
     if action == "dress":
         ok, toast = pet.dress(v["game"], name, now)
+        if not ok and v["game"].get("simple") and "Again in" in toast:
+            from app.gummy_game import simple
+
+            toast = simple.DRESS_WAIT
     else:
         ok, toast, big = pet.egg_vote(v["game"], str(uid), name, now)
     if ok:
@@ -1199,6 +1286,10 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
                 _event(db, "critical")
             if home.on(v["game"]):
                 pet_said += home.tick(v["game"], time.time(), random.Random())
+            if v["game"].get("simple"):  # simple mode's random situations (situations.py)
+                from app.gummy_game import situations
+
+                pet_said += situations.tick(v, time.time())
             said += pet_said
         except Exception as exc:  # noqa: BLE001 - the game never stops for it
             log.warning("pet pass failed (%s: %s)", type(exc).__name__, str(exc)[:140])
@@ -1262,7 +1353,19 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
         v["board_day"] = today  # the daily caretaker leaderboard, once, before he sleeps
         ps_today = players(db)[0]
         top = board(ps_today, today)
-        if top:
+        if top and v["game"].get("simple"):  # simple mode: no leaderboard; a short thank-you, only on a night tips were really sent
+            from app.gummy_game import chat as gchat, simple, tips
+
+            tip_line = await tips.run(db, settings, ps_today, today)
+            if tip_line and "solscan.io/tx/" in tip_line:
+                try:
+                    from app.tradingos import autodelete
+
+                    with autodelete.keep():
+                        await client.send_message(v["msg"]["chat"], simple.THANKS[characters.current().key] + "\n\n" + tip_line, gchat._play(v), html=True)
+                except Exception as exc:  # noqa: BLE001
+                    log.info("%s tips thank-you not posted (%s)", characters.current().name, type(exc).__name__)
+        elif top:
             from app.gummy_game import chat as gchat
 
             text = engine.text("board", "🏆 <b>Today's GUMMY caretakers</b>") + "\n" + "\n".join(f"{place}. {html_escape(nm)}: {pts}" for place, pts, nm in top)

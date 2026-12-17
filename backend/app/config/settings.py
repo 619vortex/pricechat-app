@@ -301,6 +301,8 @@ class Settings(BaseSettings):
     gummy_art_style: str = Field("classic", pattern="^(classic|pixel)$")
     # shared bear XP, permanent levels and the care menus (app/gummy_game/levels.py, care.py), both bears: off | live
     bear_levels_mode: str = Field("off", pattern="^(off|live)$")
+    # simple mode for both bears (app/gummy_game/simple.py, owner 2026-12-17): Feed · Play · Wash · Hug, no numbers in the game, situations: off | live
+    game_simple: str = Field("off", pattern="^(off|live)$")
     # the Telegram Ads onboarding funnel (app/gummy_game/ads.py): off | preview (only the owner's Telegram) | live
     tg_ads_mode: str = Field("off", pattern="^(off|preview|live)$")
     # daily care goals (app/gummy_game/goals.py): off | prepare (goals, no claims) | live (claims while the treasury is funded and verified)

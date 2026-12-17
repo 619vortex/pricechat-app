@@ -202,6 +202,11 @@ def after(g: dict[str, Any], key: str, name: str, now: float, out: dict[str, Any
         g["levels"]["messy_at"] = now
     elif key == "teeth":
         g["levels"]["messy_at"] = 0
+    if key == "cuddle" and g.get("simple"):  # simple mode's Hug: its lines take turns
+        from app.gummy_game import simple
+
+        hugs = simple.HUG[_who()]
+        line = hugs[(int(p["care"].get("cuddle") or 1) - 1) % len(hugs)]
     said = line.format(n=name)
     if engine.is_night(now):
         said += " (In his sleep.)"

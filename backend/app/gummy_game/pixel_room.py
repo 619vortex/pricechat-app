@@ -55,6 +55,30 @@ def base(who: str) -> Image.Image:
     return im
 
 
+@lru_cache(maxsize=4)
+def base_full(who: str, h: int = 160) -> Image.Image:
+    """The room down to the bottom of the picture (simple mode draws no need bars): the floor carries on under the scene."""
+    im = new(W, h)
+    im.paste(base(who), (0, 0))
+    p = Pen(im)
+    if who == "gummy":
+        for y in range(FLOOR, h, 7):  # the same checked floor
+            for x in range(0, W, 12):
+                if y + 6 >= SH:
+                    c = (255, 236, 242) if ((x // 12) + (y - FLOOR) // 7) % 2 == 0 else (240, 196, 214)
+                    p.rect(x, max(y, SH), x + 11, y + 6, c)
+    else:
+        for y in range(FLOOR, h, 6):  # the same plank floor
+            if y + 5 < SH:
+                continue
+            p.rect(0, max(y, SH), W, y + 5, (176, 122, 78) if (y // 6) % 2 else (166, 112, 70))
+            p.rect(0, y + 5, W, y + 5, (130, 84, 52))
+            off = (y * 7) % 40
+            for x in range(off, W, 40):
+                p.rect(x, max(y, SH), x, y + 4, (130, 84, 52))
+    return im
+
+
 def _gummy_base(p: Pen) -> None:
     for x in range(0, W, 12):  # striped wallpaper
         p.rect(x, 0, x + 5, 66, (255, 200, 214))
