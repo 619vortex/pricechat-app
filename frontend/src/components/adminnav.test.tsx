@@ -53,7 +53,7 @@ function expectedSection(path: string): string {
   if (["/publishing", "/x", "/youtube", "/website", "/trading-os", "/telegram-pulse"].some(starts)) return "publishing";
   if (["/terminal", "/world-monitor"].some(starts)) return "terminal";
   if (["/community", "/members", "/predictions", "/reconnect", "/rank-rewards", "/workers", "/trading-bot", "/telegram", "/invite-bot", "/invite-manager", "/growth", "/growth-center", "/telegram-trading", "/gummy-brain", "/baked-brain", "/telegram-ads"].some(starts)) return "community";
-  if (["/system", "/settings", "/api-keys", "/activity", "/vpn", "/kalshi", "/realm", "/intelligence", "/vortex", "/finance"].some(starts)) return "system";
+  if (["/system", "/settings", "/api-keys", "/activity", "/vpn", "/kiwi-services", "/kalshi", "/realm", "/intelligence", "/vortex", "/finance"].some(starts)) return "system";
   throw new Error(`no section expected for ${path}`);
 }
 

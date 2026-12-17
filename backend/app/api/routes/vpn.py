@@ -464,7 +464,55 @@ def anon_check_payment(payment_id: int, db: DbSession, acct: VpnAccount = Depend
         raise _fail(e) from e
 
 
+# --- the Telegram bot's one-time setup links (app/vpn/setup.py) --------------------------------------------------------------
+
+
+def _setup_response(status_code: int, body: str, nonce: str) -> Response:
+    from fastapi.responses import HTMLResponse
+
+    from app.vpn import setup
+
+    return HTMLResponse(body, status_code=status_code, headers=setup.headers(nonce))
+
+
+@router.get("/members/vpn/setup/{token}", dependencies=[Depends(rate_limit.limit("vpn_key"))], include_in_schema=False)
+def setup_page(token: str, db: DbSession) -> Response:
+    """Opening the link: shows one button and never spends the token (link previews and scanners open links too)."""
+    import secrets as _secrets
+
+    from app.vpn import setup
+
+    nonce = _secrets.token_urlsafe(12)
+    code, body = setup.get_page(db, token, nonce)
+    db.commit()
+    return _setup_response(code, body, nonce)
+
+
+@router.post("/members/vpn/setup/{token}", dependencies=[Depends(rate_limit.limit("vpn_key"))], include_in_schema=False)
+def setup_make(token: str, db: DbSession) -> Response:
+    """Pressing the button: spends the token once and answers with the config (QR + download) in this one response only."""
+    import secrets as _secrets
+
+    from app.vpn import setup
+
+    nonce = _secrets.token_urlsafe(12)
+    row = setup.find(db, token)
+    if row is not None and row.member_id is not None:
+        _community_now(db, row.member_id)  # is this Telegram account still in the group? asked now when the answer is due
+    code, body = setup.post_page(db, token, nonce)
+    return _setup_response(code, body, nonce)
+
+
 # --- admin (owner login) ------------------------------------------------------------------------------------------
+
+
+@router.get("/vpn/admin/telegram")
+def admin_telegram(db: DbSession) -> dict[str, Any]:
+    """Kiwi VPN's Telegram launch: registrations, real daily / weekly / monthly users, connected now, bandwidth, server health,
+    promo posts, clicks by source and the click > registered > first connect funnel (app/vpn/launch.py)."""
+    from app.vpn import launch
+
+    return launch.admin_report(db)
 
 
 @router.get("/vpn/admin/overview")

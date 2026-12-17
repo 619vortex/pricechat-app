@@ -48,6 +48,8 @@ KNOWN_SECRETS: dict[str, str] = {
     "tiktok_client_secret": "tiktok_client_secret",
     # Vortex trade checks: the bearer token of the owner's home AI on /api/vortex/* (app/tradingos/assist.py)
     "vortex_assist_token": "vortex_assist_token",
+    # Customer Vortex jobs only (public trade checks, AI Committee): never the owner's ask (app/api/routes/vortex.py)
+    "vortex_customer_token": "vortex_customer_token",
 }
 
 

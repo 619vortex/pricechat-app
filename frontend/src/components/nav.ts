@@ -90,6 +90,7 @@ export const AREAS: NavArea[] = [
       { to: "/vortex", label: "Vortex", about: "Your home AI: whether it's connected, ask it something, the trade checks and committee calls it answered, its settings and token.", kind: "tool", sidebar: true },
       { to: "/intelligence", label: "Intelligence (shadow)", about: "The Terminal Intelligence Engine in shadow: AI decisions next to the lanes', disagreements, possible missed stories, latency, the PC worker and AI spend. Read-only: nothing is published by AI.", kind: "tool" },
       { to: "/vpn", label: "Kiwi VPN", about: "Who can use it, whether it costs anything, servers and devices.", kind: "tool" },
+      { to: "/kiwi-services", label: "Kiwi Services", about: "One Telegram account for every Kiwi service: sign-ups, genuine use, allowances, costs, Notify me demand and the daily promo.", kind: "tool" },
       { to: "/realm", label: "Realm (test)", about: "Play Vortex Realm, the Warrior Kiwi game, to test it. Members play it in Passport → Realm.", kind: "tool" },
     ],
   },

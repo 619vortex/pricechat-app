@@ -1005,6 +1005,24 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("Reconnect button not handled (%s)", type(exc).__name__)
                 continue
+            from app.vpn import tg as vpn_tg
+
+            if str(cq.get("data") or "").startswith(vpn_tg.PREFIX):  # Kiwi VPN in the bot (VPN_TELEGRAM_MODE)
+                try:
+                    await vpn_tg.handle_callback(self.db, self.client, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Kiwi VPN button not handled (%s)", type(exc).__name__)
+                continue
+            from app.kiwi import tg as kiwi_tg
+
+            if str(cq.get("data") or "").startswith(kiwi_tg.PREFIX):  # Kiwi Services menu (KIWI_SERVICES_MODE)
+                try:
+                    await kiwi_tg.handle_callback(self.db, self.client, cq)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("Kiwi Services button not handled (%s)", type(exc).__name__)
+                continue
             if str(cq.get("data") or "").startswith(predictions.PREFIX):  # Price Chat Predictions buttons
                 try:
                     await predictions.handle_callback(self.db, self.client, psettings, cq)

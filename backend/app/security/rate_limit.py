@@ -88,6 +88,10 @@ LIMITS = {
     # drain the shared bucket above. Every route charges only after its checks pass (audit M1)
     "vpn_anon_ip": Bucket(burst=10, every=600, shared_burst=100_000, shared_every=0.001),
     "vpn_support": Bucket(burst=5, every=720, shared_burst=60, shared_every=10),  # Kiwi VPN bug reports / feedback, per member: 5 an hour
+    "vpn_tg": Bucket(burst=20, every=2, shared_burst=2000, shared_every=0.01),  # Kiwi VPN bot buttons, per Telegram user
+    "kiwi_tg": Bucket(burst=20, every=2, shared_burst=2000, shared_every=0.01),  # Kiwi Services menu buttons, per Telegram user
+    "vpn_tg_activate": Bucket(burst=3, every=60, shared_burst=300, shared_every=0.5),  # "Activate Kiwi VPN" taps, per Telegram user
+    "vpn_setup_link": Bucket(burst=6, every=300, shared_burst=300, shared_every=1),  # one-time setup links made, per Telegram user
     "vpn_key": Bucket(burst=30, every=5, shared_burst=600, shared_every=0.1),  # anonymous key requests, per client
     "vpn_new": Bucket(burst=5, every=600, shared_burst=120, shared_every=5),  # new anonymous keys, per client
     "vpn_reviewer": Bucket(burst=5, every=120, shared_burst=60, shared_every=5),  # the store-review password sign-in, per client

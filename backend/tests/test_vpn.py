@@ -498,7 +498,7 @@ class DocTG:
         self.sent: list[tuple] = []
 
     async def send_message(self, chat_id: Any, text: str, buttons: Any = None, html: bool = False, reply_to: Any = None) -> dict[str, Any]:
-        self.sent.append(("msg", chat_id, text))
+        self.sent.append(("msg", chat_id, text, buttons))
         return {"message_id": len(self.sent)}
 
     async def send_document(self, chat_id: Any, content: bytes, filename: str, caption: str = "", html: bool = False) -> dict[str, Any]:
@@ -506,7 +506,13 @@ class DocTG:
         return {"message_id": len(self.sent)}
 
 
-def test_vpn_command_private_only_and_sends_the_config(db: Session, fake: FakeNode) -> None:
+def _setup_url(sent: tuple) -> str:
+    return next(b["url"] for row in sent[3] for b in row if b.get("url"))
+
+
+def test_vpn_command_private_only_and_sends_a_setup_link_never_the_config(client: TestClient, db: Session, fake: FakeNode) -> None:
+    """Owner, 2026-12-17: private keys are never sent in Telegram. /vpn add used to send the .conf (with its private key) as a
+    document; it now sends a one-time setup link and the device is made on that page (tests/test_vpn_telegram_20261217.py)."""
     server = add_server(db, fake)
     open_vpn(db)
     m = member_at(db, "warrior")
@@ -517,13 +523,16 @@ def test_vpn_command_private_only_and_sends_the_config(db: Session, fake: FakeNo
     assert tg.sent[-1][0] == "msg" and "Account commands work privately" in tg.sent[-1][2]
     assert db.scalars(select(VpnDevice)).all() == []
     asyncio.run(bot.handle_command(db, tg, 4242, 4242, "/vpn add My Phone"))
-    kind, chat, filename, content, caption = tg.sent[-1]
-    assert kind == "doc" and chat == 4242 and filename == "kiwi-vpn-frankfurt-my-phone.conf"
-    assert b"PrivateKey = " in content and b"AllowedIPs = 0.0.0.0/0, ::/0" in content and "WireGuard" in caption
+    assert all(x[0] == "msg" for x in tg.sent) and not any("PrivateKey" in str(x) for x in tg.sent)
+    url = _setup_url(tg.sent[-1])
+    assert "/api/members/vpn/setup/" in url and "WireGuard" in tg.sent[-1][2] and "free" not in tg.sent[-1][2].lower()
+    assert db.scalars(select(VpnDevice)).all() == []  # nothing is made until the page's button is pressed
+    page = client.post(url[url.index("/api/"):])
+    assert page.status_code == 201 and "PrivateKey" not in page.text  # the config is in the page as a data link and a QR code
     dev = db.scalars(select(VpnDevice)).one()
-    assert dev.name == "My Phone" and dev.server_id == server.id
+    assert dev.name == "My Phone" and dev.server_id == server.id and dev.created_via == "bot"
     asyncio.run(bot.handle_command(db, tg, 4242, 4242, "/vpn"))
-    assert f"#{dev.id}" in tg.sent[-1][2] and "1 of 3 devices" in tg.sent[-1][2]
+    assert f"#{dev.id}" in tg.sent[-1][2] and "1 of 3 devices" in tg.sent[-1][2] and "free" not in tg.sent[-1][2].lower()
     asyncio.run(bot.handle_command(db, tg, 4242, 4242, f"/vpn delete {dev.id}"))
     assert "deleted" in tg.sent[-1][2] and db.scalars(select(VpnDevice)).all() == []
     # an unlinked Telegram user / a member without access
@@ -534,6 +543,7 @@ def test_vpn_command_private_only_and_sends_the_config(db: Session, fake: FakeNo
     db.commit()
     asyncio.run(bot.handle_command(db, tg, 555, 555, "/vpn add phone"))
     assert "$9.99 for 30 days" in tg.sent[-1][2] and db.scalars(select(VpnDevice)).all() == []
+    assert not any(x[0] == "doc" for x in tg.sent)
 
 
 # --- best server, ad blocking, the monthly cap ----------------------------------------------------------------------
@@ -564,7 +574,9 @@ def test_recommended_server_and_the_bot_uses_it(client: TestClient, db: Session,
     db.commit()
     tg = DocTG()
     asyncio.run(bot.handle_command(db, tg, 4242, 4242, "/vpn add laptop"))
-    assert tg.sent[-1][0] == "doc" and db.scalars(select(VpnDevice).where(VpnDevice.name == "laptop")).one().server_id == b.id
+    url = _setup_url(tg.sent[-1])
+    assert signed_in(client, db, m).post(url[url.index("/api/"):]).status_code == 201
+    assert db.scalars(select(VpnDevice).where(VpnDevice.name == "laptop")).one().server_id == b.id
     asyncio.run(bot.handle_command(db, tg, 4242, 4242, "/vpn"))
     assert f"{a.id} A (recommended)" in tg.sent[-1][2]  # a and b now both 1 / 100: the lowest id
 
