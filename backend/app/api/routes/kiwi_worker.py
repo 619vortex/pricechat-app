@@ -11,6 +11,8 @@ POST /claim                  long poll (up to 25 s; optional "wait" 0-25): 204 n
                              with a passing security block, only kinds it listed.
 GET  /jobs/{id}/input        doc.analyze only: the uploaded document's bytes, for the worker holding the lease (?worker_id=...);
                              404 for anyone else, after the lease, or once the job is resolved. The bytes are never logged.
+POST /jobs/{id}/release      v1.1: {"worker_id", "reason"} hand a claimed, unstarted job back (owner priority). 200 {"ok", "requeued"},
+                             404 unknown / not leased to this worker, 409 resolved. Not billed; after 3 releases the job fails.
 POST /jobs/{id}/result       multipart: "meta" (JSON) + optional "file" (<= 8 MB). 404 unknown / expired / not leased (to this worker
                              when meta names it), 409 already resolved. The result is delivered into the Telegram chat at once.
 """
@@ -82,6 +84,13 @@ class HeartbeatIn(_Loose):
     models: dict[str, str] = Field(default_factory=dict, max_length=10)
     gpu: dict[str, Any] = Field(default_factory=dict, max_length=12)
     security: Security = Field(default_factory=Security)
+    resources: dict[str, Any] = Field(default_factory=dict, max_length=60)  # v1.1: measured memory / pressure / pause state
+
+
+def _scalar(v: Any) -> Any:
+    """A reported reading as-is when it is a number / bool / None (None = the worker could not measure it: keep None, never the
+    text "None"); anything else as short text."""
+    return v if v is None or isinstance(v, (int, float, bool)) else str(v)[:64]
 
 
 @router.post(f"{P}/heartbeat")
@@ -90,7 +99,8 @@ def heartbeat(body: HeartbeatIn, request: Request, db: DbSession, authorization:
     hb = body.model_dump()
     hb["kinds"] = [k for k in body.kinds if k in jobs.KINDS]
     hb["models"] = {k: str(v)[:64] for k, v in body.models.items() if k in jobs.KINDS}
-    hb["gpu"] = {k: (v if isinstance(v, (int, float, bool)) else str(v)[:64]) for k, v in body.gpu.items()}
+    hb["gpu"] = {str(k)[:40]: _scalar(v) for k, v in body.gpu.items()}
+    hb["resources"] = {str(k)[:40]: _scalar(v) for k, v in body.resources.items() if not isinstance(v, (dict, list))}
     hb["security"]["checks"] = {str(k)[:40]: (v if v in ("pass", "fail", "warn") else "fail") for k, v in body.security.checks.items()}
     accept = jobs.record_heartbeat(db, hb)
     assist.mark_seen(db, who="customer")
@@ -141,6 +151,37 @@ def job_input(job_id: str, request: Request, db: DbSession, worker_id: str = "",
     except jobs.NotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such job.") from None
     return Response(content=blob, media_type=mime, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+class ReleaseIn(_Loose):
+    worker_id: str = Field(..., min_length=1, max_length=64)
+    reason: str = Field("", max_length=120)
+
+
+@router.post(f"{P}/jobs/{{job_id}}/release")
+async def release(job_id: str, body: ReleaseIn, request: Request, db: DbSession, runtime: Runtime,
+                  authorization: Bearer = None) -> dict[str, Any]:
+    _auth(request, authorization)
+    try:
+        job = jobs.release(db, job_id, body.worker_id)
+    except jobs.NotFound:
+        db.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such job.") from None
+    except jobs.Conflict:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Already resolved.") from None
+    db.commit()
+    if job.status == "queued":
+        jobs.wake()
+        return {"ok": True, "requeued": True}
+    client = telegram_client(runtime)  # handed back too often: failed ("unavailable"); tell the customer like any failure
+    try:
+        await flows.deliver(db, client, job)
+    finally:
+        close = getattr(client, "aclose", None)
+        if close is not None:
+            await close()
+    return {"ok": True, "requeued": False}
 
 
 @router.post(f"{P}/jobs/{{job_id}}/result")

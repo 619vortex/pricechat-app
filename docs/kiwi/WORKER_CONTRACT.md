@@ -102,7 +102,8 @@ Compatible additions only; a worker that follows the contract above needs none o
 - If VORTEX_CUSTOMER_TOKEN and the owner's token hold the same value, every worker route answers 401 (isolation can't be proven).
 - accept_kinds = the kinds of services switched to preview or available in Admin › Kiwi Services.
 - Limits handed out: ai.chat 120 s / 700 tokens, sec.research 180 s / 1200 tokens, image.generate 150 s, audio.tts 120 s,
-  doc.analyze 180 s / 900 tokens / max_pages 40 / max_chars 60000;
+  doc.analyze 420 s / 900 tokens / max_pages 40 / max_chars 60000 (420 s: the worker summarises long documents in parts that
+  fit the shared model's default context, so a 60,000-character document takes ~12 model calls; to be measured on the Spark);
   lease_s = timeout_s + 60. A queued job nobody claims within 5 min expires (the person is told; nothing is used).
 - The file's real type is checked from its first bytes: PNG/JPEG for images; OGG (voice message), MP3 or WAV (audio file).
 - Cost = $ per GPU-hour (Admin) x gpu_seconds; tokens are recorded but not priced for work on the Spark. No price set = no cost.
@@ -119,3 +120,12 @@ Compatible additions only; a worker that follows the contract above needs none o
   buttons is read from the report's first line. Insiders, Holders and Filings use no allowance (units 0 in the ledger); an
   overview is one company report. A PNG "file" on a sec.research result is sent as a chart photo under the report, with the
   buttons under it; a result without a file is the report alone, as before.
+
+## v1.1 (2026-12-17): owner priority and measured resources
+
+- `POST /api/kiwi/worker/jobs/{id}/release` with body `{"worker_id": "...", "reason": "..."}` (reason ≤120 characters). Only the lease holder may call it, and only for a claimed job it has NOT started.
+  - Returns `200 {"ok": true, "requeued": true}`: the job goes back to the queue and keeps its place. The claim does not count as an attempt and nothing is billed.
+  - After 3 releases the job fails with "unavailable" and the customer is told "busy right now, nothing used": `200 {"ok": true, "requeued": false}`.
+  - `404`: unknown job, or not leased to this worker. `409`: already resolved.
+- Heartbeat: a new optional field `resources`, holding flat measured readings (`state`: ok | paused | heavy_held, `paused_reason`, `mem_available_mb`, PSI, ...). Nested objects are dropped.
+- In `gpu` and `resources`, `null` means "could not measure". It is stored as null and never as the text "None", and Admin shows "not reported".

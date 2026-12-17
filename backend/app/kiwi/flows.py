@@ -51,7 +51,7 @@ MAX_DOC_QUESTIONS = 5  # free follow-up questions per document
 DOC_CONTEXT = 20_000  # characters of a document's text kept (in memory) for follow-up questions
 ACTION_EVERY = 4.5  # Telegram shows a chat action for about 5 s; the status message is checked this often
 TICK = 10.0  # the status message's clock is refreshed at most this often
-TRACK_FOR = 10 * 60.0  # the longest a status message is kept up to date (queue 5 min + the longest lease)
+TRACK_FOR = 14 * 60.0  # the longest a status message is kept up to date (queue 5 min + the longest lease, doc.analyze 480 s)
 ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice", "docs": "typing"}
 UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document"}
 MENU_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
@@ -72,6 +72,7 @@ SORRY = {
     "unsupported_format": "📄 I couldn't read that file. Send a PDF, Word (.docx) or .txt file.",
     "empty_doc": "📄 I couldn't find any text in that file. Scanned pages (pictures of text) aren't supported yet.",
     "bad_file": "😓 Sorry, something went wrong with the result. Please try again.",
+    "unavailable": "😓 Sorry, {name} is busy right now. Please try again in a few minutes.",
 }
 SORRY_ANY = "😓 Sorry, something went wrong on our side. Please try again."
 PREVIEW_NOTE = "🧪 <i>Preview: you're one of the first to try it.</i>"

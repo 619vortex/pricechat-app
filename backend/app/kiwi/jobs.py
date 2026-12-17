@@ -35,6 +35,7 @@ RETAIN = timedelta(days=90)  # numbers-only rows kept this long for Admin
 MAX_ATTEMPTS = 2  # one requeue after a lost lease, then failed
 MAX_FILE = 8 * 1024 * 1024
 MAX_DOC = 10 * 1024 * 1024  # an uploaded document (doc.analyze): kept in kiwi_jobs.file until the worker's result, then wiped
+PEAK_DAYS = 30  # daily GPU-memory peaks (from heartbeats) kept for Admin
 MAX_WAIT = 25  # long-poll seconds
 FALLBACK_LOOK = 5.0  # seconds between database looks while a claim waits (in case a job was made in another process)
 KINDS = tuple(registry.KINDS.values())
@@ -43,7 +44,9 @@ LIMITS: dict[str, dict[str, int]] = {
     "sec.research": {"timeout_s": 180, "max_tokens": 1200},
     "image.generate": {"timeout_s": 150},
     "audio.tts": {"timeout_s": 120},
-    "doc.analyze": {"timeout_s": 180, "max_tokens": 900, "max_pages": 40, "max_chars": 60000},
+    # doc.analyze: 420 s for the worker's map-reduce (parts of ~6000 characters in the shared model's default context: a
+    # 60,000-character document is ~10 note calls + a reduce + the summary). To be measured on the Spark.
+    "doc.analyze": {"timeout_s": 420, "max_tokens": 900, "max_pages": 40, "max_chars": 60000},
 }
 OPEN = ("queued", "leased")
 FINISHED = ("done", "failed", "expired", "canceled")  # canceled: the person cancelled it while queued (never claimable, nothing used)
@@ -132,8 +135,27 @@ def record_heartbeat(db: Session, hb: dict[str, Any], now: datetime | None = Non
     workers[wid] = {**hb, "worker_id": wid, "at": now.isoformat()}
     if len(workers) > 5:  # the five most recent workers only
         workers = dict(sorted(workers.items(), key=lambda kv: kv[1].get("at", ""), reverse=True)[:5])
-    row.value, row.updated_at = {**(row.value or {}), "workers": workers}, now
+    row.value, row.updated_at = {**(row.value or {}), "workers": workers, "mem_peak": _mem_peak(row.value or {}, hb, now)}, now
     return wanted_kinds(db)
+
+
+def _mem_peak(value: dict[str, Any], hb: dict[str, Any], now: datetime) -> dict[str, int]:
+    """{UTC day: the highest gpu.mem_used_mb any heartbeat reported that day}, the last PEAK_DAYS days. Only what the worker
+    reported: a heartbeat without the field adds nothing."""
+    peaks = {k: int(v) for k, v in (value.get("mem_peak") or {}).items() if isinstance(v, (int, float))}
+    gpu = hb.get("gpu") if isinstance(hb.get("gpu"), dict) else {}
+    used = _int(gpu.get("mem_used_mb"))
+    if used is not None:
+        day = now.astimezone(timezone.utc).date().isoformat()
+        peaks[day] = max(peaks.get(day, 0), used)
+    return dict(sorted(peaks.items())[-PEAK_DAYS:])
+
+
+def mem_peaks(db: Session) -> dict[str, int]:
+    from app.models.exchange import ExSetting
+
+    row = db.get(ExSetting, HEARTBEAT_KEY)
+    return dict((row.value or {}).get("mem_peak") or {}) if row is not None else {}
 
 
 def wanted_kinds(db: Session) -> list[str]:
@@ -315,6 +337,39 @@ def resolve(db: Session, job_id: str, meta: dict[str, Any], file: bytes | None, 
     job.total_ms = _ms(job.created_at, now)
     db.flush()
     return job
+
+
+MAX_RELEASES = 3  # a worker may hand one job back this many times (owner priority), then it fails "unavailable"
+
+
+def release(db: Session, job_id: str, worker_id: str, now: datetime | None = None) -> KiwiJob:
+    """Contract v1.1: the lease holder hands a claimed, NOT started job back (e.g. the Spark's owner needs the machine). The job goes
+    back to the queue keeping its place (created_at); the claim does not count as an attempt and nothing is billed. Past MAX_RELEASES
+    the job fails ("unavailable") and is returned so the caller can tell its owner. NotFound: unknown, or not leased to this worker.
+    Conflict: already resolved. The release count lives in `error` ("released:N") while the job is open; resolve() overwrites it."""
+    now = now or utcnow()
+    job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
+    if job is None or job.status == "expired":
+        raise NotFound(job_id)
+    if job.status in ("done", "failed", "canceled"):  # canceled is resolved too (it was never claimable)
+        raise Conflict(job_id)
+    if job.status != "leased" or not worker_id or job.worker_id != worker_id:
+        raise NotFound(job_id)
+    n = releases(job) + 1
+    if n > MAX_RELEASES:
+        job.status, job.error, job.finished_at, job.lease_until = "failed", "unavailable", now, None
+    else:
+        job.status, job.worker_id, job.lease_until = "queued", "", None
+        job.attempts = max(0, (job.attempts or 0) - 1)
+        job.error = f"released:{n}"
+    db.flush()
+    return job
+
+
+def releases(job: KiwiJob) -> int:
+    e = job.error or ""
+    tail = e.split(":", 1)[1] if e.startswith("released:") else ""
+    return int(tail) if tail.isdigit() else 0
 
 
 def _int(v: Any) -> int | None:
