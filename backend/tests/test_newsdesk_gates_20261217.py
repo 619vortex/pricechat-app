@@ -57,6 +57,12 @@ def checks_pass(monkeypatch: Any) -> None:
     monkeypatch.setattr(events, "preflight", lambda *a, **k: "")  # the factual checks are not under test here
 
 
+
+@pytest.fixture(autouse=True)
+def _enforce(monkeypatch: Any) -> None:
+    """These tests exercise the gate itself, so it is enforced here (the production default is shadow since 2026-12-17)."""
+    monkeypatch.setattr(get_settings(), "newsdesk_newsworthy_gate", "enforce")
+
 @pytest.mark.usefixtures("checks_pass")
 @pytest.mark.parametrize("slot_kind", ["breaking", "slot"])  # _release_slot (breaking) and _release_flow (flexible pacing) both end in _release
 @pytest.mark.parametrize("kind,title", [("news", REFUSED), ("update", REFUSED_UPDATE)])
@@ -87,8 +93,11 @@ def test_shadow_mode_measures_but_releases(db: Session, monkeypatch: Any) -> Non
     assert editorial.delivery_gate(db, ev, NOW, "telegram") == ""  # and nothing holds it at delivery
 
 
-def test_the_gate_is_enforced_unless_the_owner_says_shadow() -> None:
-    assert get_settings().newsdesk_newsworthy_gate == "enforce"  # production has no NEWSDESK_NEWSWORTHY_GATE: unset = enforce
+def test_the_gate_defaults_to_shadow_until_the_owner_enforces(monkeypatch: Any) -> None:
+    """Owner, 2026-12-17: deploy the corroboration fix, run the newsworthiness check in shadow. Unset = shadow."""
+    monkeypatch.undo()
+    assert type(get_settings()).model_fields["newsdesk_newsworthy_gate"].default == "shadow"
+    monkeypatch.setattr(get_settings(), "newsdesk_newsworthy_gate", "enforce")
     assert events.newsworthy_mode() == "enforce"
 
 

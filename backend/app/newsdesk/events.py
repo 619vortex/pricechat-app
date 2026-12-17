@@ -1001,10 +1001,10 @@ STRONG_BYPASS_PER_DAY = 3  # owner, 2026-11-18: strong (not major) stories that 
 
 
 def newsworthy_mode() -> str:
-    """NEWSDESK_NEWSWORTHY_GATE: "enforce" (the default: a REJECT holds the story) or "shadow" (measured and recorded only)."""
+    """NEWSDESK_NEWSWORTHY_GATE: "shadow" (the default since the owner's 12-17 decision: measured and recorded only) or "enforce" (a REJECT holds the story)."""
     from app.config.settings import get_settings
 
-    return "shadow" if str(getattr(get_settings(), "newsdesk_newsworthy_gate", "enforce") or "enforce") == "shadow" else "enforce"
+    return "shadow" if str(getattr(get_settings(), "newsdesk_newsworthy_gate", "shadow") or "shadow") == "shadow" else "enforce"
 
 
 def delivery_newsworthy(db: Session, ev: NdEvent, now: datetime) -> str:

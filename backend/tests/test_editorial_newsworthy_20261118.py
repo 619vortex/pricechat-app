@@ -263,6 +263,18 @@ def test_trending_never_auto_posts_a_story_with_no_consequence(db: Session) -> N
 
 
 def test_a_study_or_pilot_is_not_an_outcome(db: Session) -> None:
+    from app.config.settings import get_settings
+
+    _s = get_settings()
+    _prev = _s.newsdesk_newsworthy_gate
+    _s.newsdesk_newsworthy_gate = "enforce"  # this test exercises the enforced gate (production default is shadow since 2026-12-17)
+    try:
+        _study_body(db)
+    finally:
+        _s.newsdesk_newsworthy_gate = _prev
+
+
+def _study_body(db: Session) -> None:
     """Production 2026-11-18 12:04 UTC, first slot after this gate went live: "Citi and Circle to help World Bank study stablecoin payouts"
     was released as an institution on crypto rails. A study is not an outcome; the delivery gate refuses it even after release."""
     assert not newsworthy.assess("Citi and Circle to help World Bank study stablecoin payouts").ok

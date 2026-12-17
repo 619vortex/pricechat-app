@@ -377,7 +377,7 @@ class Settings(BaseSettings):
     # release, breaking and flexible pacing alike, and again before each platform delivers a released news story or update. enforce: a
     # REJECT holds the story (reason recorded on the event and in nd_validation). shadow: measured and recorded, never holds anything
     # (how production ran, by accident, from 2026-11-23 e3b8373 / 12-08 7ec5344 until this fix). Unset = enforce.
-    newsdesk_newsworthy_gate: str = Field("enforce", pattern="^(enforce|shadow)$")
+    newsdesk_newsworthy_gate: str = Field("shadow", pattern="^(enforce|shadow)$")
     # owner, 2026-11-30 (hippo post, Telegram 245): the market-first NEWS rules and format live on the channel on their own, without the market
     # lane posting (TERMINAL_MARKET_FIRST stays preview for the lane). Telegram only.
     terminal_tg_news_rules: str = Field("off", pattern="^(off|live)$")
