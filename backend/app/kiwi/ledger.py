@@ -42,7 +42,9 @@ DEFAULT_ALLOWANCES: dict[str, dict[str, dict[str, Any]]] = {
     "plus": {},  # inactive: set when (and if) Kiwi Plus is launched
     "pro": {},
 }
-COST_KEYS = ("gpu_usd_per_hour", "usd_per_mtok_in", "usd_per_mtok_out", "vpn_server_usd_month", "vpn_included_tb")
+COST_KEYS = ("gpu_usd_per_hour", "usd_per_mtok_in", "usd_per_mtok_out", "vpn_server_usd_month", "vpn_included_tb",
+             # the operating-cost ESTIMATE in Admin (app/kiwi/admin.py estimate()): unset = admin.ESTIMATE_DEFAULTS, shown as defaults
+             "spark_load_watts", "spark_idle_watts", "usd_per_kwh")
 NO_TEXT = {"prompt", "text", "question", "answer", "message", "content", "input", "output", "caption", "reply", "query", "body"}
 META_WORDS = {"model", "kind", "reason", "format", "source", "lang", "error", "job"}  # the only keys whose short string values are kept
 EVENT_KINDS = ("click", "view", "registered", "notify_on", "notify_off", "notify_sent", "limit", "plus_interest", "promo_post")

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { locate } from "../components/nav";
-import { KiwiServicesAdminPage, JobsPanel, WorkerPanel, costText, funnelText, secs, type JobStats, type KiwiReport, type WorkerView } from "./KiwiServicesAdmin";
+import { KiwiServicesAdminPage, CostPanel, FailuresPanel, GpuPanel, JobsPanel, PopularityPanel, QueuePanel, VpnUsagePanel, WorkerPanel, ago, costText, funnelText, secs,
+  type JobStats, type KiwiReport, type Ops, type WorkerView } from "./KiwiServicesAdmin";
 
 /** TEST FIXTURES only: a fake Kiwi Services admin API. */
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -25,6 +26,29 @@ const report = (): KiwiReport => ({
   vortex: { customer_token_set: false, customer_online: false, public_on_owner_token: true },
   jobs: [job()],
   worker: worker(),
+  ops: ops(),
+});
+const DAYS14 = Array.from({ length: 14 }, (_, i) => `2026-12-${String(4 + i).padStart(2, "0")}`);
+const zeros = () => Array(14).fill(0) as number[];
+/** An empty system: what production shows before anyone has used anything. */
+const ops = (over: Partial<Ops> = {}): Ops => ({
+  generated_at: "2026-12-17T12:00:00Z", days: DAYS14,
+  active: { d1: { any: 2, ai: 0, vpn: 2 }, d7: { any: 3, ai: 1, vpn: 2 }, d30: { any: 3, ai: 1, vpn: 3 } },
+  requests: [{ service: "ai", name: "AI Assistant", per_day: zeros(), total: 0, today: 0, refused: 0 }],
+  queue: { queued: 0, running: 0, oldest_queued_s: null, oldest_running_s: null, jobs: [] },
+  failures: { days: 7, done: 0, failed: 0, expired: 0, other: {}, rate: null, reasons: [], recent: [] },
+  timings: { done: 0, run_p50_ms: null, run_p95_ms: null, total_p50_ms: null, total_p95_ms: null },
+  gpu: { today_s: 0, d7_s: 0, month_s: 0, per_day: zeros(), jobs_reported: 0, jobs_not_reported: 0, name: null, mem_used_mb: null, mem_total_mb: null,
+    util_pct: null, mem_peak_today_mb: null, mem_peak_7d_mb: null },
+  estimate: { month: "2026-12", uses_defaults: true, total_usd: 48.65, gpu_usd_per_job: null,
+    inputs: { spark_load_watts: { value: 200, default: true }, spark_idle_watts: { value: 40, default: true }, usd_per_kwh: { value: 0.15, default: true } },
+    lines: [{ key: "gpu", label: "GPU work (this month so far)", usd: 0, formula: "0.0 GPU-s × 200 W ÷ 3,600,000 = 0.0000 kWh × $0.15/kWh" },
+      { key: "spark_baseline", label: "Spark baseline (full month)", usd: 4.38, formula: "40 W × 730 h ÷ 1000 = 29.2 kWh × $0.15/kWh" },
+      { key: "vpn_servers", label: "VPN servers (full month)", usd: 44.27, formula: "default: Hetzner list prices", default: true, items: [{ name: "hel1", usd: 15.09 }] }] },
+  vpn: { registered: 3, active: { d1: 2, d7: 2, d30: 3 }, connected_now: 1, month: "2026-12", month_gb: 0, allowance_gb: 50, cap_set: false,
+    accounts_with_traffic: 0, median_gb: null, top_gb: [], over_80pct: 0, at_allowance: 0 },
+  worker: { ever: false, last_at: null, age_s: null, online: false, secure: false, kinds_online: [] },
+  ...over,
 });
 const job = (over: Partial<JobStats> = {}): JobStats => ({ service: "ai", kind: "ai.chat", name: "AI Assistant", today: 2, d7: 5, ok_7d: 4, failed_7d: 1,
   expired_7d: 0, open: 0, success_rate: 0.8, p50_ms: 8421, p95_ms: 12000, queue_p50_ms: 300, total_p50_ms: 9000, gpu_seconds_7d: 31.6,
@@ -58,8 +82,15 @@ describe("Admin › Kiwi Services", () => {
     await flush();
     const text = container.textContent ?? "";
     expect(text).toMatch(/Registered3/);
-    expect(text).toMatch(/Used Kiwi today2/);
+    expect(text).toMatch(/Active today2/);
+    expect(text).toMatch(/AI 0 · VPN 2/);
     expect(text).toMatch(/No data yet/);
+    expect(text).toMatch(/No requests yet/);
+    expect(text).toMatch(/queue is empty/);
+    expect(text).toMatch(/No finished jobs yet/);
+    expect(text).toMatch(/Spark workerNever connected/);
+    expect(text).toMatch(/GPU memory nownot reported/);
+    expect(text).toMatch(/No VPN data used this month yet/);
     expect(text).toMatch(/4 waiting · 0 sent/);
     expect(text).toMatch(/2 posts → 5 clicks → 2 sign-ups → 1 first use/);
     expect(text).toMatch(/Preview/);
@@ -126,6 +157,64 @@ describe("Admin › Kiwi Services", () => {
     expect(confirm).toHaveBeenCalled();
     expect(calls.some((c) => c.includes('"status":{"sec":"available"},"confirm_public":true'))).toBe(true);
     expect(screen.getAllByText("Preview").length).toBeGreaterThan(0);  // the sec badge
+  });
+
+  it("draws requests per service per day and the open queue with ages", () => {
+    const per = zeros(); per[12] = 3; per[13] = 5;
+    const o = ops({ requests: [{ service: "ai", name: "AI Assistant", per_day: per, total: 8, today: 5, refused: 1 }],
+      queue: { queued: 1, running: 1, oldest_queued_s: 95, oldest_running_s: 40, jobs: [
+        { id: "abcd1234", service: "sec", status: "queued", age_s: 95, running_s: null, lease_left_s: null, attempts: 0, worker_id: "" },
+        { id: "ef567890", service: "images", status: "leased", age_s: 200, running_s: 40, lease_left_s: 170, attempts: 1, worker_id: "spark-kiwi-1" }] } });
+    const pop = render(<PopularityPanel o={o} />);
+    const row = pop.container.querySelector("tbody tr")?.textContent ?? "";
+    expect(row).toMatch(/AI Assistant581/);
+    expect(screen.getByLabelText("AI Assistant requests per day").children).toHaveLength(14);
+    cleanup();
+    const q = render(<QueuePanel o={o} workerOnline={false} />);
+    const rows = Array.from(q.container.querySelectorAll("tbody tr")).map((r) => r.textContent ?? "");
+    expect(rows[0]).toMatch(/abcd1234secqueued2 min—0—/);
+    expect(rows[1]).toMatch(/running3 min40 s1spark-kiwi-1/);
+    expect(q.container.textContent).toMatch(/worker is offline/);
+    expect(ago(3700)).toBe("1 h 2 min");
+  });
+
+  it("shows failures with reasons and rate, timings, GPU only as reported", () => {
+    const o = ops({ failures: { days: 7, done: 5, failed: 2, expired: 1, other: {}, rate: 0.375,
+      reasons: [{ service: "images", status: "expired", error: "no_worker", count: 1 }, { service: "ai", status: "failed", error: "timeout", count: 2 }],
+      recent: [{ at: "2026-12-17T10:00:00Z", service: "ai", status: "failed", error: "timeout", attempts: 2, worker_id: "spark-kiwi-1" }] },
+      timings: { done: 5, run_p50_ms: 3000, run_p95_ms: 10000, total_p50_ms: 3500, total_p95_ms: 10500 },
+      gpu: { ...ops().gpu, today_s: 7.5, d7_s: 20, month_s: 31, per_day: [...zeros().slice(1), 7.5], jobs_reported: 4, jobs_not_reported: 1,
+        name: "GB10", mem_used_mb: 12288, mem_total_mb: 122880, util_pct: 30, mem_peak_today_mb: 30720, mem_peak_7d_mb: null } });
+    const f = render(<FailuresPanel o={o} />);
+    expect(f.container.textContent).toMatch(/38% failure rate/);
+    expect(f.container.textContent).toMatch(/5 done · 2 failed · 1 expired/);
+    expect(screen.getByLabelText("Failure reasons").textContent).toMatch(/no_worker no worker claimed it in 5 min1/);
+    cleanup();
+    const g = render(<GpuPanel o={o} />);
+    const t = g.container.textContent ?? "";
+    expect(t).toMatch(/3\.0 s · 10\.0 s/);
+    expect(t).toMatch(/12\.0 GB of 120\.0 GB/);
+    expect(t).toMatch(/Peak GPU memory30\.0 GBtoday · 7 days: not reported/);
+    expect(t).toMatch(/1 finished job\(s\) this month came back without GPU seconds/);
+  });
+
+  it("labels the cost estimate, its formula and its defaults", () => {
+    const c = render(<CostPanel o={ops()} />);
+    const t = c.container.textContent ?? "";
+    expect(t).toMatch(/estimate · uses defaults/);
+    expect(t).toMatch(/load 200 W \(default\)/);
+    expect(t).toMatch(/40 W × 730 h ÷ 1000/);
+    expect(t).toMatch(/Total this month.*\$48\.65/);
+    expect(screen.getAllByText("default").length).toBe(1);
+  });
+
+  it("shows KiwiVPN data against the allowance", () => {
+    const v = render(<VpnUsagePanel o={ops({ vpn: { ...ops().vpn, month_gb: 47, accounts_with_traffic: 2, median_gb: 2, top_gb: [45, 2], over_80pct: 1 } })} />);
+    const t = v.container.textContent ?? "";
+    expect(t).toMatch(/Allowance50 GB a month/);
+    expect(t).toMatch(/no cap set/);
+    expect(t).toMatch(/top 45 GB, 2 GB · 1 at 80%\+ of the allowance/);
+    expect(t).toMatch(/47\.0% of the active accounts' allowance used/);
   });
 
   it("formats a funnel", () => {

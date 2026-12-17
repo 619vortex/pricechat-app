@@ -33,6 +33,7 @@ WIPE_AFTER = timedelta(minutes=10)
 RETAIN = timedelta(days=90)  # numbers-only rows kept this long for Admin
 MAX_ATTEMPTS = 2  # one requeue after a lost lease, then failed
 MAX_FILE = 8 * 1024 * 1024
+PEAK_DAYS = 30  # daily GPU-memory peaks (from heartbeats) kept for Admin
 MAX_WAIT = 25  # long-poll seconds
 FALLBACK_LOOK = 5.0  # seconds between database looks while a claim waits (in case a job was made in another process)
 KINDS = tuple(registry.KINDS.values())
@@ -129,8 +130,27 @@ def record_heartbeat(db: Session, hb: dict[str, Any], now: datetime | None = Non
     workers[wid] = {**hb, "worker_id": wid, "at": now.isoformat()}
     if len(workers) > 5:  # the five most recent workers only
         workers = dict(sorted(workers.items(), key=lambda kv: kv[1].get("at", ""), reverse=True)[:5])
-    row.value, row.updated_at = {**(row.value or {}), "workers": workers}, now
+    row.value, row.updated_at = {**(row.value or {}), "workers": workers, "mem_peak": _mem_peak(row.value or {}, hb, now)}, now
     return wanted_kinds(db)
+
+
+def _mem_peak(value: dict[str, Any], hb: dict[str, Any], now: datetime) -> dict[str, int]:
+    """{UTC day: the highest gpu.mem_used_mb any heartbeat reported that day}, the last PEAK_DAYS days. Only what the worker
+    reported: a heartbeat without the field adds nothing."""
+    peaks = {k: int(v) for k, v in (value.get("mem_peak") or {}).items() if isinstance(v, (int, float))}
+    gpu = hb.get("gpu") if isinstance(hb.get("gpu"), dict) else {}
+    used = _int(gpu.get("mem_used_mb"))
+    if used is not None:
+        day = now.astimezone(timezone.utc).date().isoformat()
+        peaks[day] = max(peaks.get(day, 0), used)
+    return dict(sorted(peaks.items())[-PEAK_DAYS:])
+
+
+def mem_peaks(db: Session) -> dict[str, int]:
+    from app.models.exchange import ExSetting
+
+    row = db.get(ExSetting, HEARTBEAT_KEY)
+    return dict((row.value or {}).get("mem_peak") or {}) if row is not None else {}
 
 
 def wanted_kinds(db: Session) -> list[str]:
