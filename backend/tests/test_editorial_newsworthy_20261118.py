@@ -270,12 +270,15 @@ def test_a_study_or_pilot_is_not_an_outcome(db: Session) -> None:
                  topic="crypto", evidence="two outlets", status="released", released_at=NOW, facts={}, sources=[])
     db.add(ev)
     db.commit()
-    # 2026-11-23 (one decision pipeline): worth-a-post is decided once, at release, by the editor; the delivery gate keeps the repeat check
-    # and the owner's block only (a second, different newsworthiness rule refused 8 released events on both platforms in a week)
+    # 2026-11-23 (one decision pipeline): worth-a-post is decided once, at release; the delivery gate does not judge again with another rule.
+    # 2026-12-17: but an event released with NO verdict (the release paths stopped asking, e3b8373 / 7ec5344) is judged once at delivery
     from app.newsdesk import importance
 
     assert importance.judge(ev.title, outlets=2).tier == importance.NOISE
-    assert editorial.delivery_gate(db, ev, NOW, "telegram") == ""
+    assert editorial.delivery_gate(db, ev, NOW, "telegram").startswith("not newsworthy")
+    assert ev.facts["newsworthy"]["ok"] is False  # the verdict is kept: X following Telegram reads it, it is not re-judged
+    ev.facts = {**ev.facts, "newsworthy": {"ok": True, "why": "passed at release"}}
+    assert editorial.delivery_gate(db, ev, NOW, "telegram") == ""  # a verdict given at release stands
 
 
 def test_a_trend_post_queued_before_the_gate_is_judged_again_before_it_goes(db: Session) -> None:

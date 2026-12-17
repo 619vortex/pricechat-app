@@ -317,6 +317,12 @@ def delivery_gate(db: Any, ev: Any, now: datetime, platform: str | None = None) 
         rep = newsworthy.repeat_of(ev.title or ev.headline or "", ev.summary or "", history, now)
         if rep:
             return f"repeat: {rep}"
+        # owner, 2026-11-18: the audience gate's verdict holds on every platform (X following Telegram and updates included); a story the
+        # gate refused, or never judged, does not go out (events.delivery_newsworthy; 2026-12-17 audit: 99 of 139 measured deliveries were REJECT)
+        from app.newsdesk import events
+
+        if (why := events.delivery_newsworthy(db, ev, now)):
+            return why
         # owner, 2026-11-23 (one decision pipeline): whether a story is worth a post is decided once, at release (app/newsdesk/importance).
         # Judging it again here with a different rule refused 8 released events on both platforms in a week, their slots used and nothing sent.
     return ""
@@ -522,7 +528,10 @@ def corroborating(story: Any, rows: list[Any], hours: float = 12) -> list[Any]:
         shared = mine & _who(o.title)
         near = checks.similarity(checks.fingerprint(story.title), checks.fingerprint(o.title))
         # and the same event, not the same country (owner, 2026-11-14, post 166: a hospital strike and a footballer's death shared ISRAEL)
-        if (len(shared) >= 2 or (shared and near >= 0.15)) and checks.same_event(story.title or "", o.title or ""):
+        # a second outlet is evidence: the same event, not only the same subject (checks.corroborates; 2026-12-17 audit: a Bloomberg UST
+        # Global IPO story "confirmed" Reliance's Venezuela oil project because both said "Billion")
+        if (len(shared) >= 2 or (shared and near >= 0.15)) and checks.corroborates(story.title or "", o.title or "", a_lede=getattr(story, "summary", "") or "",
+                                                                               b_lede=getattr(o, "summary", "") or ""):
             out.append(o)
         elif _same_hard_event(story.title or "", o.title or "") or _same_meeting(story.title or "", o.title or ""):
             out.append(o)

@@ -284,7 +284,8 @@ async def test_talks_ahead_of_a_meeting_never_go_out(client: Any, db: Session, w
     await lane.tick(db, get_settings(), tg, NOW)
     assert tg.sent == []
     note = db.scalars(select(NdEvent)).one().tg_note or ""
-    assert "not worth a post: nothing happened" in note  # 2026-11-23: the editor's verdict (importance), the same as at release
+    # 2026-11-23: the editor's verdict (importance); since 2026-12-17 the audience gate (released with no verdict) may hold it first
+    assert "not worth a post: nothing happened" in note or note.startswith("not newsworthy")
 
 
 @pytest.mark.usefixtures("stand_in_photo")  # owner, 2026-12-04: no image, no publication (never a text-only post)

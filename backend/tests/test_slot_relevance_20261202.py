@@ -27,6 +27,7 @@ def rules(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "terminal_x_news_rules", "live")
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 def test_the_slot_goes_to_the_story_both_platforms_can_carry(db: Session, rules: None) -> None:
     bad = _news(db, "bad", GOSSIP, 80, OUT)
     good = _news(db, "good", "Saudi Aramco cuts oil exports after pipeline attack", 45, OUT)

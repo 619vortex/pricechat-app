@@ -111,6 +111,7 @@ def _released(db: Session, key: str, title: str, **kw: Any) -> NdEvent:
     return ev
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 def test_the_repeat_guard_holds_a_story_already_on_the_channel(db: Session) -> None:
     db.add(NdTelegramPost(story_link="event:900", title="Bybaz exchange hacked for $40 million", headline="Bybaz exchange hacked for $40 million",
                           text="", source="CoinDesk", sources=[], fingerprint="x", status="delivered", message_id=300, chat=CHANNEL,

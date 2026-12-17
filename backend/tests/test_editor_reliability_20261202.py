@@ -66,6 +66,7 @@ def _three(db: Session) -> tuple[Any, Any]:
     return a, b
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 def test_the_next_story_is_tried_when_both_platforms_refuse_the_first(db: Session) -> None:
     a, b = _three(db)
     first = events.release(db, SLOT + timedelta(minutes=1), events.policy({}))

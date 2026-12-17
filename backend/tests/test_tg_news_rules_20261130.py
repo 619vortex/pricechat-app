@@ -47,6 +47,7 @@ def rules_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "terminal_tg_news_rules", "live")
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 async def test_an_irrelevant_released_story_is_skipped_on_telegram_only(client: Any, db: Session, live: dict[str, Any], rules_only: None) -> None:  # noqa: F811
     now = BETWEEN
     ev = NdEvent(key="story:hippo", kind="news", title=HIPPO, headline=HIPPO, summary="A tourist died after a hippo attack, police said.", topic="x",
@@ -105,6 +106,7 @@ def _x_ready(db: Session, head: str, cat: str) -> NdEvent:
     return ev
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 async def test_x_skips_a_story_with_no_market_link(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "terminal_x_news_rules", "live")
     ev = _x_ready(db, HIPPO, "world")

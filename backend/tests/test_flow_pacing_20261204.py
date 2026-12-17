@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from sqlalchemy.orm import Session
 
 from app.newsdesk import events
@@ -27,6 +28,7 @@ def test_a_verified_story_goes_between_the_old_slots(db: Session) -> None:
     assert first is not None and first.status == events.RELEASED
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 def test_the_next_story_waits_for_its_spacing_then_goes(db: Session) -> None:
     _two(db, BETWEEN)
     first = events.release(db, BETWEEN, events.policy({}))

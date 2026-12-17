@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config.settings import get_settings
 from app.models.newsdesk import NdEvent
 from app.newsdesk import editorial, events
 from tests.test_newsdesk_breaking_e2e import DW, NATIONAL, _desk_tick, _report, live  # noqa: F401 - live is a fixture
@@ -56,7 +57,8 @@ async def test_the_bahrain_drone_attack_breaks_between_slots(client: Any, db: Se
     assert ev.facts["latency"]["event_to_release_min"] <= 20  # minutes, not the 150 of production
 
 
-async def test_a_held_back_story_says_why_in_the_logs(client: Any, db: Session, live: dict[str, Any], caplog: Any) -> None:
+async def test_a_held_back_story_says_why_in_the_logs(client: Any, db: Session, live: dict[str, Any], caplog: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(get_settings(), "newsdesk_newsworthy_gate", "shadow")  # this test is about the pacing log, not the audience gate (2026-12-17)
     routine = "Russian drone attack on Kharkiv kills three"
     live["feeds"]["items"] = {
         DW["url"]: [_report(DW, routine, 18, "A Russian drone attack on Kharkiv killed three people, officials said.")],

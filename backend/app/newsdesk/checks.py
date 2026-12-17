@@ -542,11 +542,215 @@ def _price_levels(title: str) -> frozenset[tuple[str, str]]:
                      if m.group(1).lower() != "to")
 
 
-def same_event(a: str, b: str) -> bool:
-    """Two headlines tell the same event: the same distinctive subject (two names, or one and a fair share of words) or most of their
-    words, and nothing that says otherwise (different subjects, different places, different figures). Generic overlap ("Israeli", "Gaza",
-    "kills") is never enough."""
+# --- the specific entities a headline is about (2026-12-17 audit: "two outlets" confirmed unrelated stories) ---------------------------
+# Before, every capitalised word of a Title Case Headline was a "name", and a two-word name counted twice: "India's Reliance Joins $7.5
+# Billion Oil Project" was confirmed by "UST Global Said to Weigh $1 Billion IPO in India" (shared "Billion"), "Cathie Wood ... ARK Adds
+# $16M of Coinbase" by "Aave Adds Seven Coinbase Stock Tokens" ("Adds" + "Coinbase"), and any two Goldman Sachs stories were "two names".
+# An entity is now a run of capitalised words that are not ordinary English (wire.ordinary_word: the SCOWL list the wire style uses), not
+# numbers, months, weekdays, places, nationalities or the desk's common subjects, and a multi-word name ("Goldman Sachs", "Jensen Huang")
+# is ONE entity. Two headlines are one event only when they share an entity AND say something specific in common beyond it.
+MONTHS = set("january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct "
+             "nov dec".split())
+WEEKDAYS = set("monday tuesday wednesday thursday friday saturday sunday".split())
+NUMBER_NAMES = set(NUMBER_WORDS) | set("one zero hundred thousand million millions billion billions trillion trillions dozen half quarter "
+                                       "first second third fourth fifth".split())
+# capitalised, but never who or what a story is about: generic acronyms and institutions every story of a kind names
+GENERIC_CAPS = set("""us usa uk eu un ai ceo cfo cto coo ipo etf etfs gdp pm am tv live latest update updates breaking exclusive watch video
+podcast opinion analysis commentary explainer report reports g7 g20 g-20 nato sec fed u.s u.k u.n e.u""".split())
+# words a headline uses for what happened or for its own framing: never what makes two headlines one event
+GENERIC_WORDS = set("""adds add added joins join joined buys buy bought sells sell sold says said sees saw set sets get gets got take takes took
+make makes made eyes eyeing weighs weigh mulls mull plans plan planning launches launch launched expected expects expect could would should
+amid ahead after before against despite since until while during week weeks day days month months year years today tomorrow yesterday
+latest live news update updates report reports reported here what why how whats more most less least just still again also another other
+first last next biggest largest lowest highest level levels high low record time times people company companies firm firms deal deals
+stock stocks share shares price prices market markets investor investors trader traders analyst analysts according""".split())
+
+
+def _stem(w: str) -> str:
+    """A crude stem, enough for headlines: "investigates" and "investigation" are one word, so are "chip" and "chips"."""
+    w = re.sub(r"['’]s$", "", w)
+    if len(w) >= 7:
+        return w[:6]
+    for suf in ("ing", "ed", "es", "s"):
+        if len(w) > len(suf) + 3 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def _ordinary_english(low: str) -> bool:
+    try:
+        from app.newsdesk import wire
+
+        return bool(wire.ordinary_word(low))
+    except Exception:  # noqa: BLE001 - without the word list, only the desk's own lists apply
+        return False
+
+
+def _not_entity(low: str) -> bool:
+    low = re.sub(r"['’]s$", "", low)
+    return (len(low) < 2 or low in STOP or low in COMMON_NAMES or low in PLACES or low in DEMONYMS or low in ORDINARY or low in MONTHS
+            or low in WEEKDAYS or low in NUMBER_NAMES or low in GENERIC_CAPS or low in GENERIC_WORDS or low.isdigit()
+            or (len(low) < 3 and not low.isalpha()) or _ordinary_english(low))
+
+
+# institutions and regions named in two or more capitalised words that many unrelated stories name: never a shared subject on their own
+GENERIC_PHRASES = re.compile(r"\b(?:Middle East|Far East|Security Council|Supreme Court|High Court|Wall Street|White House|Federal Reserve|"
+                             r"European (?:Union|Commission|Central Bank|Parliament)|United (?:Nations|States|Kingdom|Arab Emirates)|Silicon Valley|"
+                             r"Prime Minister|Foreign Minister|Defen[cs]e (?:Minister|Secretary|Department|Ministry)|Justice Department|"
+                             r"State Department|Capitol Hill|Treasury Secretary|Commerce Secretary|Secretary of (?:State|War|Defense)|"
+                             r"New York|Hong Kong|Saudi Arabia|North Korea|South Korea|Red Sea|Black Sea|Gulf of \w+|Persian Gulf|West Bank|"
+                             r"Gaza Strip|Live (?:News|Updates)|Breaking News|Markets? (?:Wrap|Today|Live))\b", re.I)
+
+
+@functools.lru_cache(maxsize=_MEMO)
+def _entities(title: str) -> tuple[frozenset[str], ...]:
+    out: list[frozenset[str]] = []
+    run: list[str] = []
+    title = GENERIC_PHRASES.sub(",", title)
+    # a word with its trailing punctuation: a comma, colon or dash ends a name ("Goldman Sachs, Apollo" are two)
+    for m in re.finditer(r"([A-Za-z][A-Za-z0-9'’&.\-]*)([,:;!?()\"“”‘’]|\s[-–—|]\s|\s*$|\s)", title):
+        word, sep = m.group(1).rstrip(".’'"), m.group(2)
+        acronym = word.isupper() and 2 <= len(word.replace("-", "")) <= 6
+        parts = [p.lower() for p in word.split("-") if p]
+        # "Temasek-Backed" names Temasek; "Post-Quantum" and "Decade-Long" name nobody (a compound's name comes first)
+        named = ([] if _not_entity(parts[0]) else [parts[0]]) if len(parts) > 1 else ([] if _not_entity(word.lower()) else [word.lower()])
+        if word[:1].isupper() and named and (acronym or len(word) >= 3):
+            run.extend(re.sub(r"['’]s$", "", p) for p in named)
+        elif run:
+            out.append(frozenset(run))
+            run = []
+        if run and sep.strip():
+            out.append(frozenset(run))
+            run = []
+    if run:
+        out.append(frozenset(run))
+    return tuple(dict.fromkeys(e for e in out if e))
+
+
+def entities(title: str) -> list[set[str]]:
+    """The specific entities a headline names, each a set of its words: "Goldman Sachs" is one entity ({goldman, sachs}), so is "Jensen
+    Huang"; "Billion", "Adds", "Golden Globe", "Middle East" and "Supreme Court" are none."""
+    return [set(e) for e in _entities(title or "")]
+
+
+def _shared_entities(a: str, b: str) -> list[set[str]]:
+    """The entities of `a` that `b` names too (one shared word is the same entity: "Huang" and "Jensen Huang")."""
+    eb = entities(b)
+    return [e for e in entities(a) if any(e & f for f in eb)]
+
+
+# what happened, in the words outlets swap for one another: one canonical word each, so "killed Hamas commander" and "targeted Hamas
+# military chief" say the same thing. These are kept even where ORDINARY drops the word (an attack is no subject, but it is the event).
+EVENT_WORDS = {w: k for k, ws in {
+    "=kill": "kill kills killed killing dead deaths death toll",
+    "=attack": "attack attacks attacked strike strikes struck targeted targets target bomb bombs bombed bombing hit hits",
+    "=probe": "probe probes inquiry inquiries investigation investigations investigate investigates investigating",
+    "=outage": "outage outages disruption disruptions down",
+    "=truce": "ceasefire ceasefires truce truces",
+    "=chief": "chief commander head leader",
+    "=blast": "blast blasts explosion explosions explode exploded",
+    "=hack": "hack hacked hackers breach breached exploit exploited",
+    "=oust": "oust ousted ousting ousts unseat unseats unseated topple topples toppled",
+    "=profit": "profit profits earnings",
+    "=outflow": "outflow outflows",
+    "=tanker": "tanker tankers",
+}.items() for w in ws.split()}
+
+
+def _distinctive_tokens(text: str, skip: set[str]) -> set[str]:
+    out = set()
+    for w in tokens(GENERIC_PHRASES.sub(" ", text or "")):
+        if not w.isalpha():
+            continue
+        if w in EVENT_WORDS:
+            out.add(EVENT_WORDS[w])
+            continue
+        s = _stem(w)
+        if (len(w) < 4 or w in STOP or w in COMMON_NAMES or w in ORDINARY or w in GENERIC_WORDS or w in MONTHS or w in WEEKDAYS
+                or w in NUMBER_NAMES or w in PLACES or w in DEMONYMS or w in GENERIC_CAPS or s in skip or w in skip):
+            continue
+        out.add(s)
+    return out
+
+
+_AMOUNT_SCALE = {"t": 1e12, "b": 1e9, "m": 1e6, "k": 1e3}
+
+
+def _amounts(text: str) -> list[float]:
+    """The sums of money a headline states, in units ($7.5 billion = 7.5e9)."""
+    out = []
+    for k, *_ in _figures(text):
+        if k[:1] in "$€£":
+            m = re.match(r"[$€£](\d+(?:\.\d+)?)([tbmk]?)$", k)
+            if m:
+                out.append(float(m.group(1)) * _AMOUNT_SCALE.get(m.group(2), 1.0))
+    return [x for x in out if x > 0]
+
+
+# a report of what is still to come: it never confirms one of what happened
+AHEAD = re.compile(r"\b(expected to|set to|poised to|to (?:vote|face|grill|testify|decide)|on (?:the )?eve of|ahead of|preview\w*)\b", re.I)
+
+
+def corroborates(a: str, b: str, hours_apart: float | None = None, *, a_lede: str = "", b_lede: str = "") -> bool:
+    """Is `b` a second outlet's report of the event `a` tells? Stricter than same_event (which also decides repeats, where a miss is a
+    double post): the evidence ladder counts it as confirmation, so a shared subject is not enough ("Goldman Sachs drops its Bitcoin ETF"
+    is not confirmed by "Goldman Sachs sees Gulf oil exports rising"; "Nvidia chip smuggling executive resigns" not by "Banned Nvidia chips
+    power Chinese defence projects"). It needs the same event (same_event) AND: two shared entities and something specific both say, or
+    one entity and two specific words both say, or one entity and the same sum or figure, or most of the words in common. With the two
+    reports' first paragraphs (`a_lede`, `b_lede`), three specific words in common across headline and paragraph also do, beside a
+    shared entity (outlets word one event differently: "Anthropic Bars Claude Use ... Attacks on Cryptography" / "Anthropic bans using
+    Claude chatbot to crack encryption")."""
+    if not same_event(a, b, hours_apart):
+        return False
+    if a.strip().lower() == b.strip().lower():
+        return True
+    if bool(AHEAD.search(a)) != bool(AHEAD.search(b)):
+        return False  # "Fed expected to raise rates" does not confirm "Fed raises rates"; "lawmakers to grill" does not confirm "lawmakers blast"
+    la, lb = price_levels(a), price_levels(b)
+    if la & lb and {w for w in tokens(a) & tokens(b) if w in LEVEL_ASSETS}:
+        return True
+    near = similarity(fingerprint(a), fingerprint(b))
+    if near >= 0.34:
+        return True
+    shared = _shared_entities(a, b)
+    eb = entities(b)
+    names = set().union(*shared, *(f for f in eb if any(f & e for e in shared))) if shared else set()
+    said = _distinctive_tokens(a, names) & _distinctive_tokens(b, names)
+    fa, fb = {k for k, *_ in _figures(a)}, {k for k, *_ in _figures(b)}
+    figure = bool(fa & fb) or _close_amounts(a, b)
+    money = _close_amounts(a, b) or any(k[:1] in "$€£" for k in fa & fb)  # the same sum: "$10 billion" and "$10B"
+    if shared and ((len(shared) >= 2 and bool(said or figure)) or len(said) >= 2 or (bool(said) and figure) or money):
+        return True
+    if not shared and (len(said) >= 3 or (len(said) >= 2 and figure)):
+        return True
+    if a_lede and b_lede:
+        ta, tb = f"{a}. {a_lede}", f"{b}. {b_lede}"
+        ea = [e for part in re.split(r"(?<=[.!?])\s+", ta) for e in entities(part)]
+        eb2 = [e for part in re.split(r"(?<=[.!?])\s+", tb) for e in entities(part)]
+        both = [e for e in ea if any(e & f for f in eb2)]
+        if both:
+            names = set().union(*both, *(f for f in eb2 if any(f & e for e in both)))
+            return len(_distinctive_tokens(ta, names) & _distinctive_tokens(tb, names)) >= 3
+    return False
+
+
+def _close_amounts(a: str, b: str) -> bool:
+    """The same sum, reported twice ($42 million and $44 million; $10bn and $10.4 billion): within 15% of each other."""
+    return any(abs(x - y) <= 0.15 * max(x, y) for x in _amounts(a) for y in _amounts(b))
+
+
+SAME_EVENT_HOURS = 72.0  # the widest window two reports of one event are kept apart, when the caller gives their times
+
+
+def same_event(a: str, b: str, hours_apart: float | None = None) -> bool:
+    """Two headlines tell the same event. Nothing may say otherwise (different places, price levels, figures or subjects), and they
+    must share named subjects: two different entities, or one entity and something specific both say (a distinctive word, the same
+    figure or the same sum). With no entity on one side, most of their words must be the same. This also decides repeats (a miss is a
+    double post), so it stays looser than corroborates, which decides what counts as a second outlet. Generic overlap ("Israeli", "Gaza", "kills", "Billion", "Adds", "Middle East") is never enough. `hours_apart`, when given,
+    keeps reports more than SAME_EVENT_HOURS apart from being one event."""
     if not a or not b:
+        return False
+    if hours_apart is not None and hours_apart > SAME_EVENT_HOURS:
         return False
     if a.strip().lower() == b.strip().lower():
         return True
@@ -558,22 +762,26 @@ def same_event(a: str, b: str) -> bool:
         return True  # one asset through one price level, the same way: "Bitcoin breaks below $69,000" / "Bitcoin tumbles below $69,000"
     if la and lb and not la & lb:
         return False  # below $69,000 and above $69,000; $70,000 and $4,000
-    na, nb = distinctive_names(a), distinctive_names(b)
-    if na and nb and not na & nb:
+    ea, eb = entities(a), entities(b)
+    shared = _shared_entities(a, b)
+    if ea and eb and not shared:
         return False  # Bybaz hacked and Qorvex hacked; a footballer killed and a hospital struck
     near = similarity(fingerprint(a), fingerprint(b))
-    shared = na & nb
-    # beyond the subject's own name, something the two say in common: "Deutsche Bank ... custody" twice, not "Deutsche Bank" and a fine
-    said = {t for t in tokens(a) & tokens(b) if re.sub(r"'s$", "", t) not in shared and t not in COMMON_NAMES and t not in ORDINARY}
     fa, fb = {k for k, *_ in _figures(a)}, {k for k, *_ in _figures(b)}
     money = {k for k in fa & fb if k[:1] in "$€£" or k.endswith(("%", "b", "m"))}  # the same amount: "$1.2B" and "$1.2 billion"
-    if len(shared) >= 2 or (shared and ((near >= 0.15 and said) or money)):
-        return True
-    if near >= 0.34:
-        if near < 0.5 and fa and fb and not fa & fb:
-            return False  # "kills six" and "kills 20" with little else in common: not shown to be one event
-        return True
-    return False
+    if (ma := _amounts(a)) and (mb := _amounts(b)) and min(max(ma) / max(mb), max(mb) / max(ma)) < 1 / 3 and near < 0.5:
+        return False  # "$7.5 billion" and "$1 billion": two different deals ("$42 million" and "$44 million" are one, measured twice)
+    if shared:
+        names = set().union(*shared, *(f for f in eb if any(f & e for e in shared)))
+        said = (_distinctive_tokens(a, names) & _distinctive_tokens(b, names)) | {f"#{k}" for k in fa & fb}  # a figure both state counts
+        if _close_amounts(a, b):
+            said.add("#amount")  # one sum reported twice: "$8 billion" and "$8.3 billion"
+        # two different named subjects in common ("Rubio" and "Zelenskyy"), or one and something specific both say ("Tatneft" + "fuel")
+        return len(shared) >= 2 or bool(said)
+    # no named subject on at least one side: most of the words in common (as before), or two specific words ("SEC Proposes ... Broker-Dealers")
+    if near >= 0.34:  # "kills six" and "kills 20" with little else in common: not shown to be one event ("$1.8 billion" and "$1.77 billion" are)
+        return not (near < 0.5 and fa and fb and not fa & fb and not _close_amounts(a, b))
+    return len(_distinctive_tokens(a, set()) & _distinctive_tokens(b, set())) >= 2 and near >= 0.15
 
 
 # what a caption carries besides the story: the sources line, the photo credit, the signature (their names and numbers aren't claims)

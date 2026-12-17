@@ -347,7 +347,8 @@ async def test_a_stale_price_claims_no_move(db: Session) -> None:
     assert tg.sent == [] and db.scalars(select(NdEvent)).first() is None
 
 
-async def test_one_move_per_asset_whether_it_comes_as_news_or_as_prices(db: Session) -> None:
+async def test_one_move_per_asset_whether_it_comes_as_news_or_as_prices(db: Session, monkeypatch: Any) -> None:
+    monkeypatch.setattr(get_settings(), "newsdesk_newsworthy_gate", "shadow")  # this test is about one move per asset, not the audience gate (2026-12-17)
     now = utcnow()
     tg = Tg()
     await run(db, tg, now, quotes=crash(now))
@@ -356,7 +357,8 @@ async def test_one_move_per_asset_whether_it_comes_as_news_or_as_prices(db: Sess
     assert len(tg.sent) == 1
 
 
-async def test_a_price_move_after_news_of_the_same_move_doesnt_go_out_again(db: Session) -> None:
+async def test_a_price_move_after_news_of_the_same_move_doesnt_go_out_again(db: Session, monkeypatch: Any) -> None:
+    monkeypatch.setattr(get_settings(), "newsdesk_newsworthy_gate", "shadow")  # this test is about the price-move repeat, not the audience gate (2026-12-17)
     now = utcnow()
     verified(db, "Bitcoin plunges as liquidations sweep crypto markets", now=now, hours=0.2)
     tg = Tg()

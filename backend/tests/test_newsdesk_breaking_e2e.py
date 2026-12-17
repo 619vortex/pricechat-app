@@ -179,7 +179,8 @@ async def test_talk_about_a_strike_never_breaks(client: Any, db: Session, live: 
     assert db.scalar(select(NdEvent.id).where(NdEvent.status == "released")) is None
 
 
-async def test_paced_posts_still_get_qwen(client: Any, db: Session, live: dict[str, Any]) -> None:
+async def test_paced_posts_still_get_qwen(client: Any, db: Session, live: dict[str, Any], monkeypatch: Any) -> None:
+    monkeypatch.setattr(get_settings(), "newsdesk_newsworthy_gate", "shadow")  # this test is about the GPU model of a paced post, not the audience gate (2026-12-17)
     w = _gpu_online(client, db)
     at = SLOT + timedelta(minutes=2)
     rq.claim(db, w, {"gpu": "NVIDIA GeForce RTX 5090"}, at - timedelta(seconds=20))

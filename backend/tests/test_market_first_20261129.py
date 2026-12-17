@@ -369,6 +369,7 @@ def _cand(db: Session, head: str, cat: str, score: float, evidence: str = "two o
     return ev
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 def test_a_held_political_story_is_replaced_by_the_best_verified_financial_one(db: Session) -> None:
     _cand(db, "Gaza ceasefire talks resume in Cairo", "politics", 90)  # not financial: never a substitute
     _cand(db, "BlackRock files for a staked Ether ETF", "crypto", 62, evidence="")  # one outlet: not verified

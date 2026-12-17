@@ -264,7 +264,8 @@ CORROBORATION_WINDOW = timedelta(hours=48)  # two tellings further apart than th
 
 def corroboration(story: NdStory, recent_rows: list[NdStory]) -> list[NdStory]:
     """Other outlets carrying the same story: most of the words in common, and nothing that says it is another event (a different subject,
-    place or figure: checks.same_event), reported within two days of each other."""
+    place or figure), reported within two days of each other. A second outlet is evidence ("two outlets"), so it must report the same
+    event, not the same subject: checks.corroborates (2026-12-17 audit: unrelated Title Case headlines confirmed each other)."""
     def near_in_time(o: NdStory) -> bool:
         a, b = story.published_at, o.published_at
         if a is None or b is None:
@@ -276,7 +277,8 @@ def corroboration(story: NdStory, recent_rows: list[NdStory]) -> list[NdStory]:
         return checks.similarity(o.fingerprint, story.fingerprint) >= 0.34 or bool(checks.price_levels(o.title) & checks.price_levels(story.title))
 
     return [o for o in recent_rows if o.id != story.id and o.source != story.source and worded_alike(o)
-            and checks.same_event(o.title or "", story.title or "") and near_in_time(o)]
+            and near_in_time(o) and checks.corroborates(story.title or "", o.title or "", a_lede=getattr(story, "summary", "") or "",
+                                                         b_lede=getattr(o, "summary", "") or "")]
 
 
 # --- dedupe ------------------------------------------------------------------------------------------------------

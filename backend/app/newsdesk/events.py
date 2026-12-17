@@ -579,6 +579,9 @@ def _offer_story(db: Session, v: chaos.Verdict, recent: list[NdEvent], quotes: d
         if match.status == "candidate" and (lead_story == story.id or score.total > match.virality):
             _fill(match, v, score, facts, head, now, quotes, adj, p.experiments)  # the leading story scored now (it fades as it ages), or a stronger telling of it
         elif match.status == "candidate":
+            if not checks.corroborates(match.title or "", story.title or "", b_lede=story.summary or "",
+                                       a_lede=next((str(x.get("lede") or "") for x in match.sources or [] if isinstance(x, dict)), "")):
+                return 0  # one story (_same) but not a second report of this event: never counted as another outlet (2026-12-17 audit)
             match.sources = _merge_sources(match.sources, _sources(v))
             match.facts = {**(match.facts or {}), "outlets": sorted(set((match.facts or {}).get("outlets") or []) | set(facts["outlets"]))}
         return 0
@@ -875,6 +878,17 @@ def _release(db: Session, ev: NdEvent, d: "importance.Decision", now: datetime, 
         label = virality.label_for(int(max(ev.virality, d.score)), topic=ev.topic, strong=ev.evidence in STRONG, age_minutes=age, risk=bool(f.get("risk")))
         if ev.kind in ("news",) and not (d.tier == importance.MAJOR and age <= 90):
             label = ""  # BREAKING / JUST IN only for a major event within 90 minutes of the first report (owner, 2026-11-18)
+    if ev.kind in ("news", "update"):
+        # owner, 2026-11-18: "why should anyone care, and is it new on ANY lane?" asked of EVERY release, breaking and flexible pacing alike.
+        # It was asked only by the slot and market-major paths, which e3b8373 / 7ec5344 / 6b75b15 removed: from then on the verdict was
+        # measured (nd_validation) but never applied (2026-12-17 audit: event #2766 measured REJECT at 17:16, Telegram message 413 at 17:24).
+        nw_why, _ = _newsworthy(db, ev, label, now)  # the label stays the importance tier's (major, within 90 minutes)
+        if nw_why:
+            if newsworthy_mode() == "enforce":
+                ev.why = nw_why
+                importance.record(ev, d, "newsworthy", "refused", now, nw_why)
+                return None  # held, with its reason; it is asked again next pass (a second outlet or a development can change it)
+            logger.info("editorial gate (shadow, NEWSDESK_NEWSWORTHY_GATE=shadow): #%s released although: %s", ev.id, nw_why[:200])
     problem = preflight(ev, label, now)
     if problem:  # both platforms must be able to carry it, or neither does
         ev.status = "rejected"
@@ -986,6 +1000,29 @@ def _release_flow(db: Session, now: datetime, p: Policy, out: list[NdEvent], ran
 STRONG_BYPASS_PER_DAY = 3  # owner, 2026-11-18: strong (not major) stories that may break through the lane's limits in 24 h
 
 
+def newsworthy_mode() -> str:
+    """NEWSDESK_NEWSWORTHY_GATE: "enforce" (the default: a REJECT holds the story) or "shadow" (measured and recorded only)."""
+    from app.config.settings import get_settings
+
+    return "shadow" if str(getattr(get_settings(), "newsdesk_newsworthy_gate", "enforce") or "enforce") == "shadow" else "enforce"
+
+
+def delivery_newsworthy(db: Session, ev: NdEvent, now: datetime) -> str:
+    """Asked by every platform before it delivers a news story or update (editorial.delivery_gate): "" to go ahead, or why not.
+    The verdict given at release stands (judging again with a later rule refused released events on both platforms, e3b8373); an event
+    with no verdict (released before the gate was restored, or taken up by a path that never asked it, such as the Telegram substitute)
+    is judged now, once, and its verdict kept."""
+    if getattr(ev, "kind", "") not in ("news", "update") or newsworthy_mode() != "enforce":
+        return ""
+    v = (ev.facts or {}).get("newsworthy")
+    if isinstance(v, dict) and v.get("ok") is False:
+        return f"not newsworthy: {v.get('why') or 'refused by the editorial gate'}"
+    if isinstance(v, dict) and (v.get("ok") is True or v.get("why")):
+        return ""  # passed (records from before 2026-12-17 have no "ok": they were only written on a pass)
+    why, _ = _newsworthy(db, ev, "", now)
+    return f"not newsworthy: {why.removeprefix('not published: ')}" if why else ""
+
+
 def _newsworthy(db: Session, ev: NdEvent, label: str, now: datetime) -> tuple[str, str]:
     """The last editorial question before any release, slot or breaking (owner, 2026-11-18): why should anyone care, and is it new on ANY
     lane (Telegram, X, Trending, released events)? Returns (why not, or "", the label it may carry). A slot is never filled for its own
@@ -1003,13 +1040,16 @@ def _newsworthy(db: Session, ev: NdEvent, label: str, now: datetime) -> tuple[st
     except Exception:  # noqa: BLE001
         logger.debug("intel shadow hook failed", exc_info=True)
     if not a.ok:
-        _note_breaking_miss(ev, a.reason, now)
+        if newsworthy_mode() == "enforce":  # in shadow the story is not held by this, so it is no reason it did not break
+            _note_breaking_miss(ev, a.reason, now)
         logger.info("editorial gate: #%s refused (interest %s): %s | %s", ev.id, a.interest, a.reason[:200], title[:100])
         from app.newsdesk import validation
 
         validation.record_gate(db, ev, False, a.interest, a.reason)
+        ev.facts = {**(ev.facts or {}), "newsworthy": {"ok": False, "why": a.reason[:400], "interest": a.interest, "at": now.isoformat()}}
         return f"not published: {a.reason}", label
-    ev.facts = {**(ev.facts or {}), "newsworthy": {"why": a.why, "strength": a.strength, "stop_scroll": a.stop_scroll, "parts": a.parts}}
+    ev.facts = {**(ev.facts or {}), "newsworthy": {"ok": True, "why": a.why, "strength": a.strength, "stop_scroll": a.stop_scroll, "parts": a.parts,
+                                                   "interest": a.interest, "at": now.isoformat()}}
     logger.info("editorial gate: #%s qualifies (%s, interest %s): %s | %s", ev.id, a.strength, a.interest, (a.pitch or a.why)[:160], title[:100])
     from app.newsdesk import validation
 

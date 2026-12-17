@@ -73,6 +73,7 @@ def test_a_news_story_restating_the_lanes_move_is_a_repeat_on_telegram(db: Sessi
 # b + e. a genuinely new explanation of the move's cause may go out, ten minutes after the alert: no per-asset time cooldown on news
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 @pytest.mark.parametrize("title", CAUSES)
 @pytest.mark.parametrize("platform", ["telegram", "x"])
 def test_the_cause_of_the_lanes_move_may_go_out_ten_minutes_later(db: Session, title: str, platform: str) -> None:
@@ -128,6 +129,7 @@ def test_the_same_move_restated_hours_later_is_not_alerted_again() -> None:
     assert keep == [] and len(drop) == 1
 
 
+@pytest.mark.usefixtures("newsworthy_shadow")  # the fixture headline states no consequence; this test is not about the audience gate
 def test_a_news_story_about_a_new_leg_hours_later_is_not_held_by_the_first_alert(db: Session) -> None:
     _lane_alert(db, "Bitcoin falls 5% in an hour", NOW - timedelta(hours=3))
     ev = _news(db, "rebound", "Bitcoin rebounds 6% as short sellers are squeezed", NOW)

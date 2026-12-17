@@ -278,6 +278,15 @@ def _fresh_database() -> Iterator[None]:
 
 
 @pytest.fixture
+def newsworthy_shadow(monkeypatch: pytest.MonkeyPatch) -> None:
+    """NEWSDESK_NEWSWORTHY_GATE=shadow for a test about something else (pacing, repeats, relevance rules) whose fixture headline states
+    no consequence: the audience gate is enforced by default since 2026-12-17 (tests/test_newsdesk_gates_20261217.py covers it)."""
+    from app.config.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "newsdesk_newsworthy_gate", "shadow")
+
+
+@pytest.fixture
 def db() -> Iterator[Session]:
     with SessionLocal() as session:
         yield session
