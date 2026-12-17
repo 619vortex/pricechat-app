@@ -77,11 +77,13 @@ def test_node_role_needs_its_token() -> None:
     assert good not in d.reason and digest not in d.reason  # never the token, never its hash
 
 
-def test_intel_role_is_a_reserved_hook() -> None:
+def test_intel_role_is_implemented_with_its_token() -> None:
+    # 2026-12-18: the Spark's collector node (allow-listed jobs only; tests/test_spark_standby_20261218.py)
     tok = "spark"
     s = _settings(scheduler_node_role="intel", scheduler_node_token=SecretStr(tok), scheduler_node_token_sha256=hashlib.sha256(tok.encode()).hexdigest())
     d = instance.decide(s, env={})
-    assert not d.authorised and d.role == "intel" and "not implemented" in d.reason
+    assert d.authorised and d.role == "intel"
+    assert not instance.decide(_settings(scheduler_node_role="intel"), env={}).authorised  # no token: refused
     assert not instance.decide(_settings(scheduler_node_role="banana", scheduler_node_token=SecretStr(tok),
                                          scheduler_node_token_sha256=hashlib.sha256(tok.encode()).hexdigest()), env={}).authorised
 

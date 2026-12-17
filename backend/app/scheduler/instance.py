@@ -7,13 +7,15 @@ Both were deleted on 2026-12-17. This module makes the next one harmless: such a
 
 Decision, in order (`decide`):
 
+0. STANDBY_REPLICA=true (the DGX Spark migration's stage S1, 2026-12-18): refused, role "standby", whatever else is set. A standby is
+   the API on a restored copy of the database; it must never act (app/standby.py also refuses its outbound requests).
 1. SCHEDULER_NODE_ROLE set explicitly: it needs SCHEDULER_NODE_TOKEN whose sha256 is in SCHEDULER_NODE_TOKEN_SHA256 (comma list), else
    refused. Roles:
      - "platform": the Railway API server's job set (what production runs today).
-     - "intel":    RESERVED for the DGX Spark compute node (market monitoring, ingestion, investigations, AI inference). Not
-                   implemented: a process with this role runs no jobs. The hook is `ROLE_JOBS["intel"]`: when the Spark node is built,
-                   it gets its own job list there (and the platform role drops those jobs), and the same DB lease below keeps one
-                   holder per role. The Spark pulls work over the existing outbound worker protocol; it never opens a port.
+     - "intel":    the DGX Spark's data-collection node (migration stage S3, 2026-12-18). It runs ONLY the jobs in
+                   `ROLE_JOBS["intel"]`: store-only collectors that never publish. Everything else is off on that node, and
+                   app/standby.py refuses its publishing requests (Telegram, X, ...: Railway stays the single publisher). The same DB
+                   lease below keeps one holder per role. The Spark pulls work over the outbound worker protocol; it never opens a port.
 2. On Railway (any RAILWAY_PROJECT_ID / RAILWAY_SERVICE_ID / RAILWAY_ENVIRONMENT_ID): runs only when (project, service, environment)
    is in AUTHORISED_RAILWAY (production's ids, in code) or in SCHEDULER_RAILWAY_ALLOW ("project:service:environment", comma list).
    So production needs NO new variable: Railway sets its ids itself.
@@ -28,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -40,8 +42,14 @@ AUTHORISED_RAILWAY: dict[tuple[str, str, str], str] = {
     (PRODUCTION_PROJECT, PRODUCTION_SERVICE, PRODUCTION_ENVIRONMENT): "platform",
 }
 
-# role -> implemented? A role that isn't implemented runs no jobs (the Spark's "intel" role is a documented hook, see above).
-ROLES: dict[str, bool] = {"platform": True, "local": True, "intel": False}
+# role -> implemented? A role that isn't implemented runs no jobs.
+ROLES: dict[str, bool] = {"platform": True, "local": True, "intel": True}
+# Roles that run ONLY an allow-listed job set. "intel": store-only market collectors that read public data and never publish
+# (each one's body is a single `record`/`collect` call into its own tables; app/jobs.py). Adding a job here is a review decision:
+# it must not send, post or trade (app/standby.py refuses those for this role anyway).
+ROLE_JOBS: dict[str, frozenset[str]] = {
+    "intel": frozenset({"tradingos.oi", "tradingos.structure", "growth.collect"}),
+}
 RAILWAY_KEYS = ("RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID", "RAILWAY_ENVIRONMENT_ID")
 
 
@@ -87,6 +95,10 @@ def decide(settings: Any, env: Mapping[str, str] | None = None) -> InstanceDecis
     ids = {"project": project, "service": service, "environment": environment}
     where = f"project {_short(project)}, service {_short(service)}, environment {_short(environment)}"
 
+    if bool(getattr(settings, "standby_replica", False)):
+        return InstanceDecision(False, "standby", "STANDBY_REPLICA=true: a standby replica on a restored copy of the database runs no "
+                                "background job and publishes nothing", on_railway, **ids)
+
     role = (getattr(settings, "scheduler_node_role", "") or "").strip().lower()
     if role:
         secret = getattr(settings, "scheduler_node_token", None)
@@ -113,3 +125,11 @@ def decide(settings: Any, env: Mapping[str, str] | None = None) -> InstanceDecis
                                 "SCHEDULER_RAILWAY_ALLOW", True, **ids)
 
     return InstanceDecision(True, "local", "not on Railway: local machine (today's behaviour)", False, **ids)
+
+
+def jobs_off_for_role(decision: InstanceDecision, names: Iterable[str]) -> set[str]:
+    """The jobs a role-restricted process must not run (everything outside ROLE_JOBS[role]); empty for the other roles."""
+    allowed = ROLE_JOBS.get(decision.role or "")
+    if allowed is None:
+        return set()
+    return {n for n in names if n not in allowed}
