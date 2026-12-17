@@ -61,15 +61,33 @@ USAGE = ("🌀 <b>Trade check</b>: tell me your trade and I'll size up the risk.
 
 # ---------------------------------------------------------------- settings and Vortex's presence
 def token() -> str | None:
+    """The owner's own Vortex: its personal channel (the Admin ask), plus public jobs while VORTEX_PUBLIC_ON_OWNER_TOKEN is on."""
     from app.security.credentials import resolve
 
     return resolve("vortex_assist_token")
 
 
+def customer_token() -> str | None:
+    """The customer Vortex worker (Kiwi Services, 2026-12-17): public jobs only, never an owner job."""
+    from app.security.credentials import resolve
+
+    return resolve("vortex_customer_token")
+
+
+def public_on_owner() -> bool:
+    """Transitional (default on): the owner's token also takes public jobs, until the Spark's customer worker exists."""
+    from app.config.settings import get_settings
+
+    return bool(getattr(get_settings(), "vortex_public_on_owner_token", True))
+
+
+CUSTOMER_SEEN = "vortex_customer_seen"  # ex_settings: when the customer worker last long-polled
+
+
 def config(db: Session) -> dict[str, Any]:
     """The owner's settings. On by default only once a token is set (an explicit on/off wins)."""
     c = (signals.settings(db).strategies or {}).get("vortex_assist") or {}
-    has_token = bool(token())
+    has_token = bool(token() or customer_token())
     on = c.get("on")
     out = {k: int(c.get(k, v)) for k, v in DEFAULTS.items()}
     st = db.get(TsAssistState, 1)
@@ -78,14 +96,42 @@ def config(db: Session) -> dict[str, Any]:
             "last_seen": seen.isoformat() if seen else None}
 
 
-def mark_seen(db: Session, now: datetime | None = None) -> None:
+def mark_seen(db: Session, now: datetime | None = None, who: str = "owner") -> None:
+    now = now or utcnow()
+    if who == "customer":
+        from app.models.exchange import ExSetting
+
+        row = db.get(ExSetting, CUSTOMER_SEEN)
+        if row is None:
+            db.add(ExSetting(key=CUSTOMER_SEEN, value={"at": now.isoformat()}, updated_at=now))
+        else:
+            row.value, row.updated_at = {"at": now.isoformat()}, now
+        return
     st = get_or_create(db, TsAssistState, lambda: TsAssistState(id=1))
-    st.last_seen_at = now or utcnow()
+    st.last_seen_at = now
+
+
+def owner_online(db: Session, now: datetime | None = None) -> bool:
+    """The owner's own Vortex long-polled recently (the Admin ask waits only for it)."""
+    st = db.get(TsAssistState, 1)
+    return bool(st and st.last_seen_at and (now or utcnow()) - _aware(st.last_seen_at) <= SEEN_WINDOW)
+
+
+def customer_online(db: Session, now: datetime | None = None) -> bool:
+    from app.models.exchange import ExSetting
+
+    row = db.get(ExSetting, CUSTOMER_SEEN)
+    at = (row.value or {}).get("at") if row is not None else None
+    try:
+        return bool(at) and (now or utcnow()) - _aware(datetime.fromisoformat(at)) <= SEEN_WINDOW
+    except ValueError:
+        return False
 
 
 def online(db: Session, now: datetime | None = None) -> bool:
-    st = db.get(TsAssistState, 1)
-    return bool(st and st.last_seen_at and (now or utcnow()) - _aware(st.last_seen_at) <= SEEN_WINDOW)
+    """Someone who may take PUBLIC jobs (trade checks, committee calls) is around: the customer worker, or the owner's Vortex
+    while VORTEX_PUBLIC_ON_OWNER_TOKEN is on."""
+    return customer_online(db, now) or (public_on_owner() and owner_online(db, now))
 
 
 def _aware(d: datetime) -> datetime:

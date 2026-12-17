@@ -423,10 +423,10 @@ async def vortex_ask(payload: VortexAskIn, request: Request, db: DbSession) -> d
 
     if not assist.token():
         raise HTTPException(status.HTTP_409_CONFLICT, "Vortex has no token yet: set one under Settings below, and the same value in Vortex's .env.")
-    if not assist.online(db):
+    if not assist.owner_online(db):  # only the owner's own Vortex takes an ask (audience "owner"), never the customer worker
         raise HTTPException(status.HTTP_409_CONFLICT, "Vortex is away: it hasn't asked for work in the last few minutes. Start it on the PC and try again.")
     job = remote.create(db, role="owner", tier=payload.tier, system=ASK_SYSTEM, prompt=payload.question.strip(), schema=None,
-                        max_tokens=1500 if payload.tier == "deep" else 800, temperature=0.4)
+                        max_tokens=1500 if payload.tier == "deep" else 800, temperature=0.4, audience="owner")
     signals.audit(db, _actor(db, request), "vortex_ask", None, job=job.public_id, tier=payload.tier)
     db.commit()
     started = time.monotonic()

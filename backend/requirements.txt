@@ -21,6 +21,8 @@ telethon>=1.45,<2
 # Pokémon Portfolio: photo uploads (multipart), image checks / thumbnails / metadata stripping, private S3-compatible bucket
 python-multipart>=0.0.20
 pillow>=11
+# Kiwi VPN setup page: the WireGuard config as a QR code (pure Python)
+segno>=1.6
 boto3>=1.35
 
 # testing

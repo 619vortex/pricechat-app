@@ -106,7 +106,7 @@ from app.models.alerts import OwnerAlert, OwnerAlertSettings  # noqa: E402,F401
 from app.models.desktop import MemberDesktopCode
 from app.models.newsdesk import NdEvent, NdPost, NdRenderJob, NdSettings, NdStory, NdTelegramPost, NdTelegramSettings, NdValidation, NdFeedback, NdStoryline, NdReaderReading, NdReaderImport
 from app.models.trending import TtPost, TtSettings, TtSignal, TtTopic  # noqa: E402,F401
-from app.models.vpn import VpnAccount, VpnBrowser, VpnDevice, VpnPayment, VpnServer, VpnServerCheck, VpnSettings, VpnSupportReport, VpnTrialClaim, VpnTrialSignal  # noqa: E402,F401
+from app.models.vpn import VpnAccount, VpnBrowser, VpnDevice, VpnPayment, VpnServer, VpnServerCheck, VpnSettings, VpnSupportReport, VpnTrialClaim, VpnTrialSignal, VpnSetupToken, VpnActiveDay, VpnTgEvent  # noqa: E402,F401
 from app.models.perf_indexes import PERF_INDEXES  # noqa: E402,F401  (hot-query indexes, migration 0090)
 from app.models.committee import CmBacktest, CmLlmJob, CmOutcome, CmPaperTrade, CmRun, CmUsage  # noqa: E402,F401
 from app.models.kalshi import KalshiBot, KalshiLink, KalshiReport  # noqa: E402,F401
@@ -124,3 +124,4 @@ from app.models.finance import FinCost, FinWallet  # noqa: E402,F401  (Admin ›
 from app.models.pulse import PlCandidate, PlDecision, PlPost, PlState, PlSubscriber  # noqa: E402,F401  (Telegram Pulse 0146)
 from app.models.ai_consent import TgAiConsent, TgAiConsentEvent  # noqa: E402,F401  (Community AI consent 0147)
 from app.models.growth_center import GcJoin, GcLesson, GcLink, GcSalt, GcSignup, GcVisit, GcVisitor  # noqa: E402,F401  (Growth Center, measurement only, 0150)
+from app.models.kiwi import KiwiActiveDay, KiwiEvent, KiwiNotify, KiwiUsage  # noqa: E402,F401  (Kiwi Services 0152)

@@ -22,6 +22,7 @@ const BrandManagerPage = lazy(() => import("./pages/brand/BrandManager").then((m
 const ShortMarketPage = lazy(() => import("./pages/shortmarket/ShortMarket").then((m) => ({ default: m.ShortMarketPage })));
 const RealmAdminPage = lazy(() => import("./pages/RealmAdmin").then((m) => ({ default: m.RealmAdminPage })));
 const VpnAdminPage = lazy(() => import("./pages/VpnAdmin").then((m) => ({ default: m.VpnAdminPage })));
+const KiwiServicesAdminPage = lazy(() => import("./pages/KiwiServicesAdmin").then((m) => ({ default: m.KiwiServicesAdminPage })));
 const TelegramTradingPage = lazy(() => import("./pages/TelegramTradingPage").then((m) => ({ default: m.TelegramTradingPage })));
 const TerminalPage = lazy(() => import("./pages/terminal/TerminalPage").then((m) => ({ default: m.TerminalPage })));
 const XIntelPage = lazy(() => import("./pages/terminal/XIntelPage").then((m) => ({ default: m.XIntelPage })));
@@ -72,6 +73,7 @@ export function AdminApp() {
             <Route path="rank-rewards" element={<CommunityHub />} />
             <Route path="realm" element={<RealmAdminPage />} />
             <Route path="vpn" element={<VpnAdminPage />} />
+            <Route path="kiwi-services" element={<KiwiServicesAdminPage />} />
             <Route path="intelligence" element={<IntelShadowPage />} />
             <Route path="vortex" element={<VortexPage />} />
             <Route path="finance" element={<FinanceAdminPage />} />

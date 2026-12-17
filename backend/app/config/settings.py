@@ -142,6 +142,14 @@ class Settings(BaseSettings):
     # only Passports linked to a Telegram account that is in the community group; everyone: every signed-in Passport.
     vpn_free_scope: str = Field("community", pattern="^(community|everyone)$")
     vpn_community_group: str = ""  # the group checked; empty = predictions_group (@thepricechat)
+    # Kiwi VPN in the Telegram bot (app/vpn/tg.py, owner 2026-12-17): off = the old /vpn text (config links, never a key in
+    # Telegram) | preview = the /vpn dashboard for the owner and VPN testers only, the daily promo to the owner's private chat |
+    # live = everyone, the promo in the community group.
+    vpn_telegram_mode: str = Field("off", pattern="^(off|preview|live)$")
+    vpn_promo_utc_hour: int = Field(14, ge=0, le=23)  # the vpn.promo job posts once a day from this UTC hour
+    vpn_promo_min_users: int = Field(0, ge=0)  # fewer registered members than this: the promo card shows no numbers
+    # Kiwi Services in the bot (owner 2026-12-17, app/kiwi/): off | preview (the owner and VPN testers) | live (everyone)
+    kiwi_services_mode: str = Field("off", pattern="^(off|preview|live)$")
     # The website's chat bubble: a read-only preview of the PUBLIC Telegram group (first names only). Off = no bubble.
     website_chat_enabled: bool = True
     # Private S3-compatible bucket (Railway bucket: endpoint, region, key id, secret, name), named after the retired card
@@ -195,6 +203,11 @@ class Settings(BaseSettings):
     tiktok_client_secret: SecretStr | None = None
     # Vortex trade checks (/help <trade>): the bearer Vortex (the owner's home AI) uses on /api/vortex/*. Set in Admin › Trading OS.
     vortex_assist_token: SecretStr | None = None
+    # Customer Vortex jobs (Kiwi Services, 2026-12-17): this token claims only PUBLIC jobs (trade checks, AI Committee calls), never the
+    # owner's own Admin ask. While VORTEX_PUBLIC_ON_OWNER_TOKEN is on (until the Spark's customer worker runs) the owner's token
+    # also takes public jobs, as today.
+    vortex_customer_token: SecretStr | None = None
+    vortex_public_on_owner_token: bool = True
     # Hyperliquid bot closes (manual close, /closeall, the emergency close of a position without a stop): the IOC limit's distance
     # from the mark. Reduce-only, so a wide bound can't open or flip a position; too tight and a close in a fast market isn't filled.
     trading_close_slippage: float = Field(0.03, ge=0.005, le=0.1)  # TRADING_CLOSE_SLIPPAGE

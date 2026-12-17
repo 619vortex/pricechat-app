@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import { AlertsGoNowhere, VpnAdminPage, type VpnOverview } from "./VpnAdmin";
+import { AlertsGoNowhere, TelegramLaunch, VpnAdminPage, type VpnOverview, type VpnTelegramReport } from "./VpnAdmin";
 
 /** TEST FIXTURES only: a fake Kiwi VPN admin API. No real agents, tokens or certificates. */
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -445,5 +445,47 @@ describe("VPN admin: owner alerts that go nowhere", () => {
     await flush();
     expect(calls.some((c) => c.startsWith("POST /api/system/alerts/test"))).toBe(true);
     expect(container.textContent).toMatch(/Test alert sent/);
+  });
+});
+
+describe("VPN admin: Telegram launch", () => {
+  const days = Array.from({ length: 14 }, (_, i) => ({ day: `2026-12-${String(4 + i).padStart(2, "0")}`, registrations: i === 13 ? 2 : 0, via_bot: i === 13 ? 2 : 0, active: i === 13 ? 1 : 0 }));
+  const report = (over: Partial<VpnTelegramReport> = {}): VpnTelegramReport => ({
+    mode: "preview", open: true, community_free: true, cap: { monthly_cap_gb: 50, cap_set: true, warning: null },
+    registered: { total: 2, eligible: 2, via_bot: 2, per_day: days },
+    active: { dau: 1, wau: 1, mau: 1, connected_now: 1 },
+    bandwidth: { month: "2026-12", total_bytes: 4e9, servers: [{ id: 1, name: "Nuremberg", country_code: "DE", public: true, online: true, status: "healthy", devices: 1, capacity: 250, live: 1, traffic_month_bytes: 4e9, traffic_included_gb: 20000, traffic_share: 0.0002 }] },
+    fleet: { advice: ["only 1 healthy public server(s): one more failure leaves members without a fallback"] },
+    promo: { posts: 3, last_day: "2026-12-17" }, clicks: { total: 3, by_src: { promo: 1, group: 1, command: 1 } },
+    funnel: { clicked: 2, registered: 2, first_setup: 1, first_connect: 1, click_to_registered: 1, registered_to_connected: 0.5 }, ...over,
+  });
+
+  it("shows real usage, the 14 days, the funnel and the servers", async () => {
+    serve(() => [200, report()]);
+    const { container } = render(<TelegramLaunch />);
+    await flush();
+    expect(calls).toEqual(["GET /api/vpn/admin/telegram"]);
+    const t = container.textContent ?? "";
+    expect(t).toMatch(/Preview · you and testers only/);
+    expect(t).toMatch(/Registered2/); expect(t).toMatch(/Used it today1/); expect(t).toMatch(/Connected now1/);
+    expect(t).toMatch(/promo 1 · group 1 · command 1/); expect(t).toMatch(/50% of registered/); expect(t).toMatch(/Promo posts3/);
+    expect(t).toMatch(/Nuremberg/); expect(t).toMatch(/4\.0 GB of 20,000 GB/); expect(t).toMatch(/one more failure/);
+    expect(container.querySelectorAll(".vpna-day")).toHaveLength(14);
+  });
+
+  it("warns when the monthly cap isn't set", async () => {
+    serve(() => [200, report({ mode: "live", cap: { monthly_cap_gb: 0, cap_set: false, warning: "Monthly data cap not set (Admin › Kiwi VPN): members have no limit. The bot shows 50 GB." } })]);
+    render(<TelegramLaunch />);
+    await flush();
+    expect(screen.getByRole("alert").textContent).toMatch(/cap not set/);
+    expect(screen.getByText("Live · everyone")).toBeTruthy();
+  });
+
+  it("is a tab on the Kiwi VPN page", async () => {
+    serve((key) => (key.endsWith("/telegram") ? [200, report()] : [200, overview()]));
+    render(<MemoryRouter><VpnAdminPage /></MemoryRouter>);
+    await flush();
+    await open(/Telegram/);
+    expect(calls.some((c) => c === "GET /api/vpn/admin/telegram")).toBe(true);
   });
 });

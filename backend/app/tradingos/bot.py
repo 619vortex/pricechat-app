@@ -677,6 +677,31 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
         return
     if throttle and cmd in TRADE_LIMITED and await _trade_limited(raw, chat_id, user_id):
         return
+    if cmd == "/services" or (cmd == "/start" and not group and len(parts) > 1 and parts[1].lower().startswith("services")):
+        from app.kiwi import registry as kiwi_registry  # Kiwi Services (app/kiwi/tg.py, KIWI_SERVICES_MODE)
+        from app.kiwi import tg as kiwi_tg
+
+        src = "command" if cmd == "/services" else kiwi_tg.parse_start(parts[1])
+        if src is not None:
+            if group:
+                if kiwi_registry.mode() == "live":
+                    await kiwi_tg.group_reply(db, raw, chat_id, reply_to)
+                    return
+            elif kiwi_registry.open_for(db, user_id):
+                await kiwi_tg.open_menu(db, raw, chat_id, user_id, src)
+                return
+    if cmd == "/vpn" or (cmd == "/start" and not group and len(parts) > 1):  # Kiwi VPN in the bot (app/vpn/tg.py, VPN_TELEGRAM_MODE)
+        from app.vpn import tg as vpn_tg
+
+        src = "command" if cmd == "/vpn" else vpn_tg.parse_start(parts[1])
+        if src is not None:
+            if group:
+                if vpn_tg.mode() == "live":
+                    await vpn_tg.group_reply(db, raw, chat_id, reply_to)
+                    return
+            elif vpn_tg.open_for(db, user_id):
+                await vpn_tg.open_dashboard(db, raw, chat_id, user_id, src)
+                return
     if cmd not in PUBLIC | PRIVATE:
         if not group:  # in groups an unknown command is usually another bot's: stay quiet
             await client.send_message(chat_id, f"🤔 I don't know {esc(cmd)} yet. /help lists what I do.", html=True)
@@ -703,6 +728,17 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
             except Exception:  # noqa: BLE001 - never blocks the welcome
                 db.rollback()
         text_, btns = onboarding(db, starter)  # no Hyperliquid pitch or sign-up button any more (owner, 2026-12-08)
+        from app.vpn import tg as vpn_tg
+
+        from app.kiwi import registry as kiwi_registry
+
+        kiwi_row = []
+        if vpn_tg.open_for(db, user_id):  # Kiwi VPN, once it's open (VPN_TELEGRAM_MODE)
+            kiwi_row.append({"text": "🥝 Get VPN", "callback_data": "vpn:open:menu"})
+        if kiwi_registry.open_for(db, user_id):  # Kiwi Services, once open (KIWI_SERVICES_MODE)
+            kiwi_row.append({"text": "🥝 Kiwi Services", "callback_data": "svc:menu"})
+        if kiwi_row:
+            btns = [*btns, kiwi_row]
         await client.send_message(chat_id, text_, btns, html=True)
         return
     committee = cmd in COMMITTEE or (cmd == "/risk" and len(parts) > 1)  # "/risk BTC": the committee; "/risk": your limits
@@ -1006,8 +1042,9 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
 
 
 async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, words: list[str]) -> str | None:
-    """/vpn in the member's private chat: their Kiwi VPN devices. `/vpn add <name> [server]` creates one and sends its
-    WireGuard config as a .conf document (shown once, never stored); `/vpn delete <id>` removes one."""
+    """/vpn in the member's private chat while VPN_TELEGRAM_MODE is off (or for anyone outside the preview): their Kiwi VPN
+    devices as text. `/vpn add <name> [server]` sends a one-time setup link (app/vpn/setup.py): the config, with its private
+    key, is made on that page and never sent in Telegram (owner, 2026-12-17). `/vpn delete <id>` removes one."""
     from app.security.rate_limit import LIMITS
     from app.vpn import service as vpn
 
@@ -1020,7 +1057,7 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
     sub = words[0].lower() if words else ""
     if sub in ("add", "new", "create"):
         if not view["eligible"]:
-            return esc(view["reason"] or "Kiwi VPN isn't available.")
+            return esc(view["reason"] or "KiwiVPN isn't available.")
         rest = words[1:]
         online = [s for s in view["servers"] if s["online"]]
         server = None
@@ -1032,23 +1069,25 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
                 rest = rest[:-1]
         if server is None:
             if not online:
-                return "No Kiwi VPN server is online right now. Try again later."
+                return "No KiwiVPN server is online right now. Try again later."
             server = next((s for s in online if s.get("recommended")), None) or min(online, key=lambda s: (s["load"], s["id"]))
+        from app.vpn import setup as vpn_setup
+
         name = " ".join(rest) or "phone"
+        platform = "ios" if any(w in name.lower() for w in ("iphone", "ipad", "ios")) else "android"
         try:
-            await asyncio.to_thread(vpn.device_precheck, db, m, name, server["id"])  # refused for free, before the rate limit (audit M1)
+            name = vpn.clean_name(name)
+            await asyncio.to_thread(vpn.device_precheck, db, m, name, server["id"])  # refused before the rate limit (audit M1)
         except vpn.VpnError as e:
             return esc(str(e))
-        if LIMITS["vpn_device"].hit(str(m.id)) is not None:
-            return "Too many new devices. Please wait a few minutes."
-        try:
-            dev, config, filename = await asyncio.to_thread(vpn.create_device, db, m, name, server["id"], False, None, "bot")
-        except vpn.VpnError as e:
-            return esc(str(e))
-        await client.send_document(chat_id, config.encode(), filename, html=True,
-                                   caption=(f"🛡 <b>{esc(dev.name)}</b> · {esc(server['name'])}\nImport this file in the free WireGuard app. "
-                                            "It's shown once and holds your private key: keep it to yourself. Lost it? /vpn delete "
-                                            f"{dev.id}, then add a new one."))
+        if LIMITS["vpn_setup_link"].hit(str(user_id)) is not None:
+            return "Too many setup links. Please wait a few minutes."
+        url, row = vpn_setup.create(db, vpn.account_of(db, m), platform, server["id"], name=name)
+        db.commit()
+        await client.send_message(chat_id, (f"🥝 <b>{esc(row.device_name)}</b> · {esc(server['name'])}\nOpen this link on the device, press "
+                                            "🔐 Get my config and import it in the WireGuard app. It works once, for 15 minutes. "
+                                            "No config or key is ever sent here."),
+                                  [[{"text": "🔐 Get my config", "url": url}]], html=True)
         return None
     if sub in ("delete", "remove", "del"):
         if len(words) < 2 or not words[1].lstrip("#").isdigit():
@@ -1058,9 +1097,9 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
         except vpn.VpnError as e:
             return esc(str(e))
         return "Device deleted."
-    lines = ["🛡 <b>Kiwi VPN</b>"]
+    lines = ["🛡 <b>KiwiVPN</b>"]
     if not view["eligible"]:
-        lines.append(esc(view["reason"] or "Kiwi VPN isn't available."))
+        lines.append(esc(view["reason"] or "KiwiVPN isn't available."))
     names = {s["id"]: s["name"] for s in view["servers"]}
     for d in view["devices"]:
         seen = d["last_handshake"][:16].replace("T", " ") + " UTC" if d["last_handshake"] else "never connected"
@@ -1075,8 +1114,8 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
         use = view.get("usage") or {}
         if use.get("paused_until"):
             lines.append(f"⏸ Paused: you've used this month's data. It resumes on {use['paused_until'][:10]} (UTC).")
-        lines.append("/vpn add phone (recommended server) · /vpn add laptop 2 (server 2)\n/vpn delete 3 · Get the free WireGuard app, "
-                     "then import the file I send.")
+        lines.append("/vpn add phone (recommended server) · /vpn add iphone 2 (server 2)\n/vpn delete 3 · Get the WireGuard app, "
+                     "then open the setup link I send.")
     return "\n".join(lines)
 
 
@@ -2015,6 +2054,22 @@ MENU_GAME = {"gummy": [("gummy", "See GUMMY and take care of him"), ("league", "
              "baked": [("baked", "See BAKED and take care of him"), ("league", "GUMMY VS BAKED: this week's score"),
                        ("rules", "The group rules"), ("help", "What I do here")]}
 _menu_set = False
+MENU_VPN = ("vpn", "🥝 Get VPN · KiwiVPN for Price Chat members")
+MENU_SERVICES = ("services", "🥝 Kiwi Services · VPN and more, one account")
+
+
+def private_menu() -> list[tuple[str, str]]:
+    """MENU_PRIVATE, with "🥝 Get VPN" once Kiwi VPN is live in the bot (VPN_TELEGRAM_MODE=live), before /help. Once Kiwi Services
+    is live (KIWI_SERVICES_MODE=live) that slot is "🥝 Kiwi Services" instead (KiwiVPN is its first button; the menu stays at 12
+    entries, the QA cap). /vpn and the welcome's "🥝 Get VPN" button keep working either way."""
+    from app.kiwi import registry as kiwi_registry
+    from app.vpn import tg as vpn_tg
+
+    if kiwi_registry.mode() == "live":
+        return [*MENU_PRIVATE[:-1], MENU_SERVICES, MENU_PRIVATE[-1]]
+    if vpn_tg.mode() != "live":
+        return MENU_PRIVATE
+    return [*MENU_PRIVATE[:-1], MENU_VPN, MENU_PRIVATE[-1]]
 
 
 def menu_chats(db: Session | None) -> list[tuple[list[tuple[str, str]], int | str]]:
@@ -2056,8 +2111,8 @@ async def ensure_menu(client: Any, db: Session | None = None) -> None:
     global _menu_set
     if _menu_set:
         return
-    await client.set_commands(MENU_PRIVATE, "default")
-    await client.set_commands(MENU_PRIVATE, "all_private_chats")
+    await client.set_commands(private_menu(), "default")
+    await client.set_commands(private_menu(), "all_private_chats")
     await client.set_commands(MENU_GROUP, "all_group_chats")
     for menu, chat in menu_chats(db):
         try:

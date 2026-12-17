@@ -652,7 +652,84 @@ function Support() {
   );
 }
 
-type Tab = "overview" | "servers" | "customers" | "payments" | "support";
+
+/** GET /api/vpn/admin/telegram (backend app/vpn/launch.py): Kiwi VPN's launch in the Telegram bot. Active users are accounts the sync saw
+    really using the VPN (new bytes or a fresh handshake), never bot opens. */
+export type VpnTelegramReport = {
+  mode: "off" | "preview" | "live"; open: boolean; community_free: boolean;
+  cap: { monthly_cap_gb: number; cap_set: boolean; warning: string | null };
+  registered: { total: number; eligible: number; via_bot: number; per_day: { day: string; registrations: number; via_bot: number; active: number }[] };
+  active: { dau: number; wau: number; mau: number; connected_now: number };
+  bandwidth: { month: string; total_bytes: number; servers: { id: number; name: string; country_code: string; public: boolean; online: boolean; status: string | null;
+    devices: number | null; capacity: number; live: number | null; traffic_month_bytes: number; traffic_included_gb: number; traffic_share: number | null }[] };
+  fleet: { advice?: string[] } & Record<string, unknown>;
+  promo: { posts: number; last_day: string | null };
+  clicks: { total: number; by_src: Record<string, number> };
+  funnel: { clicked: number; registered: number; first_setup: number; first_connect: number; click_to_registered: number | null; registered_to_connected: number | null };
+};
+const pct = (x: number | null) => (x === null ? "–" : `${Math.round(x * 100)}%`);
+const MODE_TEXT = { off: "Off · the old /vpn text", preview: "Preview · you and testers only", live: "Live · everyone" } as const;
+
+export function TelegramLaunch() {
+  const r = useApi(() => request<VpnTelegramReport>("/vpn/admin/telegram"), 60_000);
+  const d = r.data;
+  if (r.failure) return <ApiErrorBanner error={r.failure} />;
+  if (!d) return <Loading />;
+  const most = Math.max(1, ...d.registered.per_day.map((x) => Math.max(x.registrations, x.active)));
+  return (
+    <div className="stack">
+      <Card title="Telegram launch" actions={<Badge tone={d.mode === "live" ? "good" : d.mode === "preview" ? "warn" : "neutral"}>{MODE_TEXT[d.mode]}</Badge>}>
+        {d.cap.warning && <p className="vpna-warn" role="alert">{d.cap.warning}</p>}
+        {!d.open && <p className="vpna-warn">Kiwi VPN is closed: nobody but you and testers can connect.</p>}
+        <div className="stats">
+          <Stat label="Registered" value={d.registered.total} hint={`${d.registered.eligible} in the group · ${d.registered.via_bot} via the bot`} />
+          <Stat label="Used it today" value={d.active.dau} tone={d.active.dau > 0 ? "good" : "neutral"} />
+          <Stat label="7 days" value={d.active.wau} />
+          <Stat label="30 days" value={d.active.mau} />
+          <Stat label="Connected now" value={d.active.connected_now} tone={d.active.connected_now > 0 ? "good" : "neutral"} />
+          <Stat label="Data this month" value={trafficText(d.bandwidth.total_bytes)} />
+        </div>
+      </Card>
+      <Card title="Last 14 days">
+        <div className="vpna-days" aria-label="Registrations and active users per day">
+          {d.registered.per_day.map((x) => (
+            <div key={x.day} className="vpna-day" title={`${x.day}: ${x.registrations} registered (${x.via_bot} via the bot), ${x.active} active`}>
+              <span className="vpna-bar vpna-bar-reg" style={{ height: `${(x.registrations / most) * 100}%` }} />
+              <span className="vpna-bar vpna-bar-act" style={{ height: `${(x.active / most) * 100}%` }} />
+              <span className="vpna-day-label">{x.day.slice(8)}</span>
+            </div>
+          ))}
+        </div>
+        <p className="muted small">Green: new registrations. Lime: members who really used the VPN that day.</p>
+      </Card>
+      <Card title="Funnel">
+        <div className="stats">
+          <Stat label="Opened from a link or /vpn" value={d.funnel.clicked} hint={Object.entries(d.clicks.by_src).map(([k, v]) => `${k} ${v}`).join(" · ") || "no clicks yet"} />
+          <Stat label="Registered" value={d.funnel.registered} hint={`${pct(d.funnel.click_to_registered)} of them`} />
+          <Stat label="Set up a device" value={d.funnel.first_setup} />
+          <Stat label="First connection" value={d.funnel.first_connect} hint={`${pct(d.funnel.registered_to_connected)} of registered`} />
+          <Stat label="Promo posts" value={d.promo.posts} hint={d.promo.last_day ? `last ${d.promo.last_day}` : "none yet"} />
+        </div>
+      </Card>
+      <Card title="Servers">
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Server</th><th>Health</th><th>Devices / capacity</th><th>Connected now</th><th>Data this month</th></tr></thead>
+          <tbody>{d.bandwidth.servers.map((x) => (
+            <tr key={x.id}>
+              <td>{x.name} <span className="muted small">{x.country_code}{x.public ? "" : " · not public"}</span></td>
+              <td><Badge tone={x.status === "healthy" ? "good" : x.status === "degraded" ? "warn" : "bad"}>{x.status ?? (x.online ? "online" : "offline")}</Badge></td>
+              <td>{x.devices ?? 0} / {x.capacity}</td>
+              <td>{x.live ?? 0}</td>
+              <td>{trafficText(x.traffic_month_bytes, x.traffic_included_gb)}</td>
+            </tr>))}</tbody>
+        </table></div>
+        {(d.fleet.advice ?? []).map((a) => <p key={a} className="vpna-warn small">{a}</p>)}
+      </Card>
+    </div>
+  );
+}
+
+type Tab = "overview" | "telegram" | "servers" | "customers" | "payments" | "support";
 
 /** Server offline / full / bandwidth alerts and backup alerts reach the owner only through the owner-alert Telegram chat.
     When none is set they go nowhere (2026-10-22..11-12: 21 failed backups reached only the logs), so say it here, loudly. */
@@ -694,7 +771,7 @@ export function VpnAdminPage() {
           <Stat label="Servers online" value={`${d.servers.filter((x) => x.online).length} / ${d.servers.length}`}
                 tone={d.servers.some((x) => x.enabled && !x.online) ? "warn" : "good"} />
         </div>
-        <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ key: "overview", label: "Overview" }, { key: "servers", label: `Servers (${d.servers.length})` },
+        <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ key: "overview", label: "Overview" }, { key: "telegram", label: "Telegram" }, { key: "servers", label: `Servers (${d.servers.length})` },
           { key: "customers", label: "People" }, { key: "payments", label: "Payments" }, { key: "support", label: "Support" }]} />
         {tab === "overview" && <>
           {!d.servers.some((x) => x.online) && (
@@ -722,6 +799,7 @@ export function VpnAdminPage() {
         </Card>
         <AddServer onAdded={r.reload} />
         </>}
+        {tab === "telegram" && <TelegramLaunch />}
         {tab === "support" && <Support />}
         {tab === "customers" && <Customers payments={d.settings.payments_enabled} onChanged={r.reload} />}
         {tab === "payments" && <>

@@ -1251,6 +1251,34 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         finally:
             await client.aclose()
 
+    async def vpn_promo(ctx: JobContext) -> dict[str, Any]:
+        """Kiwi VPN's daily promo (app/vpn/promo.py): at most once per UTC day, live in the community group, preview to the owner."""
+        from app.vpn import promo
+
+        if promo.mode() == "off":
+            raise JobSkipped("VPN_TELEGRAM_MODE is off")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram is not configured")
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return {"promo": await promo.run(ctx.db, client, ctx.now)}
+        finally:
+            await client.aclose()
+
+    async def kiwi_notify(ctx: JobContext) -> dict[str, Any]:
+        """Kiwi Services Notify me (app/kiwi/notify.py): one message per subscriber when a service opens; preview: the owner only."""
+        from app.kiwi import notify, registry
+
+        if registry.mode() == "off":
+            raise JobSkipped("KIWI_SERVICES_MODE is off")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram is not configured")
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return {"notify": await notify.run(ctx.db, client, ctx.now)}
+        finally:
+            await client.aclose()
+
     async def vpn_reconcile(ctx: JobContext) -> dict[str, Any]:
         """Kiwi VPN: a lost webhook mustn't lose a payment (app/vpn/billing.py). Does nothing until there are keys and an unfinished payment."""
         import asyncio
@@ -1286,6 +1314,10 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 3600, vpn_reminders, initial_delay_seconds=400, timeout_seconds=240),
         JobSpec("vpn.sync", "Kiwi VPN: server sync", "Every 5 min: reads each VPN server's agent (online, handshakes, this month's bytes), re-adds members' missing peers, removes peers nobody owns and revokes devices of members who no longer qualify (rank dropped, banned). No traffic logs",
                 300, vpn_sync, initial_delay_seconds=100, timeout_seconds=240),
+        JobSpec("vpn.promo", "Kiwi VPN: daily promo", "Every 10 min, posts at most once per UTC day from VPN_PROMO_UTC_HOUR (default 14:00): one branded card with real numbers (registered members, members who used Kiwi VPN today) and a Get VPN button. VPN_TELEGRAM_MODE live: the community group; preview: the owner's private chat; off: nothing",
+                600, vpn_promo, initial_delay_seconds=420, timeout_seconds=120),
+        JobSpec("kiwi.notify", "Kiwi Services: Notify me", "Every 2 min: when a Kiwi service opens, exactly one message to each member who tapped Notify me (25 a run). KIWI_SERVICES_MODE preview: the owner only; off: nothing",
+                120, kiwi_notify, initial_delay_seconds=450, timeout_seconds=90),
         JobSpec("vpn.community", "Kiwi VPN: community check", "Every 10 min, while free access is for community members (VPN_FREE_SCOPE=community): asks Telegram whether each member with Kiwi VPN devices is still in the community group, once every 6 hours each (getChatMember on their own linked Telegram id only; no member list is read or kept). The sync uses the stored answer. Telegram down: the last answer stays",
                 600, vpn_community, initial_delay_seconds=80, timeout_seconds=240),
         JobSpec("system.alerts", "Owner alerts", "Every 10 min: tells the owner on Telegram (Settings › Background jobs › Owner alerts) when a Brand Manager TikTok account is expired or disconnected while AUTO is on, or Brand Manager stops publishing by itself (AUTO blocked or failing, videos past their posting time, failed sends); failing jobs are reported as they happen",

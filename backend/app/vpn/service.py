@@ -62,10 +62,11 @@ PAID_UNAVAILABLE = "Your free trial has ended. The $9.99 plan isn't available ye
 TRIAL_ENDED = "Your free trial has ended. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
 TIME_ENDED = "Your Kiwi VPN time has run out. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
 # free for the community (app/vpn/community.py): what a Passport outside it is told, by where it stands
-COMMUNITY_LINK = "Free Kiwi VPN is for Price Chat community members: link Telegram in your Passport and join {group}."
-COMMUNITY_JOIN = "Free Kiwi VPN is for Price Chat community members: join {group} with the Telegram account linked to your Passport."
+# (no "free" in what members read: owner, 2026-12-17)
+COMMUNITY_LINK = "Kiwi VPN is for Price Chat community members: link Telegram in your Passport and join {group}."
+COMMUNITY_JOIN = "Kiwi VPN is for Price Chat community members: join {group} with the Telegram account linked to your Passport."
 COMMUNITY_CHECKING = "Checking your community membership…"
-COMMUNITY_PASSPORT = "Free Kiwi VPN is for Price Chat community members. Sign in with a Kiwi Passport linked to Telegram."
+COMMUNITY_PASSPORT = "Kiwi VPN is for Price Chat community members. Sign in with a Kiwi Passport linked to Telegram."
 KEEP_LAPSED = timedelta(days=30)
 Who = Member | VpnAccount
 
@@ -1392,6 +1393,17 @@ def _usage(dev: VpnDevice, peer: dict[str, Any], month: str) -> None:
         dev.last_handshake = coarse(hs)
 
 
+def _used(dev: VpnDevice, peer: dict[str, Any], month: str, used: set[int], today: str) -> None:
+    """_usage, and the account goes into `used` when this read shows it really in use today: new bytes, or a handshake newer
+    than the last one seen, on this UTC day (the daily active users: app/vpn/launch.py)."""
+    before = (dev.rx_bytes + dev.tx_bytes) if dev.usage_month == month else 0
+    hs = dev.last_handshake
+    _usage(dev, peer, month)
+    fresh = dev.last_handshake is not None and dev.last_handshake != hs and _aware(dev.last_handshake).date().isoformat() == today  # type: ignore[union-attr]
+    if dev.rx_bytes + dev.tx_bytes > before or fresh:
+        used.add(dev.account_id)
+
+
 def _sync_state(db: Session, acct: VpnAccount, r: Rules, now: datetime, enabled: bool) -> str:
     """access(), and also "closed": Admin has closed the VPN, so everyone but the owner, testers and the store reviewer is off until it opens. Their devices are kept."""
     state = access(db, acct, r, now)
@@ -1408,7 +1420,7 @@ def _keep_off(state: str, acct: VpnAccount, now: datetime) -> bool:
 
 def _sync_browsers(db: Session, agent: node.NodeClient, browsers: list[VpnBrowser], accounts: dict[int, VpnAccount], r: Rules,
                    users: dict[str, dict[str, int]], states: dict[int, str], out: dict[str, Any], now: datetime,
-                   off: set[int] | frozenset[int] = frozenset()) -> None:
+                   off: set[int] | frozenset[int] = frozenset(), used: set[int] | None = None) -> None:
     """Make the proxy's logins match: active accounts under their data cap are on it; out of time or over the cap, off and kept; blocked, gone."""
     month, cap = _month(now), settings(db).monthly_cap_gb * GB
     wanted: set[str] = set()
@@ -1426,6 +1438,8 @@ def _sync_browsers(db: Session, agent: node.NodeClient, browsers: list[VpnBrowse
                 b.rx_bytes += rx - b.rx_counter if rx >= b.rx_counter else rx  # a smaller counter: the proxy restarted
                 b.tx_bytes += tx - b.tx_counter if tx >= b.tx_counter else tx
                 b.rx_counter, b.tx_counter, b.last_active = rx, tx, coarse(now)
+                if used is not None and (rx > 0 or tx > 0):
+                    used.add(b.account_id)
         if state != "active" and not _keep_off(state, acct, now):
             db.delete(b)  # blocked or banned, or out of time for too long; its login goes with the unknown ones below
             out["revoked"] += 1
@@ -1499,7 +1513,8 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
             out["online"] = True
             peer_count, live = len(st["peers"]), health.live_peers(st["peers"], now)
             peers = {p["public_key"]: p for p in st["peers"]}
-            month = now.strftime("%Y-%m")
+            month, today = now.strftime("%Y-%m"), now.date().isoformat()
+            used: set[int] = set()  # accounts really using the VPN on this server in this read (vpn_active_days)
             ours: set[str] = set()
             states: dict[int, str] = {}
             devices = list(db.scalars(select(VpnDevice).where(VpnDevice.server_id == server.id)))
@@ -1522,7 +1537,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                     ours.add(dev.public_key)
                     peer = peers.get(dev.public_key)
                     if peer is not None:
-                        _usage(dev, peer, month)
+                        _used(dev, peer, month, used, today)
                         try:
                             agent.delete_peer(dev.public_key)
                             out["suspended"] += 1
@@ -1533,7 +1548,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                     ours.add(dev.public_key)
                     peer = peers.get(dev.public_key)
                     if peer is not None:
-                        _usage(dev, peer, month)
+                        _used(dev, peer, month, used, today)
                         try:
                             agent.delete_peer(dev.public_key)
                             out["suspended"] += 1
@@ -1555,7 +1570,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                 peer = peers.get(dev.public_key)
                 if _paused(dev, now):  # over the monthly cap: its peer stays off the node until the month rolls over
                     if peer is not None:
-                        _usage(dev, peer, month)
+                        _used(dev, peer, month, used, today)
                         try:
                             agent.delete_peer(dev.public_key)
                         except node.NodeError:
@@ -1570,7 +1585,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                     except node.NodeError:
                         out["errors"] += 1
                     continue
-                _usage(dev, peer, month)
+                _used(dev, peer, month, used, today)
                 out["updated"] += 1
             for key in peers.keys() - ours:  # peers nobody here owns (a deleted device whose DELETE failed, ...)
                 try:
@@ -1579,7 +1594,11 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                 except node.NodeError:
                     out["errors"] += 1
             if server.proxy_host:
-                _sync_browsers(db, agent, browsers, accounts, r, st["proxy_users"], states, out, now, off_browsers)
+                _sync_browsers(db, agent, browsers, accounts, r, st["proxy_users"], states, out, now, off_browsers, used)
+            if used:
+                from app.vpn import launch
+
+                launch.mark_active(db, used, now)  # never raises: metrics can't break the sync
     except node.NodeError as e:
         _unreachable(server, e)
         out["error"] = str(e)

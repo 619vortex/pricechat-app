@@ -216,7 +216,8 @@ class TelegramBotClient:
 
     async def send_document(self, chat_id: int | str, content: bytes, filename: str, caption: str = "", html: bool = False,
                             mime: str = "text/plain") -> dict[str, Any]:
-        """A small generated file (Kiwi VPN: a member's WireGuard .conf, only ever in their private chat with the bot)."""
+        """A small generated file. Never a Kiwi VPN config: those hold a private key and go only through the one-time setup page
+        (app/vpn/setup.py, owner 2026-12-17)."""
         data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html)}
         if html:
             data["parse_mode"] = "HTML"
