@@ -858,7 +858,7 @@ def test_market_family_investigates_every_move_recomputes_it_and_keeps_the_licen
     assert e["fact_gate"] == "pass" and e["fact_check"]["ok"] and {r["method"] for r in e["fact_check"]["numbers"]} <= {"recipe", "label"}
     assert any(r["key"] == "z" and r["method"] == "recipe" for r in e["fact_check"]["numbers"])  # the z itself is recomputed from source
     assert e["licence"] == "blocked" and e["rights_missing"] == ["ecb"] and e["licence_status"] == {"ecb": "awaiting owner confirmation"}
-    assert "Price Chat Research · Source: ECB · Catalyst: ECB" in e["x_text"]
+    assert "Price Chat Research · Source: ECB (Price Chat calculations) · Catalyst: ECB" in e["x_text"]
     # Hyperliquid: detected, investigated, and still blocked by the licence gate exactly like today
     b = ev["px:BTC:close"]
     assert b["rights_missing"] == ["hyperliquid"] and "Hyperliquid" in b["text"] and b["catalyst"]["status"] in ("verified", "none confirmed")

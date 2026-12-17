@@ -81,7 +81,7 @@ SOURCES: dict[str, Source] = {s.name: s for s in (
     # Official non-U.S. and multilateral sources (anomaly lane, 2026-12-17: licensing.md). Terms cleared (commercial_ok) but NOT owner-
     # confirmed: settings.confirmed_data_sources decides publication (strictest wins), so findings from them stay blocked until the owner
     # adds them there.
-    Source("ecb", "ECB", "https://www.ecb.europa.eu/services/disclaimer/html/index.en.html", True, "Source: ECB",
+    Source("ecb", "ECB", "https://www.ecb.europa.eu/services/disclaimer/html/index.en.html", True, "Source: ECB (Price Chat calculations)",
            "ECB Data Portal (data-api.ecb.europa.eu), keyless: euro reference exchange rates (EXR, daily, set around 14:10 CET, since 1999) "
            "and the key policy rates (FM). Terms: 'users... may make free use of the information... When such information is distributed "
            "or reproduced, it must appear accurately and the ECB must be cited as the source'; say so when the data were modified. "
@@ -90,7 +90,7 @@ SOURCES: dict[str, Source] = {s.name: s for s in (
            "Commodity Price Data (the Pink Sheet), monthly averages since 1960, keyless xlsx: CC BY 4.0 ('copy, modify and distribute data "
            "in any format for any purpose, including commercial use'); credit 'Source: The World Bank' and add 'modified' when changed. "
            "Slow-moving context (monthly), not breaking news. Collector: growth.official.WorldBankCollector"),
-    Source("oecd", "OECD", "https://www.oecd.org/en/about/terms-conditions.html", True, "Source: OECD",
+    Source("oecd", "OECD", "https://www.oecd.org/en/about/terms-conditions.html", True, "Source: OECD (Price Chat adaptation, not an official OECD view)",
            "OECD Data Explorer SDMX API, keyless: 'You can extract from, download, copy, adapt, print, distribute, share and embed Data for "
            "any purpose, even for commercial use' (terms of 15 March 2024; content since 1 July 2024 CC BY 4.0). Third-party data inside "
            "OECD datasets are excluded, so only the OECD's own Composite Leading Indicators are collected (CPI is national statistics "
