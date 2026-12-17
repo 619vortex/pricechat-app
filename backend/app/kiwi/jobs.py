@@ -293,6 +293,39 @@ def resolve(db: Session, job_id: str, meta: dict[str, Any], file: bytes | None, 
     return job
 
 
+MAX_RELEASES = 3  # a worker may hand one job back this many times (owner priority), then it fails "unavailable"
+
+
+def release(db: Session, job_id: str, worker_id: str, now: datetime | None = None) -> KiwiJob:
+    """Contract v1.1: the lease holder hands a claimed, NOT started job back (e.g. the Spark's owner needs the machine). The job goes
+    back to the queue keeping its place (created_at); the claim does not count as an attempt and nothing is billed. Past MAX_RELEASES
+    the job fails ("unavailable") and is returned so the caller can tell its owner. NotFound: unknown, or not leased to this worker.
+    Conflict: already resolved. The release count lives in `error` ("released:N") while the job is open; resolve() overwrites it."""
+    now = now or utcnow()
+    job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
+    if job is None or job.status == "expired":
+        raise NotFound(job_id)
+    if job.status in ("done", "failed"):
+        raise Conflict(job_id)
+    if job.status != "leased" or not worker_id or job.worker_id != worker_id:
+        raise NotFound(job_id)
+    n = releases(job) + 1
+    if n > MAX_RELEASES:
+        job.status, job.error, job.finished_at, job.lease_until = "failed", "unavailable", now, None
+    else:
+        job.status, job.worker_id, job.lease_until = "queued", "", None
+        job.attempts = max(0, (job.attempts or 0) - 1)
+        job.error = f"released:{n}"
+    db.flush()
+    return job
+
+
+def releases(job: KiwiJob) -> int:
+    e = job.error or ""
+    tail = e.split(":", 1)[1] if e.startswith("released:") else ""
+    return int(tail) if tail.isdigit() else 0
+
+
 def _int(v: Any) -> int | None:
     try:
         return max(0, min(int(v), 2_000_000_000)) if v is not None and not isinstance(v, bool) else None

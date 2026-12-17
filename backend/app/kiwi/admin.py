@@ -238,7 +238,7 @@ def worker_view(db: Session, now: datetime | None = None) -> dict[str, Any]:
              "owner_token_refused": "pass",  # enforced in code: /api/kiwi/worker/* accepts the customer token only
              "pull_only": "pass"}  # Price Chat never calls the Spark
     return {"online": any(w["online"] for w in ws), "online_kinds": sorted(jobs.online_kinds(db, now)), "accept_kinds": jobs.wanted_kinds(db),
-            "workers": [{k: w.get(k) for k in ("worker_id", "version", "at", "age_s", "online", "secure", "kinds", "models", "gpu", "security")}
+            "workers": [{k: w.get(k) for k in ("worker_id", "version", "at", "age_s", "online", "secure", "kinds", "models", "gpu", "security", "resources")}
                         for w in ws],
             "price_chat_checks": local}
 

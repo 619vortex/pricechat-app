@@ -62,7 +62,8 @@ export type JobStats = { service: string; kind: string; name: string; today: num
   blocked_7d: number; model: string | null };
 export type Check = "pass" | "warn" | "fail";
 export type WorkerHeartbeat = { worker_id: string; version: string; at: string; age_s: number; online: boolean; secure: boolean; kinds: string[];
-  models: Record<string, string>; gpu: Record<string, string | number | boolean>;
+  models: Record<string, string>; gpu: Record<string, string | number | boolean | null>;
+  resources?: Record<string, string | number | boolean | null>;
   security: { passed: boolean; checked_at: string; checks: Record<string, Check>; summary: string } };
 export type WorkerView = { online: boolean; online_kinds: string[]; accept_kinds: string[]; workers: WorkerHeartbeat[];
   price_chat_checks: Record<string, Check> };
@@ -101,6 +102,7 @@ export function WorkerPanel({ w }: { w: WorkerView }) {
           <p className="small">v{x.version || "?"} · last heartbeat {Math.round(x.age_s)} s ago · kinds: {x.kinds.join(", ") || "none"}</p>
           <p className="small">Models: {Object.entries(x.models).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}</p>
           <p className="small">GPU: {String(x.gpu.name ?? "—")}{x.gpu.util_pct != null ? ` · ${x.gpu.util_pct}% busy` : ""}{x.gpu.mem_used_mb != null ? ` · ${x.gpu.mem_used_mb} MB used` : ""}</p>
+          <p className="small">Resources: {resourcesLine(x.resources)}</p>
           <p className="small">Security: {x.security.summary || "—"}{x.security.checked_at ? ` (checked ${x.security.checked_at})` : ""}</p>
           <ul aria-label={`Security checks of ${x.worker_id}`}>{Object.entries(x.security.checks).map(([k, v]) => <li key={k}>{words(k)} <CheckBadge v={v} /></li>)}</ul>
         </div>
@@ -502,4 +504,12 @@ export function KiwiServicesAdminPage() {
       </>}
     </div>
   );
+}
+
+/** The worker's measured resources (contract v1.1). Unmeasured readings stay "not reported"; an old worker sends none. */
+export function resourcesLine(r?: Record<string, string | number | boolean | null>): string {
+  if (!r || Object.keys(r).length === 0) return "not reported";
+  const state = r.state === "paused" ? `paused (${r.paused_reason ?? "owner priority"})` : r.state === "heavy_held" ? "heavy jobs held" : String(r.state ?? "ok");
+  const mem = typeof r.mem_available_mb === "number" ? `${(r.mem_available_mb / 1024).toFixed(1)} GB free` : "free memory not reported";
+  return `${state} · ${mem}`;
 }

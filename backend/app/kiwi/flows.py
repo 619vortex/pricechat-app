@@ -53,6 +53,7 @@ SORRY = {
     "not_found": "🔎 I couldn't find that company at the SEC. Check the ticker (e.g. AAPL) and try again. Nothing was used from your allowance.",
     "timeout": "😓 Sorry, that took too long on our side. Please try again. Nothing was used from your allowance.",
     "no_worker": "😓 Sorry, {name} is busy or offline right now. Please try again in a few minutes. Nothing was used from your allowance.",
+    "unavailable": "😓 Sorry, {name} is busy right now. Please try again in a few minutes. Nothing was used from your allowance.",
 }
 SORRY_ANY = "😓 Sorry, something went wrong on our side. Please try again. Nothing was used from your allowance."
 INTRO = {
