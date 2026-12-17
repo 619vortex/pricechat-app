@@ -69,3 +69,12 @@ Compatible additions only; a worker that follows the contract above needs none o
 - The file's real type is checked from its first bytes: PNG/JPEG for images; OGG (voice message), MP3 or WAV (audio file).
 - Cost = $ per GPU-hour (Admin) x gpu_seconds; tokens are recorded but not priced for work on the Spark. No price set = no cost.
 - Testing without the Spark: backend/scripts/kiwi_fake_worker.py (canned answers; never against production).
+
+## v1.1 (2026-12-17): owner priority and measured resources
+
+- `POST /api/kiwi/worker/jobs/{id}/release` with body `{"worker_id": "...", "reason": "..."}` (reason ≤120 characters). Only the lease holder may call it, and only for a claimed job it has NOT started.
+  - Returns `200 {"ok": true, "requeued": true}`: the job goes back to the queue and keeps its place. The claim does not count as an attempt and nothing is billed.
+  - After 3 releases the job fails with "unavailable" and the customer is told "busy right now, nothing used": `200 {"ok": true, "requeued": false}`.
+  - `404`: unknown job, or not leased to this worker. `409`: already resolved.
+- Heartbeat: a new optional field `resources`, holding flat measured readings (`state`: ok | paused | heavy_held, `paused_reason`, `mem_available_mb`, PSI, ...). Nested objects are dropped.
+- In `gpu` and `resources`, `null` means "could not measure". It is stored as null and never as the text "None", and Admin shows "not reported".
