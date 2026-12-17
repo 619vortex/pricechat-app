@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { locate } from "../components/nav";
-import { KiwiServicesAdminPage, funnelText, type KiwiReport } from "./KiwiServicesAdmin";
+import { KiwiServicesAdminPage, JobsPanel, WorkerPanel, costText, funnelText, secs, type JobStats, type KiwiReport, type WorkerView } from "./KiwiServicesAdmin";
 
 /** TEST FIXTURES only: a fake Kiwi Services admin API. */
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -23,7 +23,18 @@ const report = (): KiwiReport => ({
   notify: { ai: { waiting: 4, sent: 0 } },
   health: [{ service: "vpn", name: "KiwiVPN", status: "available", built: true, state: "up", up: 2, servers: 2 }],
   vortex: { customer_token_set: false, customer_online: false, public_on_owner_token: true },
+  jobs: [job()],
+  worker: worker(),
 });
+const job = (over: Partial<JobStats> = {}): JobStats => ({ service: "ai", kind: "ai.chat", name: "AI Assistant", today: 2, d7: 5, ok_7d: 4, failed_7d: 1,
+  expired_7d: 0, open: 0, success_rate: 0.8, p50_ms: 8421, p95_ms: 12000, queue_p50_ms: 300, total_p50_ms: 9000, gpu_seconds_7d: 31.6,
+  tokens_7d: 4000, cost_7d: null, unpriced_7d: 4, price_set: false, limit_hits_7d: 3, blocked_7d: 1, model: "gemma3:12b", ...over });
+const worker = (over: Partial<WorkerView> = {}): WorkerView => ({ online: true, online_kinds: ["ai.chat"], accept_kinds: ["ai.chat"],
+  price_chat_checks: { customer_token_set: "pass", tokens_distinct: "pass" },
+  workers: [{ worker_id: "spark-kiwi-1", version: "1.0.0", at: "2026-12-17T10:00:00Z", age_s: 12, online: true, secure: true, kinds: ["ai.chat"],
+    models: { "ai.chat": "gemma3:12b" }, gpu: { name: "GB10", util_pct: 12, mem_used_mb: 1234 },
+    security: { passed: true, checked_at: "2026-12-17T10:00:00Z", summary: "all checks passed", checks: { no_inbound_ports: "pass", owner_data_mounted: "fail" } } }],
+  ...over });
 
 let calls: string[] = [];
 function serve(handler: (key: string) => [number, unknown]) {
@@ -65,6 +76,56 @@ describe("Admin › Kiwi Services", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await flush();
     expect(calls.some((c) => c.startsWith("PUT /api/kiwi/admin/settings") && c.includes('"ai":{"limit":5,"period":"day"}'))).toBe(true);
+  });
+
+  it("shows the Spark worker: online, heartbeat, kinds, models, GPU and each security check", () => {
+    const { container } = render(<WorkerPanel w={worker()} />);
+    const text = container.textContent ?? "";
+    expect(text).toMatch(/Online/);
+    expect(text).toMatch(/last heartbeat 12 s ago/);
+    expect(text).toMatch(/ai\.chat gemma3:12b/);
+    expect(text).toMatch(/GPU: GB10 · 12% busy · 1234 MB used/);
+    const checks = screen.getByLabelText("Security checks of spark-kiwi-1").textContent ?? "";
+    expect(checks).toMatch(/no inbound ports\s*pass/);
+    expect(checks).toMatch(/owner data mounted\s*fail/);
+    expect(screen.getByLabelText("Price Chat checks").textContent).toMatch(/tokens distinct\s*pass/);
+  });
+
+  it("says plainly when no worker has been heard from", () => {
+    const { container } = render(<WorkerPanel w={worker({ online: false, online_kinds: [], workers: [] })} />);
+    expect(container.textContent).toMatch(/Offline/);
+    expect(container.textContent).toMatch(/No heartbeat yet/);
+  });
+
+  it("shows per-service jobs, timings, GPU and an honest cost", () => {
+    const { container } = render(<JobsPanel jobs={[job(), job({ service: "images", name: "Images", price_set: true, cost_7d: 0.0123, success_rate: null, p50_ms: null })]} />);
+    const rows = Array.from(container.querySelectorAll("tbody tr")).map((r) => r.textContent ?? "");
+    expect(rows[0]).toMatch(/AI Assistant25/);
+    expect(rows[0]).toMatch(/80%8\.4 s12\.0 s0\.3 s31\.6no price set31gemma3:12b/);
+    expect(rows[1]).toMatch(/—/);
+    expect(rows[1]).toMatch(/\$0\.0123/);
+    expect(secs(null)).toBe("—");
+    expect(costText(job({ price_set: true, cost_7d: null }))).toBe("—");
+  });
+
+  it("previews a built AI service and asks before making it public", async () => {
+    const r = report();
+    r.settings.handlers = ["account", "vpn", "ai", "sec", "images", "audio"];
+    r.settings.statuses.sec = "preview";
+    serve((key) => (key.startsWith("PUT") ? [200, r.settings] : [200, r]));
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<KiwiServicesAdminPage />);
+    await flush();
+    expect(screen.getAllByRole("button", { name: "Preview" })).toHaveLength(3);
+    fireEvent.click(screen.getAllByRole("button", { name: "Preview" })[0]);
+    await flush();
+    expect(calls.some((c) => c.startsWith("PUT /api/kiwi/admin/settings") && c.includes('"status":{"ai":"preview"}') && !c.includes("confirm_public"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Make public" }));
+    await flush();
+    expect(confirm).toHaveBeenCalled();
+    expect(calls.some((c) => c.includes('"status":{"sec":"available"},"confirm_public":true'))).toBe(true);
+    expect(screen.getAllByText("Preview").length).toBeGreaterThan(0);  // the sec badge
   });
 
   it("formats a funnel", () => {

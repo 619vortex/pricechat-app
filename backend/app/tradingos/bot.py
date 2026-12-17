@@ -690,6 +690,12 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
             elif kiwi_registry.open_for(db, user_id):
                 await kiwi_tg.open_menu(db, raw, chat_id, user_id, src)
                 return
+            elif cmd == "/services" and kiwi_registry.mode() != "off":  # in the menu for everyone, open to the preview only
+                from app.vpn import tg as vpn_tg
+
+                vpn_line = " KiwiVPN is open already: /vpn" if vpn_tg.open_for(db, user_id) else ""
+                await raw.send_message(chat_id, "🥝 <b>Kiwi Services</b> are opening soon for Price Chat members." + vpn_line, html=True)
+                return
     if cmd == "/vpn" or (cmd == "/start" and not group and len(parts) > 1):  # Kiwi VPN in the bot (app/vpn/tg.py, VPN_TELEGRAM_MODE)
         from app.vpn import tg as vpn_tg
 
@@ -2054,22 +2060,25 @@ MENU_GAME = {"gummy": [("gummy", "See GUMMY and take care of him"), ("league", "
              "baked": [("baked", "See BAKED and take care of him"), ("league", "GUMMY VS BAKED: this week's score"),
                        ("rules", "The group rules"), ("help", "What I do here")]}
 _menu_set = False
-MENU_VPN = ("vpn", "🥝 Get VPN · KiwiVPN for Price Chat members")
-MENU_SERVICES = ("services", "🥝 Kiwi Services · VPN and more, one account")
+MENU_VPN = ("vpn", "🥝 KiwiVPN · private browsing for members")
+MENU_SERVICES = ("services", "🥝 Kiwi Services · all Kiwi tools, one account")
+# Taken out of the private "/" menu to make room for /services and /vpn (owner 2026-12-17: both in the menu, QA cap 12). Each still
+# answers when typed: /leaderboard is one tap away under /stats and stays in the group menu, where Market Battles are played.
+MENU_PRIVATE_DROPPED = ("leaderboard",)
 
 
 def private_menu() -> list[tuple[str, str]]:
-    """MENU_PRIVATE, with "🥝 Get VPN" once Kiwi VPN is live in the bot (VPN_TELEGRAM_MODE=live), before /help. Once Kiwi Services
-    is live (KIWI_SERVICES_MODE=live) that slot is "🥝 Kiwi Services" instead (KiwiVPN is its first button; the menu stays at 12
-    entries, the QA cap). /vpn and the welcome's "🥝 Get VPN" button keep working either way."""
+    """MENU_PRIVATE, plus "/services" (Kiwi Services, the main entry) and "/vpn" (KiwiVPN directly) before /help as soon as either
+    KIWI_SERVICES_MODE or VPN_TELEGRAM_MODE is on (preview or live). To stay at the QA cap of 12, MENU_PRIVATE_DROPPED leave the
+    private menu then (they still work when typed). Someone outside a preview who types /services is told it opens soon; /vpn
+    answers everyone (the dashboard, or the plain device list outside the preview)."""
     from app.kiwi import registry as kiwi_registry
     from app.vpn import tg as vpn_tg
 
-    if kiwi_registry.mode() == "live":
-        return [*MENU_PRIVATE[:-1], MENU_SERVICES, MENU_PRIVATE[-1]]
-    if vpn_tg.mode() != "live":
+    if kiwi_registry.mode() == "off" and vpn_tg.mode() == "off":
         return MENU_PRIVATE
-    return [*MENU_PRIVATE[:-1], MENU_VPN, MENU_PRIVATE[-1]]
+    base = [x for x in MENU_PRIVATE if x[0] not in MENU_PRIVATE_DROPPED]
+    return [*base[:-1], MENU_SERVICES, MENU_VPN, base[-1]]
 
 
 def menu_chats(db: Session | None) -> list[tuple[list[tuple[str, str]], int | str]]:

@@ -44,7 +44,7 @@ DEFAULT_ALLOWANCES: dict[str, dict[str, dict[str, Any]]] = {
 }
 COST_KEYS = ("gpu_usd_per_hour", "usd_per_mtok_in", "usd_per_mtok_out", "vpn_server_usd_month", "vpn_included_tb")
 NO_TEXT = {"prompt", "text", "question", "answer", "message", "content", "input", "output", "caption", "reply", "query", "body"}
-META_WORDS = {"model", "kind", "reason", "format", "source", "lang"}  # the only keys whose short string values are kept
+META_WORDS = {"model", "kind", "reason", "format", "source", "lang", "error", "job"}  # the only keys whose short string values are kept
 EVENT_KINDS = ("click", "view", "registered", "notify_on", "notify_off", "notify_sent", "limit", "plus_interest", "promo_post")
 
 
@@ -231,9 +231,10 @@ def check(db: Session, member: Member, service: str, units: float = 1, now: date
 
 def consume(db: Session, member: Member | None, service: str, units: float = 1, unit_kind: str = "", outcome: str = "ok", *,
             tg_user_id: int | None = None, gpu_seconds: float = 0.0, tokens_in: int = 0, tokens_out: int = 0,
-            meta: dict[str, Any] | None = None, now: datetime | None = None) -> KiwiUsage:
+            meta: dict[str, Any] | None = None, now: datetime | None = None, gpu_only: bool = False) -> KiwiUsage:
     """Write one ledger row (the caller commits). An "ok" row also marks the member genuinely active today for this service; a
-    "limited" row is a limit hit. meta keeps short scalar facts only, never the request's text."""
+    "limited" row is a limit hit. meta keeps short scalar facts only, never the request's text. gpu_only: work on our own GPU (the
+    Spark): priced by $ per GPU-hour alone (token prices are for hosted models); the tokens are still recorded."""
     if service not in registry.TOOLS:
         raise ValueError(f"Unknown service: {service}.")
     if outcome not in OUTCOMES:
@@ -246,7 +247,7 @@ def consume(db: Session, member: Member | None, service: str, units: float = 1, 
     if tokens_out:
         clean["tokens_out"] = int(tokens_out)
     row = KiwiUsage(member_id=member.id if member is not None else None, tg_user_id=tg_user_id, service=service, units=float(units),
-                    unit_kind=(unit_kind or "")[:16], cost_usd=price(db, gpu_seconds, tokens_in, tokens_out), gpu_seconds=float(gpu_seconds),
+                    unit_kind=(unit_kind or "")[:16], cost_usd=price(db, gpu_seconds) if gpu_only else price(db, gpu_seconds, tokens_in, tokens_out), gpu_seconds=float(gpu_seconds),
                     outcome=outcome, created_at=now, meta=clean or None)
     db.add(row)
     if outcome == "ok" and member is not None:

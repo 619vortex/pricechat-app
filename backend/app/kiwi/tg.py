@@ -4,6 +4,10 @@ caption), edited in place. Callbacks "svc:*" (64 bytes at most):
   svc:menu          the menu                       svc:o:<key>   open a service (KiwiVPN: its dashboard; others: Coming Soon)
   svc:n:<key>       Notify me on / off             svc:acct      My Account          svc:hist   Usage history
   svc:act           activate (group check + Passport, the same path as Kiwi VPN)          svc:plus   "Tell me about Kiwi Plus"
+  svc:new:ai        AI Assistant: a new chat (forgets the conversation)      svc:m   the menu, from under a result (kept)
+
+Step 2: the AI services (ai, sec, images, audio) open their input screen (app/kiwi/flows.py) for whoever may use them: "available"
+for everyone, "preview" for the owner and Kiwi VPN testers only (Coming Soon for everyone else). Any other button leaves the service.
 
 Entry points: /services, /start services, /start services_<src> (a click event with its source), the private /start welcome's
 button and the bot menu. Nothing here opens a service that isn't built (registry.HANDLERS) and nothing is sold.
@@ -53,8 +57,9 @@ def start_url(db: Session, src: str) -> str:
 
 
 def usable(db: Session, key: str, uid: int) -> bool:
-    """Open for this person: the service is available (registry, with its handler) and, for KiwiVPN, the bot's VPN is open to them."""
-    if not registry.available(db, key):
+    """Open for this person: the service is available (or in preview and they are a preview user; registry, with its handler) and,
+    for KiwiVPN, the bot's VPN is open to them."""
+    if not registry.usable_by(db, key, uid):
         return False
     if key == "vpn":
         from app.vpn import tg as vpn_tg
@@ -128,7 +133,7 @@ def account_screen(db: Session, uid: int, now: datetime | None = None) -> Screen
         if k == "vpn":
             continue
         s = registry.BY_KEY[k]
-        if registry.available(db, k):
+        if usable(db, k, uid):
             chk = ledger.check(db, member, k, 0, now)
             lines.append(f"{s.emoji} {s.name}: {chk['used']:g} of {chk['limit']} {s.unit}" if chk["limit"] else f"{s.emoji} {s.name}: open")
         else:
@@ -241,6 +246,10 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
         await client.answer_callback(cq.get("id"), "One moment, please.")
         return
     chat_id, mid, photo = chat["id"], msg.get("message_id"), bool(msg.get("photo"))
+    if parts[0] in ("new", "m") and not photo:  # a button under an AI result: the result stays, a new card comes below it
+        mid = None
+    if parts[0] == "m":
+        parts = ["menu"]
     toast = ""
     key = parts[1] if len(parts) > 1 else ""
     if parts[0] == "o" and key == "vpn" and usable(db, "vpn", uid):
@@ -252,7 +261,21 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
                 pass
         await vpn_tg.open_dashboard(db, client, chat_id, uid, "services")
         return
-    if parts[0] == "o" and key in registry.TOOLS:
+    if not (parts[0] == "o" and key in registry.KINDS) and parts[0] != "new":
+        from app.kiwi import flows
+
+        flows.leave(uid)  # any other button leaves an AI service (and forgets its chat)
+    if parts[0] == "o" and key in registry.KINDS and usable(db, key, uid):
+        from app.kiwi import flows
+
+        ledger.event(db, "view", uid, service=key, src="menu")
+        screen = flows.open_screen(db, uid, key)
+    elif parts[0] == "new" and usable(db, "ai", uid):
+        from app.kiwi import flows
+
+        screen = flows.new_chat_screen(db, uid)
+        toast = "🆕 New chat"
+    elif parts[0] == "o" and key in registry.TOOLS:
         ledger.event(db, "view", uid, service=key, src="menu")
         screen = soon_screen(db, key, uid)
     elif parts[0] == "n" and key in registry.TOOLS:

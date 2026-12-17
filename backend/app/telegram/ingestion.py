@@ -100,6 +100,7 @@ class TelegramIngestor:
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
+        self._kiwi_inputs: list[tuple[int, int, str]] = []  # Kiwi AI services: (private chat, user, text), never stored
         self._comedy_replies: list[tuple[int, int, int]] = []  # (group, user, replied-to message)
         self._gw_starts: list[tuple] = []  # (private chat, user[, ggfriend|ggforget])  # GUMMY Welcome: (private chat, user) who opened t.me/<bot>?start=gw
         self._gw_msgs: list[tuple[int, int, int, str]] = []  # GUMMY Welcome: (group chat, user, message id, text) stored this batch
@@ -186,6 +187,7 @@ class TelegramIngestor:
             cbs = [u["callback_query"] for u in access_updates if "callback_query" in u]
             await self._sign_in_answers([c for c in cbs if str(c.get("data") or "").startswith(TELEGRAM_CONFIRM_PREFIX)])
             await self._trading_os([c for c in cbs if not str(c.get("data") or "").startswith(TELEGRAM_CONFIRM_PREFIX)])
+            await self._kiwi_services()
             if len(updates) < 100 and until - time.monotonic() < 1:
                 break
 
@@ -325,6 +327,15 @@ class TelegramIngestor:
                          getattr(parsed, "message_id", None), parsed.chat.username, parsed.author_name))
             report.ignored_other += 1
             return
+        if (person and not fc and parsed.chat.chat_type == "private" and not parsed.edited and parsed.text.strip()
+                and not parsed.text.strip().startswith("/") and self._kiwi_awaiting(parsed.author_id)):
+            # Kiwi AI services (app/kiwi/flows.py): the person is inside AI Assistant / Company Research / Images / Audio, so this
+            # private message is its input (handled after the commit; never stored as a message)
+            self._kiwi_inputs.append((parsed.chat.chat_id, parsed.author_id, parsed.text.strip()[:4000]))
+            report.ignored_other += 1
+            return
+        if person and parsed.chat.chat_type == "private" and parsed.text.strip().startswith("/"):
+            self._kiwi_leave(parsed.author_id)  # any /command leaves a Kiwi AI service (and forgets its chat)
         if person and (fc or parsed.text.strip().startswith("/")):
             from app.tradingos.bot import PUBLIC, is_ours
 
@@ -418,6 +429,34 @@ class TelegramIngestor:
         if parsed.as_channel:
             return ("delete", parsed.chat.chat_id, parsed.message_id)
         return (kind, parsed.chat.chat_id, parsed.author_id, parsed.author_name, parsed.message_id, seen)
+
+    def _kiwi_awaiting(self, user_id: int) -> bool:
+        try:
+            from app.kiwi import flows
+
+            return flows.awaiting(int(user_id))
+        except Exception:  # noqa: BLE001 - never stops a message from being handled
+            return False
+
+    def _kiwi_leave(self, user_id: int) -> None:
+        try:
+            from app.kiwi import flows
+
+            flows.leave(int(user_id))
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _kiwi_services(self) -> None:
+        """Kiwi AI services: the inputs seen in this batch, after its commit (app/kiwi/flows.py). The text is never logged."""
+        from app.kiwi import flows
+
+        pending, self._kiwi_inputs = self._kiwi_inputs, []
+        for chat_id, user_id, text in pending:
+            try:
+                await flows.handle_text(self.db, self.client, chat_id, user_id, text)
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Kiwi service input not handled (%s)", type(exc).__name__)
 
     def _pulse_awaiting(self, user_id: int) -> bool:
         try:

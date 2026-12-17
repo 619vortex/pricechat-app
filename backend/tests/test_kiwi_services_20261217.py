@@ -72,7 +72,7 @@ def svc_preview(monkeypatch: pytest.MonkeyPatch, live: None) -> None:  # noqa: F
     monkeypatch.setattr(get_settings(), "kiwi_services_mode", "preview", raising=False)
 
 
-def future_handler(monkeypatch: pytest.MonkeyPatch, key: str = "ai") -> None:
+def future_handler(monkeypatch: pytest.MonkeyPatch, key: str = "video") -> None:
     """A service built in a later step: its handler registered in code."""
     monkeypatch.setitem(registry.HANDLERS, key, f"app.future.{key}")
 
@@ -89,7 +89,7 @@ def test_mode_default_off_and_services_in_the_menu_order(db: Session) -> None:
 
 
 def test_only_a_service_with_a_handler_can_be_available(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("ai", "sec", "images", "video", "audio", "docs", "stocks"):
+    for key in ("video", "docs", "stocks"):  # ai, sec, images and audio are built since step 2 (test_kiwi_ai_20261217.py)
         with pytest.raises(registry.StatusError, match="isn't built"):
             registry.set_status(db, key, "available")
     with pytest.raises(registry.StatusError):
@@ -100,10 +100,10 @@ def test_only_a_service_with_a_handler_can_be_available(db: Session, monkeypatch
     assert registry.status(db, "vpn") == "soon"
     registry.set_status(db, "vpn", "available")
     # a stored "available" with no handler (e.g. after a rollback) is still shown as coming soon: never advertised as working
-    registry.save(db, status={"ai": "available"})
-    assert registry.status(db, "ai") == "soon"
+    registry.save(db, status={"video": "available"})
+    assert registry.status(db, "video") == "soon"
     future_handler(monkeypatch)
-    assert registry.status(db, "ai") == "available"
+    assert registry.status(db, "video") == "available"
 
 
 # --- the menu ---------------------------------------------------------------------------------------------------------------
@@ -316,8 +316,7 @@ def test_notify_sends_exactly_one_message_when_a_service_opens(db: Session, svc_
     db.commit()
     t = KTG()
     assert run(notify.run(db, t, pause=0)) == "sent 0"  # still coming soon: nothing
-    future_handler(monkeypatch)
-    registry.set_status(db, "ai", "available")
+    registry.save(db, status={"ai": "available"})  # public (Admin's guard for AI services: test_kiwi_ai_20261217.py)
     db.commit()
     assert run(notify.run(db, t, pause=0)) == "sent 1" and t.last[1] == OWNER_UID  # preview: the owner only
     assert t.last[2].startswith("🧠 <b>AI Assistant</b> is open now.") and t.last[3][0][0]["callback_data"] == "svc:o:ai"
@@ -352,14 +351,13 @@ def test_promo_rotates_vpn_and_services_rests_on_sunday_and_never_repeats(db: Se
         posted.append(out)
     assert posted[6] == "rest day: no post" and posted[13] == "rest day: no post"  # Sundays
     slots = [re.match(r"posted (\w+)", p).group(1) for p in posted if p.startswith("posted")]
-    assert slots[:6] == ["vpn", "services", "vpn", "services", "vpn", "services"]
+    assert slots == ["vpn", "services"] * 6  # eight variants per slot since step 2: no skipped day (60 days: test_kiwi_promo_20261217.py)
     captions = [x[2] for x in t.out if x[0] == "photo"]
-    assert len(captions) == len(set(captions)) == 6  # three variants per slot; never the same caption within 14 days
-    assert all(p == "every caption was posted in the last 14 days: no post today" for p in posted[7:13])
+    assert len(captions) == len(set(captions)) == 12  # never the same caption within 14 days
     svc = next(x for x in t.out if x[0] == "photo" and "Kiwi Services" in x[2])
     assert svc[3] == [[{"text": "🥝 Explore Services", "url": "https://t.me/cryptopricechatbot?start=services_promo"}]]
     assert "KiwiVPN is open now" in captions[1] and "free" not in " ".join(captions).lower()
-    assert db.scalar(select(func.count()).select_from(KiwiEvent).where(KiwiEvent.kind == "promo_post")) == 6
+    assert db.scalar(select(func.count()).select_from(KiwiEvent).where(KiwiEvent.kind == "promo_post")) == 12
 
 
 def test_promo_numbers_are_kiwi_numbers_or_none(db: Session, svc_live: None, fake: FakeNode, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -405,7 +403,7 @@ def test_cards_use_the_canonical_mascot() -> None:
 def test_bot_menu_and_welcome(db: Session, svc_live: None) -> None:
     menu = bot.private_menu()
     cmds = [c for c, _ in menu]
-    assert cmds[-2:] == ["services", "help"] and len(menu) <= 12 and "vpn" not in cmds
+    assert cmds[-3:] == ["services", "vpn", "help"] and len(menu) == 12 and "leaderboard" not in cmds  # owner 12-17: both in the menu
     t = KTG()
     run(bot.handle_command(db, t, UID, UID, "/start"))
     assert [b["text"] for b in t.last[3][-1]] == ["🥝 Get VPN", "🥝 Kiwi Services"]
@@ -420,9 +418,9 @@ def test_admin_report_and_settings(client: TestClient, db: Session, svc_live: No
     d = r.json()
     assert {"settings", "registered", "active", "services", "vpn", "cost", "limits", "promo", "notify", "health", "vortex"} <= set(d)
     assert len(d["registered"]["per_day"]) == 14 and d["active"] == {"dau": 0, "wau": 0, "mau": 0}
-    assert d["cost"]["has_data"] is False and [f["slot"] for f in d["promo"]["funnel"]] == ["vpn", "services"]
-    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == ["account", "vpn"]
-    r = client.put("/api/kiwi/admin/settings", json={"status": {"ai": "available"}})
+    assert d["cost"]["has_data"] is False and [f["slot"] for f in d["promo"]["funnel"]] == ["vpn", "services", "ai"]
+    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == ["account", "ai", "audio", "images", "sec", "vpn"]
+    r = client.put("/api/kiwi/admin/settings", json={"status": {"video": "available"}})
     assert r.status_code == 400 and "isn't built" in r.json()["detail"]
     r = client.put("/api/kiwi/admin/settings", json={"allowances": {"member": {"ai": {"limit": 5, "period": "day"}}},
                                                        "costs": {"gpu_usd_per_hour": 2.0}, "rest_days": [6, 5]})

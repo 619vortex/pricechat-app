@@ -11,8 +11,14 @@ VPN_PROMO_MIN_USERS: fewer registered members than this and the card shows no nu
 Kiwi Services (KIWI_SERVICES_MODE not off, 2026-12-17): the "services" slot ("Explore Kiwi Services", button "🥝 Explore
 Services") joins the rotation. A slot is eligible only when its service is available (the services slot always is, in the
 group once Kiwi Services is live, in the owner's preview while it's in preview). No post on the rest days (Sunday by default,
-Admin › Kiwi Services). Each slot has three caption variants; the exact same caption is never posted twice within 14 days (if
-every caption of every eligible slot was, nothing is posted that day). The numbers become Kiwi's: registered Kiwi accounts in the
+Admin › Kiwi Services). Each slot has eight caption variants; the exact same caption is never posted twice within 14 days (if
+every caption of every eligible slot was, nothing is posted that day; with eight variants and alternating slots that doesn't happen,
+tests/test_kiwi_promo_20261217.py simulates 60 days).
+
+Step 2 (owner 2026-12-17: "one promotional post per day, alternating between VPN and AI services"): the days alternate between the
+KiwiVPN slot and an AI day. The AI day is the "ai" slot ("Kiwi AI", button "🥝 Explore Services") only while at least one AI service
+is PUBLIC ("available"; a preview service is never promoted) and it names only those; until then the AI day is the Explore Kiwi
+Services slot (KiwiVPN open, the rest coming). The numbers become Kiwi's: registered Kiwi accounts in the
 group and members who genuinely used any Kiwi service today (app/kiwi/ledger.py). Still one post a day in total.
 With KIWI_SERVICES_MODE=off everything is exactly the VPN-only promo above.
 """
@@ -127,11 +133,62 @@ def _services_caption(db: Session) -> str:
     return CAPTIONS["services"][0](db)
 
 
+def ai_public(db: Session) -> list[str]:
+    """The AI services open to everyone, in the menu's order (never a preview one)."""
+    from app.kiwi import registry
+
+    return [k for k in registry.TOOLS if k in registry.KINDS and registry.available(db, k)]
+
+
+def _ai_names(db: Session) -> str:
+    from app.kiwi import registry
+
+    names = [registry.BY_KEY[k].name for k in ai_public(db)]
+    return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else (names[0] if names else "")
+
+
+def _ai_open(db: Session) -> str:
+    return _ai_names(db) + (" are" if len(ai_public(db)) > 1 else " is") + " open now"
+
+
+def _ai_first(db: Session) -> str:
+    from app.kiwi import registry
+
+    keys = ai_public(db)
+    return registry.BY_KEY[keys[0]].name if keys else ""
+
+
+def _ai_lines(db: Session) -> list[str]:
+    from app.kiwi import registry
+
+    return [f"{registry.BY_KEY[k].name} · open now" for k in ai_public(db)]
+
+
+def _ai_rows(db: Session) -> list[tuple[str, str]]:
+    from app.kiwi import registry
+
+    return [(registry.BY_KEY[k].name, "open now") for k in ai_public(db)]
+
+
+def _ai_caption(db: Session) -> str:
+    return CAPTIONS["ai"][0](db)
+
+
+def _next_line(db: Session) -> str:
+    """"; Company Research opens next" while the service marked next isn't public; else nothing."""
+    from app.kiwi import registry
+
+    nxt = [registry.BY_KEY[k].name for k in registry.TOOLS if registry.BY_KEY[k].next and not registry.available(db, k)]
+    return f"; {nxt[0]} opens next" if nxt else ""
+
+
 SLOTS: dict[str, Slot] = {
     "vpn": Slot("vpn", "KiwiVPN", "for Price Chat members", _vpn_lines, vpn_numbers, _vpn_caption, "🥝 Get VPN", "vpn_promo"),
     "services": Slot("services", "Explore Kiwi Services", "Your Price Chat toolkit", _services_lines, kiwi_numbers, _services_caption,
                      "🥝 Explore Services", "services_promo"),
+    "ai": Slot("ai", "Kiwi AI", "Now in the bot for members", _ai_lines, kiwi_numbers, _ai_caption, "🥝 Explore Services", "services_ai"),
 }
+GROUPS = (("vpn",), ("ai", "services"))  # the days alternate: KiwiVPN, then the AI day (Kiwi AI once public, else Explore Services)
 
 
 def _where(db: Session) -> str:
@@ -140,7 +197,8 @@ def _where(db: Session) -> str:
     return tg.countries_line(db) or "our servers"
 
 
-# Three caption variants per slot (Kiwi Services on). Plain facts from the database only; the numbers line is added under them.
+# Eight caption variants per slot (Kiwi Services on). Plain facts from the database only; the numbers line is added under them. The AI
+# slot names only services that are public right now (ai_public), so it can never call an unavailable one working.
 CAPTIONS: dict[str, list[Callable[[Session], str]]] = {
     "vpn": [
         lambda db: ("🛡️ <b>KiwiVPN</b> · Private browsing in 2 taps\n"
@@ -149,14 +207,44 @@ CAPTIONS: dict[str, list[Callable[[Session], str]]] = {
                     "Switch on Kiwi before you log in anywhere public. Windows, Android and iPhone."),
         lambda db: ("🛡️ <b>KiwiVPN</b> · Your Telegram is your sign-in\n"
                     f"No new password, no app account. {_cap(db)} GB a month · {_where(db)}."),
+        lambda db: ("🛡️ <b>KiwiVPN</b> · Public Wi-Fi, private you\n"
+                    f"Cafés, airports, hotels: switch Kiwi on and browse in private. {_cap(db)} GB every month for Price Chat members."),
+        lambda db: ("🛡️ <b>KiwiVPN</b> · Set up in a minute\n"
+                    f"Tap Get VPN, pick your device and you're done. Servers in {_where(db)}."),
+        lambda db: ("🛡️ <b>KiwiVPN</b> · One account for phone and PC\n"
+                    f"Windows, Android and iPhone with the same Telegram sign-in. {_cap(db)} GB a month included."),
+        lambda db: ("🛡️ <b>KiwiVPN</b> · Made for Price Chat members\n"
+                    f"No new password to remember: your Telegram account signs you in. Servers in {_where(db)}."),
+        lambda db: ("🛡️ <b>KiwiVPN</b> · Browse privately wherever you are\n"
+                    f"Servers in {_where(db)} and {_cap(db)} GB every month. Tap Get VPN to start."),
     ],
     "services": [
         lambda db: ("🥝 <b>Explore Kiwi Services</b> · Your Price Chat toolkit\n"
-                    f"{_open_names(db)}; company research opens next. One account: your Telegram."),
+                    f"{_open_names(db)}{_next_line(db)}. One account: your Telegram."),
         lambda db: ("🥝 <b>Kiwi Services</b> · One account, every tool\n"
                     f"{_open_names(db)}. More tools are on the way: tap Notify me on the ones you want."),
         lambda db: ("🥝 <b>Kiwi Services</b> · Built for Price Chat members\n"
                     "Open the menu to set up KiwiVPN, see your account and choose which new tools you hear about first."),
+        lambda db: ("🥝 <b>Kiwi Services</b> · Your toolkit in Telegram\n"
+                    f"{_open_names(db)}. Tap Explore Services to see what's ready and what's coming."),
+        lambda db: ("🥝 <b>Kiwi Services</b> · No new app to install\n"
+                    f"Everything runs right here in the bot. {_open_names(db)}."),
+        lambda db: ("🥝 <b>Kiwi Services</b> · Pick what you hear about\n"
+                    "Tap Notify me on a tool that's coming and get one message when it opens. Nothing else."),
+        lambda db: ("🥝 <b>Kiwi Services</b> · One sign-in for everything\n"
+                    f"Your Telegram account is your Kiwi account. {_open_names(db)}."),
+        lambda db: ("🥝 <b>Kiwi Services</b> · Built step by step\n"
+                    f"Each tool opens only when it really works. {_open_names(db)}; more are on the way."),
+    ],
+    "ai": [
+        lambda db: f"🧠 <b>Kiwi AI</b> · Now in the bot\n{_ai_open(db)} for Price Chat members. Tap Explore Services to try it.",
+        lambda db: f"🧠 <b>Kiwi AI</b> · Right inside Telegram\nNo new app, no new account: {_ai_names(db)} work in a private chat with the bot.",
+        lambda db: f"🧠 <b>Kiwi AI</b> · Running on our own hardware\n{_ai_names(db)}, processed on Kiwi's own GPU.",
+        lambda db: f"🧠 <b>Kiwi AI</b> · A daily allowance for every member\n{_ai_names(db)}: see what's left any time under My Account.",
+        lambda db: f"🧠 <b>Kiwi AI</b> · Try it in a minute\nOpen Explore Services, pick {_ai_first(db)} and send your first request.",
+        lambda db: f"🧠 <b>Kiwi AI</b> · Your Telegram is your sign-in\n{_ai_names(db)} with the same Kiwi account you use across the bot.",
+        lambda db: (f"🧠 <b>Kiwi AI</b> · Private by design\nWhat you ask is deleted minutes after the answer arrives. {_ai_open(db)}."),
+        lambda db: f"🧠 <b>Kiwi AI</b> · New in Kiwi Services\n{_ai_open(db)}. More tools open only when they really work.",
     ],
 }
 REPEAT_DAYS = 14
@@ -181,8 +269,10 @@ def eligible(db: Session, key: str, promo_mode: str) -> bool:
 
     if key == "vpn":
         return not services_on() or registry.available(db, "vpn")
-    if key == "services":
+    if key in ("services", "ai"):
         m = registry.mode()
+        if key == "ai" and not ai_public(db):  # only PUBLIC AI services are ever promoted
+            return False
         return m == "live" or (m == "preview" and promo_mode == "preview")
     return False
 
@@ -211,10 +301,9 @@ def choose(db: Session, promo_mode: str, now: datetime | None = None) -> tuple[S
     st = _state(db).value or {}
     recent = {h["hash"] for h in st.get("captions") or [] if h.get("day", "") >= (now.date() - timedelta(days=REPEAT_DAYS - 1)).isoformat()}
     used_at: dict[str, str] = {f"{h['slot']}:{h['variant']}": h.get("day", "") for h in st.get("captions") or []}
-    keys = list(SLOTS)
     last = st.get("slot")
-    start = (keys.index(last) + 1) % len(keys) if last in keys else 0
-    for key in keys[start:] + keys[:start]:
+    groups = GROUPS[::-1] if last in GROUPS[0] else GROUPS  # after a KiwiVPN day the AI day, and the other way round
+    for key in [k for g in groups for k in g]:
         if not eligible(db, key, promo_mode):
             continue
         slot = SLOTS[key]
@@ -261,6 +350,8 @@ def build(db: Session, slot: Slot | None = None, caption: str | None = None,
 
     if slot.key == "services":
         png = cards.promo_card(slot.title, slot.subtitle, numbers, services_rows(db), "Tap “Explore Services” below")
+    elif slot.key == "ai":
+        png = cards.promo_card(slot.title, slot.subtitle, numbers, _ai_rows(db), "Tap “Explore Services” below")
     else:
         png = cards.promo_card("KiwiVPN", slot.subtitle, numbers, [(x, "") for x in slot.lines(db)],
                                f"Tap “{slot.button.split(' ', 1)[-1]}” below")

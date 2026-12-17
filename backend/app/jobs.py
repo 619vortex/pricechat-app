@@ -1279,6 +1279,25 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         finally:
             await client.aclose()
 
+    async def kiwi_jobs(ctx: JobContext) -> dict[str, Any]:
+        """Kiwi customer jobs (app/kiwi/flows.py sweep): lost leases requeued once then failed, unclaimed jobs expired, finished
+        ones (re)delivered, text and files wiped within 10 minutes of finishing, idle AI chats forgotten."""
+        from sqlalchemy import select
+
+        from app.kiwi import flows
+        from app.models.kiwi import KiwiJob
+
+        if ctx.db.scalar(select(KiwiJob.id).where(KiwiJob.wiped_at.is_(None)).limit(1)) is None:
+            flows.sweep_sessions()
+            raise JobSkipped("no open Kiwi job")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram is not configured")
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return await flows.sweep(ctx.db, client, ctx.now)
+        finally:
+            await client.aclose()
+
     async def vpn_reconcile(ctx: JobContext) -> dict[str, Any]:
         """Kiwi VPN: a lost webhook mustn't lose a payment (app/vpn/billing.py). Does nothing until there are keys and an unfinished payment."""
         import asyncio
@@ -1318,6 +1337,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 600, vpn_promo, initial_delay_seconds=420, timeout_seconds=120),
         JobSpec("kiwi.notify", "Kiwi Services: Notify me", "Every 2 min: when a Kiwi service opens, exactly one message to each member who tapped Notify me (25 a run). KIWI_SERVICES_MODE preview: the owner only; off: nothing",
                 120, kiwi_notify, initial_delay_seconds=450, timeout_seconds=90),
+        JobSpec("kiwi.jobs", "Kiwi Services: customer jobs", "Every 30 s: Kiwi AI jobs on the Spark's customer worker. A lost lease goes back to the queue once, then fails; a job nobody takes in 5 min expires (the person is told; nothing is used); finished results that didn't reach Telegram are retried; every job's text and file is wiped within 10 min of finishing (numbers stay); idle AI chats are forgotten after 30 min",
+                30, kiwi_jobs, initial_delay_seconds=40, timeout_seconds=60),
         JobSpec("vpn.community", "Kiwi VPN: community check", "Every 10 min, while free access is for community members (VPN_FREE_SCOPE=community): asks Telegram whether each member with Kiwi VPN devices is still in the community group, once every 6 hours each (getChatMember on their own linked Telegram id only; no member list is read or kept). The sync uses the stored answer. Telegram down: the last answer stays",
                 600, vpn_community, initial_delay_seconds=80, timeout_seconds=240),
         JobSpec("system.alerts", "Owner alerts", "Every 10 min: tells the owner on Telegram (Settings › Background jobs › Owner alerts) when a Brand Manager TikTok account is expired or disconnected while AUTO is on, or Brand Manager stops publishing by itself (AUTO blocked or failing, videos past their posting time, failed sends); failing jobs are reported as they happen",

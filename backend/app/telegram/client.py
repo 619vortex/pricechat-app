@@ -214,6 +214,35 @@ class TelegramBotClient:
         kind = ("photo.jpg", "image/jpeg") if png[:3] == b"\xff\xd8\xff" else ("chart.png", "image/png")
         return _sent(await self._call("sendPhoto", data, files={"photo": (kind[0], png, kind[1])}))
 
+    async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:
+        """"typing", "upload_photo", "record_voice"...: shown for about 5 seconds (Kiwi Services, while the Spark works)."""
+        await self._call("sendChatAction", {"chat_id": chat_id, "action": action})
+
+    async def send_voice(self, chat_id: int | str, ogg: bytes, caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
+                         html: bool = False) -> dict[str, Any]:
+        """A voice message (OGG/Opus), e.g. Kiwi Audio's clip (multipart upload, made on the Spark, never fetched from a URL)."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html)}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        return _sent(await self._call("sendVoice", data, files={"voice": ("kiwi.ogg", ogg, "audio/ogg")}))
+
+    async def send_audio(self, chat_id: int | str, audio: bytes, mime: str, caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
+                         html: bool = False) -> dict[str, Any]:
+        """An audio file (when the clip isn't OGG/Opus, so it can't be a voice message)."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html), "title": "Kiwi Audio"}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        ext = {"audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/ogg": "ogg"}.get(mime, "bin")
+        return _sent(await self._call("sendAudio", data, files={"audio": (f"kiwi.{ext}", audio, mime)}))
+
     async def send_document(self, chat_id: int | str, content: bytes, filename: str, caption: str = "", html: bool = False,
                             mime: str = "text/plain") -> dict[str, Any]:
         """A small generated file. Never a Kiwi VPN config: those hold a private key and go only through the one-time setup page

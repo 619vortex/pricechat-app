@@ -144,7 +144,7 @@ def test_modes(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     assert tg.open_for(db, OWNER_UID) and tg.open_for(db, OTHER) and not tg.open_for(db, UID)
     monkeypatch.setattr(get_settings(), "vpn_telegram_mode", "live", raising=False)
     assert tg.open_for(db, UID)
-    assert [c for c, _ in bot.private_menu()][-2:] == ["vpn", "help"] and "🥝 Get VPN" in dict(bot.private_menu())["vpn"]
+    assert [c for c, _ in bot.private_menu()][-3:] == ["services", "vpn", "help"] and "KiwiVPN" in dict(bot.private_menu())["vpn"]
     monkeypatch.setattr(get_settings(), "vpn_telegram_mode", "off", raising=False)
     assert bot.private_menu() == bot.MENU_PRIVATE
 
@@ -556,7 +556,7 @@ def test_promo_failure_is_retried_and_slots_take_turns(db: Session, live: None, 
         run(promo.run(db, Down(), _at(14)))
     post = TG()
     assert run(promo.run(db, post, _at(14))).startswith("posted vpn")  # nothing went out: the next run tries again
-    assert list(promo.SLOTS) == ["vpn", "services"] and promo.pick(db).key == "vpn"  # services joins only with KIWI_SERVICES_MODE on
+    assert list(promo.SLOTS) == ["vpn", "services", "ai"] and promo.pick(db).key == "vpn"  # services joins only with KIWI_SERVICES_MODE on
 
 
 def test_promo_job_is_registered() -> None:

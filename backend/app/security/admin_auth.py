@@ -236,6 +236,7 @@ PUBLIC_PREFIXES = ("/api/members/",
                    "/api/brand-manager/worker/", "/api/brand-manager/media/",
                    "/api/short-market/worker/",  # member APIs have their own member sign-in
                    "/api/vortex/",
+                   "/api/kiwi/worker/",  # the Spark's customer worker: VORTEX_CUSTOMER_TOKEN only (app/api/routes/kiwi_worker.py)
                    "/api/committee/",  # Kiwi AI Investment Committee: public research JSON; starting a run checks member / owner itself  # Vortex trade checks: the owner's home AI, its own bearer token (never the admin cookie)
                    "/api/website/seo/",  # sitemaps and link previews: only what public pages already show
                    "/api/webhooks/",

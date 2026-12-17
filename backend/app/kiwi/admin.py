@@ -13,8 +13,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.kiwi import ledger, registry
-from app.models.kiwi import KiwiEvent, KiwiNotify, KiwiUsage
+from app.kiwi import jobs, ledger, registry
+from app.models.kiwi import KiwiEvent, KiwiJob, KiwiNotify, KiwiUsage
 from app.models.members import LinkedIdentity
 from app.models.vpn import VpnServer, VpnTgEvent
 
@@ -54,8 +54,9 @@ def _funnel(db: Session, since: datetime, firsts: dict[int, datetime], first_use
             clicks = list(db.execute(select(VpnTgEvent.tg_user_id, VpnTgEvent.at).where(VpnTgEvent.kind == "click", VpnTgEvent.src == "promo",
                                                                                        VpnTgEvent.at >= since)))
         else:
+            src = promo.SLOTS[key].start.split("_", 1)[1]  # services_promo -> "promo", services_ai -> "ai"
             clicks = list(db.execute(select(KiwiEvent.tg_user_id, KiwiEvent.at).where(KiwiEvent.kind == "click", KiwiEvent.service == "services",
-                                                                                     KiwiEvent.src == "promo", KiwiEvent.at >= since)))
+                                                                                     KiwiEvent.src == src, KiwiEvent.at >= since)))
         first_click: dict[int, datetime] = {}
         for uid, at in clicks:
             if uid is not None:
@@ -136,11 +137,14 @@ def report(db: Session, now: datetime | None = None) -> dict[str, Any]:
         if svc in notify:
             notify[svc]["sent" if sent_at is not None else "waiting"] += 1
     statuses = registry.statuses(db)
+    online = jobs.online_kinds(db, now)
     health = []
     for s in registry.TOOLS:
         row: dict[str, Any] = {"service": s, "name": registry.BY_KEY[s].name, "status": statuses[s], "built": s in registry.HANDLERS}
         if s == "vpn":
             row.update(up=sum(1 for v in servers if v.online), servers=len(servers), state="up" if any(v.online for v in servers) else "down")
+        elif s in registry.KINDS:
+            row.update(state="worker online" if registry.KINDS[s] in online else "worker offline")
         else:
             row.update(state="not open")
         health.append(row)
@@ -164,6 +168,73 @@ def report(db: Session, now: datetime | None = None) -> dict[str, Any]:
         "health": health,
         "vortex": {"customer_token_set": bool(assist.customer_token()), "customer_online": assist.customer_online(db, now),
                    "public_on_owner_token": assist.public_on_owner()},
+        "jobs": job_stats(db, now),
+        "worker": worker_view(db, now),
         "menu": {"opens_14d": int(db.scalar(select(func.count()).select_from(KiwiEvent).where(
             KiwiEvent.kind == "view", KiwiEvent.service == "services", KiwiEvent.at >= since)) or 0)},
     }
+
+
+def _pct(values: list[int], q: float) -> int | None:
+    if not values:
+        return None
+    v = sorted(values)
+    return v[min(len(v) - 1, max(0, int(round(q * (len(v) - 1)))))]
+
+
+def job_stats(db: Session, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Per AI service, from kiwi_jobs (numbers only) and the ledger: jobs today / 7 days, success rate, p50 / p95 processing time
+    (the worker's run time) and queue wait, GPU seconds, cost (None = no price set), limit hits and input-filter refusals."""
+    now = now or utcnow()
+    day0 = ledger.period_start(now, "day")
+    since = day0 - timedelta(days=6)
+    rows = list(db.execute(select(KiwiJob.service, KiwiJob.status, KiwiJob.created_at, KiwiJob.run_ms, KiwiJob.queue_ms, KiwiJob.total_ms,
+                                  KiwiJob.gpu_seconds, KiwiJob.cost_usd, KiwiJob.delivered_at, KiwiJob.tokens_in, KiwiJob.tokens_out,
+                                  KiwiJob.model).where(KiwiJob.created_at >= since)))
+    limits = Counter(svc for (svc,) in db.execute(select(KiwiEvent.service).where(KiwiEvent.kind == "limit", KiwiEvent.at >= since)))
+    blocked = Counter(svc for (svc,) in db.execute(select(KiwiUsage.service).where(KiwiUsage.outcome == "blocked", KiwiUsage.created_at >= since)))
+    costs = ledger.costs(db)
+    out = []
+    for svc, kind in registry.KINDS.items():
+        mine = [r for r in rows if r[0] == svc]
+        done = [r for r in mine if r[1] == "done"]
+        ended = [r for r in mine if r[1] in ("done", "failed", "expired")]
+        priced = [r[7] for r in done if r[8] is not None]
+        unpriced = sum(1 for r in done if r[8] is not None and r[7] is None)
+        models = Counter(r[11] for r in done if r[11])
+        out.append({
+            "service": svc, "kind": kind, "name": registry.BY_KEY[svc].name,
+            "today": sum(1 for r in mine if _aware(r[2]) >= day0), "d7": len(mine),
+            "ok_7d": len(done), "failed_7d": sum(1 for r in mine if r[1] == "failed"), "expired_7d": sum(1 for r in mine if r[1] == "expired"),
+            "open": sum(1 for r in mine if r[1] in jobs.OPEN),
+            "success_rate": round(len(done) / len(ended), 3) if ended else None,
+            "p50_ms": _pct([r[3] for r in done if r[3] is not None], 0.5), "p95_ms": _pct([r[3] for r in done if r[3] is not None], 0.95),
+            "queue_p50_ms": _pct([r[4] for r in mine if r[4] is not None], 0.5),
+            "total_p50_ms": _pct([r[5] for r in done if r[5] is not None], 0.5),
+            "gpu_seconds_7d": round(sum(float(r[6] or 0) for r in mine), 1),
+            "tokens_7d": int(sum((r[9] or 0) + (r[10] or 0) for r in mine)),
+            "cost_7d": round(sum(c for c in priced if c is not None), 4) if priced and costs["gpu_usd_per_hour"] is not None else None,
+            "unpriced_7d": unpriced, "price_set": costs["gpu_usd_per_hour"] is not None,
+            "limit_hits_7d": limits.get(svc, 0), "blocked_7d": blocked.get(svc, 0),
+            "model": models.most_common(1)[0][0] if models else None,
+        })
+    return out
+
+
+def worker_view(db: Session, now: datetime | None = None) -> dict[str, Any]:
+    """The Spark's customer worker as Price Chat sees it: each worker's last heartbeat (online = heard within 90 s), its kinds,
+    models, GPU and security block (each check pass / warn / fail), plus Price Chat's own checks on the channel."""
+    from app.api.routes.kiwi_worker import tokens_distinct
+    from app.tradingos import assist
+
+    cust = assist.customer_token()
+    ws = jobs.workers(db, now)
+    local = {"customer_token_set": "pass" if cust else "fail",
+             "customer_token_long": "pass" if cust and len(cust) >= 32 else "fail",
+             "tokens_distinct": "pass" if tokens_distinct() else "fail",
+             "owner_token_refused": "pass",  # enforced in code: /api/kiwi/worker/* accepts the customer token only
+             "pull_only": "pass"}  # Price Chat never calls the Spark
+    return {"online": any(w["online"] for w in ws), "online_kinds": sorted(jobs.online_kinds(db, now)), "accept_kinds": jobs.wanted_kinds(db),
+            "workers": [{k: w.get(k) for k in ("worker_id", "version", "at", "age_s", "online", "secure", "kinds", "models", "gpu", "security")}
+                        for w in ws],
+            "price_chat_checks": local}

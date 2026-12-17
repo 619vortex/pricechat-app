@@ -1,7 +1,9 @@
 """Admin › Kiwi Services (/api/kiwi/admin/*): admin-only (not on admin_auth's public list).
 
 GET  /kiwi/admin           the report (app/kiwi/admin.py) and the current settings
-PUT  /kiwi/admin/settings  service status (guarded: "available" needs a handler in code), allowances, costs, promo rest days
+PUT  /kiwi/admin/settings  service status (guarded: preview / available need a handler in code; an AI service's "available" also needs
+                          confirm_public and the customer worker online for it with a passing security check), allowances, costs,
+                          promo rest days
 """
 
 from typing import Any
@@ -29,7 +31,8 @@ class AllowanceIn(StrictInput):
 
 
 class KiwiSettingsIn(StrictInput):
-    status: dict[str, str] | None = None  # {"ai": "soon"}
+    status: dict[str, str] | None = None  # {"ai": "preview"}
+    confirm_public: bool = False  # the owner's explicit OK to open an AI service to everyone ("available")
     allowances: dict[str, dict[str, AllowanceIn]] | None = None  # {"member": {"ai": {"limit": 10, "period": "day"}}}
     costs: dict[str, float | None] | None = None  # ledger.COST_KEYS
     rest_days: list[int] | None = Field(None, max_length=7)
@@ -40,7 +43,7 @@ def kiwi_settings(payload: KiwiSettingsIn, db: DbSession) -> dict[str, Any]:
     """All or nothing: any refused change (an unbuilt service set available, an unknown key) rolls everything back."""
     try:
         for key, value in (payload.status or {}).items():
-            registry.set_status(db, key, value)
+            registry.set_status(db, key, value, confirm_public=payload.confirm_public)
         for tier, per in (payload.allowances or {}).items():
             for svc, a in per.items():
                 ledger.set_allowance(db, tier, svc, a.limit, a.period)
