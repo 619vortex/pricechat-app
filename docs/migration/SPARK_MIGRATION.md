@@ -151,7 +151,7 @@ installed as failover; the Spark claims first.
 | Test | Pass |
 |---|---|
 | Isolation | `install_spark_workers.sh --check-only` = PASS (its `iso:*` rows) |
-| Owner protection (resources.md T1) | the owner's chat p95 first-token latency ≤ 110 % of idle while the intel worker runs; 0 evictions of the owner's models |
+| Owner protection (resources.md T1; owner 2026-12-18) | the owner's chat p95 first-token latency at most **+150 ms** over idle under representative concurrent workloads (the intel worker's model generating, Kiwi chats on the shared gemma3:12b, and both together); **0 evictions** of the owner's models; owner priority kept (the owner-busy file: no new customer lease while the owner chats, window `capacity.owner_busy_ttl_s` in `/etc/vortex-gpu/tenants.json`, 60-7200 s, default 900). Replaces "≤ 110 % of idle": measured 166 → 278 ms (168 %) on 2026-12-18 with no eviction |
 | 7-day shadow | Spark job failure rate ≤ the PC's; render median ≤ 318 s (the PC baseline); the 290 stuck `growth.write` jobs drained (if the owner turns `intel.tick` on) |
 | Rule-based vs AI findings | the investigation reruns with real tool calling, compared side by side (the owner's request of 12-18) |
 
