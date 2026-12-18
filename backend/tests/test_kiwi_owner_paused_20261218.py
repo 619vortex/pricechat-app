@@ -17,7 +17,10 @@ from tests.test_kiwi_release_20261217 import release
 from tests.test_kiwi_services_20261217 import tokens  # noqa: F401
 from tests.test_vpn_telegram_20261217 import OWNER_UID, live, run  # noqa: F401
 
-NOW = dt.datetime.now(dt.timezone.utc)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
 
 
 @pytest.fixture
@@ -65,7 +68,7 @@ def test_a_pause_does_not_run_the_queue_clock_but_the_wait_is_bounded(client: Te
     deadline = jobs.pause_deadline(j)
     now = dt.datetime.now(dt.timezone.utc)
     assert deadline is not None and dt.timedelta(minutes=19) < deadline - now <= jobs.PAUSE_MAX
-    out = run(flows.sweep(db, api.client(), NOW + jobs.QUEUE_MAX + dt.timedelta(minutes=5)))  # 10 min: queued would have expired
+    out = run(flows.sweep(db, api.client(), _now() + jobs.QUEUE_MAX + dt.timedelta(minutes=5)))  # 10 min: queued would have expired
     assert out["expired"] == 0 and _get(db, jid).status == "paused"
     out = run(flows.sweep(db, api.client(), deadline + dt.timedelta(seconds=1)))
     j = _get(db, jid)
@@ -95,7 +98,7 @@ def test_a_worker_that_goes_away_still_expires_a_paused_job_early(client: TestCl
     _, jid = _ask(client, db, api)
     claim(client)
     release(client, jid)
-    out = run(flows.sweep(db, api.client(), NOW + jobs.ONLINE_WINDOW + jobs.OFFLINE_GRACE + dt.timedelta(seconds=5)))
+    out = run(flows.sweep(db, api.client(), _now() + jobs.ONLINE_WINDOW + jobs.OFFLINE_GRACE + dt.timedelta(seconds=5)))
     j = _get(db, jid)
     assert out["expired"] == 1 and j.status == "expired" and j.error == "no_worker"
 
@@ -104,7 +107,7 @@ def test_a_paused_job_keeps_its_place_ahead_of_newer_ones(client: TestClient, db
     m = owner_member(db)
     open_all(client)
     heartbeat(client)
-    older = jobs.create(db, "ai", m.id, OWNER_UID, OWNER_UID, {"messages": []}, now=NOW - dt.timedelta(seconds=30))
+    older = jobs.create(db, "ai", m.id, OWNER_UID, OWNER_UID, {"messages": []}, now=_now() - dt.timedelta(seconds=30))
     db.commit()
     assert claim(client).json()["job"]["id"] == older.id
     release(client, older.id)
@@ -119,7 +122,7 @@ def test_a_lost_lease_after_a_pause_keeps_the_pause_deadline(client: TestClient,
     claim(client)
     release(client, jid)
     claim(client)
-    later = NOW + dt.timedelta(minutes=8)  # past the lease and past QUEUE_MAX from creation
+    later = _now() + dt.timedelta(minutes=8)  # past the lease and past QUEUE_MAX from creation
     assert jobs.requeue_lost(db, later) == [] and _get(db, jid).status == "queued"
     db.commit()
     assert run(flows.sweep(db, api.client(), later + dt.timedelta(seconds=5)))["expired"] == 0 and _get(db, jid).status == "queued"
