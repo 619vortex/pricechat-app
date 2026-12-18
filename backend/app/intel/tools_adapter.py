@@ -122,7 +122,7 @@ class Ctx:
             try:
                 c = float(k["c"])
                 out.append({"t": int(k["t"]), "T": int(k["T"]), "c": c, "o": float(k["o"]), "n": int(k.get("n") or 0),
-                            "h": float(k.get("h") or c), "l": float(k.get("l") or c)})
+                            "h": float(k.get("h") or c), "l": float(k.get("l") or c), "v": float(k.get("v") or 0)})
             except (KeyError, TypeError, ValueError):
                 continue
         return out

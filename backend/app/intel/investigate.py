@@ -120,6 +120,12 @@ def case_key(t: dict[str, Any]) -> str:
         return f"move:{asset_key(t['subject'])}:{_utc(t['t_move']).date().isoformat()}:{t['direction']}"
     if t["kind"] == "release":
         return f"release:{t['cal']}:{_utc(t['at']).isoformat()[:16]}"
+    if t["kind"] == "crowding":
+        return f"crowd:{asset_key(t['subject'])}:{t['day']}:{t['detector']}"
+    if t["kind"] == "filing":
+        return f"filing:{t['accession']}"[:160]
+    if t["kind"] == "cross":
+        return f"cross:{t.get('pattern')}:{t.get('window')}:{_utc(t['at']).strftime('%Y%m%d%H')}"
     if t.get("family") == "market" and t["detector"] == "abnormal_move":
         return f"move:{asset_key(t['subject'])}:{t['day']}:{t.get('direction', 'up')}"
     return f"finding:{t['ref']}"[:160]
@@ -131,6 +137,14 @@ def question_of(t: dict[str, Any]) -> str:
                 f"{_utc(t['t_move']):%Y-%m-%d %H:%M} UTC, and how unusual is it?")[:300]
     if t["kind"] == "release":
         return f"What did {t['title']} ({_utc(t['at']):%Y-%m-%d %H:%M} UTC) change in the markets it moves?"[:300]
+    if t["kind"] == "crowding":
+        what = {"funding_extreme": "funding at an annualised extreme", "oi_jump": "open interest jumping within a day",
+                "volume_spike": "trading volume far above normal"}.get(t["detector"], t["detector"])
+        return f"{t['name']}: {what}. Who is crowding in, why now, and what usually follows?"[:300]
+    if t["kind"] == "filing":
+        return f"{t['name']} filed an {t.get('form', '8-K')} ({', '.join(sorted(t.get('items') or {}))}): what changed, and did the stock react?"[:300]
+    if t["kind"] == "cross":
+        return f"{t.get('title') or 'A move across markets'}: one cause, or several?"[:300]
     if t.get("family") == "market":
         return f"Why: {t['headline']}?"[:300]
     return f"Is it true, how unusual is it, and what does it connect to: {t['headline']}?"[:300]
@@ -140,6 +154,13 @@ def hypotheses_for(t: dict[str, Any]) -> list[dict[str, Any]]:
     cls = t.get("cls", "macro")
     if t["kind"] == "release":
         return [{"n": 1, "text": "the release moved its markets that day", "status": "open", "evidence": []}]
+    if t["kind"] in ("crowding", "filing", "cross"):
+        hs = {"crowding": ["positioning built up before a price move", "a company or protocol event (filing, listing) explains it",
+                           "it is unusual against the market's own history", "no confirmed catalyst"],
+              "filing": ["the filing is material (a deal, a result, a change at the top)", "the stock moved after the filing was accepted",
+                         "it is unusual against the company's own history"],
+              "cross": ["a scheduled official release just before the move", "a cross-market move (the whole class moved)", "no confirmed catalyst"]}[t["kind"]]
+        return [{"n": i + 1, "text": h, "status": "open", "evidence": []} for i, h in enumerate(hs)]
     if t.get("family") not in ("market", None) and t["kind"] != "move":
         return [{"n": 1, "text": "the figure is what the primary source reports", "status": "open", "evidence": []},
                 {"n": 2, "text": "it is unusual against the series' own history", "status": "open", "evidence": []}]
@@ -258,6 +279,38 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
         out += _cal_steps(cls, a, b)
         if t["subject"] in COT:
             out.append(("cftc.cot", {"market_code": COT[t["subject"]]}))
+        return out
+    if t.get("kind") == "crowding":
+        at = _utc(t["at"])
+        a, b = (at - timedelta(hours=48)).isoformat(), at.isoformat()
+        out.append(("calc.window_history", {"coin": t["coin"], "end": (at.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)).isoformat(),
+                                            "hours": 24}))
+        out.append(("market_memory.candles", {"coin": t["coin"], "interval": "1h", "start": a, "end": b}))
+        if cls == "stock":
+            out += [("sec.filings", {"ticker": t["subject"], "start": (at - timedelta(days=3)).isoformat(), "end": b})]
+        out.append(("market_memory.candles", {"coin": RELATED.get(t["subject"], "BTC" if cls == "crypto" else "xyz:SP500"), "interval": "1h", "start": a, "end": b}))
+        out += _cal_steps(cls, a, b)
+        return out
+    if t.get("kind") == "filing":
+        at = _utc(t["at"])
+        if t.get("ticker"):
+            out.append(("sec.filings", {"ticker": t["ticker"], "start": (at - timedelta(days=1)).isoformat(), "end": (at + timedelta(hours=1)).isoformat()}))
+            out.append(("market_memory.candles", {"coin": f"xyz:{t['ticker']}", "interval": "1h", "start": (at - timedelta(hours=24)).isoformat(),
+                                                  "end": (at + timedelta(hours=12)).isoformat()}))
+            out.append(("sec.companyfacts", {"ticker": t["ticker"], "concept": "Revenues"}))
+        out.append(("edgar.search", {"query": str(t.get("name") or "")[:60], "start": (at - timedelta(days=14)).isoformat(), "end": at.isoformat()}))
+        return out
+    if t.get("kind") == "cross":
+        at = _utc(t["at"])
+        hours = 1 if t.get("window") == "1h" else 24
+        a, b = (at - timedelta(hours=hours + 12)).isoformat(), at.isoformat()
+        from app.newsdesk import marketlane as ml
+
+        for x in (t.get("assets") or [])[:4]:
+            inst = ml.INSTRUMENTS.get(x.get("asset"))
+            if inst is not None:
+                out.append(("market_memory.candles", {"coin": inst.coin, "interval": "1h", "start": a, "end": b}))
+        out += _cal_steps("macro", (at - timedelta(hours=hours + 12)).isoformat(), b)
         return out
     if t.get("kind") == "release":
         at = _utc(t["at"])
@@ -677,6 +730,8 @@ def build_finding(db: Session, case: InvCase, ev: list[InvEvidence], cat: dict[s
         return _lane_finding(case, ev, cat)
     if t.get("kind") == "release":
         return _release_finding(case, ev, cat)
+    if t.get("kind") in ("crowding", "filing", "cross"):
+        return None, f"awaiting the evidence writer ({t['kind']})"
     if not case.finding:
         return None, "no finding"
     f = Finding.from_dict(case.finding)
@@ -1224,31 +1279,21 @@ def channel_thinker(db: Session, case_holder: dict[str, Any], settings: Any) -> 
 
 
 def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: int = 6) -> dict[str, Any]:
-    """intel.investigate (OFF by default: registered only when settings.intel_investigate != off; production needs the owner's OK).
-    Opens cases from today's releases and discovery findings (once a day), then advances up to max_cases open cases. Never publishes."""
-    from app.growth import discovery, primary
-    from app.growth.memory import Memory
+    """intel.investigate (OFF by default: registered only when settings.intel_investigate != off; production needs the owner's OK). Every
+    pass (2026-12-18, the continuous loop): DETECT with intel.watch (the live Hyperliquid sweep, the Terminal's real-time signals, releases
+    the same day, discovery's families whenever Market Memory has new data), then advance the max_cases most NEWSWORTHY open cases
+    (trigger score, then age). Never publishes."""
+    from app.growth import primary
+    from app.intel import watch as W
 
     now = now or datetime.now(timezone.utc)
     if str(getattr(settings, "intel_investigate", "off") or "off") == "off":
         return {"skipped": "intel_investigate off"}
     ctx = TA.Ctx(primary.Fetch(), now=now, settings=settings)
-    opened = 0
-    day = now.date().isoformat()
-    if LAST_DETECT.get("day") != day and now.hour >= 4:
-        LAST_DETECT["day"] = day
-        for trig in release_triggers(ctx, now - timedelta(days=3), now):
-            opened += open_case(db, trig, origin="calendar", now=now)[1]
-        try:
-            res = discovery.discover(Memory.from_db(db), None, now.date(), settings=settings, now=now, fetch=ctx.fetch, resolver=ctx.resolver, db=db)
-            for f in res["slate"][:12]:
-                fd = res["all_findings"][f["key"]]
-                opened += open_case(db, trigger_from_finding(fd), finding=fd, now=now)[1]
-        except Exception as e:  # noqa: BLE001
-            log.warning("investigations: detection failed: %s", e)
+    detected = W.watch(db, ctx, settings, now, discover=lambda t: batch_findings(db, ctx, settings, t))
     fresh = FC.Memo(primary.Fetch())
     advanced = []
-    for c in db.scalars(select(InvCase).where(InvCase.status.in_(("open", "investigating"))).order_by(InvCase.opened_at).limit(max_cases)):
+    for c in next_cases(db, max_cases):
         holder = {"case": c}
         try:
             run_case(db, c, ctx=ctx, thinker=channel_thinker(db, holder, settings), model="worker", fresh=fresh, settings=settings, now=now)
@@ -1258,10 +1303,31 @@ def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: 
             c.status = "stale" if (now - _utc(c.opened_at)) > timedelta(days=2) else c.status
             db.commit()
         advanced.append({"id": c.id, "status": c.status})
-    return {"opened": opened, "advanced": advanced}
+    return {"detected": detected, "opened": len(detected.get("opened") or []), "advanced": advanced}
 
 
-LAST_DETECT: dict[str, str] = {}
+def batch_findings(db: Session, ctx: Any, settings: Any, now: datetime, top: int = 12) -> list[tuple[dict[str, Any], Finding]]:
+    """discovery's detector families over Market Memory: the best `top` of its slate, as (trigger, finding)."""
+    from app.growth import discovery
+    from app.growth.memory import Memory
+
+    res = discovery.discover(Memory.from_db(db), None, now.date(), settings=settings, now=now, fetch=ctx.fetch, resolver=ctx.resolver, db=db)
+    out = []
+    for f in res["slate"][:top]:
+        fd = res["all_findings"][f["key"]]
+        t = trigger_from_finding(fd)
+        t["score"] = round(min(100.0, float(f.get("score") or 50) * 0.8), 1)
+        out.append((t, fd))
+    return out
+
+
+def next_cases(db: Session, n: int, pool: int = 60) -> list[InvCase]:
+    """The open cases to advance this pass: the highest trigger score first (newsworthiness), then the oldest."""
+    rows = list(db.scalars(select(InvCase).where(InvCase.status.in_(("open", "investigating"))).order_by(InvCase.opened_at).limit(pool)))
+    rows.sort(key=lambda c: (-float((c.trigger or {}).get("score") or 0), _utc(c.opened_at)))
+    return rows[:n]
+
+
 
 
 # --- reads for Admin ------------------------------------------------------------------------------------------------------------------
