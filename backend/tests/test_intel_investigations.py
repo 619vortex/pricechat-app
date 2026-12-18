@@ -30,13 +30,23 @@ class FakeCtx:
         return [(date(2026, 10, 1) + timedelta(days=i), 60 + (i % 7) * 0.5) for i in range(71)]
 
 
+def _prev_weekday(d: date) -> date:
+    d -= timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
 class FakeTools:
-    """A tools backend with the contract's two calls. Each move_history answer carries the recipe the verifier recomputes."""
+    """A tools backend with the contract's two calls. Each move read carries the recipe the real one does (FC.recipe_for of the day and of
+    the previous observation: the verifier recomputes it AND reads its dates), and records the values a fresh read must return.
+    recipe_value: the fresh read disagrees with what the tool reported (the figure does not recompute)."""
 
     def __init__(self, *, recipe_value: float | None = None, fail: set[str] | None = None) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.recipe_value = recipe_value
         self.fail = fail or set()
+        self.values: dict[str, dict[str, float]] = {}  # series key -> {day: value} as a fresh read would find it
 
     def list_tools(self, use: str = "investigate", settings: Any = None) -> list[dict[str, Any]]:
         return TA.list_tools(use)
@@ -51,17 +61,36 @@ class FakeTools:
                 "rows_count": 3}
         if name in ("calc.move_history", "calc.cross_move"):
             series = args["series"]
+            day = date.fromisoformat(str(args["day"])[:10])
+            d0 = _prev_weekday(day)
             pct = 2.5 if name == "calc.move_history" else -0.8
             level = 61.25 if name == "calc.move_history" else 65.1
-            rv = self.recipe_value if (self.recipe_value is not None and name == "calc.move_history") else pct
-            return {**base, "data": {"series": series, "source": "fred", "stats": {"pct": pct, "z": 2.4, "since": "2026-03-02", "share": None},
-                                     "numbers": {"pct": {"value": pct, "recipe": FC.const(rv) if self.recipe_value is not None else
-                                                         FC.op("pct", FC.const(level), FC.const(level / (1 + pct / 100)))},
-                                                 "level": {"value": level, "recipe": FC.const(level)}}}}
+            prev = level / (1 + pct / 100)
+            fresh_level = level * 1.05 if (self.recipe_value is not None and name == "calc.move_history") else level
+            self.values.setdefault(series, {}).update({day.isoformat(): fresh_level, d0.isoformat(): prev})
+            return {**base, "data": {"series": series, "source": "fred", "day": day.isoformat(),
+                                     "stats": {"pct": pct, "z": 2.4, "since": "2026-03-02", "share": None, "prev_day": d0.isoformat()},
+                                     "numbers": {"pct": {"value": pct, "recipe": FC.op("pct", FC.recipe_for(series, day), FC.recipe_for(series, d0))},
+                                                 "level": {"value": level, "recipe": FC.recipe_for(series, day)}}}}
         if name.startswith("calendar."):
             return {**base, "data": {"events": [{"kind": "fed", "title": "Federal Reserve issues FOMC statement", "at": "2026-12-10T19:00:00+00:00",
                                                  "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261210a.htm"}]}}
         return {**base, "data": {"points": [["2026-12-09", 60.0], ["2026-12-10", 61.25]], "last": ["2026-12-10", 61.25]}}
+
+
+class Fresh:
+    """The verifier's fresh read, served from what FakeTools reported (FRED's CSV); no network."""
+
+    def __init__(self, tools: FakeTools) -> None:
+        self.tools = tools
+
+    def text(self, url: str) -> str:
+        sid = url.rsplit("id=", 1)[1]
+        rows = sorted((self.tools.values.get(f"fred:{sid}") or {}).items())
+        return "observation_date," + sid + "\n" + "".join(f"{d},{v}\n" for d, v in rows)
+
+    def json(self, url: str) -> Any:
+        return {}
 
 
 def _release(cal: str = "eia_wpsr") -> dict[str, Any]:
@@ -115,7 +144,7 @@ def test_cases_resume_after_a_restart(db: Session) -> None:
     cid = c.id
     db.expunge_all()  # "restart": a fresh read of the stored case
     c = db.get(InvCase, cid)
-    INV.run_case(db, c, ctx=FakeCtx(), thinker=lambda p: None, model="fake", tools=tools, now=NOW, fresh=object())
+    INV.run_case(db, c, ctx=FakeCtx(), thinker=lambda p: None, model="fake", tools=tools, now=NOW, fresh=Fresh(tools))
     assert c.status in ("verified", "rejected")
     names = [n for n, _ in tools.calls]
     assert len(names) == len(set(names))  # every planned step once
@@ -128,7 +157,7 @@ def test_budget_stops_the_loop(db: Session) -> None:
     c.budget = {**c.budget, "tools_max": 2}
     db.commit()
     tools = FakeTools()
-    INV.run_case(db, c, ctx=FakeCtx(), tools=tools, now=NOW, fresh=object())
+    INV.run_case(db, c, ctx=FakeCtx(), tools=tools, now=NOW, fresh=Fresh(tools))
     assert len(tools.calls) == 2
     rules = [s for s in db.scalars(select(InvStep).where(InvStep.case_id == c.id)) if s.kind == "rule"]
     assert rules and "stopped" in rules[0].summary and "tool budget" in rules[0].summary
@@ -188,7 +217,7 @@ def test_catalyst_only_if_released_before_the_move(db: Session) -> None:
 
 def test_verified_numbers_make_a_draft_with_a_chart(db: Session) -> None:
     c, _ = INV.open_case(db, _release(), origin="calendar", now=NOW)
-    INV.run_case(db, c, ctx=FakeCtx(), tools=FakeTools(), now=NOW, fresh=object())
+    INV.run_case(db, c, ctx=FakeCtx(), tools=(_t := FakeTools()), now=NOW, fresh=Fresh(_t))
     d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
     assert c.status == "verified", (c.error, d and d.problems)
     assert d.verified and d.chart_png and d.chart_png[:4] == b"\x89PNG"
@@ -201,7 +230,7 @@ def test_verified_numbers_make_a_draft_with_a_chart(db: Session) -> None:
 
 def test_a_number_that_does_not_recompute_blocks_the_draft(db: Session) -> None:
     c, _ = INV.open_case(db, _release(), origin="calendar", now=NOW)
-    INV.run_case(db, c, ctx=FakeCtx(), tools=FakeTools(recipe_value=9.9), now=NOW, fresh=object())
+    INV.run_case(db, c, ctx=FakeCtx(), tools=(_t := FakeTools(recipe_value=9.9)), now=NOW, fresh=Fresh(_t))
     d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
     assert c.status == "rejected" and d is not None and not d.verified
     assert c.stages["publish"]["note"] == "preview only: not verified" or "blocked" in c.stages["publish"]["note"]
@@ -212,7 +241,7 @@ def test_llm_polish_with_a_new_number_is_refused(db: Session) -> None:
     assert TH.new_numbers("Oil jumped 7% after the EIA report", "WTI crude rose 2.5% to $61.25 a barrel.") == ["7"]
     assert TH.new_numbers("WTI up 2.5% to $61.25", "WTI crude rose 2.5% to $61.25 a barrel.") == []
     c, _ = INV.open_case(db, _release(), origin="calendar", now=NOW)
-    INV.run_case(db, c, ctx=FakeCtx(), tools=FakeTools(), now=NOW, fresh=object(), polish=lambda h, t: "Oil soared 7% on the report")
+    INV.run_case(db, c, ctx=FakeCtx(), tools=(_t := FakeTools()), now=NOW, fresh=Fresh(_t), polish=lambda h, t: "Oil soared 7% on the report")
     d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
     assert d.writer == "template" and "7%" not in d.headline
 
@@ -234,7 +263,7 @@ def test_fake_model_drives_the_loop_and_cannot_skip_checks_or_invent(db: Session
         return next(script, {"action": "conclude", "catalyst_evidence": None})
 
     tools = FakeTools()
-    INV.run_case(db, c, ctx=FakeCtx(), thinker=thinker, model="fake", tools=tools, now=NOW, fresh=object())
+    INV.run_case(db, c, ctx=FakeCtx(), thinker=thinker, model="fake", tools=tools, now=NOW, fresh=Fresh(tools))
     steps = list(db.scalars(select(InvStep).where(InvStep.case_id == c.id).order_by(InvStep.n)))
     assert steps[0].kind == "think" and not steps[0].ok and "not offered" in steps[0].summary
     assert any(s.kind == "think" and s.ok and s.tool == "calc.move_history" for s in steps)
@@ -279,7 +308,7 @@ def test_lane_hook_is_off_by_default(db: Session) -> None:
 
 def test_routes_dashboard_case_chart_and_review(client: TestClient, db: Session) -> None:
     c, _ = INV.open_case(db, _release(), origin="calendar", now=NOW)
-    INV.run_case(db, c, ctx=FakeCtx(), tools=FakeTools(), now=NOW, fresh=object())
+    INV.run_case(db, c, ctx=FakeCtx(), tools=(_t := FakeTools()), now=NOW, fresh=Fresh(_t))
     d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
     b = client.get("/api/intel/investigations/dashboard").json()
     assert b["publishing"].startswith("private preview") and b["counts"]["verified"] == 1 and b["posts"][0]["id"] == c.id
@@ -424,3 +453,201 @@ def test_backend_finds_the_installed_data_sources_layer_and_combines_it(db: Sess
     assert {t["name"] for t in TA.list_tools("investigate")} <= set(names)
     real = {t["name"] for t in ds.list_tools(use="investigate", db=db)}
     assert real <= set(names)
+
+
+# --- TEMPORAL_EVIDENCE_V1: "after the release" only from a move that spans it -------------------------------------------------------------
+# Case 69 of the 2026-12-18 AI shadow run: "After the ECB's monetary policy decision on Dec 17, 2026, the euro's ECB reference rate rose 0.1%
+# to 1.0711 dollars." The model read the reference rate OF Dec 17, set at 14:10 CET, five minutes BEFORE the 14:15 CET decision; the
+# deterministic planner (first observation after the release: Dec 18) had correctly found no reaction yet. The writer took the model's read.
+
+ECB_AT = "2026-12-17T13:15:00+00:00"  # 14:15 CET
+EURUSD = "ecb:EXR.D.USD.EUR.SP00.A"
+LATER = datetime(2026, 12, 18, 18, 0, tzinfo=timezone.utc)
+
+
+def _ecb_release() -> dict[str, Any]:
+    return INV.release_trigger({"cal": "ecb", "title": "Monetary policy decisions", "url": "https://www.ecb.europa.eu/press/pr/date/2026/html/x.en.html",
+                                "at": ECB_AT, "source": "ecb"})
+
+
+def _scripted(*calls: dict[str, Any]) -> Any:
+    it = iter([*calls, {"name": "conclude", "arguments": {"catalyst_evidence": None, "confidence": "high", "summary": "the euro rose"}}])
+    return lambda pay: next(it, {"action": "conclude", "catalyst_evidence": None})
+
+
+def test_case_69_a_rate_fixed_before_the_decision_is_never_written_as_after_it(db: Session) -> None:
+    c, _ = INV.open_case(db, _ecb_release(), origin="calendar", now=LATER)
+    tools = FakeTools(fail={"calc.move_history"} - {"x"})  # the deterministic read of Dec 18 is not there yet (as on 2026-12-18)
+    tools.fail = set()
+    only_dec17 = FakeTools()
+    real = only_dec17.call_tool
+
+    def call(name: str, args: dict[str, Any], *, budget: Any = None) -> dict[str, Any]:
+        if name == "calc.move_history" and args.get("day") != "2026-12-17":
+            return {"ok": False, "error": "KeyError: 'no observation on 2026-12-18'", "data": None, "source_key": "ecb"}
+        return real(name, args, budget=budget)
+    only_dec17.call_tool = call  # type: ignore[method-assign]
+    think = _scripted({"name": "calc.move_history", "arguments": {"series": EURUSD, "day": "2026-12-17"}})
+    INV.run_case(db, c, ctx=FakeCtx(), thinker=think, model="fake", tools=only_dec17, now=LATER, fresh=Fresh(only_dec17))
+    assert c.status == "rejected"
+    assert "observed at 2026-12-17 13:10 UTC, before the release at 2026-12-17 13:15 UTC" in (c.error or ""), c.error
+    assert db.scalar(select(InvDraft).where(InvDraft.case_id == c.id)) is None
+
+
+def test_when_both_reads_are_there_the_one_that_spans_the_release_is_written(db: Session) -> None:
+    c, _ = INV.open_case(db, _ecb_release(), origin="calendar", now=LATER)
+    tools = FakeTools()
+    real = tools.call_tool
+
+    def call(name: str, args: dict[str, Any], *, budget: Any = None) -> dict[str, Any]:
+        r = real(name, args, budget=budget)
+        if name == "calc.move_history" and args.get("day") == "2026-12-18":  # the read after the decision: the euro fell 0.3%
+            r["data"]["numbers"]["pct"]["value"], r["data"]["numbers"]["level"]["value"] = -0.3, 1.0679
+        return r
+    tools.call_tool = call  # type: ignore[method-assign]
+    think = _scripted({"name": "calc.move_history", "arguments": {"series": EURUSD, "day": "2026-12-17"}})  # the model's wrong day first
+    INV.run_case(db, c, ctx=FakeCtx(), thinker=think, model="fake", tools=tools, now=LATER, fresh=Fresh(tools))
+    assert [a["day"] for n_, a in tools.calls if n_ == "calc.move_history"] == ["2026-12-17", "2026-12-18"]  # + the required read
+    d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
+    assert d is not None, c.error
+    assert "fell 0.3% to 1.0679 dollars" in d.body and "2.5%" not in d.body  # written from Dec 18, not from the Dec 17 fix
+    assert "before the release" not in (c.error or "") and not any("temporal" in p for p in d.problems or [])
+
+
+def _move_ev(key: str, day: date, prev: date) -> InvEvidence:
+    return InvEvidence(kind="number", claim=f"{key}: move = 0.07", value=0.07, recipe=FC.op("pct", FC.recipe_for(key, day), FC.recipe_for(key, prev)),
+                       why='{"tool": "calc.move_history", "name": "pct", "stats": {}}')
+
+
+def test_spans_release_reads_each_series_own_observation_time() -> None:
+    fomc = INV._utc("2026-12-09T19:00:00+00:00")  # 14:00 ET; the two-year yield is taken at 15:30 ET
+    assert INV.spans_release(_move_ev("fred:DGS2", date(2026, 12, 9), date(2026, 12, 8)), fomc) == ""  # same day, and after: fine
+    ecb = INV._utc(ECB_AT)
+    assert "before the release" in INV.spans_release(_move_ev(EURUSD, date(2026, 12, 17), date(2026, 12, 16)), ecb)
+    assert INV.spans_release(_move_ev(EURUSD, date(2026, 12, 18), date(2026, 12, 17)), ecb) == ""
+    assert "does not span" in INV.spans_release(_move_ev(EURUSD, date(2026, 12, 21), date(2026, 12, 18)), ecb)  # both reads after it
+    undated = InvEvidence(kind="number", claim=f"{EURUSD}: move = 0.07", value=0.07, recipe=FC.op("pct", FC.const(1.07), FC.const(1.06)),
+                          why='{"tool": "calc.move_history", "name": "pct"}')
+    assert "does not say which two observations" in INV.spans_release(undated, ecb)  # can't be shown in time: refused
+
+
+def test_the_verifier_checks_the_draft_figures_whatever_wrote_them() -> None:
+    from app.growth.findings import Finding, chart
+
+    def draft(day: date, prev: date) -> Finding:
+        chg = FC.checked({"value": 0.07, "text": "0.1%"}, FC.op("pct", FC.recipe_for(EURUSD, day), FC.recipe_for(EURUSD, prev)))
+        return Finding(key="release:x", format="macro", detector="release_reaction", subject="ecb", headline="h", numbers={"chg": chg},
+                       words={}, templates=["{chg}"], window=ECB_AT, series=[EURUSD], sources=["ecb"], as_of=date(2026, 12, 17),
+                       calculation="", rarity=0.5, chart=chart("series_with_marker", "t", "t", [], sources=["ecb"], as_of=date(2026, 12, 17)))
+    assert INV.release_window_problem(draft(date(2026, 12, 17), date(2026, 12, 16))).startswith("temporal:")
+    assert INV.release_window_problem(draft(date(2026, 12, 18), date(2026, 12, 17))) == ""
+
+
+def test_one_basis_point_is_singular(db: Session) -> None:
+    """Case 70 of the AI shadow run read "rose 1 basis points"."""
+    c, _ = INV.open_case(db, _release("fed"), origin="calendar", now=NOW)
+    tools = FakeTools()
+    real = tools.call_tool
+
+    def call(name: str, args: dict[str, Any], *, budget: Any = None) -> dict[str, Any]:
+        r = real(name, args, budget=budget)
+        if name == "calc.move_history":
+            day, d0 = r["data"]["day"], r["data"]["stats"]["prev_day"]
+            r["data"]["numbers"]["pct"]["value"], r["data"]["numbers"]["level"]["value"] = (4.78 / 4.77 - 1) * 100, 4.78
+            tools.values[args["series"]].update({day: 4.78, d0: 4.77})
+        return r
+    tools.call_tool = call  # type: ignore[method-assign]
+    INV.run_case(db, c, ctx=FakeCtx(), tools=tools, now=NOW, fresh=Fresh(tools))
+    d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
+    assert d is not None and "rose 1 basis point to 4.78%" in d.body, (c.error, d and d.body)
+
+
+def test_a_writer_that_let_the_wrong_day_through_is_still_stopped_by_the_verifier(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(INV, "spans_release", lambda e, at: "")  # a writer bug: every read "spans" the release
+    c, _ = INV.open_case(db, _ecb_release(), origin="calendar", now=LATER)
+    tools = FakeTools()
+    real = tools.call_tool
+
+    def call(name: str, args: dict[str, Any], *, budget: Any = None) -> dict[str, Any]:
+        if name == "calc.move_history" and args.get("day") != "2026-12-17":
+            return {"ok": False, "error": "KeyError: 'no observation on 2026-12-18'", "data": None, "source_key": "ecb"}
+        return real(name, args, budget=budget)
+    tools.call_tool = call  # type: ignore[method-assign]
+    think = _scripted({"name": "calc.move_history", "arguments": {"series": EURUSD, "day": "2026-12-17"}})
+    INV.run_case(db, c, ctx=FakeCtx(), thinker=think, model="fake", tools=tools, now=LATER, fresh=Fresh(tools))
+    d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
+    assert d is not None and not d.verified and c.status == "rejected"
+    assert any(p.startswith("temporal:") and "observed before the release" in p for p in d.problems), d.problems
+
+
+def _think_worker(monkeypatch: pytest.MonkeyPatch, num_ctx: str | None) -> Any:
+    import importlib.util
+    from pathlib import Path
+
+    if num_ctx is None:
+        monkeypatch.delenv("INTEL_NUM_CTX", raising=False)
+    else:
+        monkeypatch.setenv("INTEL_NUM_CTX", num_ctx)
+    spec = importlib.util.spec_from_file_location("intel_think_worker", Path(__file__).resolve().parents[2] / "scripts" / "intel_think_worker.py")
+    W = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(W)
+    return W
+
+
+@pytest.mark.parametrize("env,want", [(None, 8192), ("0", None), ("32768", 32768)])
+def test_every_model_call_uses_one_context_size_so_ollama_never_reloads(monkeypatch: pytest.MonkeyPatch, env: str | None, want: int | None) -> None:
+    """The 2026-12-18 shadow run alternated num_ctx 8192 (think) and 4096 (polish): Ollama reloaded qwen3.8:27b 134 times in 45 minutes."""
+    W = _think_worker(monkeypatch, env)
+    sent: list[dict[str, Any]] = []
+
+    def fake_post(url: str, body: dict[str, Any], headers: Any = None, timeout: float = 0) -> tuple[int, Any]:
+        sent.append(body)
+        if body.get("format"):
+            return 200, {"message": {"content": '{"action": "conclude"}'}}
+        return 200, {"message": {"content": "no json here"}}
+
+    monkeypatch.setattr(W, "_post", fake_post)
+    W.think_once({"messages": [{"role": "user", "content": "q"}], "tools": [], "schema": {"type": "object"}}, model="fake")  # tool call + schema retry
+    W.polish_once("Oil rose 2.5%", "Oil rose 2.5% to $61.25.", model="fake")
+    assert len(sent) == 3
+    assert {b["options"].get("num_ctx") for b in sent} == {want}
+
+
+# --- the owner's rule (2026-12-18): deterministic detection and verification, the model investigates EVENTS and adds evidence -----------------
+
+
+def _series_finding() -> dict[str, Any]:
+    return {"kind": "finding", "family": "series", "detector": "real_price", "ref": "finding:real_price:APU0000711211:2026-11-01",
+            "subject": "APU0000711211", "series": ["fred:APU0000711211"], "sources": ["bls"], "cls": "macro", "day": "2026-11-01",
+            "headline": "A pound of bananas: $0.34 in 1980."}
+
+
+@pytest.mark.parametrize("scope,trig,asks", [("events", _series_finding, False), ("events", lambda: _release("fed"), True),
+                                             ("all", _series_finding, True), ("off", lambda: _release("fed"), False)])
+def test_the_model_plans_only_the_cases_its_scope_allows(db: Session, scope: str, trig: Any, asks: bool) -> None:
+    c, _ = INV.open_case(db, trig(), origin="detector", now=NOW)
+    asked: list[Any] = []
+    INV.run_case(db, c, ctx=FakeCtx(), thinker=lambda pay: asked.append(pay) or {"action": "conclude", "catalyst_evidence": None}, model="fake",
+                 tools=(_t := FakeTools()), now=NOW, fresh=Fresh(_t), settings=SimpleNamespace(intel_ai_scope=scope))
+    assert bool(asked) is asks and ("llm:fake" in (c.planner or "")) is asks
+    policy = [s for s in db.scalars(select(InvStep).where(InvStep.case_id == c.id)) if s.actor == "policy"]
+    assert (len(policy) == 1 and policy[0].summary.startswith("deterministic only:")) is (not asks)
+
+
+def test_the_default_scope_is_events() -> None:
+    from app.config.settings import Settings
+
+    assert Settings.model_fields["intel_ai_scope"].default == "events"
+    assert INV.ai_skip_reason(INV.InvCase(trigger=_series_finding())) != "" and INV.ai_skip_reason(INV.InvCase(trigger=_release("fed"))) == ""
+
+
+def test_the_planned_series_is_written_whatever_the_model_read_first(db: Session) -> None:
+    """Case 70 of the AI shadow run: the BLS release was written up with the ten-year yield the model read, not the planned two-year yield."""
+    c, _ = INV.open_case(db, _release("bls"), origin="calendar", now=NOW)
+    tools = FakeTools()
+    think = _scripted({"name": "calc.move_history", "arguments": {"series": "fred:DGS10", "day": "2026-12-10"}})
+    INV.run_case(db, c, ctx=FakeCtx(), thinker=think, model="fake", tools=tools, now=NOW, fresh=Fresh(tools))
+    assert [a["series"] for n_, a in tools.calls if n_ == "calc.move_history"] == ["fred:DGS10", "fred:DGS2"]
+    d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id))
+    assert d is not None and "the two-year Treasury yield" in d.body and "ten-year" not in d.body, (c.error, d and d.body)

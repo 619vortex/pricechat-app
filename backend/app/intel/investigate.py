@@ -448,6 +448,26 @@ def _add_step(db: Session, case: InvCase, n_: int, kind: str, actor: str, *, too
     return s
 
 
+AI_SCOPES = ("events", "all", "off")
+
+
+def ai_skip_reason(case: InvCase, settings: Any = None) -> str:
+    """"" when a model may plan this case, else why not (settings.intel_ai_scope, default "events"). The owner's rule (2026-12-18):
+    deterministic detection and verification; the model investigates high-value EVENTS (a release, a market move: a "why?" with evidence
+    to gather) and adds evidence; a statistic from a primary source is written from that source alone."""
+    scope = str(getattr(settings, "intel_ai_scope", None) or "events")
+    if scope not in AI_SCOPES:
+        scope = "events"
+    if scope == "all":
+        return ""
+    if scope == "off":
+        return "AI planning is off (intel_ai_scope=off)"
+    t = case.trigger or {}
+    if t.get("kind") in ("release", "move") or t.get("family") == "market":
+        return ""
+    return "a statistic from its primary source: nothing to investigate beyond the deterministic checks"
+
+
 def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None = None, model: str = "", fresh: Any = None,
              settings: Any = None, now: datetime | None = None, tools: Any = None, polish: Callable[[str, str], str | None] | None = None) -> InvCase:
     """Advance one case until it concludes, waits for a worker, or runs out of budget. Resumes from its last step."""
@@ -464,6 +484,12 @@ def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None
         specs = tools.list_tools(use="investigate")
     steps = _steps(db, case)
     n_ = (steps[-1].n if steps else 0)
+    skip = ai_skip_reason(case, settings) if thinker is not None else ""
+    if skip:
+        thinker = None
+        if not any(s.kind == "rule" and s.actor == "policy" for s in steps):
+            n_ += 1
+            _add_step(db, case, n_, "rule", "policy", summary=f"deterministic only: {skip}"[:500])
     done = {_sig(s.tool, s.args) for s in steps if s.kind == "tool"}
     llm_failures = sum(1 for s in steps if s.kind == "think" and not s.ok)
     planner_used = set(filter(None, (case.planner or "").split("+")))
@@ -500,6 +526,7 @@ def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None
                 budget.tokens += toks
                 try:
                     action = TH.validate(raw, specs, done=done, candidates={e.id for e in ev if e.role == "catalyst"})
+                    action["_by"] = "llm"  # who chose it: recorded on the tool step, whatever the model wrote as its "why"
                     n_ += 1
                     _add_step(db, case, n_, "think", f"llm:{model}", tool=action.get("tool", "conclude") if action["action"] == "call" else "conclude",
                               args=action.get("args") or {}, summary=(action.get("why") or action.get("summary") or "")[:500], ms=ms, tokens=toks,
@@ -538,7 +565,7 @@ def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None
         budget.tools += 1
         done.add(_sig(tool, args))
         n_ += 1
-        st = _add_step(db, case, n_, "tool", "llm" if action.get("why") and action["why"] != "planned for this anomaly type" and "required" not in action["why"] else "deterministic",
+        st = _add_step(db, case, n_, "tool", "llm" if action.get("_by") == "llm" else "deterministic",
                        tool=tool, args=args, ok=bool(res.get("ok")), summary=_summary(tool, res), result=compact(res), ms=ms, error=res.get("error") or None)
         if res.get("ok"):
             evidence_from(db, case, st, res, now)
@@ -742,14 +769,130 @@ def _lane_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) -> 
     return f, ""
 
 
+def _leaf_day(leaf: Any, key: str) -> date | None:
+    """The day of `key` that one recipe leaf reads (fred/obs/tsy/hl, whatever the prefix: FC.recipe_for is the one mapping), else None."""
+    if not isinstance(leaf, dict) or "date" not in leaf or "args" in leaf:
+        return None
+    try:
+        d = date.fromisoformat(str(leaf["date"])[:10])
+    except ValueError:
+        return None
+    return d if FC.recipe_for(key, d) == leaf else None
+
+
+def _obs_dates(e: InvEvidence) -> tuple[date, date] | None:
+    """(day, previous day) of a move read: the two observations its % change is computed from (recipe pct(read day, read prev))."""
+    r = e.recipe or {}
+    args = r.get("args") or []
+    key = ":".join(e.claim.split(":")[:2])
+    if r.get("op") != "pct" or len(args) != 2:
+        return None
+    d1, d0 = _leaf_day(args[0], key), _leaf_day(args[1], key)
+    return (d1, d0) if d1 and d0 else None
+
+
+def spans_release(e_pct: InvEvidence, at: datetime) -> str:
+    """"" when the move read starts on an observation taken BEFORE the release and ends on one taken at or after it, so "after the
+    release, X moved" is true in time; else why not. An ECB reference rate is set at 14:10 CET, so the rate of the day of a 14:15 CET
+    decision is NOT after it (case 69, 2026-12-18 AI shadow run: "rose 0.1% after the ECB decision" from a fix taken before it)."""
+    from app.growth.detectors import market as M
+
+    days = _obs_dates(e_pct)
+    if days is None:
+        return "the move read does not say which two observations it compares"
+    key = ":".join(e_pct.claim.split(":")[:2])
+    end, start = (M.observed(key, d) for d in days)
+    if end < at:
+        return f"{key} on {days[0]} was observed at {end:%Y-%m-%d %H:%M} UTC, before the release at {at:%Y-%m-%d %H:%M} UTC"
+    if start >= at:
+        return f"{key} on {days[1]} was already observed after the release: the move does not span it"
+    return ""
+
+
+def _obs_in(recipe: Any, key: str) -> list[date]:
+    """Every day of `key` a figure's recipe reads (walks nested ops)."""
+    out: list[date] = []
+    if isinstance(recipe, dict):
+        d = _leaf_day(recipe, key)
+        if d:
+            out.append(d)
+        for a in recipe.get("args") or []:
+            out += _obs_in(a, key)
+    return out
+
+
+def release_window_problem(f: Finding) -> str:
+    """The verifier's own temporal check of a release-reaction draft, from the draft's figures alone (not from how the writer chose
+    them): the reaction figure ("chg") must compare an observation taken before the release with one taken at or after it."""
+    from app.growth.detectors import market as M
+
+    if f.detector != "release_reaction":
+        return ""
+    try:
+        at = _utc(f.window)
+    except (TypeError, ValueError):
+        return "release draft without the release time"
+    key = (f.series or [""])[0]
+    days = sorted(set(_obs_in((f.numbers.get("chg") or {}).get("check"), key)))
+    if len(days) < 2:
+        return f"the reaction figure does not compare two observations of {key}"
+    if M.observed(key, days[-1]) < at:
+        return f"temporal: {key} on {days[-1]} was observed before the release ({f.window})"
+    if M.observed(key, days[0]) >= at:
+        return f"temporal: {key} on {days[0]} was observed after the release, so the move does not span it"
+    return ""
+
+
+def _move_read(ev: list[InvEvidence], name: str, key: str, day: date) -> InvEvidence | None:
+    """The calc.move_history read `name` (level, share, z...) of `key` on `day`: the same read as the move, never another day's."""
+    for e in ev:
+        if e.kind != "number" or not e.recipe:
+            continue
+        try:
+            meta = json.loads(e.why or "{}")
+        except json.JSONDecodeError:
+            continue
+        r = e.recipe or {}
+        same = _leaf_day(r, key) == day or (r.get("key") == key and str(r.get("date")) == str(day))
+        if meta.get("tool") == "calc.move_history" and meta.get("name") == name and same:
+            return e
+    return None
+
+
+def _release_move(ev: list[InvEvidence], at: datetime) -> tuple[InvEvidence | None, InvEvidence | None, str]:
+    """The move read (pct) and its level that span the release, from every calc.move_history read of the case (a planner may have
+    read the wrong day; the right one may be there too). Returns (pct, level, "") or (None, None, why not)."""
+    why = "no market reaction data after the release yet"
+    for e in ev:
+        if e.kind != "number" or not e.recipe:
+            continue
+        try:
+            meta = json.loads(e.why or "{}")
+        except json.JSONDecodeError:
+            continue
+        if meta.get("tool") != "calc.move_history" or meta.get("name") != "pct":
+            continue
+        bad = spans_release(e, at)
+        if bad:
+            why = bad
+            continue
+        day = _obs_dates(e)[0]  # type: ignore[index]  # spans_release checked it
+        key = ":".join(e.claim.split(":")[:2])
+        lvl = _move_read(ev, "level", key, day)
+        if lvl is not None:
+            return e, lvl, ""
+        why = f"no level read for {key} on {day}"
+    return None, None, why
+
+
 def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) -> tuple[Finding | None, str]:
     from app.growth.detectors import market as M
 
     t = case.trigger
-    e_pct = _num_by(ev, "calc.move_history", "pct")
-    e_lvl = _num_by(ev, "calc.move_history", "level")
+    # TEMPORAL_EVIDENCE_V1: only a move that spans the release may be written as "after the release"
+    e_pct, e_lvl, why = _release_move(ev, _utc(t["at"]))
     if e_pct is None or e_lvl is None:
-        return None, "no market reaction data after the release yet"
+        return None, why
     key = e_pct.claim.split(":")[0] + ":" + e_pct.claim.split(":")[1]
     st = _stats_of(e_pct)
     name = SERIES_NAME.get(key, key)
@@ -759,7 +902,7 @@ def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) 
     if key.startswith("fred:DGS") and (e_pct.recipe or {}).get("op") == "pct":  # a yield: basis points, not % (from the same two reads)
         e_prev = e_lvl.value / (1 + e_pct.value / 100)
         bp = (e_lvl.value - e_prev) * 100
-        nums["chg"] = FC.checked(n(bp, f"{abs(bp):.0f} basis points", "change in the yield"), FC.op("sub", e_lvl.recipe, _prev_recipe(e_pct.recipe), k=100))
+        nums["chg"] = FC.checked(n(bp, f"{abs(bp):.0f} basis point" + ("" if round(abs(bp)) == 1 else "s"), "change in the yield"), FC.op("sub", e_lvl.recipe, _prev_recipe(e_pct.recipe), k=100))
         move = ("rose" if bp > 0 else "fell") + " {chg}"
         if abs(bp) < 0.5:
             move = "was little changed"
@@ -768,7 +911,7 @@ def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) 
         move = ("rose" if e_pct.value > 0 else "fell") + " {chg}"
     nums["lvl"] = FC.checked(n(e_lvl.value, lf(e_lvl.value), "level"), e_lvl.recipe)
     numbers_extra: dict[str, Any] = {}
-    hist = _history_sentence(_num_by(ev, "calc.move_history", "share"), e_pct, numbers_extra, words)
+    hist = _history_sentence(_move_read(ev, "share", key, _obs_dates(e_pct)[0]), e_pct, numbers_extra, words)  # type: ignore[index]
     nums.update(numbers_extra)
     to = " at " if move == "was little changed" else " to "
     head = "After {rel} on {rday}, {name} " + move + to + "{lvl}." + hist
@@ -909,8 +1052,10 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
     case.pending = {}
     _stage(case, "connect", "history and related markets checked" if any(e.kind == "number" for e in ev) else "nothing connected", now)
     db.commit()
-    # VERIFY + CREATE
-    f, why = build_finding(db, case, ev, cat)
+    # VERIFY + CREATE. The deterministic planner's reads come first: a model's reads add evidence where the plan has none, never replace
+    # the planned series (the 2026-12-18 shadow run wrote a BLS release up with the ten-year yield the model happened to read first).
+    planned = {s.id for s in steps if s.kind == "tool" and s.actor == "deterministic"}
+    f, why = build_finding(db, case, sorted(ev, key=lambda e: 0 if e.step_id in planned else 1), cat)
     if f is None:
         case.status = "rejected"
         case.error = why
@@ -930,6 +1075,10 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
             e.why = (e.why or "")[:200] if r.get("ok") else str(r.get("why") or "")[:300]
     verified = res["fact_gate"] == "pass" and bool(fc.get("ok"))
     problems = list(res.get("fact_problems") or [])
+    tp = release_window_problem(f)  # TEMPORAL_EVIDENCE_V1, at the verifier: whatever wrote the draft
+    if tp:
+        verified = False
+        problems.append(tp)
     if not res.get("text"):
         problems = problems or ["no template passed the figures gate"]
     _stage(case, "verify", ("all figures recomputed from a fresh read" if verified else "; ".join(problems)[:280]) if res.get("text") else "; ".join(problems)[:280], now)
