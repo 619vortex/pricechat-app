@@ -7,6 +7,8 @@
 #                                                                        picture models, downloaded AS pricechat-worker through its firewall
 #   sudo bash worker/spark/install_spark_workers.sh --check-only         every check, change nothing, print the PASS/FAIL table
 #   sudo bash worker/spark/install_spark_workers.sh --rotate-token intel|images   ask for a new token, restart that worker
+#   sudo bash worker/spark/install_spark_workers.sh --rotate-token intel-new      MAKE a new intel token here (never shown or pasted),
+#                                                  print only its SHA-256 for Railway's INTEL_WORKER_TOKEN_SHA256, restart
 #   sudo bash worker/spark/install_spark_workers.sh --uninstall          stop + disable both workers, remove their firewall rules
 #
 # Options: --vortex-repo PATH (the owner's Vortex checkout, hidden from the workers; default: detected)
@@ -55,7 +57,7 @@ while [ $# -gt 0 ]; do
     --uninstall) MODE=uninstall; shift;;
     --images) IMAGES=1; shift;;
     --download-models) MODE=download; DL="${2:-}"; shift 2 || { echo "--download-models klein|qwen|all" >&2; exit 2; };;
-    --rotate-token) MODE=rotate; ROTATE="${2:-}"; shift 2 || { echo "--rotate-token intel|images" >&2; exit 2; };;
+    --rotate-token) MODE=rotate; ROTATE="${2:-}"; shift 2 || { echo "--rotate-token intel|intel-new|images" >&2; exit 2; };;
     --vortex-repo) VORTEX_REPO="$2"; shift 2;;
     --server) SERVER="$2"; shift 2;;
     -h|--help) sed -n '2,24p' "$0"; exit 0;;
@@ -130,10 +132,22 @@ if [ "$MODE" = rotate ]; then
   case "$ROTATE" in
     intel) ask_token "Price Chat INTEL worker token" pci_ $TOK_INTEL INTEL_WORKER_TOKEN || die token "not a pci_ token: nothing changed"
            systemctl restart pricechat-intel.service; row PASS token "intel token replaced; pricechat-intel restarted";;
+    intel-new)  # the same format as production's app.intel.channel.new_token; the token goes only into $TOK_INTEL
+      new="$(mktemp -p $ETC .tok.XXXXXX)"; chmod 0600 "$new"
+      digest="$(python3 -I -c 'import hashlib, secrets, sys
+t = "pci_" + secrets.token_urlsafe(32)
+open(sys.argv[1], "w").write("INTEL_WORKER_TOKEN=%s\n" % t)
+print(hashlib.sha256(t.encode()).hexdigest())' "$new")" || { rm -f "$new"; die token "could not make a token: nothing changed"; }
+      chown root:$U "$new"; chmod 0600 "$new"; mv -f "$new" $TOK_INTEL
+      systemctl restart pricechat-intel.service
+      row PASS token "new intel token made and stored in $TOK_INTEL (0600, never printed); pricechat-intel restarted"
+      echo
+      echo "Set this on Railway (it is only a hash, safe to copy). Until then Railway refuses the new token; once set, the old token is dead:"
+      echo "  INTEL_WORKER_TOKEN_SHA256=$digest";;
     images) ask_token "Price Chat AI worker token (Brand Manager)" pcw_ $TOK_IMAGES PRICECHAT_WORKER_TOKEN || die token "not a pcw_ token: nothing changed"
             systemctl is-enabled --quiet pricechat-images 2>/dev/null && systemctl restart pricechat-images.service
             row PASS token "images token replaced";;
-    *) echo "--rotate-token intel|images" >&2; exit 2;;
+    *) echo "--rotate-token intel|intel-new|images" >&2; exit 2;;
   esac
   table; exit 0
 fi

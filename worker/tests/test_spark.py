@@ -732,3 +732,31 @@ def test_the_broker_check_runs_after_the_user_joins_its_group_and_before_any_uni
     check = s.index(_BLOCK_START, install)
     assert s.index("usermod -aG $GPU_CLIENTS $U", install) < check
     assert check < s.index("systemctl enable --now pricechat-firewall.service", install)
+
+
+def test_intel_new_makes_a_production_format_token_and_prints_only_its_hash(tmp_path: Path) -> None:
+    """--rotate-token intel-new (owner 2026-12-18: the intel token was exposed in chat): the token is made on the Spark and written
+    only to the root-owned token file; the screen shows its SHA-256, which is what Railway stores and checks."""
+    import hashlib
+    s = (SPARK / "install_spark_workers.sh").read_text(encoding="utf-8")
+    case = s[s.index("    intel-new)"):s.index("    images) ask_token")]
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    fb = tmp_path / "bin"
+    fb.mkdir()
+    for name in ("chown", "systemctl"):
+        (fb / name).write_text(f'#!/bin/bash\necho "{name} $*" >> {tmp_path}/calls\n')
+        (fb / name).chmod(0o755)
+    prelude = (f"ETC={etc}; TOK_INTEL={etc}/intel.token.env; U=pricechat-worker\n"
+               'row() { echo "ROW $*"; }\ndie() { echo "DIE $*"; exit 1; }\ncase intel-new in\n')
+    r = subprocess.run(["bash", "-c", prelude + case + "\nesac\n"], capture_output=True, text=True,
+                       env={"PATH": f"{fb}:/usr/bin:/bin"}, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    line = (etc / "intel.token.env").read_text()
+    assert re.fullmatch(r"INTEL_WORKER_TOKEN=pci_[A-Za-z0-9_-]{43}\n", line)
+    token = line.split("=", 1)[1].strip()
+    assert token not in r.stdout and token not in r.stderr                       # never shown
+    assert f"INTEL_WORKER_TOKEN_SHA256={hashlib.sha256(token.encode()).hexdigest()}" in r.stdout
+    assert oct((etc / "intel.token.env").stat().st_mode & 0o777) == "0o600"
+    assert "systemctl restart pricechat-intel.service" in (tmp_path / "calls").read_text()
+    assert list(etc.glob(".tok.*")) == []                                        # no temp copy left behind
