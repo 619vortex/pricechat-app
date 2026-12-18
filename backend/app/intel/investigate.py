@@ -1013,11 +1013,31 @@ def release_triggers(ctx: TA.Ctx, since: datetime, until: datetime) -> list[dict
 # --- the scheduler job ----------------------------------------------------------------------------------------------------------------
 
 
+THINK_WAIT = timedelta(minutes=20)  # a queued step nobody answered by then is the deterministic planner's
+
+
+def think_worker_online(db: Session, now: datetime, settings: Any) -> bool:
+    """A worker that may answer intel.think (the PC's token or the Spark's think-only one) heartbeated in the last minute with a model."""
+    from app.intel import channel
+    from app.models.intel import IntelWorker
+
+    hashes = [h for h in ((getattr(settings, k, None) or "").strip().lower() for k in ("intel_worker_token_sha256", "intel_think_token_sha256")) if h]
+    if not hashes:
+        return False
+    rows = db.scalars(select(IntelWorker).where(IntelWorker.token_hash.in_(hashes), IntelWorker.enabled.is_(True)))
+    return any(channel.fresh(w, now) and bool((w.info or {}).get("models")) for w in rows)
+
+
 def channel_thinker(db: Session, case_holder: dict[str, Any], settings: Any) -> Thinker | None:
     """A Thinker over the intel channel (kind intel.think): None when the channel is off (deterministic planner). Each call either returns
-    the finished job's output, or queues a job and returns 'pending' (the case resumes on the next pass)."""
+    the finished job's output, or queues a job and returns 'pending' (the case resumes on the next pass).
+
+    Never waits for good (2026-12-18): nothing is queued while no worker is online, and a step unanswered after THINK_WAIT is expired here,
+    since production runs without intel.tick (the router that expires jobs)."""
     if not bool(getattr(settings, "intel_enabled", False)):
         return None
+    from sqlalchemy import update
+
     from app.intel import router
     from app.models.intel import IntelJob
 
@@ -1027,12 +1047,24 @@ def channel_thinker(db: Session, case_holder: dict[str, Any], settings: Any) -> 
         if jid:
             job = db.get(IntelJob, jid)
             case.pending = {}
-            if job is None or job.status not in ("done", "failed", "expired"):
-                case.pending = {"think_job": jid}
-                return "pending"
+            if job is None:
+                return None
+            now = datetime.now(timezone.utc)
+            if job.status not in ("done", "failed", "expired"):
+                held = job.status == "leased" and job.lease_until is not None and _utc(job.lease_until) > now  # a worker is on it
+                if held or (now - _utc(job.created_at) <= THINK_WAIT and think_worker_online(db, now, settings)):
+                    case.pending = {"think_job": jid}
+                    return "pending"
+                db.execute(update(IntelJob).where(IntelJob.id == jid, IntelJob.status.in_(("queued", "leased")))
+                           .values(status="expired", nonce=None, finished_at=now, error="unanswered: the deterministic planner took the step")
+                           .execution_options(synchronize_session=False))
+                db.commit()
+                return None
             if job.result_by == "pc" and job.result:
                 return dict(job.result.get("output") or {})
             return None  # rules: the deterministic planner takes this step
+        if not think_worker_online(db, datetime.now(timezone.utc), settings):
+            return None
         job = router.enqueue(db, "intel.think", pay, "bulk", key=f"inv:{case.id}", settings=settings)
         if job is None:
             return None
