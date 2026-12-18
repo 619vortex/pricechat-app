@@ -669,3 +669,66 @@ def test_isolation_probe_ollama_direct_blocked_and_the_proxys_lease_rule(tmp_pat
         srv.shutdown()
         closed.close()
         listening.close()
+
+
+# ---------------------------------------------------------------- the broker must know pricechat-worker before anything runs
+_BLOCK_START = "# 3a2. The GPU broker maps tenant users by NAME"
+_BLOCK_END = 'row PASS gpu_broker_tenant "the broker maps $U (uid $(id -u $U)) to tenant pricechat"\n'
+
+
+def _run_broker_block(tmp_path: Path, answers: list[str]) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """Run the installer's 3a2 block with stand-ins: setpriv prints the broker's answers in turn (the python snippet's output),
+    systemctl records what it was asked. Owner 2026-12-18: iso:gpu_broker_tenant failed with unknown_uid because the broker had
+    started before the user existed."""
+    script = (SPARK / "install_spark_workers.sh").read_text(encoding="utf-8")
+    block = script[script.index(_BLOCK_START):script.index(_BLOCK_END) + len(_BLOCK_END)]
+    fb = tmp_path / "bin"
+    fb.mkdir()
+    (tmp_path / "answers").write_text("\n".join(answers) + "\n")
+    calls = tmp_path / "calls"
+    stubs = {
+        "setpriv": f'a="$(head -1 {tmp_path}/answers)"; sed -i 1d {tmp_path}/answers; echo "$a"',
+        "systemctl": f'echo "systemctl $*" >> {calls}',
+        "id": 'echo 988',
+        "getent": 'echo "vortex-gpu-clients:x:979:"',
+        "sleep": 'exit 0',
+    }
+    for name, body in stubs.items():
+        (fb / name).write_text("#!/bin/bash\n" + body + "\n")
+        (fb / name).chmod(0o755)
+    sock = tmp_path / "broker.sock"
+    import socket as _s
+    srv = _s.socket(_s.AF_UNIX)
+    srv.bind(str(sock))
+    prelude = (f'U=pricechat-worker; GPU_CLIENTS=vortex-gpu-clients; SRC=/nonexistent; BROKER_SOCK={sock}\n'
+               'row() { echo "ROW $*"; }\ndie() { echo "DIE $*"; exit 1; }\n')
+    r = subprocess.run(["bash", "-c", prelude + block], capture_output=True, text=True,
+                       env={"PATH": f"{fb}:/usr/bin:/bin"}, timeout=30)
+    srv.close()
+    return r, (calls.read_text().splitlines() if calls.exists() else [])
+
+
+def test_installer_restarts_the_broker_once_when_it_does_not_know_the_new_user(tmp_path: Path) -> None:
+    r, calls = _run_broker_block(tmp_path, ["unknown_uid", "pricechat"])
+    assert calls == ["systemctl restart vortex-gpu-broker.service"], r.stdout
+    assert "ROW PASS gpu_broker_tenant" in r.stdout and r.returncode == 0
+
+
+def test_installer_leaves_a_broker_that_already_knows_the_user_alone(tmp_path: Path) -> None:
+    r, calls = _run_broker_block(tmp_path, ["pricechat"])
+    assert calls == [] and "ROW PASS gpu_broker_tenant" in r.stdout
+
+
+@pytest.mark.parametrize("answers", [["owner"], ["kiwi"], ["unknown_uid", "unknown_uid"], ["unavailable"]])
+def test_installer_stops_unless_the_broker_maps_the_user_to_pricechat(tmp_path: Path, answers: list[str]) -> None:
+    r, calls = _run_broker_block(tmp_path, answers)
+    assert r.returncode != 0 and "DIE gpu_broker_tenant" in r.stdout, r.stdout
+    assert len(calls) <= 1                                                 # at most one restart, never a loop
+
+
+def test_the_broker_check_runs_after_the_user_joins_its_group_and_before_any_unit_starts() -> None:
+    s = (SPARK / "install_spark_workers.sh").read_text(encoding="utf-8")
+    install = s.index("# ================================================================ 3. install")
+    check = s.index(_BLOCK_START, install)
+    assert s.index("usermod -aG $GPU_CLIENTS $U", install) < check
+    assert check < s.index("systemctl enable --now pricechat-firewall.service", install)

@@ -313,6 +313,29 @@ done
 getent group $GPU_CLIENTS >/dev/null || die gpu_broker "group $GPU_CLIENTS missing: install the Spark GPU broker first (619vortex/BRAIN docs/platform/GPU_BROKER.md)"
 usermod -aG $GPU_CLIENTS $U
 row PASS user "$U (uid $(id -u $U)) groups: $(id -nG $U)"
+# 3a2. The GPU broker maps tenant users by NAME when it starts (tenants.json "users"), so a user created after its last start is
+# refused as "unknown_uid" (seen 2026-12-18: the proxy install restarted the broker at 11:21, this user was created after it, and the
+# isolation check failed iso:gpu_broker_tenant). Ask the broker AS $U; only if it doesn't know $U, restart it once (held leases are
+# restored from its state file; every tenant's limits and owner priority come from the same tenants.json) and ask again.
+broker_tenant_of() {
+  setpriv --reuid="$(id -u $U)" --regid="$(id -g $U)" --groups="$(getent group $GPU_CLIENTS | cut -d: -f3)" \
+    env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import gpu_lease_client as g
+try:
+    print(g.ping(sys.argv[2]).get("tenant") or "none")
+except Exception as e:
+    print(getattr(e, "code", None) or type(e).__name__)' "$SRC/pricechat_worker" "$BROKER_SOCK" 2>/dev/null || echo error
+}
+bt="$(broker_tenant_of)"
+if [ "$bt" = unknown_uid ]; then
+  row INFO gpu_broker_uid "the broker started before $U existed: restarting it once so it maps uid $(id -u $U) to tenant pricechat"
+  systemctl restart vortex-gpu-broker.service
+  for _ in $(seq 1 30); do [ -S $BROKER_SOCK ] && break; sleep 1; done
+  bt="$(broker_tenant_of)"
+fi
+[ "$bt" = pricechat ] || die gpu_broker_tenant "the GPU broker maps uid $(id -u $U) to '$bt', expected tenant pricechat (check /etc/vortex-gpu/tenants.json)"
+row PASS gpu_broker_tenant "the broker maps $U (uid $(id -u $U)) to tenant pricechat"
 install -d -o $U -g $U -m 0750 $STATE $HF $STATE/cache
 install -d -o root -g $U -m 0750 $ETC
 install -d -o root -g root -m 0755 $OPT
