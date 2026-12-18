@@ -464,12 +464,19 @@ def rights_missing(r: TmFinding, settings: Any) -> list[str]:
     return licence.rights_missing([str(x) for x in (r.sources or [])], settings)
 
 
+def _stop(head: str) -> str:
+    """The headline with its closing stop. One that introduces a list ("..., profit over the past 12 months:") or ends in its own mark keeps it:
+    never "months:."."""
+    head = head.strip().rstrip(".")
+    return head if head.endswith((":", "?", "!")) else head + "."
+
+
 def x_text(r: TmFinding, number: int | None = None) -> str:
     """The same finding for X, for the owner to post in the experiment's slots: the series tag first, a follow line last, under 280."""
     ser = series_of(r)
     tag = f"{ser[1]} {ser[0]}{f' #{number}' if number else ''}: " if ser else ""
     follow = f"\n\nFollow {X_HANDLE} for every {ser[0]}." if ser else ""
-    body = r.headline.strip().rstrip(".") + "."
+    body = _stop(r.headline)
     extra = r.body.strip()
     if extra.lower().startswith(r.headline.strip().lower()):
         extra = extra[len(r.headline.strip()):].lstrip(" .:").strip()
@@ -548,8 +555,8 @@ def _caption(r: TmFinding) -> tuple[str, str]:
     ser, no = (r.facts or {}).get("series"), (r.facts or {}).get("series_no")
     top = [f"{(series_of(r) or ('', ''))[1]} {str(ser).upper()}{f' #{no}' if no else ''}".strip()] if ser else []
     foot = f"{attrib_line} · {NOT_ADVICE}" if attrib_line else NOT_ADVICE
-    plain = "\n\n".join(top + [head + "."] + ([body] if body else []) + [foot, SIGN])
-    htm = "\n\n".join([html.escape(t) for t in top] + [f"<b>{html.escape(head)}.</b>"] + ([html.escape(body)] if body else []) +
+    plain = "\n\n".join(top + [_stop(head)] + ([body] if body else []) + [foot, SIGN])
+    htm = "\n\n".join([html.escape(t) for t in top] + [f"<b>{html.escape(_stop(head))}</b>"] + ([html.escape(body)] if body else []) +
                       [html.escape(foot), SIGN])
     return htm, plain
 

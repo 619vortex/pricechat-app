@@ -1,6 +1,7 @@
 """The shared news engine and its Telegram lane: only market chaos with real evidence, once each, within limits, and delivered means Telegram gave a
 message id. X and Telegram choose the same stories; each keeps its own limits and delivery. No test reaches a real service."""
 
+import zlib
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -65,7 +66,7 @@ class Tg:
 
 def story(db: Session, title: str, source: str, *, link: str | None = None, summary: str = ONE, tier: int = 2, category: str = "crypto", hours: float = 1.0, now: Any = None) -> NdStory:
     now = now or utcnow()
-    row = NdStory(link=link or f"https://{source.lower().replace(' ', '')}.test/{abs(hash(title))}", title=title, summary=summary, source=source, tier=tier, category=category,
+    row = NdStory(link=link or f"https://{source.lower().replace(' ', '')}.test/{zlib.crc32(title.encode())}", title=title, summary=summary, source=source, tier=tier, category=category,
                   published_at=now - timedelta(hours=hours), fingerprint=checks.fingerprint(title), score=2.0)
     db.add(row)
     db.flush()
@@ -352,7 +353,7 @@ async def test_one_move_per_asset_whether_it_comes_as_news_or_as_prices(db: Sess
     now = utcnow()
     tg = Tg()
     await run(db, tg, now, quotes=crash(now))
-    verified(db, "Bitcoin plunges as liquidations sweep crypto markets", now=now + timedelta(minutes=50), hours=0.2)
+    verified(db, "Bitcoin plunges 14% to $60,000 as liquidations sweep crypto markets", now=now + timedelta(minutes=50), hours=0.2)
     await run(db, tg, now + timedelta(minutes=50), quotes={"BTC-USD": quote("BTC-USD", 70000, 60000, now, hours=24)})
     assert len(tg.sent) == 1
 

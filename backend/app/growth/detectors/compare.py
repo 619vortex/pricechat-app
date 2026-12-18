@@ -182,6 +182,11 @@ def rivalry(fil: Any, as_of: date, pairs: tuple[tuple[str, str], ...] = PAIRS, m
 # --- profit per $100 of sales ------------------------------------------------------------------------------------------------
 
 
+def _per_100(m: float) -> str:
+    """Profit kept per $100 of sales; a loss is "−$20.09", never "$-20.09"."""
+    return f"{'−' if m < 0 else ''}${abs(m):.2f}"
+
+
 def margin_gap(fil: Any, as_of: date, min_names: int = 8) -> list[Finding]:
     """Net profit kept from every $100 of sales over the past 12 months, across the watchlist: the highest vs the lowest (positive) margin."""
     rows = []
@@ -202,8 +207,8 @@ def margin_gap(fil: Any, as_of: date, min_names: int = 8) -> list[Finding]:
     hi, lo = pos[0], pos[-1]
     if hi[0] < 5 * lo[0]:
         return []
-    nums = {"hi": FC.checked(n(hi[0], f"${hi[0]:.2f}", f"{hi[1]} net profit per $100 of revenue"), FC.op("div", hi[3]["recipe"], hi[2]["recipe"], k=100)),
-            "lo": FC.checked(n(lo[0], f"${lo[0]:.2f}", f"{lo[1]} net profit per $100 of revenue"), FC.op("div", lo[3]["recipe"], lo[2]["recipe"], k=100)),
+    nums = {"hi": FC.checked(n(hi[0], _per_100(hi[0]), f"{hi[1]} net profit per $100 of revenue"), FC.op("div", hi[3]["recipe"], hi[2]["recipe"], k=100)),
+            "lo": FC.checked(n(lo[0], _per_100(lo[0]), f"{lo[1]} net profit per $100 of revenue"), FC.op("div", lo[3]["recipe"], lo[2]["recipe"], k=100)),
             "hundred": FC.checked(n(100, "$100", "per $100 of sales"), FC.const(100)),
             "hi_rev": FC.checked(n(hi[2]["value"], _b(hi[2]["value"]), f"{hi[1]} revenue, 12 months"), hi[2]["recipe"]),
             "lo_rev": FC.checked(n(lo[2]["value"], _b(lo[2]["value"]), f"{lo[1]} revenue, 12 months"), lo[2]["recipe"]), **TWELVE}
@@ -220,7 +225,7 @@ def margin_gap(fil: Any, as_of: date, min_names: int = 8) -> list[Finding]:
         chart=chart("rank_table", "Profit kept from every $100 of sales", "SEC filings", [], sources=["sec_edgar"], as_of=last, hero="hi", hero_role="pos",
                     headline="of every $100 of sales: what {hi_n} kept as profit over the past 12 months ({lo_n}: {lo})",
                     dek="Net income divided by revenue, trailing 12 months, from each company's 10-K and 10-Q filings", y_format="num",
-                    rows=[{"label": SHORT.get(t, t), "value": round(m, 2), "display": f"${m:.2f}", "highlight": t in (hi[1], lo[1]),
+                    rows=[{"label": SHORT.get(t, t), "value": round(m, 2), "display": _per_100(m), "highlight": t in (hi[1], lo[1]),
                            "role": "pos" if m > 0 else "neg"} for m, t, _, _ in rows],
                     as_of_label=f"filings to {fmt.day(last)}", options={}))]
 
