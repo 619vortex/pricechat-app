@@ -159,6 +159,32 @@ describe("Admin › Kiwi Services", () => {
     expect(screen.getAllByText("Preview").length).toBeGreaterThan(0);  // the sec badge
   });
 
+  it("offers Preview for every AI service, Document Analysis included, and never 'Open' to everyone", async () => {
+    // Production's handlers (registry.HANDLERS) and the backend's AI list (registry.KINDS): owner 2026-12-18, "Admin does not allow me
+    // to change the three AI services to Preview" (Document Analysis only had an Open button, refused without public confirmation).
+    for (const aiList of [["ai", "audio", "docs", "images", "sec"], undefined]) {  // undefined: an older backend without ai_services
+      calls.length = 0;
+      const r = report();
+      r.settings.handlers = ["account", "ai", "audio", "docs", "images", "sec", "vpn"];
+      r.settings.ai_services = aiList;
+      serve((key) => (key.startsWith("PUT") ? [200, r.settings] : [200, r]));
+      render(<KiwiServicesAdminPage />);
+      await flush();
+      const rowOf = (name: string) => screen.getAllByRole("row").find((row) => row.querySelector("td")?.textContent === name)!;
+      for (const name of ["AI Assistant", "sec", "docs"]) {
+        const buttons = Array.from(rowOf(name).querySelectorAll("button")).map((b) => b.textContent);
+        expect(buttons).toEqual(["Preview"]);
+      }
+      for (const key of ["ai", "sec", "docs"]) {
+        const name = key === "ai" ? "AI Assistant" : key;
+        fireEvent.click(rowOf(name).querySelector("button")!);
+        await flush();
+        expect(calls.some((c) => c.startsWith("PUT /api/kiwi/admin/settings") && c.includes(`"status":{"${key}":"preview"}`) && !c.includes("confirm_public"))).toBe(true);
+      }
+      cleanup();
+    }
+  });
+
   it("draws requests per service per day and the open queue with ages", () => {
     const per = zeros(); per[12] = 3; per[13] = 5;
     const o = ops({ requests: [{ service: "ai", name: "AI Assistant", per_day: per, total: 8, today: 5, refused: 1 }],

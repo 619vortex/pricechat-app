@@ -12,6 +12,7 @@ export type KiwiSettings = {
   mode: "off" | "preview" | "live";
   statuses: Record<string, "available" | "preview" | "soon">;
   handlers: string[];
+  ai_services?: string[];
   allowances: Record<string, Record<string, Allowance>>;
   tiers: Record<string, { name: string; active: boolean; entitlement: string | null }>;
   costs: Record<string, number | null>;
@@ -68,7 +69,9 @@ export type WorkerHeartbeat = { worker_id: string; version: string; at: string; 
 export type WorkerView = { online: boolean; online_kinds: string[]; accept_kinds: string[]; workers: WorkerHeartbeat[];
   price_chat_checks: Record<string, Check> };
 
-const AI = ["ai", "sec", "images", "audio"];
+/** AI services (run on the customer worker): Preview first, then "Make public". The backend sends the list (registry.KINDS);
+ * this is only the fallback for an older backend. Document Analysis was missing here, so it had no Preview button. */
+const AI_FALLBACK = ["ai", "sec", "images", "audio", "docs"];
 const STATUS_LABEL: Record<string, string> = { available: "Available", preview: "Preview", soon: "Coming soon" };
 const words = (k: string) => k.split("_").join(" ");
 
@@ -518,10 +521,10 @@ export function KiwiServicesAdminPage() {
                     <td>{h?.state === "up" ? `up (${h.up}/${h.servers})` : h?.state ?? "—"}</td>
                     <td>
                       {st !== "soon" && <button type="button" onClick={() => setStatus(s.service, "soon")}>Close</button>}
-                      {st === "soon" && AI.includes(s.service) && d.settings.handlers.includes(s.service) &&
+                      {st === "soon" && (d.settings.ai_services ?? AI_FALLBACK).includes(s.service) && d.settings.handlers.includes(s.service) &&
                         <button type="button" onClick={() => setStatus(s.service, "preview")}>Preview</button>}
                       {st === "preview" && <button type="button" onClick={() => makePublic(s.service, s.name)}>Make public</button>}
-                      {st === "soon" && !(AI.includes(s.service) && d.settings.handlers.includes(s.service)) &&
+                      {st === "soon" && !((d.settings.ai_services ?? AI_FALLBACK).includes(s.service) && d.settings.handlers.includes(s.service)) &&
                         <button type="button" disabled={!d.settings.handlers.includes(s.service)} title={d.settings.handlers.includes(s.service) ? undefined : "Not built yet"}
                           onClick={() => setStatus(s.service, "available")}>Open</button>}
                     </td>

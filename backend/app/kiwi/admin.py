@@ -31,6 +31,7 @@ def settings_view(db: Session) -> dict[str, Any]:
 
     data = registry.stored(db)
     return {"mode": registry.mode(), "statuses": registry.statuses(db), "handlers": sorted(registry.HANDLERS),
+            "ai_services": sorted(registry.KINDS),  # run on the customer worker: Preview first, then public with confirmation
             "allowances": ledger.allowances(db, data), "tiers": {k: {"name": v["name"], "active": v["active"], "entitlement": v["entitlement"]}
                                                                  for k, v in ledger.TIERS.items()},
             "costs": ledger.costs(db, data), "vpn_cost_per_gb": ledger.vpn_cost_per_gb(db), "rest_days": promo.rest_days(db)}
