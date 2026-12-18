@@ -673,6 +673,7 @@ def test_isolation_probe_ollama_direct_blocked_and_the_proxys_lease_rule(tmp_pat
 
 # ---------------------------------------------------------------- the broker must know pricechat-worker before anything runs
 _BLOCK_START = "# 3a2. The GPU broker maps tenant users by NAME"
+_PING_START = "BROKER_PING_PY='"
 _BLOCK_END = 'row PASS gpu_broker_tenant "the broker maps $U (uid $(id -u $U)) to tenant pricechat"\n'
 
 
@@ -709,7 +710,7 @@ def _run_broker_block(tmp_path: Path, answers: list[str]) -> tuple[subprocess.Co
 
 
 def test_installer_restarts_the_broker_once_when_it_does_not_know_the_new_user(tmp_path: Path) -> None:
-    r, calls = _run_broker_block(tmp_path, ["unknown_uid", "pricechat"])
+    r, calls = _run_broker_block(tmp_path, ["refused:unknown_uid", "pricechat"])
     assert calls == ["systemctl restart vortex-gpu-broker.service"], r.stdout
     assert "ROW PASS gpu_broker_tenant" in r.stdout and r.returncode == 0
 
@@ -719,11 +720,14 @@ def test_installer_leaves_a_broker_that_already_knows_the_user_alone(tmp_path: P
     assert calls == [] and "ROW PASS gpu_broker_tenant" in r.stdout
 
 
-@pytest.mark.parametrize("answers", [["owner"], ["kiwi"], ["unknown_uid", "unknown_uid"], ["unavailable"]])
+@pytest.mark.parametrize("answers", [["owner"], ["kiwi"], ["refused:unknown_uid", "refused:unknown_uid"],
+                                     ["unreachable:FileNotFoundError at /run/x (No such file)"], ["refused:bad_request"], [""]])
 def test_installer_stops_unless_the_broker_maps_the_user_to_pricechat(tmp_path: Path, answers: list[str]) -> None:
     r, calls = _run_broker_block(tmp_path, answers)
     assert r.returncode != 0 and "DIE gpu_broker_tenant" in r.stdout, r.stdout
     assert len(calls) <= 1                                                 # at most one restart, never a loop
+    if answers[-1].startswith(("refused:", "unreachable:")):
+        assert answers[-1].split(":", 1)[1] in r.stdout                    # the real reason is shown, not swallowed
 
 
 def test_the_broker_check_runs_after_the_user_joins_its_group_and_before_any_unit_starts() -> None:
@@ -760,3 +764,61 @@ def test_intel_new_makes_a_production_format_token_and_prints_only_its_hash(tmp_
     assert oct((etc / "intel.token.env").stat().st_mode & 0o777) == "0o600"
     assert "systemctl restart pricechat-intel.service" in (tmp_path / "calls").read_text()
     assert list(etc.glob(".tok.*")) == []                                        # no temp copy left behind
+
+
+def _ping_py() -> str:
+    s = (SPARK / "install_spark_workers.sh").read_text(encoding="utf-8")
+    v = s[s.index(_PING_START) + len(_PING_START):]
+    return v[:v.index("'\n")]
+
+
+def _serve_once(path: Path, reply: bytes | None) -> Any:
+    import socket as _s
+    import threading
+    srv = _s.socket(_s.AF_UNIX)
+    srv.bind(str(path))
+    srv.listen(1)
+    got: list[bytes] = []
+
+    def run() -> None:
+        c, _ = srv.accept()
+        got.append(c.recv(4096))
+        if reply is not None:
+            c.sendall(reply)
+        c.close()
+        srv.close()
+    threading.Thread(target=run, daemon=True).start()
+    return got
+
+
+@pytest.mark.parametrize("reply,want", [
+    (b'{"ok": true, "tenant": "pricechat", "build": "x", "protocol": 1}\n', "pricechat"),
+    (b'{"ok": false, "error": "unknown_uid", "message": "uid 988 is not a configured tenant"}\n', "refused:unknown_uid"),
+    (b"not json\n", "unreachable:JSONDecodeError"),
+    (b"[1]\n", "unreachable:the broker sent a non-object answer"),
+])
+def test_broker_ping_is_stdlib_only_and_reports_what_the_broker_said(tmp_path: Path, reply: bytes, want: str) -> None:
+    """Owner 2026-12-18: the first version imported gpu_lease_client after dropping to pricechat-worker and died with
+    ModuleNotFoundError. The ping runs with -I, an empty PATH-only environment and an empty cwd: it can import only the stdlib."""
+    sock = tmp_path / "b.sock"
+    got = _serve_once(sock, reply)
+    empty = tmp_path / "cwd"
+    empty.mkdir()
+    r = subprocess.run(["/usr/bin/python3", "-I", "-c", _ping_py(), str(sock)], capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin"}, cwd=empty, timeout=30)
+    assert r.returncode == 0 and r.stderr == "", r.stderr
+    assert r.stdout.strip().startswith(want), r.stdout
+    assert json.loads(got[0]) == {"v": 1, "op": "ping"}
+
+
+def test_broker_ping_names_a_missing_socket(tmp_path: Path) -> None:
+    r = subprocess.run(["/usr/bin/python3", "-I", "-c", _ping_py(), str(tmp_path / "none.sock")], capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin"}, timeout=30)
+    assert r.stdout.startswith("unreachable:FileNotFoundError at ") and "none.sock" in r.stdout
+
+
+def test_broker_ping_imports_nothing_from_the_worker() -> None:
+    p = _ping_py()
+    assert "gpu_lease_client" not in p and "pricechat_worker" not in p and "sys.path" not in p
+    imports = {m for line in p.splitlines() if line.startswith("import ") for m in line[7:].replace(" ", "").split(",")}
+    assert imports == {"json", "socket", "sys"}

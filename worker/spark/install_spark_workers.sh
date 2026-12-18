@@ -331,24 +331,51 @@ row PASS user "$U (uid $(id -u $U)) groups: $(id -nG $U)"
 # refused as "unknown_uid" (seen 2026-12-18: the proxy install restarted the broker at 11:21, this user was created after it, and the
 # isolation check failed iso:gpu_broker_tenant). Ask the broker AS $U; only if it doesn't know $U, restart it once (held leases are
 # restored from its state file; every tenant's limits and owner priority come from the same tenants.json) and ask again.
-broker_tenant_of() {
-  setpriv --reuid="$(id -u $U)" --regid="$(id -g $U)" --groups="$(getent group $GPU_CLIENTS | cut -d: -f3)" \
-    env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c 'import sys
-sys.path.insert(0, sys.argv[1])
-import gpu_lease_client as g
+# Stdlib only (the same ping as spark/isolation_check.py _broker_tenant): it runs as $U after the privilege drop, where nothing from
+# the source tree can be imported. One line out: the tenant name, "refused:<broker error>", or "unreachable:<reason>".
+BROKER_PING_PY='import json, socket, sys
+path = sys.argv[1]
 try:
-    print(g.ping(sys.argv[2]).get("tenant") or "none")
-except Exception as e:
-    print(getattr(e, "code", None) or type(e).__name__)' "$SRC/pricechat_worker" "$BROKER_SOCK" 2>/dev/null || echo error
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5.0)
+        s.connect(path)
+        s.sendall(b"{\"v\": 1, \"op\": \"ping\"}\n")
+        buf = b""
+        while not buf.endswith(b"\n") and len(buf) < 65536:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+    r = json.loads(buf or b"{}")
+except (OSError, ValueError) as e:
+    print("unreachable:%s at %s (%s)" % (type(e).__name__, path, e))
+    sys.exit(0)
+if not isinstance(r, dict):
+    print("unreachable:the broker sent a non-object answer")
+elif not r.get("ok"):
+    print("refused:%s" % (r.get("error") or "no error given"))
+else:
+    print(r.get("tenant") or "unreachable:the broker answered ok without a tenant")'
+broker_tenant_of() {  # stderr is kept: if setpriv or python itself fails, its message is the answer
+  local out
+  out="$(setpriv --reuid="$(id -u $U)" --regid="$(id -g $U)" --groups="$(getent group $GPU_CLIENTS | cut -d: -f3)" \
+         env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c "$BROKER_PING_PY" "$BROKER_SOCK" 2>&1)" || true
+  out="$(printf '%s' "$out" | tail -n 1)"
+  echo "${out:-unreachable:no answer from the ping as $U}"
 }
 bt="$(broker_tenant_of)"
-if [ "$bt" = unknown_uid ]; then
+if [ "$bt" = refused:unknown_uid ]; then
   row INFO gpu_broker_uid "the broker started before $U existed: restarting it once so it maps uid $(id -u $U) to tenant pricechat"
   systemctl restart vortex-gpu-broker.service
   for _ in $(seq 1 30); do [ -S $BROKER_SOCK ] && break; sleep 1; done
   bt="$(broker_tenant_of)"
 fi
-[ "$bt" = pricechat ] || die gpu_broker_tenant "the GPU broker maps uid $(id -u $U) to '$bt', expected tenant pricechat (check /etc/vortex-gpu/tenants.json)"
+case "$bt" in
+  pricechat) ;;
+  refused:*) die gpu_broker_tenant "the GPU broker refused uid $(id -u $U) (${bt#refused:}), expected tenant pricechat (check /etc/vortex-gpu/tenants.json)";;
+  unreachable:*) die gpu_broker_tenant "could not ask the GPU broker as $U: ${bt#unreachable:}";;
+  *) die gpu_broker_tenant "the GPU broker maps uid $(id -u $U) to tenant '$bt', expected pricechat (check /etc/vortex-gpu/tenants.json)";;
+esac
 row PASS gpu_broker_tenant "the broker maps $U (uid $(id -u $U)) to tenant pricechat"
 install -d -o $U -g $U -m 0750 $STATE $HF $STATE/cache
 install -d -o root -g $U -m 0750 $ETC
