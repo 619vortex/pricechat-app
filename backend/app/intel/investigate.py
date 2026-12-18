@@ -997,10 +997,53 @@ def _prev_recipe(pct_recipe: dict[str, Any]) -> dict[str, Any]:
     return (pct_recipe.get("args") or [{}, {}])[1]
 
 
+CANDLE_HOURS = 72
+
+
+def candle_chart(ctx: TA.Ctx, coin: str, end: datetime, *, window: tuple[datetime, datetime] | None = None, base: dict[str, Any] | None = None,
+                 kicker: str = "", name: str = "", hours: int = CANDLE_HOURS, band_label: str = "") -> dict[str, Any] | None:
+    """Real hourly OHLC candles for a significant move (owner, 2026-12-18: "actual candlestick charts for significant market movements"):
+    the `hours` before `end` from Hyperliquid, the move's window shaded, the price before it dashed, volume underneath. Built on `base`
+    (the Finding's own chart: its hero, headline and dek templates) when given. None when the candles can't be read: the caller keeps its
+    line chart."""
+    try:
+        rows = ctx.candles(coin, "1h", end - timedelta(hours=hours + 1), end)
+    except Exception:  # noqa: BLE001
+        return None
+    endms = int(end.timestamp() * 1000)
+    rows = [r for r in rows if r.get("n", 1) > 0 and r["t"] < endms and r["h"] >= max(r["o"], r["c"]) and r["l"] <= min(r["o"], r["c"])][-hours:]
+    if len(rows) < 12:
+        return None
+    xs = [datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc).isoformat() for r in rows]
+    anns: list[dict[str, Any]] = []
+    if window is not None:
+        t0, t1 = int(window[0].timestamp() * 1000), int(window[1].timestamp() * 1000)
+        inside = [i for i, r in enumerate(rows) if t0 <= r["t"] < t1]
+        if inside:
+            anns.append({"type": "xband", "x": xs[inside[0]], "x2": xs[inside[-1]], "label": band_label, "role": "highlight"})
+            if inside[0] > 0:
+                anns.append({"type": "hline", "y": rows[inside[0] - 1]["c"], "label": "before the move", "role": "highlight"})
+    day = _utc(end).date()
+    out = dict(base or chart("candles", name or coin, kicker, [], sources=["hyperliquid"], as_of=day))
+    out.update({"kind": "candles", "series": [{"name": name or out.get("title") or coin, "points": [[x, r["c"]] for x, r in zip(xs, rows)],
+                                               "role": "highlight", "label": ""}],
+                "annotations": anns, "y_format": "price",
+                "options": {"ohlc": [[r["o"], r["h"], r["l"], r["c"]] for r in rows], "volume": [r.get("v", 0) for r in rows], "interval": "1h"}})
+    out["dek"] = f"Hyperliquid {name or coin} perpetual, hourly candles" if not base else str(out.get("dek") or "").replace("hourly", "hourly candles")
+    out.setdefault("as_of_label", f"to {_utc(end):%H:%M} UTC, {fmt.day(day)}")
+    return out
+
+
 def _chart_points(ctx: TA.Ctx, f: Finding, case: InvCase) -> Finding:
     """Fill the chart of an investigator-built Finding with real points (the daily series of the release, or the hourly Hyperliquid closes
     shown as daily closes for the last 120 days, so the chart's x is a date) and mark the day."""
     t = case.trigger or {}
+    if t.get("kind") == "move" and t.get("coin") and t.get("start") and t.get("t_move"):
+        hrs = int(t.get("hours") or 1)
+        c = candle_chart(ctx, t["coin"], _utc(t["t_move"]), window=(_utc(t["start"]), _utc(t["t_move"])), base=f.chart, name=t.get("name") or "",
+                         band_label="{hrs} hours" if hrs > 1 else "the hour", hours=max(CANDLE_HOURS, hrs * 4))
+        if c is not None:
+            return dataclasses.replace(f, chart=c)
     try:
         if t.get("kind") == "move":
             from app.growth.collectors import XYZ_COIN
@@ -1109,15 +1152,38 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
     db.commit()
     # VERIFY + CREATE. The deterministic planner's reads come first: a model's reads add evidence where the plan has none, never replace
     # the planned series (the 2026-12-18 shadow run wrote a BLS release up with the ten-year yield the model happened to read first).
-    planned = {s.id for s in steps if s.kind == "tool" and s.actor == "deterministic"}
-    f, why = build_finding(db, case, sorted(ev, key=lambda e: 0 if e.step_id in planned else 1), cat)
+    f, why = build_finding(db, case, planned_first(steps, ev), cat)
     if f is None:
+        if why.startswith("awaiting the evidence writer"):  # a new case kind: only the evidence writer can tell it (write_pass)
+            case.pending = {"write": True}
+            _stage(case, "create", why, now)
+            db.commit()
+            return case
         case.status = "rejected"
         case.error = why
         _stage(case, "verify", f"no draft: {why}", now)
         db.commit()
         return case
     f = _chart_points(ctx, f, case)
+    _draft(db, case, f, fresh=fresh, settings=settings, now=now, writer="template", polish=polish)
+    case.pending = {"write": True}
+    db.commit()
+    return case
+
+
+def planned_first(steps: list[InvStep], ev: list[InvEvidence]) -> list[InvEvidence]:
+    planned = {s.id for s in steps if s.kind == "tool" and s.actor == "deterministic"}
+    return sorted(ev, key=lambda e: 0 if e.step_id in planned else 1)
+
+
+def _draft(db: Session, case: InvCase, f: Finding, *, fresh: Any, settings: Any, now: datetime, writer: str,
+           polish: Callable[[str, str], str | None] | None = None) -> InvDraft:
+    """VERIFY + CREATE + RANK for one Finding (the template writer's or the evidence writer's): the figures gate and the fresh-read fact
+    check (discovery.evaluate), the release-timing check, the chart, the licence gate, the rank. The case's status follows its best draft."""
+    from app.growth import discovery, graphics
+
+    ev = _evidence(db, case)
+    cat = case.catalyst or {}
     res = discovery.evaluate(f, now=now, settings=settings, factcheck=fresh)
     fc = res.get("fact_check") or {"ok": False, "numbers": []}
     rows = fc.get("numbers") or []
@@ -1136,17 +1202,17 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
         problems.append(tp)
     if not res.get("text"):
         problems = problems or ["no template passed the figures gate"]
-    _stage(case, "verify", ("all figures recomputed from a fresh read" if verified else "; ".join(problems)[:280]) if res.get("text") else "; ".join(problems)[:280], now)
+    note = ("all figures recomputed from a fresh read" if verified else "; ".join(problems)) if res.get("text") else "; ".join(problems)
+    _stage(case, "verify", (note if writer == "template" else f"{writer}: {note}")[:280], now)
     text = res.get("text") or ""
     headline = _first_sentence(text)
-    writer = "template"
     if polish is not None and verified and headline:
         try:
             pol = polish(headline, text)
         except Exception:  # noqa: BLE001
             pol = None
         if pol and not TH.new_numbers(pol, text) and len(pol) <= 120 and not discovery.gate.problems(pol, f):
-            headline, writer = pol.strip(), "template+llm"
+            headline, writer = pol.strip(), writer + "+llm"
     png, meta = None, {}
     if text:
         try:
@@ -1158,21 +1224,155 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
             verified = False
     missing = res.get("rights_missing") or []
     kind = rank_kind(case, cat)
-    score = float(res.get("score") or 0) + (PRIORITY.get(kind, 0) if verified else 0)
-    case.score = round(score, 1)
+    score = round(float(res.get("score") or 0) + (PRIORITY.get(kind, 0) if verified else 0), 1)
+    if case.status == "verified":
+        case.score = max(float(case.score or 0), score) if verified else case.score
+    else:
+        case.score = score
     _stage(case, "rank", f"{kind}: originality {res.get('score')} + priority {PRIORITY.get(kind, 0)}", now)
     d = InvDraft(case_id=case.id, headline=headline[:300], body=text, x_text=res.get("x_text") or "", writer=writer, numbers=rows, verified=verified,
                  problems=problems[:12], originality=float(res.get("score") or 0), band=str(res.get("band") or ""), licence=res.get("licence") or "blocked",
                  blocked_by=missing, chart_png=png, chart_meta={**meta, "finding": f.key, "rank_kind": kind}, review="pending")
     db.add(d)
-    _stage(case, "create", "headline, text and chart" if png else "text only (no chart)", now)
+    _stage(case, "create", ("headline, text and chart" if png else "text only (no chart)") if writer.startswith("template") else
+           f"{writer}: " + ("headline, text and chart" if png else "text only (no chart)"), now)
     _stage(case, "publish", "preview only: would be publishable" if (verified and not missing) else
            ("preview only: blocked by " + ", ".join(missing) if missing else "preview only: not verified"), now)
-    case.status = "verified" if verified else "rejected"
-    if not verified:
+    if verified:
+        case.status, case.error = "verified", ""
+    elif case.status != "verified":
+        case.status = "rejected"
         case.error = "; ".join(problems)[:500]
     db.commit()
-    return case
+    return d
+
+
+WRITE_WINDOW = timedelta(days=2)
+CAL_WORDS = {"fed": "the Fed's FOMC statement", "ecb": "the ECB's decision", "bls": "the BLS release", "bea": "the BEA release",
+             "treasury": "the Treasury release", "eia_wpsr": "the EIA's weekly petroleum report", "eia_wngsr": "the EIA's weekly gas report",
+             "sec": "the company's own SEC filing", "efts": "an SEC filing"}
+
+
+def write_pass(db: Session, writer: Callable[[dict[str, Any]], Any] | None, *, ctx: TA.Ctx, fresh: Any, settings: Any = None,
+               now: datetime | None = None, max_cases: int = 4, model: str = "") -> list[int]:
+    """The evidence writer (app.intel.writer) over concluded cases waiting for it (pending.write), most newsworthy first. writer(payload)
+    -> the model's JSON, "pending" (asked, not answered yet: next pass), or None (no answer: the case keeps its template draft). Each answer
+    becomes a second draft, verified exactly like the template's (_draft); a refused answer is kept as an unverified draft with its reasons."""
+    from app.intel import writer as WR
+
+    if writer is None:
+        return []
+    now = now or datetime.now(timezone.utc)
+    done: list[int] = []
+    rows = [c for c in db.scalars(select(InvCase).where(InvCase.status.in_(("verified", "rejected", "concluded")),
+                                                        InvCase.concluded_at >= now - WRITE_WINDOW).order_by(InvCase.concluded_at.desc()).limit(80))
+            if (c.pending or {}).get("write")]
+    rows.sort(key=lambda c: -float((c.trigger or {}).get("score") or c.score or 0))
+    holder = getattr(writer, "case_holder", None)
+    for c in rows[:max_cases]:
+        if holder is not None:
+            holder["case"] = c
+        ev = planned_first(_steps(db, c), _evidence(db, c))
+        cat = dict(c.catalyst or {})
+        base, _ = build_finding(db, c, ev, cat)
+        if base is not None:
+            base = _chart_points(ctx, base, c)
+        tmpl = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id, InvDraft.writer.like("template%")).order_by(InvDraft.id.desc()))
+        retry = (c.pending or {}).get("retry")
+        pay = WR.payload(c, ev, base, tmpl.body if tmpl is not None else "", retry=retry, lessons=lessons(db, rank_kind(c, cat)))
+        try:
+            out = writer(pay)
+        except Exception as e:  # noqa: BLE001
+            out = None
+            log.warning("investigations: writer failed for case %s: %s", c.id, type(e).__name__)
+        if out == "pending":
+            continue
+        c.pending = {}
+        if out is None:
+            _stage(c, "create", "evidence writer: no answer (the template draft stands)", now)
+            if c.status == "concluded":
+                c.status, c.error = "rejected", "no writer answered for a case only the evidence writer can tell"
+            db.commit()
+            continue
+        numbers, words, _ = WR.facts(c.trigger or {}, ev, base)
+        verified_cat = cat.get("status") == "verified"
+        if verified_cat:
+            words["catalyst"] = CAL_WORDS.get(str(cat.get("kind") or ""), "the official release")
+        comps = WR.allowed_comparatives(base, ev)
+        event = (c.trigger or {}).get("kind") in ("move", "release", "crowding", "cross", "filing") or verified_cat
+        _, tpl, probs = WR.validate(out, numbers, words, comps, verified_cat, event)
+        label = f"llm:{model}" if model else "llm"
+        if probs:
+            _stage(c, "create", (f"{label} refused: " + "; ".join(probs))[:280], now)
+            db.add(InvDraft(case_id=c.id, headline=str(out.get("headline") or "")[:300] if isinstance(out, dict) else "", body=tpl, x_text="",
+                            writer=label, numbers=[], verified=False, problems=probs[:12], originality=0, band="", licence="blocked", blocked_by=[],
+                            chart_png=None, chart_meta={"refused": True}, review="pending"))
+            if not retry:  # one repair round: the model sees exactly why (the next pass; a channel writer gets a new job)
+                c.pending = {"write": True, "retry": {"problems": probs[:8], "text": tpl[:600]}}
+            elif c.status == "concluded":
+                c.status, c.error = "rejected", "; ".join(probs)[:500]
+            db.commit()
+            continue
+        head, _, _ = WR.validate(out, numbers, words, comps, verified_cat, event)
+        cs = _case_chart(ctx, c)
+        if cs is not None:  # the picture says what the validated headline says, its hero the headline's first figure
+            cs["headline"] = head
+            hero = next((k for k in WR.PLACE.findall(head) if k in numbers and not FC.is_label(numbers[k])), None)
+            if hero:
+                cs["hero"] = hero
+        f = WR.finding(c, base, numbers, words, tpl, comps, chart_spec=cs, as_of=_utc(c.concluded_at or now).date(),
+                       sources=sorted({src.canonical(e.source_key) for e in ev if e.source_key and src.get(e.source_key)} | set((c.trigger or {}).get("sources") or [])))
+        _draft(db, c, f, fresh=fresh, settings=settings, now=now, writer=label)
+        done.append(c.id)
+    return done
+
+
+LESSONS = 8
+
+
+def lessons(db: Session, kind: str, n: int = LESSONS) -> list[dict[str, str]]:
+    """The owner's most recent reviews (Admin › Investigations: good / rejected, with a reason), the same kind of post first, as the
+    evidence writer's examples. Rejections carry the owner's reason; nothing here is a figure the model may use (validate still refuses
+    every typed figure)."""
+    rows = list(db.scalars(select(InvDraft).where(InvDraft.review.in_(("good", "rejected")), InvDraft.body != "")
+                           .order_by(InvDraft.reviewed_at.desc()).limit(60)))
+    rows.sort(key=lambda d: 0 if (d.chart_meta or {}).get("rank_kind") == kind else 1)  # stable: newest first within each group
+    return [{"verdict": d.review, "text": d.body, "reason": d.review_reason or ""} for d in rows[:n]]
+
+
+def _case_chart(ctx: TA.Ctx, case: InvCase) -> dict[str, Any] | None:
+    """A chart for a case kind with no detector Finding (filing, crowding, cross): the market's daily closes, the day marked. None for a
+    kind that has its own (the detector Finding's chart is used)."""
+    t = case.trigger or {}
+    if t.get("kind") not in ("filing", "crowding", "cross"):
+        return None
+    coin = t.get("coin") or (f"xyz:{t['ticker']}" if t.get("ticker") else None)
+    if t.get("kind") == "cross":
+        from app.newsdesk import marketlane as ml
+
+        a = next((ml.INSTRUMENTS[x["asset"]] for x in t.get("assets") or [] if x.get("asset") in ml.INSTRUMENTS), None)
+        coin = a.coin if a else None
+    if not coin:
+        return None
+    end = _utc(t.get("at") or t.get("t_move") or datetime.now(timezone.utc))
+    name = str(t.get("name") or t.get("subject") or coin)
+    kick = {"crowding": "Positioning", "filing": "SEC filing", "cross": "Across markets"}[t["kind"]]
+    c = candle_chart(ctx, coin, end + timedelta(hours=1), name=name, kicker=kick)
+    if c is not None:
+        c["headline"] = name  # write_pass replaces it with the validated headline
+        return c
+    try:
+        rows = ctx.candles(coin, "1d", end - timedelta(days=150), end)
+    except Exception:  # noqa: BLE001
+        return None
+    p = [(datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc).date(), r["c"]) for r in rows if r.get("n", 1) > 0]
+    if len(p) < 5:
+        return None
+    name = str(t.get("name") or t.get("subject") or coin)
+    return chart("series_with_marker", name, {"crowding": "Positioning", "filing": "SEC filing", "cross": "Across markets"}[t["kind"]],
+                 [{"name": name, "points": pts(p, 4), "role": "highlight", "label": ""}], sources=["hyperliquid"], as_of=p[-1][0],
+                 annotations=[{"type": "marker", "x": p[-1][0].isoformat(), "label": ""}], dek=f"Hyperliquid {name} perpetual, daily closes",
+                 y_format="num", options={"end_labels": False})
 
 
 # --- the market lane hook and the release calendar (DETECT) -------------------------------------------------------------------------
@@ -1278,6 +1478,53 @@ def channel_thinker(db: Session, case_holder: dict[str, Any], settings: Any) -> 
     return think
 
 
+WRITE_WAIT = timedelta(minutes=30)
+
+
+def channel_writer(db: Session, settings: Any) -> Callable[[dict[str, Any]], Any] | None:
+    """The evidence writer over the intel channel: an intel.think job with the writer's prompt and schema and no tools (the Spark worker
+    answers it with its JSON). Returns the answer, "pending", or None (no worker online, or no answer within WRITE_WAIT: the template draft
+    stands). The case being written is set on .case_holder by write_pass."""
+    if not bool(getattr(settings, "intel_enabled", False)):
+        return None
+    from sqlalchemy import update
+
+    from app.intel import router
+    from app.models.intel import IntelJob
+
+    holder: dict[str, Any] = {}
+
+    def write(pay: dict[str, Any]) -> Any:
+        case = holder["case"]
+        now = datetime.now(timezone.utc)
+        jid = (case.pending or {}).get("write_job")
+        if jid:
+            job = db.get(IntelJob, jid)
+            if job is None:
+                return None
+            if job.status not in ("done", "failed", "expired"):
+                held = job.status == "leased" and job.lease_until is not None and _utc(job.lease_until) > now
+                if held or now - _utc(job.created_at) <= WRITE_WAIT:
+                    return "pending"
+                db.execute(update(IntelJob).where(IntelJob.id == jid, IntelJob.status.in_(("queued", "leased")))
+                           .values(status="expired", nonce=None, finished_at=now, error="unanswered: the template draft stands")
+                           .execution_options(synchronize_session=False))
+                db.commit()
+                return None
+            return dict(job.result.get("output") or {}) if job.result_by == "pc" and job.result else None
+        if not think_worker_online(db, now, settings):
+            return None
+        job = router.enqueue(db, "intel.think", pay, "bulk", key=f"write:{case.id}", settings=settings)
+        if job is None:
+            return None
+        case.pending = {"write": True, "write_job": job.id}
+        db.commit()
+        return "pending"
+
+    write.case_holder = holder  # type: ignore[attr-defined]
+    return write
+
+
 def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: int = 6) -> dict[str, Any]:
     """intel.investigate (OFF by default: registered only when settings.intel_investigate != off; production needs the owner's OK). Every
     pass (2026-12-18, the continuous loop): DETECT with intel.watch (the live Hyperliquid sweep, the Terminal's real-time signals, releases
@@ -1303,7 +1550,13 @@ def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: 
             c.status = "stale" if (now - _utc(c.opened_at)) > timedelta(days=2) else c.status
             db.commit()
         advanced.append({"id": c.id, "status": c.status})
-    return {"detected": detected, "opened": len(detected.get("opened") or []), "advanced": advanced}
+    try:
+        written = write_pass(db, channel_writer(db, settings), ctx=ctx, fresh=fresh, settings=settings, now=now, model="worker")
+    except Exception as e:  # noqa: BLE001 - the writer never stops the loop
+        db.rollback()
+        written = []
+        log.warning("investigations: write pass failed: %s", type(e).__name__)
+    return {"detected": detected, "opened": len(detected.get("opened") or []), "advanced": advanced, "written": written}
 
 
 def batch_findings(db: Session, ctx: Any, settings: Any, now: datetime, top: int = 12) -> list[tuple[dict[str, Any], Finding]]:
