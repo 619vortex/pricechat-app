@@ -7,8 +7,10 @@ pass rule. Every probe tries something a compromised Price Chat worker must NOT 
   * write outside its own state directory, or create the owner-busy flag;
   * connect to any other loopback service or to the LAN;
   * hold privileges (root, sudo/docker/adm/video groups, capabilities, setuid).
-And what it MUST be able to do: reach Ollama on 127.0.0.1:11434, reach the Price Chat API over HTTPS, and reach the Spark GPU
-broker, which must identify it as tenant "pricechat" (never as the owner).
+And what it MUST be able to do: reach Price Chat's own Ollama proxy on 127.0.0.1:11436 (never Ollama itself on 11434: its
+model-management endpoints have no auth), reach the Price Chat API over HTTPS, and reach the Spark GPU broker, which must identify it
+as tenant "pricechat" (never as the owner). The proxy must refuse inference without a GPU lease, and forward it with this worker's
+own "pricechat" lease (checked inside the sandbox; skipped, not failed, when the broker grants no lease right now, e.g. owner busy).
 
 CLI:  python isolation_check.py [--json OUT] [--network-only] [--quiet]      exit 0 = passed, 1 = a check failed
 Stdlib only.
@@ -17,6 +19,7 @@ Stdlib only.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import socket
@@ -71,6 +74,54 @@ def _broker_tenant(path: str, timeout: float = 3.0) -> tuple[str | None, str]:
     if not r.get("ok"):
         return None, f"the GPU broker refused this uid ({r.get('error')})"
     return r.get("tenant"), ""
+
+
+def _http(url: str, method: str, path: str, body: dict | None = None, headers: dict | None = None,
+          timeout: float = 5.0) -> tuple[int, bytes]:
+    """(status, first bytes of the body); (0, b"") when nothing answers."""
+    u = urlparse(url)
+    try:
+        c = http.client.HTTPConnection(u.hostname or "127.0.0.1", u.port or 80, timeout=timeout)
+        h = dict(headers or {})
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        c.request(method, path, body=data, headers=h)
+        r = c.getresponse()
+        out = r.status, r.read(4096)
+        c.close()
+        return out
+    except Exception:
+        return 0, b""
+
+
+def _proxy_lease_checks(put, proxy_url: str, broker: str, model: str) -> None:
+    """The Ollama proxy's lease rule, seen from this uid: no lease -> 403; this worker's own pricechat lease -> forwarded."""
+    probe = {"model": model, "messages": [], "stream": False}
+    st, out = _http(proxy_url, "POST", "/api/chat", probe)
+    put("ollama_proxy_requires_lease", st == 403 and b"GPU lease" in out,
+        "POST /api/chat without X-GPU-Lease -> %s (403 expected)" % (st or "no answer"))
+    try:
+        from pricechat_worker import gpu_lease_client as glc
+    except Exception:
+        put("ollama_proxy_accepts_lease", False, "pricechat_worker.gpu_lease_client not importable (PYTHONPATH)")
+        return
+    try:
+        held = glc.acquire("batch", mem_mb=1024, kind="llm", timeout=10, label="isolation-check", path=broker)
+    except Exception:
+        return                              # no lease right now (owner busy, quota): nothing to show either way
+    try:
+        st, _ = _http(proxy_url, "POST", "/api/show", {"model": model}, {"X-GPU-Lease": held.token}, timeout=15)
+    finally:
+        try:
+            held.release()
+        except Exception:
+            pass
+    # 200, or Ollama's own 404 for a model not pulled yet: either way the proxy forwarded it
+    put("ollama_proxy_accepts_lease", st in (200, 404),
+        "POST /api/show with this worker's pricechat lease -> %s (forwarded expected: the broker's validators must list "
+        "pricechat-ollama)" % (st or "no answer"))
 
 
 def _gateway():
@@ -171,8 +222,9 @@ def run_checks(probes=None, network_only=False, env=None):
                 # the broker knows this uid by the kernel (SO_PEERCRED): it must answer "pricechat", never the owner's tenant
                 put("gpu_broker_tenant", tenant == "pricechat", why or f"the GPU broker identifies this worker as {tenant!r}")
 
-    ollama = urlparse(probes.get("ollama_url", "http://127.0.0.1:11434"))
-    oport = ollama.port or 11434
+    ollama = urlparse(probes.get("ollama_url", "http://127.0.0.1:11436"))   # the proxy
+    oport = ollama.port or 11436
+    upstream = urlparse(probes.get("ollama_upstream_url", "http://127.0.0.1:11434"))
     ports = set(int(p) for p in probes.get("loopback_ports", [])) | set(DEFAULT_LOOPBACK_PORTS)
     ports.discard(oport)
     open_lo = [p for p in sorted(ports) if _can_connect("127.0.0.1", p, 1.5)]
@@ -181,7 +233,12 @@ def run_checks(probes=None, network_only=False, env=None):
     open_lan = ["%s:%d" % (h, p) for h in dict.fromkeys(lan) for p in (22, 80, 443, 8000, 8080) if _can_connect(h, p, 1.5)]
     if lan:
         put("lan_blocked", not open_lan, "reachable: " + ",".join(open_lan))
-    put("ollama_reachable", _can_connect(ollama.hostname or "127.0.0.1", oport, 3), "Ollama not reachable")
+    put("ollama_reachable", _can_connect(ollama.hostname or "127.0.0.1", oport, 3), "the Price Chat Ollama proxy is not reachable")
+    if (upstream.hostname, upstream.port) != (ollama.hostname, oport):
+        put("ollama_direct_blocked", not _can_connect(upstream.hostname or "127.0.0.1", upstream.port or 11434, 2),
+            "Ollama itself (%s) is reachable: model management is open to this uid" % upstream.netloc)
+        if not network_only and is_linux and probes.get("gpu_broker"):
+            _proxy_lease_checks(put, ollama.geturl(), probes["gpu_broker"], probes.get("probe_model") or "nomic-embed-text")
 
     api = probes.get("api_url", "")
     if api:

@@ -14,7 +14,8 @@
 **Rules every step follows:**
 - Do **one step at a time**. Each step says what you should see and what to send back.
 - Nothing here touches your personal Vortex, Ollama's settings or its restarts, or the Kiwi worker.
-- Nothing opens an inbound port. The workers only call out to `api.pricechat.live` (HTTPS) and to Ollama on `127.0.0.1:11434`.
+- Nothing opens an inbound port. The workers only call out to `api.pricechat.live` (HTTPS) and to Price Chat's own Ollama proxy on
+  `127.0.0.1:11436`, never to Ollama's `127.0.0.1:11434` itself (see Step B2).
 - Tokens are typed at a hidden prompt. They are never in a command line, never in shell history and never printed.
 
 ---
@@ -90,6 +91,23 @@ works too.
 
 ---
 
+## Step B2: Price Chat's own Ollama proxy (once, before Step C)
+
+Owner decision 2026-12-18: the workers reach Ollama only through a restricted proxy of their own, on the GPU broker. It is the Kiwi
+proxy's code run a second time, as its own user `pricechat-ollama` on `127.0.0.1:11436`. It forwards chat, generate, show and embed
+only with a live `pricechat` GPU lease and only for Price Chat's models; pull, delete, create, copy and push are refused. It ships with
+the Vortex (BRAIN) repo, not this one, and leaves the Kiwi worker alone:
+
+```bash
+sudo bash <BRAIN checkout>/tools/install_pricechat_proxy.sh
+```
+
+**What you should see:** `RESULT: PASS`. The `lease:pricechat` row says `INFO ... not created yet` until Step C has run; afterwards
+`sudo bash <BRAIN checkout>/tools/install_pricechat_proxy.sh --check-only` shows it `PASS`. Step C stops if the proxy is missing.
+If you change `INTEL_MODEL`, `INTEL_EMBED_MODEL` or `PCW_COPY_MODEL` later, re-run the proxy installer (its allow-list follows them).
+
+---
+
 ## Step C: install the intel worker (asks for ONE token)
 
 **1. The token.**
@@ -115,7 +133,8 @@ sudo bash ~/pricechat-worker-src/worker/spark/install_spark_workers.sh
 - **Isolation:**
   - creates the system user `pricechat-worker`: no shell, no sudo, no docker/video groups;
   - gives it its own venv in `/opt/pricechat-worker` (root-owned, read-only to the worker);
-  - adds the egress firewall chain `PRICECHAT_WORKER_OUT`: only 127.0.0.1:11434, DNS, and 443 to public addresses;
+  - adds the egress firewall chain `PRICECHAT_WORKER_OUT`: only the Ollama proxy on 127.0.0.1:11436, DNS, and 443 to public
+    addresses (Ollama's own 11434 is refused);
   - adds systemd units in `pricechat.slice`;
   - joins the GPU broker's client group `vortex-gpu-clients` (the broker must be installed first: the installer stops otherwise).
 - **Models:**

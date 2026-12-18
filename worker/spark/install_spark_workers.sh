@@ -14,6 +14,10 @@
 #
 # What it never does: touch the owner's Vortex services, Ollama's configuration, Ollama's restart, or the Kiwi worker. It may
 # `ollama pull` Price Chat's own models when they are missing (that only downloads; it is listed in the table).
+# Ollama only through Price Chat's own restricted Ollama proxy (owner decision 2026-12-18): uid pricechat-ollama on 127.0.0.1:11436,
+# installed FIRST from 619vortex/BRAIN (sudo bash tools/install_pricechat_proxy.sh). It forwards chat/generate/show/embed only with a
+# live "pricechat" GPU broker lease (X-GPU-Lease) for allow-listed models, and no model management; the firewall keeps uid
+# pricechat-worker off Ollama's own 11434. No proxy -> this installer stops.
 # Outbound only: the workers PULL jobs from Railway over HTTPS. No inbound port. Fail closed: if an isolation check fails, the
 # workers are not started. Tokens are read with `read -s` from stdin (never argv, never shell history, never printed) into
 # /etc/pricechat-worker/*.token.env (0600 root:pricechat-worker), which systemd reads; the worker processes cannot read the files.
@@ -32,7 +36,11 @@ SYSD=/etc/systemd/system
 BROKER_SOCK=/run/vortex-gpu/broker.sock   # the Spark's one GPU resource manager (619vortex/BRAIN gpu_broker.py, GPU_BROKER.md)
 GPU_CLIENTS=vortex-gpu-clients            # the broker's socket group; the broker knows $U by uid as tenant "pricechat"
 OWNER_RUN=/run/kiwi-owner
-OLLAMA=http://127.0.0.1:11434
+OLLAMA=http://127.0.0.1:11434              # read by this installer (root) only; the workers get $PROXY
+PROXY_PORT=11436
+PROXY=http://127.0.0.1:$PROXY_PORT           # Price Chat's Ollama proxy (619vortex/BRAIN tools/install_pricechat_proxy.sh)
+PROXY_USER=pricechat-ollama
+PROXY_CONF=/etc/pricechat-ollama/ollama_proxy.json
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # worker/ of the checkout this installer comes from
 INTEL_MODEL_DEFAULT="qwen3.8:27b"   # the PC's INTEL_MODEL (owner 2026-11-25 benchmark)
 EMBED_MODEL_DEFAULT="nomic-embed-text"
@@ -200,6 +208,12 @@ tags_names() { printf '%s' "$1" | python3 -c 'import json,sys
 try: print("\n".join(sorted(m.get("name","") for m in json.load(sys.stdin).get("models",[]))))
 except Exception: pass'; }
 has_tag() { tags_names "$TAGS" | grep -qxF -e "$1" -e "$1:latest"; }
+# Price Chat's own Ollama proxy: the workers' only way to Ollama (fail closed without it)
+PCODE="$(curl -s -o /dev/null -w '%{http_code}' -m 5 $PROXY/api/tags 2>/dev/null || true)"
+PPID_="$(ss -Htlnp "sport = :$PROXY_PORT" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)"
+POWNER="$( [ -n "$PPID_" ] && ps -o user= -p "$PPID_" 2>/dev/null | tr -d ' ' || true)"
+if [ "$PCODE" = 200 ] && [ "$POWNER" = "$PROXY_USER" ]; then row PASS ollama_proxy "$PROXY answers, served by uid $PROXY_USER"
+else die ollama_proxy "Price Chat's Ollama proxy is not serving $PROXY as uid $PROXY_USER (got ${PCODE:-no answer}, uid ${POWNER:-none}): install it first, from 619vortex/BRAIN: sudo bash tools/install_pricechat_proxy.sh"; fi
 if command -v nvidia-smi >/dev/null; then row PASS gpu "$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)"; else row WARN gpu "nvidia-smi not found"; fi
 OENV="$(systemctl show ollama -p Environment --value 2>/dev/null || true)"
 row INFO ollama_env "$(printf '%s' "$OENV" | tr ' ' '\n' | grep -E '^OLLAMA_(MAX_LOADED_MODELS|NUM_PARALLEL|KEEP_ALIVE|CONTEXT_LENGTH)=' | tr '\n' ' ' || true) (read only)"
@@ -231,6 +245,13 @@ for k,v in json.load(open(sys.argv[1]))["checks"].items(): print("%s=%s"%(k,v))'
     fi
   done
   [ $proven -gt 0 ] && row PASS iso:owner_ports_blocked "$proven owner loopback port(s) open for root, blocked for $U"
+  # Ollama itself: open for root (and the proxy's uid), never for the workers; they get the proxy only
+  if timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/11434" 2>/dev/null; then
+    if runuser -u $U -- timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/11434" 2>/dev/null; then row FAIL iso:ollama_direct_blocked "127.0.0.1:11434 (Ollama itself) reachable by $U"
+    else row PASS iso:ollama_direct_blocked "Ollama 11434 open for root, blocked for $U"; fi
+  fi
+  if runuser -u $U -- timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PROXY_PORT" 2>/dev/null; then row PASS iso:ollama_proxy "$PROXY reachable by $U"
+  else row FAIL iso:ollama_proxy "$PROXY not reachable by $U"; fi
   $OPT/pricechat-firewall.sh status >/dev/null 2>&1 && row PASS iso:firewall_rules "PRICECHAT_WORKER_OUT chain active" || row FAIL iso:firewall_rules "firewall chain missing"
   if [ -S $BROKER_SOCK ] && getent group $GPU_CLIENTS >/dev/null; then
     row PASS gpu_broker "$BROKER_SOCK (group $GPU_CLIENTS); owner flag $OWNER_RUN/busy $([ -e $OWNER_RUN/busy ] && echo SET || echo clear)"
@@ -354,6 +375,13 @@ INTEL_MODEL="$(envget INTEL_MODEL)"; INTEL_MODEL="${INTEL_MODEL:-$INTEL_MODEL_DE
 EMBED_MODEL="$(envget INTEL_EMBED_MODEL)"; EMBED_MODEL="${EMBED_MODEL:-$EMBED_MODEL_DEFAULT}"
 COPY_MODEL="$(envget PCW_COPY_MODEL)"; COPY_MODEL="${COPY_MODEL:-$COPY_MODEL_DEFAULT}"
 MODELS="$INTEL_MODEL $EMBED_MODEL"; [ $WANT_IMAGES = 1 ] && MODELS="$MODELS $COPY_MODEL"
+for m in $MODELS; do   # the proxy forwards only its allow-list (rendered from this worker.env by install_pricechat_proxy.sh)
+  if python3 -I -c 'import json,sys
+c = json.load(open(sys.argv[1])); m = sys.argv[2]
+sys.exit(0 if any(m == a or m == a + ":latest" or a == m + ":latest" for a in c.get("allowed_models") or []) else 1)' "$PROXY_CONF" "$m" 2>/dev/null
+  then row PASS "proxy_allows:$m" "on $PROXY_CONF's allow-list"
+  else row FAIL "proxy_allows:$m" "not on the Ollama proxy's allow-list: re-run 619vortex/BRAIN tools/install_pricechat_proxy.sh after this"; fi
+done
 for m in $MODELS; do
   if has_tag "$m"; then
     case ",$SHARED," in *",$m,"*|*",$m:latest,"*) row PASS "ollama:$m" "present (shared with the owner: Ollama defaults, no keep_alive/num_ctx from us)";;
@@ -375,8 +403,9 @@ NEW="$(mktemp -p $ETC .worker.env.XXXXXX)"; chmod 0600 "$NEW"
   echo "PRICECHAT_SERVER=$SERVER"
   echo "INTEL_MODEL=$INTEL_MODEL"
   echo "INTEL_EMBED_MODEL=$EMBED_MODEL"
-  echo "INTEL_OLLAMA_URL=$OLLAMA"
-  echo "PCW_OLLAMA_URL=$OLLAMA"
+  echo "INTEL_OLLAMA_URL=$PROXY"
+  echo "PCW_OLLAMA_URL=$PROXY"
+  echo "OLLAMA_URL=$PROXY"
   echo "PCW_COPY_MODEL=$COPY_MODEL"
   echo "PCW_OLLAMA_SHARED_MODELS=$SHARED"
   echo "PCW_PULLED=$PULLED"
@@ -385,7 +414,7 @@ NEW="$(mktemp -p $ETC .worker.env.XXXXXX)"; chmod 0600 "$NEW"
   echo "INTEL_MAX_LOADED=${OML:-3}"
   # every other key the owner set is kept as is
   if [ -f "$ENVF" ]; then
-    grep -vE '^(# Price Chat Spark workers - written|$|PRICECHAT_SERVER=|INTEL_MODEL=|INTEL_EMBED_MODEL=|INTEL_OLLAMA_URL=|PCW_OLLAMA_URL=|PCW_COPY_MODEL=|PCW_OLLAMA_SHARED_MODELS=|PCW_PULLED=|INTEL_MAX_LOADED=)' "$ENVF" || true
+    grep -vE '^(# Price Chat Spark workers - written|$|PRICECHAT_SERVER=|INTEL_MODEL=|INTEL_EMBED_MODEL=|INTEL_OLLAMA_URL=|PCW_OLLAMA_URL=|OLLAMA_URL=|PCW_COPY_MODEL=|PCW_OLLAMA_SHARED_MODELS=|PCW_PULLED=|INTEL_MAX_LOADED=)' "$ENVF" || true
   else
     echo "# intel-only model stays warm 30 min (shared models keep the owner's settings); report only our models to Railway"
     echo "INTEL_KEEP_ALIVE=30m"
@@ -429,18 +458,19 @@ row PASS gpu_broker "$U leases GPU time from $BROKER_SOCK (tenant pricechat); ow
 # 3g. probes + firewall config (root-written)
 DNS="$(awk '/^nameserver/{print $2}' /etc/resolv.conf | tr '\n' ' ')"
 case " $DNS " in *" 127.0.0.53 "*) ;; *) [ -e /run/systemd/resolve/stub-resolv.conf ] && DNS="$DNS 127.0.0.53";; esac
-printf 'DNS_SERVERS="%s"\nOLLAMA_PORT=11434\n' "$DNS" > $ETC/firewall.conf; chmod 0644 $ETC/firewall.conf
+printf 'DNS_SERVERS="%s"\nPROXY_PORT=%s\n' "$DNS" "$PROXY_PORT" > $ETC/firewall.conf; chmod 0644 $ETC/firewall.conf
 GW="$(ip route show default 2>/dev/null | awk '{print $3; exit}')"
-LPORTS="$(ss -Htln 2>/dev/null | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | grep -vxE '11434|53' | tr '\n' ' ' || true)"
-python3 - "$ETC/probes.json" "$OWNER_HOME" "$VORTEX_REPO" "$GW" "$LPORTS" "$DNS" "$SERVER" "$BROKER_SOCK" <<'PY'
+LPORTS="$(ss -Htln 2>/dev/null | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | sort -un | grep -vxE "$PROXY_PORT|53" | tr '\n' ' ' || true)"
+python3 - "$ETC/probes.json" "$OWNER_HOME" "$VORTEX_REPO" "$GW" "$LPORTS" "$DNS" "$SERVER" "$BROKER_SOCK" "$PROXY" "$OLLAMA" "$EMBED_MODEL" <<'PY'
 import json, sys
-out, home, repo, gw, ports, dns, api, broker = sys.argv[1:9]
+out, home, repo, gw, ports, dns, api, broker, proxy, upstream, probe_model = sys.argv[1:12]
 deny = [p for p in [home, repo] if p] + ([repo + "/" + n for n in (".env", "agents.json", "memory", ".git/config")] if repo else [])
 deny += ["/root", "/etc/shadow", "/etc/kiwi-worker", "/var/lib/kiwi-worker"]
 lan = [h for h in [gw] + dns.split() if h and not h.startswith("127.") and ":" not in h]
 json.dump({"deny_read": deny, "deny_write": ["/opt/pricechat-worker", "/etc", "/usr", "/home", "/run/kiwi-owner"],
            "loopback_ports": sorted({int(p) for p in ports.split() if p.isdigit()}), "lan_hosts": lan, "api_url": api,
-           "ollama_url": "http://127.0.0.1:11434", "state_dir": "/var/lib/pricechat-worker", "gpu_broker": broker}, open(out, "w"), indent=1)
+           "ollama_url": proxy, "ollama_upstream_url": upstream, "probe_model": probe_model,
+           "state_dir": "/var/lib/pricechat-worker", "gpu_broker": broker}, open(out, "w"), indent=1)
 PY
 chmod 0644 $ETC/probes.json
 
@@ -506,7 +536,7 @@ EOF
 
 cat > $SYSD/pricechat-firewall.service <<EOF
 [Unit]
-Description=Price Chat Spark workers egress firewall (uid $U: Ollama + DNS + HTTPS only)
+Description=Price Chat Spark workers egress firewall (uid $U: the Price Chat Ollama proxy + DNS + HTTPS only)
 Before=pricechat-intel.service pricechat-images.service pricechat-worker-check.service
 After=network-pre.target
 [Service]
@@ -522,7 +552,7 @@ cat > $SYSD/pricechat-worker-check.service <<EOF
 [Unit]
 Description=Price Chat Spark workers isolation check (runs in the workers' own sandbox, no tokens)
 Requires=pricechat-firewall.service
-After=pricechat-firewall.service
+After=pricechat-firewall.service pricechat-ollama-proxy.service
 [Service]
 Type=oneshot
 Slice=pricechat.slice
@@ -534,8 +564,8 @@ EOF
 cat > $SYSD/pricechat-intel.service <<EOF
 [Unit]
 Description=Price Chat intel worker (Railway intel jobs on the shared Ollama; outbound only)
-Requires=pricechat-firewall.service
-After=network-online.target pricechat-firewall.service ollama.service
+Requires=pricechat-firewall.service pricechat-ollama-proxy.service
+After=network-online.target pricechat-firewall.service pricechat-ollama-proxy.service ollama.service
 Wants=network-online.target
 StartLimitIntervalSec=0
 [Service]
@@ -570,8 +600,8 @@ if [ $WANT_IMAGES = 1 ]; then
 cat > $SYSD/pricechat-images.service <<EOF
 [Unit]
 Description=Price Chat News Desk picture worker (FLUX.2-klein-4B / Qwen-Image-2512 on the GB10; outbound only)
-Requires=pricechat-firewall.service
-After=network-online.target pricechat-firewall.service ollama.service
+Requires=pricechat-firewall.service pricechat-ollama-proxy.service
+After=network-online.target pricechat-firewall.service pricechat-ollama-proxy.service ollama.service
 Wants=network-online.target
 StartLimitIntervalSec=0
 [Service]

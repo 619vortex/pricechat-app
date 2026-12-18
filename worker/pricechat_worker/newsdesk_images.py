@@ -51,7 +51,7 @@ from pricechat_worker import spark_gate
 
 log = logging.getLogger("newsdesk_images")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.4.0"  # 1.4.0: GPU units under Spark GPU broker leases (no unadmitted breaking renders); 1.3.0: Linux/DGX Spark runtime
+VERSION = "1.5.0"  # 1.5.0: the post copy runs inside the unit's lease, its Ollama calls carry it (X-GPU-Lease); 1.4.0: GPU units under Spark GPU broker leases (no unadmitted breaking renders); 1.3.0: Linux/DGX Spark runtime
 STOP = False
 CANVAS = (1536, 864)
 MAX_AI_AREA_PCT = 40.0  # extend: more invented scenery than this and the picture is no longer the photo
@@ -530,7 +530,8 @@ def _ollama_chat(model: str, system: str, user: str, keep_alive: Any, post: Call
     if _shared(model):  # a model the owner's Vortex also uses (the Spark): its residency is the owner's, never changed from here
         body.pop("keep_alive")
     if post is None:
-        r = httpx.post(f"{OLLAMA}/api/chat", json=body, timeout=COPY_TIMEOUT_S)
+        # X-GPU-Lease: the unit's lease (GateBusy without one on the Spark: the call is not made; write_copy reports it)
+        r = httpx.post(f"{OLLAMA}/api/chat", json=body, timeout=COPY_TIMEOUT_S, headers=spark_gate.ollama_headers())
         r.raise_for_status()
         data = r.json()
     else:
@@ -597,7 +598,7 @@ def write_copy(req: dict[str, Any], *, post: Callable[..., Any] | None = None, f
             try:
                 body = {"model": model, "keep_alive": 0}
                 if post is None:
-                    httpx.post(f"{OLLAMA}/api/generate", json=body, timeout=30.0)
+                    httpx.post(f"{OLLAMA}/api/generate", json=body, timeout=30.0, headers=spark_gate.ollama_headers())
                 else:
                     post(f"{OLLAMA}/api/generate", body)
             except Exception:  # noqa: BLE001
@@ -774,10 +775,6 @@ def main(argv: list[str] | None = None) -> int:
                  f"/{job['edit']}" if job.get("edit") else "", job.get("scene"))
         t = time.time()
         copy = None
-        if isinstance(job.get("copy_request"), dict):  # the post's words first, on the local LLM, then the picture
-            copy = write_copy(job["copy_request"], unload_image_model=lambda: [r.unload() for r in renderers.values()])
-            log.info("job %s: copy %s in %.1fs", job["id"], "ok" if copy.get("ok") else (copy.get("error") or f"problems {copy.get('problems')}"),
-                     copy.get("seconds") or 0)
         try:
             deadline = claimed_at + lease_s - 20.0
             # a Spark GPU broker lease for the unit (no-op off the Spark): breaking = class "service", ahead of batch; no lease
@@ -785,6 +782,12 @@ def main(argv: list[str] | None = None) -> int:
             wait = 120.0 if breaking else max(0.0, min(240.0, deadline - time.time() - 120.0))
             with gate.heavy(wait, required=not breaking, stop=lambda: STOP, kind=f"image:{renderer.name}",
                             label=f"newsdesk-{job['id']}"):
+                # the post's words first, on the local LLM, then the picture: both under this unit's lease (the Spark's
+                # Price Chat Ollama proxy forwards only calls carrying it, X-GPU-Lease from spark_gate.ollama_headers)
+                if isinstance(job.get("copy_request"), dict):
+                    copy = write_copy(job["copy_request"], unload_image_model=lambda: [r.unload() for r in renderers.values()])
+                    log.info("job %s: copy %s in %.1fs", job["id"], "ok" if copy.get("ok") else (copy.get("error") or f"problems {copy.get('problems')}"),
+                             copy.get("seconds") or 0)
                 with gate.breaking("images") if breaking else nullcontext(False):
                     data, result = process(job, renderer, ocr, a.tries, deadline=deadline)
             if copy is not None:

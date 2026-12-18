@@ -4,10 +4,12 @@
 # the workers start. Idempotent.
 #
 # The pricechat-worker uid may ONLY:
-#   * reach Ollama on 127.0.0.1:11434
+#   * reach Price Chat's own Ollama PROXY on 127.0.0.1:11436 (uid pricechat-ollama; 619vortex/BRAIN tools/install_pricechat_proxy.sh),
+#     never Ollama itself on 127.0.0.1:11434 (its model-management endpoints have no auth; the proxy forwards inference only, with a
+#     live GPU broker lease of tenant "pricechat", for allow-listed models)
 #   * reach DNS (port 53) on the resolvers listed in /etc/pricechat-worker/firewall.conf
 #   * open TCP 443 to PUBLIC addresses (api.pricechat.live; Hugging Face during the model download step)
-# Everything else is REJECTED: every other loopback port (the owner's Vortex web UI, consoles, stt_server, ...), the LAN,
+# Everything else is REJECTED: every other loopback port (Ollama's 11434, the owner's Vortex web UI, consoles, stt_server, ...), the LAN,
 # link-local, CGNAT/Tailscale ranges, multicast and any non-443 port. Nothing inbound is opened.
 #
 #   pricechat-firewall.sh apply | remove | status
@@ -15,7 +17,7 @@ set -euo pipefail
 USER_NAME=pricechat-worker
 CHAIN=PRICECHAT_WORKER_OUT
 CONF=/etc/pricechat-worker/firewall.conf
-OLLAMA_PORT=11434
+PROXY_PORT=11436
 DNS_SERVERS=""
 [ -f "$CONF" ] && . "$CONF"
 
@@ -28,7 +30,7 @@ apply_v4() {
   local U; U=$(uid)
   iptables -N "$CHAIN" 2>/dev/null || iptables -F "$CHAIN"
   iptables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  iptables -A "$CHAIN" -o lo -d 127.0.0.1 -p tcp --dport "$OLLAMA_PORT" -j ACCEPT
+  iptables -A "$CHAIN" -o lo -d 127.0.0.1 -p tcp --dport "$PROXY_PORT" -j ACCEPT
   for ns in $DNS_SERVERS; do
     case "$ns" in *:*) continue;; esac
     iptables -A "$CHAIN" -d "$ns" -p udp --dport 53 -j ACCEPT

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +41,7 @@ class FakeLease:
 
     def __init__(self, client: "FakeClient") -> None:
         self.client, self.renewing = client, False
+        self.token = "lease-token-%d" % len(client.leases)
 
     def start_renewing(self, every: float | None = None) -> "FakeLease":
         self.renewing = True
@@ -377,7 +379,7 @@ def test_installer_sandbox_and_safety() -> None:
         assert bad not in low, bad
     assert "useradd --system" in s and "/usr/sbin/nologin" in s
     fw = (SPARK / "pricechat-firewall.sh").read_text(encoding="utf-8")
-    assert "PRICECHAT_WORKER_OUT" in fw and "--dport 443 -j ACCEPT" in fw and '--dport "$OLLAMA_PORT"' in fw
+    assert "PRICECHAT_WORKER_OUT" in fw and "--dport 443 -j ACCEPT" in fw and '--dport "$PROXY_PORT"' in fw
 
 
 def test_isolation_check_runs_offline(tmp_path: Path) -> None:
@@ -452,3 +454,218 @@ def test_isolation_probe_reports_the_owner_tenant_and_a_missing_broker(tmp_path:
     assert iso._broker_tenant(path)[0] == "owner"  # the check then fails: gpu_broker_tenant needs "pricechat"
     tenant, why = iso._broker_tenant(str(tmp_path / "none.sock"))
     assert tenant is None and "cannot reach the GPU broker" in why
+
+
+# ---------------------------------------------------------------- Ollama only through Price Chat's own proxy, under a lease (2026-12-18)
+# On the Spark the workers reach Ollama only through Price Chat's Ollama proxy (uid pricechat-ollama, 127.0.0.1:11436; 619vortex/BRAIN
+# tools/install_pricechat_proxy.sh), which forwards chat/generate/show/embed only with a live "pricechat" lease in X-GPU-Lease.
+
+
+def test_ollama_headers_carry_this_threads_lease_and_fail_closed_without_one(gate: Any) -> None:
+    import threading
+
+    g, client, tmp, _ = gate
+    with pytest.raises(spark_gate.GateBusy):
+        g.ollama_headers()  # the Spark, no lease: no Ollama call
+    with g.lease("llm", 1.0):
+        assert g.ollama_headers() == {"X-GPU-Lease": client.leases[0].token}
+        other: list[Any] = []
+        t = threading.Thread(target=lambda: other.append(pytest.raises(spark_gate.GateBusy, g.ollama_headers)))
+        t.start()
+        t.join()
+        assert other  # another thread does not borrow this thread's lease
+    with pytest.raises(spark_gate.GateBusy):
+        g.ollama_headers()  # released: gone
+    off = spark_gate.Gate(socket=str(tmp / "missing.sock"), owner_flag=str(tmp / "busy"), client=client)
+    assert off.ollama_headers() == {}  # off the Spark (the PC): as before
+
+
+def _recording_ollama(gate: spark_gate.Gate) -> tuple[intel.Ollama, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/api/embed":
+            return httpx.Response(200, json={"embeddings": [[0.1, 0.2]]})
+        return httpx.Response(200, json={"message": {"content": "{}"}})
+
+    return intel.Ollama(intel.Config(token="pci_x"), httpx.Client(transport=httpx.MockTransport(handler)), gate=gate), seen
+
+
+def test_an_ollama_post_without_a_lease_is_never_attempted(gate: Any) -> None:
+    g, client, _, _ = gate
+    o, seen = _recording_ollama(g)
+    with pytest.raises(spark_gate.GateBusy):
+        o.chat("qwen3.8:27b", "s", "u", {"type": "object"}, 10)
+    with pytest.raises(spark_gate.GateBusy):
+        o.embed("nomic-embed-text", "x", 10)
+    assert seen == []  # nothing reached the proxy (it would refuse it anyway)
+    with g.lease("llm", 1.0):
+        o.chat("qwen3.8:27b", "s", "u", {"type": "object"}, 10)
+        o.embed("nomic-embed-text", "x", 10)
+    assert [r.url.path for r in seen] == ["/api/chat", "/api/embed"]
+    assert {r.headers.get("X-GPU-Lease") for r in seen} == {client.leases[0].token}
+
+
+def test_intel_jobs_send_the_lease_they_run_under(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("PCW_GATE", raising=False)
+    sock = tmp_path / "broker.sock"
+    sock.write_text("")
+    client = FakeClient(str(sock))
+    w = intel.Worker(intel.Config(token="pci_x"))
+    w.gate = spark_gate.Gate(socket=str(sock), owner_flag=str(tmp_path / "busy"), client=client)  # the worker's gate is the Ollama's
+    o, seen = _recording_ollama(w.gate)
+    w.ollama.c = o.c
+    w.models = [w.cfg.model]
+    monkeypatch.setattr(intel, "do_job", lambda job, ol, c, timeout: ol.chat("m", "s", "u", {}, 5) and {"output": {}, "model": "m", "seconds": 0.1})
+    monkeypatch.setattr(w.server, "result", lambda job, res: httpx.Response(200))
+    assert w.handle({"id": 7, "kind": "editor.decide", "priority": "bulk", "nonce": "n"}) == "done"
+    assert [r.headers.get("X-GPU-Lease") for r in seen] == [client.leases[0].token]
+
+
+def test_news_desk_copy_runs_only_under_a_lease(gate: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    g, client, _, _ = gate
+    monkeypatch.setattr(spark_gate, "_GATE", g)
+    monkeypatch.setenv("PCW_OLLAMA_SHARED_MODELS", "")
+    monkeypatch.delenv("INTEL_MAX_LOADED", raising=False)
+    calls: list[tuple[str, dict[str, Any], dict[str, str]]] = []
+    replies: list[dict[str, Any]] = []
+
+    def fake_post(url: str, json: dict[str, Any], timeout: float, headers: dict[str, str]) -> Any:  # noqa: A002
+        calls.append((url, json, headers))
+        return httpx.Response(200, json={"message": {"content": __import__("json").dumps(replies.pop(0) if replies else {})}},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(nd.httpx, "post", fake_post)
+    out = nd.write_copy({"system": "s", "user": "u"}, free_gb=lambda: 30.0)
+    assert out["draft"] is None and "GateBusy" in out["error"] and calls == []  # no lease: no call, not even the unload
+    with g.heavy(1.0, kind="image:klein"):
+        replies[:] = [{"text": "a"}, {"ok": True, "problems": []}]
+        out = nd.write_copy({"system": "s", "user": "u"}, free_gb=lambda: 30.0)
+    assert out["ok"] is True
+    assert [u.rsplit("/", 1)[1] for u, _, _ in calls] == ["chat", "chat", "generate"]  # draft, check, unload (keep_alive 0)
+    assert {h.get("X-GPU-Lease") for _, _, h in calls} == {client.leases[0].token}
+    assert calls[-1][1]["keep_alive"] == 0
+
+
+def test_news_desk_writes_the_copy_inside_the_units_lease() -> None:
+    src = (WORKER / "pricechat_worker" / "newsdesk_images.py").read_text(encoding="utf-8")
+    main = src[src.index("def main("):]
+    assert main.index("with gate.heavy(") < main.index("write_copy(job[\"copy_request\"]")
+
+
+def _spark_unit_modules() -> set[str]:
+    """Every pricechat_worker module the Spark units can load: their -m modules and, transitively, what those import."""
+    s = (SPARK / "install_spark_workers.sh").read_text(encoding="utf-8")
+    todo = re.findall(r"ExecStart=\S+ -m pricechat_worker\.(\w+)", s)
+    assert todo, "no Spark worker units found"
+    seen: set[str] = set()
+    while todo:
+        m = todo.pop()
+        if m in seen or not (WORKER / "pricechat_worker" / f"{m}.py").exists():
+            continue
+        seen.add(m)
+        src = (WORKER / "pricechat_worker" / f"{m}.py").read_text(encoding="utf-8")
+        for names in re.findall(r"from pricechat_worker import ([\w ,]+)", src):
+            todo += [n.split(" as ")[0].strip() for n in names.split(",")]
+        todo += re.findall(r"from pricechat_worker\.(\w+) import", src) + re.findall(r"import pricechat_worker\.(\w+)", src)
+    return seen
+
+
+def test_every_ollama_inference_call_the_spark_units_can_make_carries_the_lease() -> None:
+    """Invariant, not inventory: in any module a Spark unit can load, every HTTP POST to an Ollama route that loads a model sends
+    X-GPU-Lease (spark_gate.ollama_headers / Ollama._lease), so a new call site or a new import can't bypass admission. The video
+    worker's calls (llm, script2, story, assets, media) are outside: those modules are not loaded by any Spark unit."""
+    mods = _spark_unit_modules()
+    assert {"intel", "newsdesk_images", "spark_gate"} <= mods
+    bad = []
+    for m in sorted(mods):
+        src = (WORKER / "pricechat_worker" / f"{m}.py").read_text(encoding="utf-8")
+        for call in re.findall(r"(?:httpx|self\.c)\.post\((?:[^()]|\([^()]*\))*\)", src):
+            if re.search(r"/api/(chat|generate|embed|show)", call) and not re.search(r"headers=(spark_gate\.ollama_headers|self\._lease)\(\)", call):
+                bad.append(f"{m}: {call[:90]}")
+    assert bad == []
+
+
+def test_spark_workers_reach_ollama_only_through_the_proxy() -> None:
+    s = (SPARK / "install_spark_workers.sh").read_text(encoding="utf-8")
+    assert "PROXY_PORT=11436" in s and "PROXY=http://127.0.0.1:$PROXY_PORT" in s
+    for k in ("INTEL_OLLAMA_URL", "PCW_OLLAMA_URL", "OLLAMA_URL"):
+        assert f'echo "{k}=$PROXY"' in s, k
+    assert not re.search(r'echo "\w*OLLAMA_URL=\$OLLAMA"', s)
+    assert "PROXY_PORT=%s" in s and "OLLAMA_PORT=11434" not in s  # firewall.conf
+    for unit in ("pricechat-intel.service", "pricechat-images.service"):
+        u = s[s.index(f"cat > $SYSD/{unit}"):]
+        u = u[:u.index("\nEOF\n")]
+        assert "Requires=pricechat-firewall.service pricechat-ollama-proxy.service" in u, unit
+    assert 'die ollama_proxy "' in s and s.index("die ollama_proxy") < s.index("# ================================================================ 3. install")
+    fw = (SPARK / "pricechat-firewall.sh").read_text(encoding="utf-8")
+    acc = [l for l in fw.splitlines() if "-o lo" in l and "ACCEPT" in l]
+    assert acc == ['  iptables -A "$CHAIN" -o lo -d 127.0.0.1 -p tcp --dport "$PROXY_PORT" -j ACCEPT'] and "11434" not in fw.split("set -euo")[1]
+
+
+def _fake_proxy() -> tuple[str, Any]:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a: Any) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            ok = self.headers.get("X-GPU-Lease") == "good-lease"
+            body = b'{"ok": true}' if ok else b'{"error": "a GPU lease is required (X-GPU-Lease)"}'
+            self.send_response(200 if ok else 403)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}", srv
+
+
+def test_isolation_probe_ollama_direct_blocked_and_the_proxys_lease_rule(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    iso = _iso()
+    url, srv = _fake_proxy()
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    closed_port = closed.getsockname()[1]  # bound, not listening: refused
+    listening = socket.socket()
+    listening.bind(("127.0.0.1", 0))
+    listening.listen(1)
+    leases: list[str] = []
+
+    class Held:
+        def __init__(self, token: str) -> None:
+            self.token = token
+
+        def release(self) -> None:
+            leases.append("released")
+
+    token = ["good-lease"]
+    monkeypatch.setattr(glc, "acquire", lambda *a, **k: Held(token[0]))
+    probes = {"deny_read": [], "deny_write": [], "loopback_ports": [], "lan_hosts": [], "state_dir": str(tmp_path),
+              "ollama_url": url, "ollama_upstream_url": f"http://127.0.0.1:{closed_port}", "gpu_broker": str(tmp_path / "none.sock")}
+    try:
+        c = iso.run_checks(probes=probes, env={})["checks"]
+        assert c["ollama_reachable"] == c["ollama_direct_blocked"] == "pass"
+        assert c["ollama_proxy_requires_lease"] == c["ollama_proxy_accepts_lease"] == "pass" and leases == ["released"]
+        token[0] = "a-kiwi-lease"  # the proxy refuses this worker's lease (validator not configured)
+        assert iso.run_checks(probes=probes, env={})["checks"]["ollama_proxy_accepts_lease"] == "fail"
+        probes["ollama_upstream_url"] = f"http://127.0.0.1:{listening.getsockname()[1]}"  # Ollama itself reachable
+        assert iso.run_checks(probes=probes, env={})["checks"]["ollama_direct_blocked"] == "fail"
+        lax_url, lax = _fake_proxy()
+        lax.RequestHandlerClass.do_POST = lambda self: (self.rfile.read(int(self.headers.get("Content-Length") or 0)),  # type: ignore[method-assign]
+                                                         self.send_response(200), self.send_header("Content-Length", "2"),
+                                                         self.end_headers(), self.wfile.write(b"{}"))
+        probes["ollama_url"] = lax_url  # a proxy that skips the lease rule
+        assert iso.run_checks(probes=probes, env={})["checks"]["ollama_proxy_requires_lease"] == "fail"
+        lax.shutdown()
+    finally:
+        srv.shutdown()
+        closed.close()
+        listening.close()

@@ -52,7 +52,7 @@ from pricechat_worker import ollama_guard, spark_gate
 
 log = logging.getLogger("intel")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.6.0"  # 1.6.0: every job under a Spark GPU broker lease (spark_gate over gpu_lease_client); 1.5.0: Linux/DGX Spark runtime
+VERSION = "1.7.0"  # 1.7.0: Ollama calls carry the job's lease (X-GPU-Lease) for the Spark's Price Chat Ollama proxy; 1.6.0: every job under a Spark GPU broker lease (spark_gate over gpu_lease_client); 1.5.0: Linux/DGX Spark runtime
 STOP = False
 
 PREFIX = "/api/intel-worker"
@@ -179,10 +179,15 @@ class Server:
 class Ollama:
     """The local Ollama. `http` is injectable (tests use httpx.MockTransport)."""
 
-    def __init__(self, cfg: Config, http: httpx.Client | None = None) -> None:
+    def __init__(self, cfg: Config, http: httpx.Client | None = None, gate: spark_gate.Gate | None = None) -> None:
         self.base = cfg.ollama
         self.keep_alive = cfg.keep_alive
         self.c = http or httpx.Client(timeout=120.0)
+        self.gate = gate
+
+    def _lease(self) -> dict[str, str]:
+        """X-GPU-Lease for a call that loads a model (the Spark's Price Chat Ollama proxy needs it); GateBusy, and no call, without one."""
+        return (self.gate or spark_gate.get()).ollama_headers()
 
     def models(self) -> list[str]:
         """Installed model names, [] when Ollama is down."""
@@ -224,14 +229,14 @@ class Ollama:
         think = think_for(model)
         if think is not None:
             body["think"] = think
-        r = self.c.post(f"{self.base}/api/chat", json=shape(body), timeout=timeout)
+        r = self.c.post(f"{self.base}/api/chat", json=shape(body), timeout=timeout, headers=self._lease())
         if r.status_code >= 400:
             raise JobError(f"ollama chat HTTP {r.status_code}: {r.text[:200]}")
         return r.json()
 
     def embed(self, model: str, text: str, timeout: float) -> list[float]:
         body = {"model": model, "input": text, "truncate": True, "keep_alive": self.keep_alive}
-        r = self.c.post(f"{self.base}/api/embed", json=shape(body), timeout=timeout)
+        r = self.c.post(f"{self.base}/api/embed", json=shape(body), timeout=timeout, headers=self._lease())
         if r.status_code >= 400:
             raise JobError(f"ollama embed HTTP {r.status_code}: {r.text[:200]}")
         vecs = r.json().get("embeddings") or []
@@ -423,6 +428,16 @@ class Worker:
         self._lock = threading.Lock()
         self.watchdog = Watchdog({"heartbeat": BEAT_STUCK_S, "main loop": STEP_STUCK_S})
         self.gate = spark_gate.get()
+
+    @property
+    def gate(self) -> spark_gate.Gate:
+        return self._gate
+
+    @gate.setter
+    def gate(self, g: spark_gate.Gate) -> None:
+        """The job's lease and its Ollama calls' X-GPU-Lease come from the same gate."""
+        self._gate = g
+        self.ollama.gate = g
 
     # heartbeat
     def info(self) -> dict[str, Any]:

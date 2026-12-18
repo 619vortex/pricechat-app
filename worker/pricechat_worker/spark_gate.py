@@ -14,6 +14,11 @@ patch to the Kiwi worker), keeping its interface so the workers barely change:
                                  uses the post's own visual, as for any failed picture).
   lease(kind, timeout, ...)      the same for any other GPU job (the intel worker's Ollama calls: kind "llm").
   breaking(name)                 marks the current thread's work as breaking (class "service"); no files any more.
+  ollama_headers()               the headers for an Ollama call that loads a model: {"X-GPU-Lease": <this thread's lease token>}.
+                                 On the Spark the workers reach Ollama only through Price Chat's own Ollama proxy (uid pricechat-ollama,
+                                 127.0.0.1:11436; 619vortex/BRAIN tools/install_pricechat_proxy.sh), which forwards chat/generate/show/embed
+                                 only with a LIVE "pricechat" lease. With no lease held by this thread it raises GateBusy, so the call
+                                 is never made (fail closed). Off the Spark: {}.
   batch_wait_reason(me)          only the owner-busy flag now (a hint to not CLAIM a job that would just wait); the broker does the
                                  real arbitration, including breaking-over-batch.
 
@@ -42,6 +47,9 @@ OWNER_TTL_S = 900.0  # the broker's owner_busy_ttl_s and Kiwi's Pressure(owner_f
 # tenant in /etc/vortex-gpu/tenants.json. Peaks from install_spark_workers.sh: Qwen-Image-2512 ~42-45 GB, FLUX.2-klein-4B ~17 GB.
 # The intel worker's model lives in ollama.service (already resident), so its lease is the broker's minimum.
 MEM_MB = {"image:qwen": 46080, "image:klein": 18432, "image": 46080, "llm": 1024}
+
+
+LEASE_HEADER = "X-GPU-Lease"
 
 
 class GateBusy(Exception):
@@ -129,16 +137,29 @@ class Gate:
         except OSError as e:
             raise GateBusy(f"GPU broker unavailable ({type(e).__name__})") from None
         held.start_renewing()
+        prev_token = getattr(self._local, "token", None)
+        self._local.token = held.token          # this thread's Ollama calls carry it (ollama_headers)
         self.heavy_held = True
         self.last_lease = {"cls": cls, "kind": kind, "mem_mb": mem, "waited_ms": held.waited_ms, "at": int(self.clock())}
         try:
             yield True
         finally:
+            self._local.token = prev_token
             self.heavy_held = False
             try:
                 held.release()
             except Exception:  # noqa: BLE001 - the broker also ends it when the socket closes
                 log.warning("gpu lease release failed; the broker ends it at socket close or expiry")
+
+    def ollama_headers(self) -> dict[str, str]:
+        """{"X-GPU-Lease": token} inside lease()/heavy() on this thread; {} off the Spark. GateBusy on the Spark without a lease:
+        the caller does not make the Ollama call (the proxy would refuse it anyway)."""
+        if not self.enabled:
+            return {}
+        token = getattr(self._local, "token", None)
+        if not token:
+            raise GateBusy("no GPU lease held: an Ollama call that loads a model is not made without one")
+        return {LEASE_HEADER: token}
 
     @contextmanager
     def heavy(self, timeout: float, required: bool = True, stop: Callable[[], bool] | None = None, kind: str = "image",
@@ -152,6 +173,11 @@ class Gate:
 
 
 _GATE: Gate | None = None
+
+
+def ollama_headers() -> dict[str, str]:
+    """The process-wide gate's ollama_headers()."""
+    return get().ollama_headers()
 
 
 def get() -> Gate:
