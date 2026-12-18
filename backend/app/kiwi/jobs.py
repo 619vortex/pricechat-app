@@ -48,7 +48,10 @@ LIMITS: dict[str, dict[str, int]] = {
     # 60,000-character document is ~10 note calls + a reduce + the summary). To be measured on the Spark.
     "doc.analyze": {"timeout_s": 420, "max_tokens": 900, "max_pages": 40, "max_chars": 60000},
 }
-OPEN = ("queued", "leased")
+PAUSE_MAX = timedelta(minutes=20)  # owner priority: the longest a job may wait paused, from its first pause (the owner's busy window is 15)
+MAX_PAUSES = 50  # a worker handing the same job back in a loop: failed "unavailable" (a bug guard, not a limit owner activity meets)
+OPEN = ("queued", "paused", "leased")  # paused: handed back for the owner (contract v1.2); claimable again, its own clock
+CLAIMABLE = ("queued", "paused")
 FINISHED = ("done", "failed", "expired", "canceled")  # canceled: the person cancelled it while queued (never claimable, nothing used)
 
 
@@ -237,14 +240,27 @@ def requeue_lost(db: Session, now: datetime | None = None) -> list[KiwiJob]:
 
 def expire_stale(db: Session, now: datetime | None = None) -> list[KiwiJob]:
     """Queued jobs nobody claimed within QUEUE_MAX, or older than OFFLINE_GRACE while no secure worker is online for their kind (the
-    worker went away): expired (the caller tells their owners: nothing is used). Nobody waits five minutes for a worker that's gone."""
+    worker went away): expired, "no_worker" (the caller tells their owners: nothing is used). Nobody waits five minutes for a worker
+    that's gone. A job paused for the owner is not on the QUEUE_MAX clock: it waits until its pause deadline (pause_deadline), then
+    expires "unavailable". A worker going away still expires it early."""
     now = now or utcnow()
     online = online_kinds(db, now)
-    out = [j for j in db.scalars(select(KiwiJob).where(KiwiJob.status == "queued", KiwiJob.created_at < now - OFFLINE_GRACE)
-                                 .execution_options(populate_existing=True))
-           if _aware(j.created_at) < now - QUEUE_MAX or j.kind not in online]
-    for job in out:
-        job.status, job.error, job.finished_at = "expired", "no_worker", now
+    out = []
+    for j in db.scalars(select(KiwiJob).where(KiwiJob.status.in_(CLAIMABLE), KiwiJob.created_at < now - OFFLINE_GRACE)
+                        .execution_options(populate_existing=True)):
+        deadline = pause_deadline(j)
+        if j.kind not in online:
+            j.error = "no_worker"
+        elif deadline is not None:
+            if now <= deadline:
+                continue
+            j.error = "unavailable"
+        elif _aware(j.created_at) < now - QUEUE_MAX:
+            j.error = "no_worker"
+        else:
+            continue
+        j.status, j.finished_at, j.lease_until = "expired", now, None
+        out.append(j)
     db.flush()
     return out
 
@@ -260,10 +276,10 @@ def claim_one(db: Session, worker_id: str, kinds: list[str], now: datetime | Non
     if not allowed:
         return None
     requeue_lost(db, now)
-    for job in db.scalars(select(KiwiJob).where(KiwiJob.status == "queued", KiwiJob.kind.in_(allowed))
+    for job in db.scalars(select(KiwiJob).where(KiwiJob.status.in_(CLAIMABLE), KiwiJob.kind.in_(allowed))
                           .order_by(KiwiJob.created_at).limit(5)):
         until = now + timedelta(seconds=lease_s(job.kind))
-        got = db.execute(update(KiwiJob).where(KiwiJob.id == job.id, KiwiJob.status == "queued").values(
+        got = db.execute(update(KiwiJob).where(KiwiJob.id == job.id, KiwiJob.status.in_(CLAIMABLE)).values(
             status="leased", worker_id=worker_id[:64], lease_until=until, leased_at=now, attempts=KiwiJob.attempts + 1,
             queue_ms=KiwiJob.queue_ms if job.queue_ms is not None else _ms(job.created_at, now)).execution_options(synchronize_session=False))
         if got.rowcount == 1:
@@ -287,13 +303,14 @@ def job_input(db: Session, job_id: str, worker_id: str, now: datetime | None = N
 
 
 def cancel(db: Session, job_id: str, tg_user_id: int, now: datetime | None = None) -> KiwiJob:
-    """The person cancels their own job while it is still queued: it can never be claimed, nothing is used, the input is wiped.
+    """The person cancels their own job while it is still waiting (queued or paused): it can never be claimed, nothing is used, the
+    input is wiped.
     NotFound: no such job or not theirs. Conflict: a worker already took it (or it finished). The caller commits."""
     now = now or utcnow()
     job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
     if job is None or int(job.tg_user_id) != int(tg_user_id):
         raise NotFound(job_id)
-    got = db.execute(update(KiwiJob).where(KiwiJob.id == job_id, KiwiJob.status == "queued").values(
+    got = db.execute(update(KiwiJob).where(KiwiJob.id == job_id, KiwiJob.status.in_(CLAIMABLE)).values(
         status="canceled", error="canceled", finished_at=now, delivered_at=now).execution_options(synchronize_session=False))
     if got.rowcount != 1:
         raise Conflict(job_id)
@@ -339,14 +356,15 @@ def resolve(db: Session, job_id: str, meta: dict[str, Any], file: bytes | None, 
     return job
 
 
-MAX_RELEASES = 3  # a worker may hand one job back this many times (owner priority), then it fails "unavailable"
-
-
 def release(db: Session, job_id: str, worker_id: str, now: datetime | None = None) -> KiwiJob:
-    """Contract v1.1: the lease holder hands a claimed, NOT started job back (e.g. the Spark's owner needs the machine). The job goes
-    back to the queue keeping its place (created_at); the claim does not count as an attempt and nothing is billed. Past MAX_RELEASES
-    the job fails ("unavailable") and is returned so the caller can tell its owner. NotFound: unknown, or not leased to this worker.
-    Conflict: already resolved. The release count lives in `error` ("released:N") while the job is open; resolve() overwrites it."""
+    """Contract v1.2: the lease holder hands a claimed, NOT started job back because the Spark's owner needs the machine. The job is
+    PAUSED, keeping its place (created_at). An intentional pause uses nothing: the claim does not count as an attempt, no allowance
+    is used (that happens only at delivery), the QUEUE_MAX clock does not run and owner activity is not counted against a retry
+    limit. The worker claims it again by itself when the owner is done (claim_one takes paused jobs in their place). The wait is
+    bounded: PAUSE_MAX from the first pause, after which expire_stale expires it "unavailable" and the person is told, nothing
+    used. MAX_PAUSES guards against a worker handing the same job back in a loop: past it the job fails "unavailable" here and is
+    returned for the caller to tell its owner. NotFound: unknown, or not leased to this worker. Conflict: already resolved.
+    While the job is open, `error` carries "paused:N:DEADLINE" (DEADLINE in epoch seconds); resolve() overwrites it."""
     now = now or utcnow()
     job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
     if job is None or job.status == "expired":
@@ -355,21 +373,39 @@ def release(db: Session, job_id: str, worker_id: str, now: datetime | None = Non
         raise Conflict(job_id)
     if job.status != "leased" or not worker_id or job.worker_id != worker_id:
         raise NotFound(job_id)
-    n = releases(job) + 1
-    if n > MAX_RELEASES:
+    n = pauses(job) + 1
+    deadline = pause_deadline(job) or now + PAUSE_MAX
+    job.attempts = max(0, (job.attempts or 0) - 1)
+    if n > MAX_PAUSES or now > deadline:
         job.status, job.error, job.finished_at, job.lease_until = "failed", "unavailable", now, None
     else:
-        job.status, job.worker_id, job.lease_until = "queued", "", None
-        job.attempts = max(0, (job.attempts or 0) - 1)
-        job.error = f"released:{n}"
+        job.status, job.worker_id, job.lease_until = "paused", "", None
+        job.error = f"paused:{n}:{int(deadline.timestamp())}"
     db.flush()
     return job
 
 
-def releases(job: KiwiJob) -> int:
+def _pause_parts(job: KiwiJob) -> list[str]:
     e = job.error or ""
-    tail = e.split(":", 1)[1] if e.startswith("released:") else ""
-    return int(tail) if tail.isdigit() else 0
+    return e.split(":") if e.startswith(("paused:", "released:")) else []
+
+
+def pauses(job: KiwiJob) -> int:
+    """How many times the job was handed back for the owner ("released:N" is the v1.1 form, still read)."""
+    parts = _pause_parts(job)
+    return int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+
+
+def pause_deadline(job: KiwiJob) -> datetime | None:
+    """When a job paused for the owner stops waiting (its first pause + PAUSE_MAX). None: never paused (or a v1.1 release, which
+    keeps the QUEUE_MAX clock it was released under)."""
+    parts = _pause_parts(job)
+    if len(parts) == 3 and parts[0] == "paused" and parts[2].isdigit():
+        return datetime.fromtimestamp(int(parts[2]), tz=timezone.utc)
+    return None
+
+
+releases = pauses  # the v1.1 name
 
 
 def _int(v: Any) -> int | None:

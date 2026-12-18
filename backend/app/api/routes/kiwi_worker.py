@@ -11,7 +11,8 @@ POST /claim                  long poll (up to 25 s; optional "wait" 0-25): 204 n
                              with a passing security block, only kinds it listed.
 GET  /jobs/{id}/input        doc.analyze only: the uploaded document's bytes, for the worker holding the lease (?worker_id=...);
                              404 for anyone else, after the lease, or once the job is resolved. The bytes are never logged.
-POST /jobs/{id}/release      v1.1: {"worker_id", "reason"} hand a claimed, unstarted job back (owner priority). 200 {"ok", "requeued"},
+POST /jobs/{id}/release      v1.2: {"worker_id", "reason"} hand a claimed, unstarted job back (owner priority): it is paused, keeping
+                             its place, and claimed again when the worker is free. 200 {"ok", "requeued", "paused"},
                              404 unknown / not leased to this worker, 409 resolved. Not billed; after 3 releases the job fails.
 POST /jobs/{id}/result       multipart: "meta" (JSON) + optional "file" (<= 8 MB). 404 unknown / expired / not leased (to this worker
                              when meta names it), 409 already resolved. The result is delivered into the Telegram chat at once.
@@ -171,17 +172,17 @@ async def release(job_id: str, body: ReleaseIn, request: Request, db: DbSession,
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "Already resolved.") from None
     db.commit()
-    if job.status == "queued":
+    if job.status == "paused":
         jobs.wake()
-        return {"ok": True, "requeued": True}
-    client = telegram_client(runtime)  # handed back too often: failed ("unavailable"); tell the customer like any failure
+        return {"ok": True, "requeued": True, "paused": True}
+    client = telegram_client(runtime)  # past its pause deadline or handed back in a loop: failed ("unavailable"); told like any failure
     try:
         await flows.deliver(db, client, job)
     finally:
         close = getattr(client, "aclose", None)
         if close is not None:
             await close()
-    return {"ok": True, "requeued": False}
+    return {"ok": True, "requeued": False, "paused": False}
 
 
 @router.post(f"{P}/jobs/{{job_id}}/result")

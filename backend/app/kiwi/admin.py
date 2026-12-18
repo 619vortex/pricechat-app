@@ -354,7 +354,7 @@ def ops(db: Session, now: datetime | None = None) -> dict[str, Any]:
             into AI services and KiwiVPN. Opening a menu never counts.
     requests: per service per UTC day = jobs submitted (kiwi_jobs, any outcome) + requests refused at the door (ledger outcome
             limited / blocked: no job was made).
-    queue: every open job (queued / leased) with its age.
+    queue: every open job (queued / paused for the owner / leased) with its age.
     failures (7 days): failed (the worker answered not-ok, or the lease was lost twice) and expired (no worker claimed it in 5 min),
             by reason; rate = (failed + expired) / (done + failed + expired). Cancellations (the person cancelled a queued job) are
             not failures: counted on their own ("canceled") and left out of the rate.
@@ -405,7 +405,7 @@ def ops(db: Session, now: datetime | None = None) -> dict[str, Any]:
         open_rows.append({"id": jid[:8], "service": svc, "status": st, "age_s": round((now - _aware(created)).total_seconds()),
                           "running_s": round((now - _aware(leased)).total_seconds()) if st == "leased" and leased else None,
                           "lease_left_s": round((_aware(until) - now).total_seconds()) if until else None, "attempts": att, "worker_id": wid})
-    queue = {"queued": counts.get("queued", 0), "running": counts.get("leased", 0), "jobs": open_rows,
+    queue = {"queued": counts.get("queued", 0), "paused": counts.get("paused", 0), "running": counts.get("leased", 0), "jobs": open_rows,
              "oldest_queued_s": max((r["age_s"] for r in open_rows if r["status"] == "queued"), default=None),
              "oldest_running_s": max((r["running_s"] or 0 for r in open_rows if r["status"] == "leased"), default=None)}
 

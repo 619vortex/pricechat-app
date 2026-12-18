@@ -29,10 +29,10 @@ def test_release_requeues_without_using_an_attempt_and_the_job_still_completes(c
     assert jid == job.id
     assert release(client, jid, "someone-else").status_code == 404  # only the lease holder
     r = release(client, jid)
-    assert r.status_code == 200 and r.json() == {"ok": True, "requeued": True}
+    assert r.status_code == 200 and r.json() == {"ok": True, "requeued": True, "paused": True}  # v1.2: paused, keeping its place
     db.expire_all()
     j = db.get(KiwiJob, jid)
-    assert j.status == "queued" and j.attempts == 0 and j.worker_id == "" and j.created_at is not None
+    assert j.status == "paused" and j.attempts == 0 and j.worker_id == "" and j.created_at is not None
     assert release(client, jid).status_code == 404  # not leased any more
     assert claim(client).json()["job"]["id"] == jid
     assert result(client, jid, ok_meta("hello")).status_code == 200
@@ -42,19 +42,21 @@ def test_release_requeues_without_using_an_attempt_and_the_job_still_completes(c
     assert db.scalar(select(KiwiUsage.outcome)) is not None
 
 
-def test_a_job_released_too_often_fails_kindly_and_uses_nothing(client: TestClient, db: Session, tokens: None,  # noqa: F811
-                                                                 preview: None, api: TGApi) -> None:  # noqa: F811
+def test_a_job_handed_back_in_a_loop_fails_kindly_and_uses_nothing(client: TestClient, db: Session, tokens: None,  # noqa: F811
+                                                                    preview: None, api: TGApi) -> None:  # noqa: F811
+    """v1.2: owner activity is not counted against a retry limit (test_kiwi_owner_paused_20261218.py); only a worker handing the
+    same job back in a loop (past MAX_PAUSES) fails it, told kindly, nothing used."""
     m = owner_member(db)
     open_all(client)
     heartbeat(client)
     flows.start(OWNER_UID, "ai")
     run(flows.handle_text(db, api.client(), OWNER_UID, OWNER_UID, "hi"))
-    for _ in range(jobs.MAX_RELEASES):
+    for _ in range(jobs.MAX_PAUSES):
         jid = claim(client).json()["job"]["id"]
         assert release(client, jid).json()["requeued"] is True
     jid = claim(client).json()["job"]["id"]
     r = release(client, jid)
-    assert r.status_code == 200 and r.json()["requeued"] is False
+    assert r.status_code == 200 and r.json() == {"ok": True, "requeued": False, "paused": False}
     db.expire_all()
     assert db.get(KiwiJob, jid).status == "failed" and db.get(KiwiJob, jid).error == "unavailable"
     assert "busy right now" in api.calls[-1][1]["text"]

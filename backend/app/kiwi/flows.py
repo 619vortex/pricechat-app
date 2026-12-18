@@ -51,7 +51,8 @@ MAX_DOC_QUESTIONS = 5  # free follow-up questions per document
 DOC_CONTEXT = 20_000  # characters of a document's text kept (in memory) for follow-up questions
 ACTION_EVERY = 4.5  # Telegram shows a chat action for about 5 s; the status message is checked this often
 TICK = 10.0  # the status message's clock is refreshed at most this often
-TRACK_FOR = 14 * 60.0  # the longest a status message is kept up to date (queue 5 min + the longest lease, doc.analyze 480 s)
+TRACK_FOR = 34 * 60.0  # the longest a status message is kept up to date (queue 5 min + paused for the owner 20 min + the longest lease,
+#                       doc.analyze 480 s)
 ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice", "docs": "typing"}
 UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document"}
 MENU_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
@@ -403,11 +404,14 @@ def status_text(key: str, state: str, elapsed: float) -> str:
     head = f"{s.emoji} <b>{htmlmod.escape(s.name)}</b>"
     if state == "working":
         return f"{head}\n●●○ {WORKING[key]} · {_clock(elapsed)}\nIt will arrive right here."
+    if state == "paused":
+        return (f"{head}\n●○○ Paused · {_clock(elapsed)}\nOur machine is busy for a moment. Your request keeps its place and "
+                "continues by itself. Nothing is used while it waits; you can cancel.")
     return f"{head}\n●○○ Queued · {_clock(elapsed)}\nWaiting for a free slot. You can cancel while it waits."
 
 
 def status_buttons(job_id: str, state: str) -> list[list[dict[str, str]]] | None:
-    return [[{"text": "✖️ Cancel", "callback_data": f"svc:x:{job_id}"}]] if state == "queued" else None
+    return [[{"text": "✖️ Cancel", "callback_data": f"svc:x:{job_id}"}]] if state in ("queued", "paused") else None
 
 
 # --- opening a service (from the menu) ------------------------------------------------------------------------------------
@@ -785,7 +789,8 @@ async def retry(db: Session, client: Any, chat_id: int, uid: int, key: str) -> b
 
 
 async def cancel(db: Session, client: Any, chat_id: int, uid: int, job_id: str, mid: int | None) -> str:
-    """The Cancel button on a queued job's status message: only the person's own job, only while it's queued. Returns the toast."""
+    """The Cancel button on a waiting job's status message: only the person's own job, only while it's queued or paused. Returns the
+    toast."""
     try:
         job = jobs.cancel(db, job_id, uid)
     except jobs.NotFound:
@@ -842,7 +847,7 @@ async def _track(client: Any, chat_id: int, job_id: str, key: str, mid: int | No
             st = await asyncio.to_thread(_PEEK, job_id)
             if job_id in _DONE or st is None or st in jobs.FINISHED:
                 return
-            state = "working" if st == "leased" else "queued"
+            state = "working" if st == "leased" else ("paused" if st == "paused" else "queued")
             if state == "working":
                 fn = getattr(client, "send_chat_action", None)
                 if fn is not None:

@@ -129,3 +129,21 @@ Compatible additions only; a worker that follows the contract above needs none o
   - `404`: unknown job, or not leased to this worker. `409`: already resolved.
 - Heartbeat: a new optional field `resources`, holding flat measured readings (`state`: ok | paused | heavy_held, `paused_reason`, `mem_available_mb`, PSI, ...). Nested objects are dropped.
 - In `gpu` and `resources`, `null` means "could not measure". It is stored as null and never as the text "None", and Admin shows "not reported".
+
+## v1.2 (2026-12-18): owner-paused jobs
+
+The worker sends the same `release` call; only what Price Chat does with it changes. Nothing changes for the worker.
+- A released job is **paused**: it keeps its place in the queue and is claimed again (by the normal `claim`) when the worker is free.
+  The response is `200 {"ok": true, "requeued": true, "paused": true}`.
+- An intentional pause uses nothing:
+  - the claim does not count as an attempt;
+  - no allowance is used (that happens only when a result is delivered, once);
+  - the 5-minute queue clock does not run;
+  - repeated owner activity is not counted against a retry limit (v1.1's limit of 3 releases is gone).
+- The wait is bounded. A paused job waits at most 20 minutes from its first pause (the owner's busy window is 15). After that it
+  expires with "unavailable", and the customer is told "busy right now, nothing used". A worker that goes offline still expires
+  its jobs within about a minute ("no_worker").
+- A worker handing the same job back in a loop (more than 50 times) fails it "unavailable" at once:
+  `200 {"ok": true, "requeued": false, "paused": false}`.
+- The customer's status message shows "Paused: our machine is busy for a moment … continues by itself", with Cancel.
+  Admin's queue counts paused jobs separately.

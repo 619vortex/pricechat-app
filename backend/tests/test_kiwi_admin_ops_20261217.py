@@ -47,7 +47,7 @@ def test_empty_database_is_honest_zeroes_and_nones(db: Session) -> None:
     assert o["active"] == {w: {"any": 0, "ai": 0, "vpn": 0} for w in ("d1", "d7", "d30")}
     assert len(o["days"]) == 14 and o["days"][-1] == "2026-12-17"
     assert all(r["total"] == 0 and r["per_day"] == [0] * 14 for r in o["requests"])
-    assert o["queue"] == {"queued": 0, "running": 0, "jobs": [], "oldest_queued_s": None, "oldest_running_s": None}
+    assert o["queue"] == {"queued": 0, "paused": 0, "running": 0, "jobs": [], "oldest_queued_s": None, "oldest_running_s": None}
     assert o["failures"]["rate"] is None and o["failures"]["reasons"] == [] and o["failures"]["recent"] == []
     assert o["timings"]["run_p50_ms"] is None and o["timings"]["total_p95_ms"] is None
     g = o["gpu"]
