@@ -345,6 +345,8 @@ if [ -z "$HASH" ]; then   # a random password nobody ever sees: the standby's ad
   HASH="$(cd $REL/backend && PYTHONDONTWRITEBYTECODE=1 $OPT/venv/bin/python -c 'import secrets; from app.security.admin_auth import hash_password; print(hash_password(secrets.token_urlsafe(32)))')"
 fi
 [ -n "$KEY" ] && [ -n "$HASH" ] || die env "could not generate the standby's own key / admin hash"
+# No SECRETS_FILE line (2026-12-18, the first install on the Spark failed iso:env:no_credentials on it): its name matches
+# standby_check.py's credential rule, and the app already defaults it to the database's folder, i.e. $DATA/secrets.json, a new store.
 NEW="$(mktemp -p $ETC .env.XXXXXX)"; chmod 0600 "$NEW"
 cat > "$NEW" <<EOF
 # Price Chat API standby (install_api_standby.sh $(date -u +%FT%TZ), commit $COMMIT). NO production credential belongs here:
@@ -352,7 +354,6 @@ cat > "$NEW" <<EOF
 STANDBY_REPLICA=true
 ENVIRONMENT=production
 DATABASE_URL=sqlite:///$DB
-SECRETS_FILE=$DATA/secrets.json
 PORTFOLIO_UPLOAD_DIR=$DATA/uploads
 MEMBERS_PUBLIC_URL=https://pricechat.live
 DASHBOARD_URL=https://pricechat.live

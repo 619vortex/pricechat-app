@@ -232,7 +232,7 @@ def test_start_check_accepts_the_installers_environment() -> None:
     {"TELEGRAM_BOT_TOKEN": "123:abc"}, {"X_ACCESS_TOKEN": "t"}, {"PORTFOLIO_S3_SECRET": "s"}, {"PORTFOLIO_BUCKET": "b"},
     {"NOWPAYMENTS_API_KEY": "k"}, {"RAILWAY_PROJECT_ID": "c2a48c3b"}, {"SCHEDULER_NODE_TOKEN": "t"}, {"HCLOUD_TOKEN": "t"},
     {"SOME_NEW_WEBHOOK_URL": "https://x"}, {"ANOTHER_API_KEY": "k"}, {"STANDBY_REPLICA": "false"}, {"SCHEDULER_ENABLED": "true"},
-    {"DATABASE_URL": "sqlite:////data/price_chat.db"},
+    {"DATABASE_URL": "sqlite:////data/price_chat.db"}, {"SECRETS_FILE": "/var/lib/pricechat-api/data/secrets.json"},
 ])
 def test_start_check_refuses_credentials_and_non_standby_settings(extra: dict[str, str]) -> None:
     mod = _start_check()
@@ -240,6 +240,57 @@ def test_start_check_refuses_credentials_and_non_standby_settings(extra: dict[st
     failed = [r for r in mod.RESULTS if r[0] == "FAIL"]
     assert failed
     assert not any(v in " ".join(r[2] for r in mod.RESULTS) for v in extra.values() if len(v) > 5)  # names only, never a value
+
+
+def _installer_env() -> dict[str, str]:
+    """The environment install_api_standby.sh really writes (its heredoc), with the installer's variables filled in."""
+    from pathlib import Path
+
+    sh = (Path(__file__).resolve().parents[2] / "docs" / "migration" / "spark" / "install_api_standby.sh").read_text(encoding="utf-8")
+    body = sh[sh.index('cat > "$NEW" <<EOF\n') + len('cat > "$NEW" <<EOF\n'):]
+    body = body[:body.index("\nEOF\n")]
+    subs = {"$DB": "/var/lib/pricechat-api/data/price_chat.db", "$DATA": "/var/lib/pricechat-api/data", "$HASH": "scrypt$1$2$3$a$b",
+            "$KEY": "k" * 44}
+    env: dict[str, str] = {}
+    for line in body.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        k, v = line.split("=", 1)
+        for name, val in sorted(subs.items(), key=lambda x: -len(x[0])):
+            v = v.replace(name, val)
+        env[k] = v.strip("'")
+    return env
+
+
+def test_start_check_accepts_what_the_installer_really_writes() -> None:
+    """Owner 2026-12-18: the first Spark install stopped at iso:env:no_credentials because the installer wrote SECRETS_FILE, which
+    the start check (rightly) refuses by name, while this file's hand-written GOOD_ENV passed. Check the installer's own lines."""
+    env = _installer_env()
+    assert env["STANDBY_REPLICA"] == "true" and env["SCHEDULER_ENABLED"] == "false" and "SECRETS_FILE" not in env
+    mod = _start_check()
+    mod.check_env(env)
+    assert [r for r in mod.RESULTS if r[0] == "FAIL"] == [], mod.RESULTS
+
+
+def test_without_secrets_file_the_store_is_new_and_next_to_the_restored_database(monkeypatch: Any) -> None:
+    """Dropping the line changes nothing at run time: with the installer's whole environment (production mode), the app puts the
+    store next to the restored database, a new file in the standby's own 0700 folder, never production's."""
+    from pathlib import Path
+
+    from cryptography.fernet import Fernet
+
+    from app.config.settings import Settings
+
+    env = _installer_env()
+    env["APP_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
+    for k in list(__import__("os").environ):
+        if k in env or k == "SECRETS_FILE":
+            monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    s = Settings(_env_file=None)
+    assert s.is_production
+    assert Path(s.secrets_file) == Path("/var/lib/pricechat-api/data/secrets.json")
 
 
 def test_spark_scripts_are_lf_and_parse() -> None:
