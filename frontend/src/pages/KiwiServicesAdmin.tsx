@@ -398,6 +398,54 @@ function CostForm({ costs, onSave }: { costs: Record<string, number | null>; onS
   );
 }
 
+/** Send a test request (owner 2026-12-18): a real request as you, through the queue and the Spark worker, answered in your own
+ * Telegram chat and counted below like any member's (backend flows.owner_test). */
+const TEST_SAMPLE: Record<string, string> = {
+  ai: "Explain what a bond yield curve inversion is, in a few short paragraphs.",
+  sec: "NVDA",
+  docs: "Meeting notes, 12 March. Attendees: Ana, Ben. Decision: launch the newsletter in April. Action: Ben drafts the first issue by 1 April. Risk: the designer is away until 25 March.",
+};
+const TEST_NAME: Record<string, string> = { ai: "AI Assistant", sec: "Company Research", docs: "Documents" };
+
+export function TestRequestCard({ statuses, onSent }: { statuses: Record<string, string>; onSent: () => void }) {
+  const [svc, setSvc] = useState("ai");
+  const [text, setText] = useState(TEST_SAMPLE.ai);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
+  const open = statuses[svc] === "preview" || statuses[svc] === "available";
+  const send = async () => {
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const r = await request<{ queued: boolean; detail: string }>("/kiwi/admin/test", { method: "POST", body: JSON.stringify({ service: svc, text }) });
+      setMsg(r.detail);
+      onSent();
+    } catch (e) { setErr(e); } finally { setBusy(false); }
+  };
+  return (
+    <Card title="Send a test request">
+      <p className="muted small">A real request as you: it goes through the queue and the Spark worker, the answer arrives in your Telegram chat with the bot, and it is counted here like any member's.</p>
+      <ApiErrorBanner error={err} />
+      <div className="stack">
+        <label>Service{" "}
+          <select value={svc} onChange={(e) => { setSvc(e.target.value); setText(TEST_SAMPLE[e.target.value]); setMsg(null); }}>
+            {Object.keys(TEST_NAME).map((k) => <option key={k} value={k}>{TEST_NAME[k]}{statuses[k] === "preview" || statuses[k] === "available" ? "" : " (closed)"}</option>)}
+          </select>
+        </label>
+        <label>{svc === "sec" ? "Ticker or company" : svc === "docs" ? "Document text (sent as a .txt file)" : "Question"}
+          <textarea rows={svc === "sec" ? 1 : 4} value={text} onChange={(e) => setText(e.target.value)} maxLength={20000} />
+        </label>
+        <div>
+          <button type="button" disabled={busy || !open || !text.trim()} onClick={send} title={open ? undefined : "Set it to Preview first"}>
+            {busy ? "Sending…" : "Send to my Telegram"}
+          </button>
+          {msg && <span className="small" style={{ marginLeft: 12 }}>{msg}</span>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export function KiwiServicesAdminPage() {
   const r = useApi(() => request<KiwiReport>("/kiwi/admin"), 60_000);
   const [err, setErr] = useState<unknown>(null);
@@ -484,6 +532,7 @@ export function KiwiServicesAdminPage() {
           </table>
         </Card>
         <WorkerPanel w={d.worker} />
+        <TestRequestCard statuses={d.settings.statuses} onSent={r.reload} />
         <JobsPanel jobs={d.jobs} />
         {d.ops && <div className="grid-2">
           <CostPanel o={d.ops} />

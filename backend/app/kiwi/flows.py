@@ -598,6 +598,58 @@ async def submit(db: Session, client: Any, chat_id: int, uid: int, member_id: in
     return job
 
 
+TEST_SERVICES = ("ai", "sec", "docs")
+
+
+async def owner_test(db: Session, client: Any, key: str, text: str) -> dict[str, Any]:
+    """Admin › Kiwi Services › Send a test request (owner 2026-12-18: "test the complete production request lifecycle" without a
+    second Telegram poller): the request goes into the queue exactly as if the owner had typed it in the bot's private chat:
+    the same open / preview / Passport checks and the same queue() (one in flight, allowance, worker online). The worker's
+    result reaches the owner's private chat through the normal delivery and is counted in Admin like any member's request.
+    Only the owner's own Telegram account (Admin › Settings › Owner alerts), never anyone else's. Raises ValueError when it
+    can't be sent; the reason is plain text for Admin."""
+    from app.alerts import owner_chat
+    from app.kiwi import tg as kiwi_tg
+    from app.vpn import tg as vpn_tg
+
+    if key not in TEST_SERVICES:
+        raise ValueError("Test requests are for AI Assistant, Company Research and Documents.")
+    raw = (owner_chat(db) or "").strip()
+    if not raw.isdigit():
+        raise ValueError("Your Telegram isn't linked: Admin › Settings › Owner alerts › Link my Telegram (a private chat, not a group).")
+    uid = int(raw)
+    name = registry.BY_KEY[key].name
+    if not registry.open_for(db, uid) or not kiwi_tg.usable(db, key, uid):
+        raise ValueError(f"{name} isn't open for you: set it to Preview first (and KIWI_SERVICES_MODE must not be off).")
+    member = vpn_tg.member_of(db, uid)
+    if member is None:
+        raise ValueError("Your Kiwi account isn't activated: open the bot, Kiwi Services › My Account › Activate.")
+    text = (text or "").strip()
+    file: bytes | None = None
+    mime = ""
+    units = 1
+    if key == "ai":
+        if not text or len(text) > MAX_MESSAGE:
+            raise ValueError(f"Write a question of 1 to {MAX_MESSAGE} characters.")
+        data: dict[str, Any] = {"messages": [{"role": "user", "content": text}], "lang": "en"}
+    elif key == "sec":
+        got = sec_input(text)
+        if got is None:
+            raise ValueError("Write a ticker or a company name, e.g. AAPL or Coca-Cola.")
+        data, units = got, sec_units(got)
+    else:  # docs: the text is the document (a .txt file), as if it had been sent as a file
+        file = text.encode("utf-8")
+        if not text or len(file) > jobs.MAX_DOC or not doc_bytes_ok("txt", file):
+            raise ValueError("Paste the document's text (up to 10 MB).")
+        data, mime = {"mode": "summary", "filename": "admin-test.txt", "format": "txt", "question": ""}, DOC_TYPES["txt"]
+    await client.send_message(uid, f"🧪 <b>Admin test</b> · {htmlmod.escape(name)}: the answer follows here.", html=True)
+    job = await queue(db, client, uid, uid, member, key, data, units=units, file=file, mime=mime)
+    if job is None:
+        return {"queued": False, "detail": "Not queued: the reason was sent to your Telegram (one already running, no allowance left, "
+                                           "or the Spark worker is offline for it)."}
+    return {"queued": True, "job_id": job.id, "kind": job.kind,
+            "detail": f"Queued. {name}'s answer comes to your Telegram; this page counts it under Requests when it's done."}
+
 # --- Documents ---------------------------------------------------------------------------------------------------------------
 
 

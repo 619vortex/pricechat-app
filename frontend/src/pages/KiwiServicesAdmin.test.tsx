@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { locate } from "../components/nav";
-import { KiwiServicesAdminPage, CostPanel, FailuresPanel, GpuPanel, JobsPanel, PopularityPanel, QueuePanel, VpnUsagePanel, WorkerPanel, ago, costText, funnelText, secs,
+import { KiwiServicesAdminPage, TestRequestCard, CostPanel, FailuresPanel, GpuPanel, JobsPanel, PopularityPanel, QueuePanel, VpnUsagePanel, WorkerPanel, ago, costText, funnelText, secs,
   type JobStats, type KiwiReport, type Ops, type WorkerView } from "./KiwiServicesAdmin";
 
 /** TEST FIXTURES only: a fake Kiwi Services admin API. */
@@ -220,5 +220,26 @@ describe("Admin › Kiwi Services", () => {
 
   it("formats a funnel", () => {
     expect(funnelText({ slot: "services", posts: 0, clicks: 0, people: 0, registered: 0, first_use: 0 })).toBe("0 posts → 0 clicks → 0 sign-ups → 0 first use");
+  });
+});
+
+describe("Send a test request", () => {
+  it("is disabled for a closed service and posts the owner's request for an open one", async () => {
+    const calls: { url: string; body: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), body: String(init?.body ?? "") });
+      return new Response(JSON.stringify({ queued: true, detail: "Queued. AI Assistant's answer comes to your Telegram." }), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const sent = vi.fn();
+    const { rerender } = render(<TestRequestCard statuses={{ ai: "soon", sec: "soon", docs: "soon" }} onSent={sent} />);
+    expect((screen.getByRole("button", { name: "Send to my Telegram" }) as HTMLButtonElement).disabled).toBe(true);
+    rerender(<TestRequestCard statuses={{ ai: "preview", sec: "soon", docs: "soon" }} onSent={sent} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send to my Telegram" }));
+    await flush();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toContain("/kiwi/admin/test");
+    expect(JSON.parse(calls[0].body)).toMatchObject({ service: "ai" });
+    expect(sent).toHaveBeenCalled();
+    expect(screen.getByText(/answer comes to your Telegram/)).toBeTruthy();
   });
 });

@@ -1,6 +1,8 @@
 """Admin › Kiwi Services (/api/kiwi/admin/*): admin-only (not on admin_auth's public list).
 
 GET  /kiwi/admin           the report (app/kiwi/admin.py) and the current settings
+POST /kiwi/admin/test      a real request as the owner (flows.owner_test): through the queue and the Spark worker to the owner's own
+                          Telegram, counted like any other
 PUT  /kiwi/admin/settings  service status (guarded: preview / available need a handler in code; an AI service's "available" also needs
                           confirm_public and the customer worker online for it with a passing security check), allowances, costs,
                           promo rest days
@@ -11,9 +13,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, status
 from pydantic import Field
 
-from app.api.deps import DbSession
+from app.api.deps import DbSession, Runtime
 from app.api.schemas import StrictInput
-from app.kiwi import admin, ledger, registry
+from app.kiwi import admin, flows, ledger, registry
 
 router = APIRouter(tags=["kiwi-services"])
 
@@ -58,3 +60,24 @@ def kiwi_settings(payload: KiwiSettingsIn, db: DbSession) -> dict[str, Any]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
     db.commit()
     return admin.settings_view(db)
+
+
+class KiwiTestIn(StrictInput):
+    service: str = Field(..., pattern="^(ai|sec|docs)$")
+    text: str = Field(..., min_length=1, max_length=20_000)
+
+
+@router.post("/kiwi/admin/test")
+async def kiwi_test(payload: KiwiTestIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    from app.api.routes import kiwi_worker  # its telegram_client: the bot's client (tests replace it there)
+
+    client = kiwi_worker.telegram_client(runtime)
+    try:
+        return await flows.owner_test(db, client, payload.service, payload.text)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+    finally:
+        close = getattr(client, "aclose", None)
+        if close is not None:
+            await close()
