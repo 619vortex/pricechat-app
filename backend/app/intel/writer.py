@@ -54,7 +54,7 @@ SYSTEM = (
     "- Don't explain or editorialise ('this is unusual because', 'driven by', 'this compares'): state the facts and let them speak.\n"
     "- Each figure appears ONCE in the whole post: the headline carries the most striking one, the body adds what the headline does not.\n"
     "- Write like a sharp financial journalist: company and market names, never tickers; the measure the fact names (revenue is not "
-    "profit: a company 'earns' profit and 'takes in' revenue); always say WHICH measure a company figure is; no labels like 'the period "
+    "profit: a company 'earns' or 'made' a profit; only revenue is 'taken in'; research is 'spent'); always say WHICH measure a company figure is; no labels like 'the period "
     "ended'. For a direction, prefer the {id_abs} version with rose / fell.\n"
     "- Each date or period appears ONCE too. Never comment on the figures ('this result', 'the single period', 'the gap has'): say what "
     "happened. A ratio reads '{ratio} as much as', never '{ratio} more than' or '{ratio} of'.\n"
@@ -115,14 +115,14 @@ def _series_name(key: str) -> str:
 
 def known_names() -> dict[str, str]:
     """Ticker -> the name a reader knows, from the tables the detectors and the market lane already use (a ticker that IS the name, like
-    AMD or XRP, is left out)."""
+    AMD or XRP, is left out; META and UBER are tickers, Meta and Uber names)."""
     from app.growth.detectors.common import NAMES
     from app.growth.detectors.primary import SHORT
     from app.newsdesk import marketlane as ml
 
     out = {**NAMES, **SHORT}
     out.update({k: i.name for k, i in ml.INSTRUMENTS.items() if i.cls in ("stocks", "crypto") and k not in out and k != "SPX"})
-    return {k: v for k, v in out.items() if v.upper() != k and "(" not in v}
+    return {k: v for k, v in out.items() if v != k and "(" not in v}
 
 
 def subject_name(t: dict[str, Any]) -> str:
@@ -204,17 +204,28 @@ def allowed_comparatives(base: Finding | None, ev: list[Any]) -> list[str]:
     return sorted(out)
 
 
+def is_event(t: dict[str, Any], cat: dict[str, Any]) -> bool:
+    """A move, a release or a filing: causes may be discussed. False for a statistic from its primary source."""
+    return t.get("kind") in ("move", "release", "crowding", "cross", "filing") or t.get("family") == "market" or cat.get("status") == "verified"
+
+
+def must_say_unconfirmed(base: Finding | None, cat: dict[str, Any]) -> bool:
+    """discovery.catalyst_problems refuses an unexplained market move that does not say so: tell the model first."""
+    return base is not None and "family:market" in base.notes and cat.get("status") == "none confirmed"
+
+
 def payload(case: Any, ev: list[Any], base: Finding | None, base_text: str = "", retry: dict[str, Any] | None = None,
             lessons: list[dict[str, str]] | None = None) -> dict[str, Any]:
     t = case.trigger or {}
     numbers, words, table = facts(t, ev, base)
     cat = case.catalyst or {}
-    if cat.get("status") != "verified" and t.get("kind") not in ("move", "crowding", "cross", "filing"):
+    if not is_event(t, cat):
         catline = "not applicable (a statistic, not a move): say nothing about causes or releases"
     elif cat.get("status") == "verified":
         catline = f"verified: {cat.get('title') or cat.get('source')} ({cat.get('url', '')}); refer to it only as {{catalyst}}"
     else:
-        catline = ("none confirmed; searched: " + ", ".join(cat.get("searched") or [])) if cat else "not applicable (a statistic, not a move)"
+        catline = ("none confirmed; searched: " + ", ".join(cat.get("searched") or [])
+                   + ("; the body must contain the words 'no confirmed catalyst'" if must_say_unconfirmed(base, cat) else "")) if cat else "not applicable (a statistic, not a move)"
     hyps = "; ".join(f"{h['text']} -> {h.get('status', 'open')}" for h in (case.hypotheses or []))
     comps = allowed_comparatives(base, ev)
     leads = [e.claim for e in ev if e.kind in ("filing", "release") and e.role in ("catalyst", "context")][:6]
@@ -259,6 +270,9 @@ META = re.compile(r"\b(this compares|the (single )?period (ended|to)|this (shows
                   r"this (single |one )?(period|result|statistic|figure|comparison|number|total)|"
                   r"the (single )?\s*(period|figure|result|statistic)(?='s\b|\s+(is|was|stands|exceeds|generated|earned|covers|beats|tops|hit)\b))", re.I)
 EARN = re.compile(r"\bearn(s|ed|ing)?\b", re.I)
+TAKE_IN = re.compile(r"\b(took|takes?|taken|taking) in\b", re.I)
+VERB_MEASURE = ((EARN, "profit", "say what the company made, or name the measure"), (TAKE_IN, "revenue", "only revenue is taken in"))
+CHANGE = re.compile(r"\b(change|move)\b", re.I)
 MEASURES = (("profit", re.compile(r"\b(profits?|net income|earnings)\b", re.I)), ("revenue", re.compile(r"\b(revenues?|sales)\b", re.I)),
             ("spending", re.compile(r"\b(spent|spending|research|rnd|buybacks?|buying back|repurchas\w*|outlays)\b", re.I)))
 SAYS = {"profit": re.compile(r"\b(profits?|net income|earn\w*)\b", re.I), "revenue": re.compile(r"\b(revenues?|sales)\b", re.I)}
@@ -280,6 +294,24 @@ def measure_of(text: str) -> str:
     return min(hits)[1] if hits else ""
 
 
+def direction_problems(sent: str, numbers: dict[str, Any]) -> list[str]:
+    """A change written with the opposite verb. The figures gate checks this for a signed percentage; the 2026-12-19 run wrote a ten-year
+    yield that FELL 9 basis points as "rose 9 basis points", and every figure still recomputed."""
+    out = []
+    for m in PLACE.finditer(sent):
+        v = numbers.get(m.group(1))
+        if v is None or FC.is_label(v) or not float(v.get("value") or 0):
+            continue
+        val = float(v["value"])
+        if val > 0 and not CHANGE.search(str(v.get("label") or "")):
+            continue  # a level ("fell to $83.93") or an unsigned size
+        before = PLACE.sub(" ", sent[:m.start()])
+        last = max(((w.start(), up) for up, rx in ((True, gate.UP_WORDS), (False, gate.DOWN_WORDS)) for w in rx.finditer(before)), default=None)
+        if last is not None and last[1] != (val > 0):
+            out.append(f"{{{m.group(1)}}} is a {'rise' if val > 0 else 'fall'}, the sentence says the opposite")
+    return out
+
+
 def meaning_problems(tpl: str, numbers: dict[str, Any], words: dict[str, str], base_text: str = "") -> list[str]:
     """What the words claim ABOUT the figures, against what the evidence says they are (each of these passed the figures checks in the
     2026-12-18 runs): the measure, the name, a repeated date, the size of a ratio, a policy decision, a relation between two markets."""
@@ -293,12 +325,14 @@ def meaning_problems(tpl: str, numbers: dict[str, Any], words: dict[str, str], b
     post = measure_of(base_text) or next((m for m in (measure_of(str(numbers[k].get("label") or "")) for k in figs) if m), "")
     sents = re.split(r"(?<=[.;])\s+", tpl)
     for sent in sents:
-        for m in EARN.finditer(sent):
-            near = [k for k in PLACE.findall(sent[m.end():]) if k in figs][:1] or [k for k in PLACE.findall(sent[:m.start()]) if k in figs][-1:]
-            for k in near:
-                got = measure_of(str(numbers[k].get("label") or "")) or post
-                if got and got != "profit":
-                    out.append(f"'{m.group(0)}' means profit, but {{{k}}} is {got}: say 'took in' or name the measure")
+        for rx, means, instead in VERB_MEASURE:
+            for m in rx.finditer(sent):
+                near = [k for k in PLACE.findall(sent[m.end():]) if k in figs][:1] or [k for k in PLACE.findall(sent[:m.start()]) if k in figs][-1:]
+                for k in near:
+                    got = measure_of(str(numbers[k].get("label") or "")) or post
+                    if got and got != means:
+                        out.append(f"'{m.group(0)}' means {means}, but {{{k}}} is {got}: {instead}")
+        out += direction_problems(sent, numbers)
         ids = [numbers[k] for k in PLACE.findall(sent) if k in numbers]
         rels = {str(v.get("relation") or "") for v in ids}
         if (d := DIVERGED.search(PLACE.sub(" ", sent))) and "diverged" not in rels:
@@ -333,12 +367,18 @@ def meaning_problems(tpl: str, numbers: dict[str, Any], words: dict[str, str], b
         if b not in known.lower():
             out.append(f"'{b}' is not what the facts measure")
     if "span" in words and "{span}" not in tpl and "quarter" not in bare.lower():
-        out.append("the larger figure is a single quarter's: say {span}")
+        out.append("the larger figure is a single quarter's: say 'in {span}'")
+    if re.search(r"(?<!\bin )\{span\}", tpl, re.I):
+        out.append("{span} is used only as 'in {span}', after the figure")
+    for sent in sents:
+        words_left = {w for w in re.findall(r"\b[a-z]+\b", PLACE.sub(" ", sent))} - {"vs", "versus", "and", "to", "of", "in", "the", "a"}
+        if not words_left and re.search(r"\w", sent):
+            out.append(f"'{sent.strip()}' is not a sentence")
     return out
 
 
 def validate(out: Any, numbers: dict[str, Any], words: dict[str, str], comps: list[str], catalyst_verified: bool,
-             event: bool = True, *, base_text: str = "") -> tuple[str, str, list[str]]:
+             event: bool = True, *, base_text: str = "", say_unconfirmed: bool = False) -> tuple[str, str, list[str]]:
     """(headline, template text, problems). The template is headline + body with {id} placeholders; [] problems = usable."""
     probs: list[str] = []
     if not isinstance(out, dict):
@@ -347,7 +387,11 @@ def validate(out: Any, numbers: dict[str, Any], words: dict[str, str], comps: li
     body = re.sub(r"\s+", " ", str(out.get("body") or "")).strip()
     if not head or not body:
         return "", "", ["headline and body are both required"]
-    tpl = f"{head}. {body}"
+    if not event:  # a whole sentence of catalyst talk on a statistic, with no figure in it: cut, not refused (removing it adds no claim)
+        body = " ".join(x for x in re.split(r"(?<=[.!])\s+", body) if PLACE.search(x) or not STAT_CAUSE.search(x)) or body
+    tpl = f"{head}. {body}".strip()
+    if say_unconfirmed and "no confirmed catalyst" not in tpl.lower():
+        probs.append("the move has no confirmed catalyst: the text must contain the words 'no confirmed catalyst'")
     bare = PLACE.sub(" ", tpl)
     if "{" in bare or "}" in bare:
         probs.append("a placeholder that is not a fact id (ids are lowercase, as listed)")

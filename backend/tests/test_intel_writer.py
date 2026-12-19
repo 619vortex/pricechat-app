@@ -300,6 +300,8 @@ def _m(tpl: str, base: str = REV, words: dict[str, str] | None = None, nums: dic
     ("{a} revenue hit {a_now}. In {then}, {b} earned {b_then}.", "earned' means profit"),
     ("{a} now earns {ratio} what {b} does in revenue.", "earns' means profit"),
     ("AVGO revenue hit {a_now}.", "ticker 'AVGO': write Broadcom"),
+    ("META revenue hit {a_now}.", "ticker 'META': write Meta"),
+    ("{a} revenue rose. {a_now} vs {b_then}.", "is not a sentence"),
     ("{b} led on revenue in {then}. In {then} it made {b_then}.", "'Oct 2017' is repeated"),
     ("{b} led on revenue in {then}. In {yr} it made {b_then}.", "'Oct 2017' is repeated"),
     ("{a} made {ratio} more revenue than {b}.", "misstates a ratio"),
@@ -359,6 +361,7 @@ def test_a_single_quarters_figure_must_say_so() -> None:
     nums, words, _ = WR.facts({"subject": "JPM"}, [], _base())
     assert any("single quarter" in p for p in WR.meaning_problems("{name} profit hit {qv} in {qend}.", nums, words, "profit in one quarter"))
     assert WR.meaning_problems("{name} made {qv} of profit in {span}, to {qend}.", nums, words, "profit in one quarter") == []
+    assert any("only as 'in" in p for p in WR.meaning_problems("{name} {span} profit hit {qv}.", nums, words, "profit in one quarter"))
 
 
 # --- which draft is the post --------------------------------------------------------------------------------------------------------------
@@ -402,3 +405,44 @@ def test_the_choice_and_its_reason_are_recorded_and_a_refused_draft_never_hides_
     marked = [d for d in drafts if (d.chart_meta or {}).get("chosen")]
     assert len(marked) == 1 and marked[0].id == INV.chosen_draft(db, c.id).id
     assert all("chosen_why" in d.chart_meta for d in drafts if d.verified) and "post: the" in c.stages["create"]["note"]
+
+
+# --- what the 2026-12-19 calibration run still got wrong ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text,bad", [
+    ("The ten-year yield rose {e1}.", True), ("The ten-year yield fell {e1}.", False), ("The yield rose by {e1_abs}.", True),
+    ("Crude fell {c} to {lvl}.", False), ("Crude dropped while stocks rose {u}.", False), ("Stocks fell {u}.", True), ("Oil fell, closing at {lvl}.", False),
+])
+def test_a_change_is_never_written_with_the_opposite_verb(text: str, bad: bool) -> None:
+    nums = {"e1": {"value": -9.0, "text": "\u22129 basis points", "label": "change in the yield"}, "e1_abs": {"value": -9.0, "text": "9 basis points", "label": "x"},
+            "c": {"value": -0.33, "text": "0.3%", "label": "change on the day"}, "u": {"value": 1.2, "text": "1.2%", "label": "the move"},
+            "lvl": {"value": 83.93, "text": "$83.93", "label": "level"}}
+    assert bool(WR.direction_problems(text, nums)) is bad
+    assert any("opposite" in p for p in WR.meaning_problems(text, nums, {})) is bad
+
+
+def test_only_revenue_is_taken_in() -> None:
+    prof = {"v": {"value": 48.4e9, "text": "$48.4 billion", "label": "Apple profit, 12 months"}}
+    assert any("took in' means revenue" in p for p in _m("{a} took in {v}.", "profit over the past 12 months", nums=prof))
+    rnd = {"v": {"value": 15.4e9, "text": "$15.4 billion", "label": "Eli Lilly rnd, 12 months"}}
+    assert any("took in' means revenue" in p for p in _m("{a} took in {v} for research.", "spent {v} on research", nums=rnd))
+
+
+def test_a_figureless_catalyst_sentence_is_cut_from_a_statistic_only() -> None:
+    out = {"headline": "{name} jumped {chg}", "body": "It was measured on {rday}. No official release explains it."}
+    _, tpl, probs = WR.validate(out, NUMS, WORDS, [], False, False)
+    assert probs == [] and tpl == "{name} jumped {chg}. It was measured on {rday}."
+    assert "No official release" in WR.validate(out, NUMS, WORDS, [], False, True)[1]
+    kept = {**out, "body": "No official release explains the move of {rday}."}
+    assert any("statistic" in p for p in WR.validate(kept, NUMS, WORDS, [], False, False)[2])
+
+
+def test_an_unexplained_market_move_must_say_so_before_the_gate_refuses_it() -> None:
+    base = _base(notes=["family:market"])
+    none = {"status": "none confirmed", "searched": ["Fed"]}
+    assert WR.must_say_unconfirmed(base, none) and not WR.must_say_unconfirmed(base, {"status": "verified"}) and not WR.must_say_unconfirmed(_base(), none)
+    out = {"headline": "{name} jumped {chg} on {rday}", "body": "Quiet elsewhere."}
+    assert any("no confirmed catalyst" in p for p in WR.validate(out, NUMS, WORDS, [], False, say_unconfirmed=True)[2])
+    assert WR.validate({**out, "body": "There is no confirmed catalyst."}, NUMS, WORDS, [], False, say_unconfirmed=True)[2] == []
+    assert WR.is_event({"kind": "finding", "family": "market"}, none) and not WR.is_event({"kind": "finding", "family": "series"}, {})

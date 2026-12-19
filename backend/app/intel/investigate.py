@@ -1430,9 +1430,10 @@ def write_pass(db: Session, writer: Callable[[dict[str, Any]], Any] | None, *, c
         if verified_cat:
             words["catalyst"] = CAL_WORDS.get(str(cat.get("kind") or ""), "the official release")
         comps = WR.allowed_comparatives(base, ev)
-        event = (c.trigger or {}).get("kind") in ("move", "release", "crowding", "cross", "filing") or verified_cat
+        event = WR.is_event(c.trigger or {}, cat)
         base_text = " ".join(base.fill(x) for x in base.templates) if base is not None else ""
-        _, tpl, probs = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text)
+        unconf = WR.must_say_unconfirmed(base, cat)
+        _, tpl, probs = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text, say_unconfirmed=unconf)
         label = f"llm:{model}" if model else "llm"
         if probs:
             _stage(c, "create", (f"{label} refused: " + "; ".join(probs))[:280], now)
@@ -1447,7 +1448,7 @@ def write_pass(db: Session, writer: Callable[[dict[str, Any]], Any] | None, *, c
                 c.status, c.error = "rejected", "; ".join(probs)[:500]
             db.commit()
             continue
-        head, _, _ = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text)
+        head, _, _ = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text, say_unconfirmed=unconf)
         cs = _case_chart(ctx, c)
         if cs is not None:  # the picture says what the validated headline says, its hero the headline's first figure
             cs["headline"] = head

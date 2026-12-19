@@ -75,7 +75,9 @@ Since `write-2` (2026-12-19) `writer.meaning_problems` also refuses words that m
 spending; a ticker where the name is known; the same date twice; commentary about the figures ("this single period's result"); "5x more
 than" for a ratio of 5; "since" the latest period; a policy decision or a body ("the federal budget") the facts do not state; a company
 figure without its measure; a single quarter's figure that does not say so; and any divergence, "as usual" or market-moved-market claim
-that was not measured.
+that was not measured. After that day's calibration run it also refuses a change written with the opposite verb (a yield that fell 9 basis
+points, "rose 9 basis points"), "took in" for anything but revenue, and a fragment that is not a sentence. A figureless sentence of catalyst
+talk on a statistic is cut instead of refused; an unexplained market move must contain the words "no confirmed catalyst".
 
 **Which draft is the post.** `writer.choose` picks between the verified template and the verified AI draft by fixed rules, in order: the AI
 draft must need no further source rights, keep the template's qualifiers (measure, quarter, inflation, "no confirmed catalyst"), carry at
