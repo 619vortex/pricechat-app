@@ -452,4 +452,5 @@ async def run(db: Session, client: Any, now: datetime | None = None) -> str:
 
     ledger.event(db, "promo_post", service=slot.key, src=m, now=now)
     db.commit()
+    logger.info("Kiwi promotion posted: %s (%s)", slot.key, m)
     return f"posted {slot.key} ({m}){' with numbers' if numbers else ''}"
