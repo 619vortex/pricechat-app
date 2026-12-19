@@ -343,6 +343,9 @@ def site_of(url: str) -> Feed | None:
     return next((f for h, f in SITES.items() if host == h or host.endswith("." + h)), None) if url.startswith("https://") else None
 
 
+LISTS = re.compile(r"/(tags?|categor(y|ies)|topics?|authors?|archives?|search|page)(/|$)|^/?$|^/(blog|news|newsroom|press|pressroom|press-releases)/?$", re.I)  # a list of articles, not one
+
+
 def leads(web: Any, st: dict[str, Any], now: datetime, back: timedelta, seen: set[str]) -> list[dict[str, Any]]:
     """Two questions a pass. `web` has search(q), rest() (the engine may stop until the next pass) and read(urls, seconds): the Spark's SearXNG and Crawl4AI. Pages on an institution's own site
     with a date inside the window become items; everything else is only noted in st["leads"]."""
@@ -355,7 +358,7 @@ def leads(web: Any, st: dict[str, Any], now: datetime, back: timedelta, seen: se
         if str(r.get("url") or "").startswith("https://") and CRYPTO.search(f"{r.get('title') or ''} {r.get('content') or ''}"):
             hits.setdefault(r["url"], r)
     known = {x["url"] for x in st.get("leads") or []}
-    own = [u for u in hits if site_of(u) and u not in seen and u not in known][:8]
+    own = [u for u in hits if site_of(u) and not LISTS.search(urlsplit(u).path) and u not in seen and u not in known][:8]
     pages = {p["url"]: p["text"] for p in web.read(own, 60)} if own else {}
     out, noted = [], []
     for u, r in hits.items():
@@ -367,7 +370,7 @@ def leads(web: Any, st: dict[str, Any], now: datetime, back: timedelta, seen: se
             out.append(_item(f, at, title, u, text, timed=False))
             why = "read at the institution"
         else:
-            why = "not an institution's own page: a lead only" if not f else "past the page limit of this pass" if u not in own else "could not be read" if not text else "no date on the page" if at is None else "older than three days"
+            why = "not an institution's own page: a lead only" if not f else "a list of articles, not one" if LISTS.search(urlsplit(u).path) else "past the page limit of this pass" if u not in own else "could not be read" if not text else "no date on the page" if at is None else "older than three days"
         noted.append({"url": u, "title": title, "q": r["q"], "why": why, "at": now.isoformat()})
     st["leads"] = [*(st.get("leads") or []), *(x for x in noted if x["why"] != "past the page limit of this pass")][-300:]
     return out

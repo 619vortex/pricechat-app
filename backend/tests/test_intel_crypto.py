@@ -130,12 +130,12 @@ class Search:
 
 def test_a_news_site_found_by_search_is_a_lead_and_never_a_document() -> None:
     tether, news = "https://tether.io/news/x", "https://cointelegraph.com/news/x"
-    s = Search([{"url": tether, "title": "Tether stablecoin news"}, {"url": news, "title": "Stablecoin scoop"}, {"url": "https://tether.io.evil.example/x", "title": "stablecoin"}],
+    s = Search([{"url": tether, "title": "Tether stablecoin news"}, {"url": news, "title": "Stablecoin scoop"}, {"url": "https://www.chainalysis.com/blog/tag/stolen-funds/", "title": "Stolen crypto"}, {"url": "https://tether.io.evil.example/x", "title": "stablecoin"}],
                {tether: "December 18, 2026 Tether stablecoin support ends. " + "word " * 200})
     st: dict[str, Any] = {}
     got = C.leads(s, st, NOW, BACK, set())
     assert [g["url"] for g in got] == [tether] and s.asked == [tether]  # the news page isn't even opened
-    assert {x["url"]: x["why"] for x in st["leads"]}[news] == "not an institution's own page: a lead only" and len(st["leads"]) == 3
+    assert {x["url"]: x["why"] for x in st["leads"]}[news] == "not an institution's own page: a lead only" and len(st["leads"]) == 4
     assert C.leads(s, st, NOW, BACK, set()) == []  # the same pages are not read again
 
 

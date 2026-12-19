@@ -2,7 +2,7 @@
 
     intel.wire       every minute: liquidations; every 2: market moves and the board; every 15: price records
     intel.wire_docs  every minute: the official feeds that are due
-    intel.wire_crypto  every minute: exchange notices and crypto feeds; every 5 to 15: votes, filings, the chain, search leads (app.intel.crypto)
+    intel.wire_crypto  every minute: crypto feeds and status pages; every 3: exchange notices (Upbit answers 429 to more); every 5 to 15: votes, filings, the chain, search leads (app.intel.crypto)
     intel.wire_slow  every 10 minutes: SEC filings; every 6 hours: fixings and the US close (apart, so they never hold up an announcement)
 
 State (one ex_settings row per job, so a restart or another server carries on where this one stopped):
@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 LOOKBACK = timedelta(hours=72)
 BREAK = timedelta(minutes=10)  # passes further apart than this: the watch was interrupted
 LANES = {"fast": {"liquidations": 60, "market": 120, "records": 900}, "docs": {"official": 60}, "slow": {"filings": 600, "daily": 21600},
-         "crypto": {"exchanges": 60, "crypto": 60, "votes": 600, "crypto_filings": 300, "rules": 900, "chain": 900, "leads": 900}}
+         "crypto": {"exchanges": 180, "crypto": 60, "votes": 600, "crypto_filings": 300, "rules": 900, "chain": 900, "leads": 900}}
 KEY = {"fast": "intel.wire", "docs": "intel.wire_docs", "slow": "intel.wire_slow", "crypto": "intel.wire_crypto"}
 PER_PASS, PASS_S = 12, 45.0  # a pass stops starting documents after this long: the feeds are read again before the rest of a backlog
 SEARCH: Any = None  # search(q), rest() and read(urls, seconds), set by scripts/intel_newsroom.py; None elsewhere
@@ -273,7 +273,7 @@ def specs(settings: Any, *, ask: Any = None, make_fetch: Callable[[], Any] | Non
                     "checked against its document. Never publishes", 60, job("docs"), initial_delay_seconds=25, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600),
             JobSpec("intel.wire_slow", "Wire: filings and fixings (shadow)", "Every minute, and works when something is due: SEC filings every 10 minutes, official fixings and the US close every "
                     "6 hours. Never publishes", 60, job("slow"), initial_delay_seconds=40, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600),
-            JobSpec("intel.wire_crypto", "Wire: crypto (shadow)", "Every minute: exchange listings and delistings, protocols, network incidents and regulators; every 5 to 15 minutes: DAO votes, "
+            JobSpec("intel.wire_crypto", "Wire: crypto (shadow)", "Every minute: protocols, network incidents and regulators; every 3: exchange listings and delistings; every 5 to 15: DAO votes, "
                     "SEC filings about crypto, sanctions, the chain and search leads. Never publishes", 60, job("crypto"), initial_delay_seconds=50, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600)]
 
 
