@@ -37,6 +37,20 @@ for _k in ("X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_A
            "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"):  # never real keys in tests
     os.environ[_k] = ""
 
+# No test may reach a live Ollama or its proxies, on any machine (2026-12-19): refused as if nothing were listening. An audit hook
+# cannot be removed again in this process. tests/test_ollama_guard_20261219.py proves it.
+OLLAMA_PORTS = {11434, 11435, 11436}
+
+
+def _no_live_ollama(event_name: str, args: tuple) -> None:
+    if event_name == "socket.connect" and isinstance(args[1], tuple) and len(args[1]) >= 2 and args[1][1] in OLLAMA_PORTS:
+        raise ConnectionRefusedError(111, "blocked by the test guard: tests never use a live Ollama (tests/conftest.py)")
+
+
+import sys  # noqa: E402
+
+sys.addaudithook(_no_live_ollama)
+
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402

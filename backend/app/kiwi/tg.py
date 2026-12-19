@@ -89,10 +89,20 @@ def limit_of(db: Session, key: str) -> str:
     return ledger.limit_text(db, key)
 
 
-def _line(db: Session, key: str, limits: bool) -> str:
+def queue_word(q: dict[str, Any] | None) -> str:
+    """"" when a request would start at once, else "2 waiting" / "busy" / "short pause"."""
+    if not q:
+        return ""
+    if q["paused"]:
+        return "short pause"
+    return f"{q['waiting']} waiting" if q["waiting"] else ("busy" if q["working"] else "")
+
+
+def _line(db: Session, key: str, limits: bool, queues: dict[str, dict[str, Any]] | None = None) -> str:
     s = registry.BY_KEY[key]
     n = limit_of(db, key) if limits else ""
-    return f"{s.emoji} <b>{escape(s.name)}</b>: {escape(s.short)}" + (f" · {n}" if n else "")
+    q = queue_word((queues or {}).get(registry.KINDS.get(key, "")))
+    return f"{s.emoji} <b>{escape(s.name)}</b>: {escape(s.short)}" + (f" · {n}" if n else "") + (f" · ⏳ {q}" if q else "")
 
 
 def help_screen(db: Session, uid: int) -> Screen:
@@ -108,6 +118,9 @@ def help_screen(db: Session, uid: int) -> Screen:
 
 
 def menu_screen(db: Session, uid: int) -> Screen:
+    from app.kiwi import jobs
+
+    queues = jobs.queue_state(db)
     ready = [k for k in registry.TOOLS if usable(db, k, uid)]
     later = [k for k in registry.TOOLS if k not in ready]
     btn = [{"text": registry.label(k, "available" if k in ready else "soon"), "callback_data": f"svc:o:{k}"} for k in ready + later]
@@ -115,8 +128,10 @@ def menu_screen(db: Session, uid: int) -> Screen:
         {"text": "📖 Examples and limits", "callback_data": "svc:help"}, {"text": "👤 My Account", "callback_data": "svc:acct"}]]
     return ("Kiwi Services", "One account · Price Chat members",
             "🥝 <b>Kiwi Services</b>\nFree for Price Chat members. Your Telegram is your account.\n"
-            + ("\n🟢 <b>Available</b>\n" + "\n".join(_line(db, k, True) for k in ready) + "\n" if ready else "")
+            + ("\n🟢 <b>Available</b>\n" + "\n".join(_line(db, k, True, queues) for k in ready) + "\n" if ready else "")
             + ("\n🟡 <b>Upcoming</b>\n" + "\n".join(_line(db, k, False) for k in later) + "\n" if later else "")
+            + ("\n⏱ No queue right now.\n" if any(k in registry.KINDS for k in ready) and not any(
+                queue_word(queues.get(registry.KINDS.get(k, ""))) for k in ready) else "")
             + "\n" + ("Tap a green one to start. " if ready else "") + ("Tap a yellow one to hear when it opens." if later else ""), kb)
 
 

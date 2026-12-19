@@ -7,4 +7,5 @@
 .svc-state { font-size: 0.8rem; font-weight: 700; color: #f2c94c; }
 .svc-card.is-open .svc-state { color: #00e58f; }
 .svc-example { font-size: 0.92rem; opacity: 0.85; }
+.svc-queue { font-size: 0.88rem; opacity: 0.8; }
 .svc-limit { margin-top: auto !important; padding-top: 6px; font-weight: 600; }

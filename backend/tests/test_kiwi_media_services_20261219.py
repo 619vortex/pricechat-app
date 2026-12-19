@@ -122,7 +122,7 @@ def test_the_public_list_shows_only_names_limits_and_what_is_open(client: TestCl
     d = client.get("/api/kiwi/services").json()
     by = {s["key"]: s for s in d["services"]}
     assert by["ai"]["open"] is True and by["sec"]["open"] is False and "account" not in by  # preview is not "open"
-    assert set(by["ai"]) == {"key", "emoji", "name", "line", "example", "limit", "open"} and set(d) == {"services", "open_url"}
+    assert set(by["ai"]) == {"key", "emoji", "name", "line", "example", "limit", "open", "queue"} and set(d) == {"services", "open_url"}
 
 
 def test_the_promotion_log_counts_members_not_the_owner(db: Session, preview: None) -> None:  # noqa: F811
@@ -136,3 +136,39 @@ def test_the_promotion_log_counts_members_not_the_owner(db: Session, preview: No
     db.commit()
     log = admin.promo_log(db, now - dt.timedelta(days=1))
     assert len(log) == 1 and log[0]["slot"] == "services" and log[0]["opened"] == 2 and log[0]["activated"] == 1
+
+
+def add_job(db: Session, uid: int, service: str = "ai", status: str = "queued") -> KiwiJob:
+    job = jobs.create(db, service, None, uid, uid, {"messages": []}, now=utcnow() + dt.timedelta(milliseconds=uid))
+    job.status = status
+    db.commit()
+    return job
+
+
+def test_the_queue_shows_in_the_menu_on_the_card_and_in_the_status_message(client: TestClient, db: Session, preview: None, tokens: None) -> None:  # noqa: F811
+    owner_member(db)
+    heartbeat(client, ["ai.chat"])
+    registry.set_status(db, "ai", "preview")
+    db.commit()
+    assert "⏱ No queue right now." in ktg.menu_screen(db, OWNER_UID)[2] and "⏱ Queue: free now" in flows.open_screen(db, OWNER_UID, "ai")[2]
+    add_job(db, 1, status="leased")
+    add_job(db, 2)
+    mine = add_job(db, 3)
+    add_job(db, 4, service="sec")
+    assert jobs.ahead(db, mine.id) == 2  # the one being worked on and the one waiting; another service has its own line
+    assert "2 ahead of you" in flows.status_text("ai", "queued", 0, 2) and "You're next" in flows.status_text("ai", "queued", 0)
+    menu = ktg.menu_screen(db, OWNER_UID)[2]
+    assert "⏳ 2 waiting" in menu and "No queue" not in menu and "⏳ Queue: 2 waiting" in flows.open_screen(db, OWNER_UID, "ai")[2]
+    mine.status = "paused"
+    db.commit()
+    assert "short pause" in ktg.menu_screen(db, OWNER_UID)[2]
+
+
+def test_the_public_list_gives_the_queue_as_a_word_only_for_what_is_open(client: TestClient, db: Session, live: None, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    registry.save(db, status={"ai": "available", "sec": "preview"})
+    add_job(db, 1)
+    add_job(db, 2, service="sec")
+    monkeypatch.setattr(registry, "mode", lambda: "live")
+    monkeypatch.setattr("app.kiwi.jobs.online_kinds", lambda db: {"ai.chat", "sec.research"})
+    by = {s["key"]: s["queue"] for s in client.get("/api/kiwi/services").json()["services"]}
+    assert by["ai"] == "1 waiting" and by["sec"] == ""

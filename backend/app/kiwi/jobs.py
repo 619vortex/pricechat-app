@@ -237,6 +237,25 @@ def full(db: Session, kind: str) -> bool:
     return int(n or 0) >= MAX_WAITING[kind]
 
 
+def queue_state(db: Session) -> dict[str, dict[str, Any]]:
+    """Per kind: how many requests wait, how many are being worked on, whether any is paused for the owner. Counts only."""
+    out = {k: {"waiting": 0, "working": 0, "paused": False} for k in KINDS}
+    for kind, st, n in db.execute(select(KiwiJob.kind, KiwiJob.status, func.count()).where(KiwiJob.status.in_(OPEN)).group_by(KiwiJob.kind, KiwiJob.status)):
+        if kind in out:
+            out[kind]["working" if st == "leased" else "waiting"] += int(n)
+            out[kind]["paused"] = out[kind]["paused"] or st == "paused"
+    return out
+
+
+def ahead(db: Session, job_id: str) -> int:
+    """How many requests of the same kind are waiting or being worked on in front of this one."""
+    job = db.get(KiwiJob, job_id, populate_existing=True)
+    if job is None or job.status not in CLAIMABLE:
+        return 0
+    return int(db.scalar(select(func.count()).select_from(KiwiJob).where(
+        KiwiJob.kind == job.kind, KiwiJob.id != job.id, KiwiJob.status.in_(OPEN), KiwiJob.created_at <= job.created_at)) or 0)
+
+
 def in_flight(db: Session, tg_user_id: int, kind: str) -> bool:
     return db.scalar(select(KiwiJob.id).where(KiwiJob.tg_user_id == int(tg_user_id), KiwiJob.kind == kind,
                                               KiwiJob.status.in_(OPEN)).limit(1)) is not None

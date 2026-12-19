@@ -432,7 +432,7 @@ def _clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-def status_text(key: str, state: str, elapsed: float) -> str:
+def status_text(key: str, state: str, elapsed: float, ahead: int = 0) -> str:
     """The one status message, edited in place: ●○○ Queued -> ●●○ Working on it -> (the result replaces it)."""
     s = registry.BY_KEY[key]
     head = f"{s.emoji} <b>{htmlmod.escape(s.name)}</b>"
@@ -441,7 +441,8 @@ def status_text(key: str, state: str, elapsed: float) -> str:
     if state == "paused":
         return (f"{head}\n●○○ Paused · {_clock(elapsed)}\nOur machine is busy for a moment. Your request keeps its place and "
                 "continues by itself. Nothing is used while it waits; you can cancel.")
-    return f"{head}\n●○○ Queued · {_clock(elapsed)}\nWaiting for a free slot. You can cancel while it waits."
+    place = f"{ahead} ahead of you." if ahead else "You're next."
+    return f"{head}\n●○○ Queued · {_clock(elapsed)}\n{place} You can cancel while it waits."
 
 
 def status_buttons(job_id: str, state: str) -> list[list[dict[str, str]]] | None:
@@ -470,12 +471,14 @@ def open_screen(db: Session, uid: int, key: str) -> tuple[str, str, str, list[li
                 "minutes. Nothing was used from your allowance.", [MENU_BACK])
     start(uid, key)
     line = allowance_line(db, member, key)
+    busy = kiwi_tg.queue_word(jobs.queue_state(db).get(registry.KINDS[key]))
     preview = registry.status(db, key) == "preview"
     parts = [INTRO[key]]
     if EXAMPLES.get(key):
         parts.append("Type your own, or tap an example:")
     if line:
         parts.append(f"<i>{line}</i>")
+    parts.append(f"⏳ Queue: {busy}" if busy else "⏱ Queue: free now")
     if preview:
         parts.append(PREVIEW_NOTE)
     kb = [[{"text": f"💡 {ex}"[:60], "callback_data": f"svc:ex:{key}:{i}"}] for i, ex in enumerate(EXAMPLES.get(key, ()))]
@@ -643,7 +646,7 @@ async def submit(db: Session, client: Any, chat_id: int, uid: int, member_id: in
     db.commit()
     jobs.wake()
     try:
-        sent = await client.send_message(chat_id, status_text(key, "queued", 0), status_buttons(job.id, "queued"), html=True)
+        sent = await client.send_message(chat_id, status_text(key, "queued", 0, jobs.ahead(db, job.id)), status_buttons(job.id, "queued"), html=True)
         job.status_msg_id = (sent or {}).get("message_id")
         db.commit()
     except Exception as e:  # noqa: BLE001 - the job still runs; the result comes as a new message
@@ -951,6 +954,17 @@ def _peek_db(job_id: str) -> str | None:
 _PEEK = _peek_db  # tests replace this
 
 
+def _ahead_db(job_id: str) -> int:
+    """How many are in front of it, in a session of its own (the tracker outlives the request's)."""
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        return jobs.ahead(db, job_id)
+
+
+_AHEAD = _ahead_db
+
+
 async def _track(client: Any, chat_id: int, job_id: str, key: str, mid: int | None) -> None:
     """Keeps the status message true: Queued (with Cancel) -> Working on it, with the elapsed time, and the chat action while the
     worker runs. Stops when the job is delivered, cancelled or finished, or after TRACK_FOR. Cosmetic only: never raises."""
@@ -972,7 +986,8 @@ async def _track(client: Any, chat_id: int, job_id: str, key: str, mid: int | No
             now = time.monotonic()
             if mid and (state != shown or now - shown_at >= TICK) and job_id not in _DONE:
                 try:
-                    await client.edit_message_text(chat_id, mid, status_text(key, state, now - t0), html=True,
+                    front = await asyncio.to_thread(_AHEAD, job_id) if state == "queued" else 0
+                    await client.edit_message_text(chat_id, mid, status_text(key, state, now - t0, front), html=True,
                                                    buttons=status_buttons(job_id, state))
                 except Exception:  # noqa: BLE001 - "not modified", a rate limit, or the message is already gone
                     pass
