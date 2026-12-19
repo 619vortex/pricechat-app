@@ -24,7 +24,14 @@ RELEASE_AT = "2026-12-10T15:30:00+00:00"
 
 
 class FakeCtx:
-    """series() for the chart; nothing else is read."""
+    """series() for the finding's chart and photo() for the draft's picture; nothing else is read."""
+
+    def photo(self, key: str, used: set[str]) -> Any:
+        from PIL import Image
+
+        url = f"https://upload.wikimedia.org/{key}.jpg"
+        return None if url in used else (Image.effect_noise((1600, 1067), 60).convert("RGB"), {
+            "url": url, "licence": "CC BY 2.0", "credit": "Photo: A. Person / Wikimedia Commons (CC BY 2.0)", "photo": {"provider": "wikimedia"}})
 
     def series(self, key: str) -> list[tuple[date, float]]:
         return [(date(2026, 10, 1) + timedelta(days=i), 60 + (i % 7) * 0.5) for i in range(71)]

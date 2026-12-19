@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 TYPES = ("move", "market_wide", "liquidation", "corporate", "official", "notice")
@@ -84,10 +84,11 @@ def _norm(s: str) -> str:
     return " ".join(str(s or "").lower().replace("’", "'").split())
 
 
-def _covers(ev: Event, times: list[datetime]) -> bool:
+def _covers(ev: Event, times: list[datetime], minutes: int = 0) -> bool:
+    """`minutes`: how long each bar lasts (its time is when it opened)."""
     if ev.start is None or ev.end is None:
         return True
-    return bool(times) and min(times) <= ev.start and max(times) >= ev.end
+    return bool(times) and min(times) <= ev.start and max(times) + timedelta(minutes=minutes) >= ev.end
 
 
 def problem(ev: Event, o: Offer, used: frozenset[str]) -> str:
@@ -115,14 +116,14 @@ def problem(ev: Event, o: Offer, used: frozenset[str]) -> str:
             return f"candles of {o.subject}, not of the market that moved"
         if not MIN_CANDLES <= len(times) <= MAX_CANDLES:
             return f"{len(times)} candles (needs {MIN_CANDLES} to {MAX_CANDLES})"
-        return "" if _covers(ev, times) else "the candles don't cover the move"
+        return "" if _covers(ev, times, int(o.data.get("minutes") or 0)) else "the candles don't cover the move"
     if o.kind == "heatmap":
         got = int(o.data.get("count") or 0)
         return "" if got >= MIN_TILES else f"only {got} markets"
     if o.kind == "liquidations":
         if len(times) < MIN_BARS:
             return f"only {len(times)} bars"
-        return "" if _covers(ev, times) else "the bars don't cover the event"
+        return "" if _covers(ev, times, int(o.data.get("minutes") or 0)) else "the bars don't cover the event"
     return f"unknown kind {o.kind!r}"
 
 

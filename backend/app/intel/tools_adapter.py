@@ -181,6 +181,16 @@ class Ctx:
             self._series[key] = sorted(pts)
         return self._series[key]
 
+    def photo(self, key: str, used: set[str]) -> tuple[Any, dict[str, Any]] | None:
+        """The editor's next licensed photograph of a library subject (image, meta with licence and credit), or None. Runs in the scheduler's
+        worker thread, which has no event loop of its own."""
+        import asyncio
+
+        from app.newsdesk import photography
+
+        subject = photography.BY_KEY.get(key)
+        return asyncio.run(photography.library_photo(subject, exclude=used)) if subject else None
+
     def tickers(self) -> tuple[dict[str, int], dict[int, str], dict[int, str]]:
         if self._tickers is None:
             self._tickers = primary._ticker_map(self.fetch)

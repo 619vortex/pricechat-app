@@ -1266,7 +1266,7 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
         db.commit()
         return case
     f = _chart_points(ctx, f, case)
-    _draft(db, case, f, fresh=fresh, settings=settings, now=now, writer="template", polish=polish)
+    _draft(db, case, f, ctx=ctx, fresh=fresh, settings=settings, now=now, writer="template", polish=polish)
     case.pending = {"write": True}
     db.commit()
     return case
@@ -1277,11 +1277,12 @@ def planned_first(steps: list[InvStep], ev: list[InvEvidence]) -> list[InvEviden
     return sorted(ev, key=lambda e: 0 if e.step_id in planned else 1)
 
 
-def _draft(db: Session, case: InvCase, f: Finding, *, fresh: Any, settings: Any, now: datetime, writer: str,
+def _draft(db: Session, case: InvCase, f: Finding, *, ctx: Any, fresh: Any, settings: Any, now: datetime, writer: str,
            polish: Callable[[str, str], str | None] | None = None) -> InvDraft:
     """VERIFY + CREATE + RANK for one Finding (the template writer's or the evidence writer's): the figures gate and the fresh-read fact
-    check (discovery.evaluate), the release-timing check, the chart, the licence gate, the rank. The case's status follows its best draft."""
-    from app.growth import discovery, graphics
+    check (discovery.evaluate), the release-timing check, the picture (wirepic), the licence gate, the rank. The case's status follows its best draft."""
+    from app.growth import discovery
+    from app.intel import wirepic
 
     ev = _evidence(db, case)
     cat = case.catalyst or {}
@@ -1318,12 +1319,9 @@ def _draft(db: Session, case: InvCase, f: Finding, *, fresh: Any, settings: Any,
     png, meta = None, {}
     if text:
         try:
-            png, meta = graphics.render_graphic(f.chart, "x", f)
-            meta = {k: meta.get(k) for k in ("kind", "size", "label_overlaps")}
-        except Exception as e:  # noqa: BLE001 - no chart = the draft can't go out (no picture, no post)
-            meta = {"error": f"{type(e).__name__}: {e}"[:300]}
-            problems.append("chart: " + meta["error"])
-            verified = False
+            png, meta = wirepic.picture(db, case, headline, ctx, now)
+        except Exception as e:  # noqa: BLE001 - text only is a normal answer (owner-approved wire style, 2026-12-19)
+            meta = {"kind": "none", "error": f"{type(e).__name__}: {e}"[:300]}
     missing = res.get("rights_missing") or []
     kind = rank_kind(case, cat)
     score = round(float(res.get("score") or 0) + (PRIORITY.get(kind, 0) if verified else 0), 1)
@@ -1336,8 +1334,8 @@ def _draft(db: Session, case: InvCase, f: Finding, *, fresh: Any, settings: Any,
                  problems=problems[:12], originality=float(res.get("score") or 0), band=str(res.get("band") or ""), licence=res.get("licence") or "blocked",
                  blocked_by=missing, chart_png=png, chart_meta={**meta, "finding": f.key, "rank_kind": kind}, review="pending")
     db.add(d)
-    _stage(case, "create", ("headline, text and chart" if png else "text only (no chart)") if writer.startswith("template") else
-           f"{writer}: " + ("headline, text and chart" if png else "text only (no chart)"), now)
+    shown = f"headline, text and {meta.get('kind')}" if png else "text only"
+    _stage(case, "create", shown if writer.startswith("template") else f"{writer}: {shown}", now)
     _stage(case, "publish", "preview only: would be publishable" if (verified and not missing) else
            ("preview only: blocked by " + ", ".join(missing) if missing else "preview only: not verified"), now)
     if verified:
@@ -1457,7 +1455,7 @@ def write_pass(db: Session, writer: Callable[[dict[str, Any]], Any] | None, *, c
                 cs["hero"] = hero
         f = WR.finding(c, base, numbers, words, tpl, comps, chart_spec=cs, as_of=_utc(c.concluded_at or now).date(),
                        sources=sorted({src.canonical(e.source_key) for e in ev if e.source_key and src.get(e.source_key)} | set((c.trigger or {}).get("sources") or [])))
-        _draft(db, c, f, fresh=fresh, settings=settings, now=now, writer=label)
+        _draft(db, c, f, ctx=ctx, fresh=fresh, settings=settings, now=now, writer=label)
         done.append(c.id)
     return done
 
