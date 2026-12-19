@@ -109,6 +109,25 @@ describe("Admin › Kiwi Services", () => {
     expect(calls.some((c) => c.startsWith("PUT /api/kiwi/admin/settings") && c.includes('"ai":{"limit":5,"period":"day"}'))).toBe(true);
   });
 
+  it("sets how often the promotion runs, planned prices, and shows what is opening", async () => {
+    const puts: unknown[] = [];
+    const r = report();
+    Object.assign(r.settings, { promo_every_days: 1, prices: { plus: null, pro: null }, launch: { ai: { stage: "open", detail: "answered a real request end to end" } } });
+    vi.stubGlobal("fetch", vi.fn(async (_u: string, init?: RequestInit) => {
+      if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify(r), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    render(<KiwiServicesAdminPage />);
+    await flush();
+    expect(screen.getByLabelText("Launch progress").textContent).toContain("ai: open");
+    fireEvent.change(screen.getByLabelText("Promotion frequency"), { target: { value: "0" } });
+    await flush();
+    fireEvent.change(screen.getByLabelText("plus price"), { target: { value: "4.99" } });
+    fireEvent.click(screen.getByText("Save prices"));
+    await flush();
+    expect(puts).toEqual([{ promo_every_days: 0 }, { prices: { plus: 4.99, pro: null } }]);
+  });
+
   it("shows the Spark worker: online, heartbeat, kinds, models, GPU and each security check", () => {
     const { container } = render(<WorkerPanel w={worker()} />);
     const text = container.textContent ?? "";

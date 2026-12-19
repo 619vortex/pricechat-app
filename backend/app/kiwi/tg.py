@@ -79,18 +79,24 @@ def _notified(db: Session, uid: int) -> set[str]:
 # --- screens -------------------------------------------------------------------------------------------------------------
 
 
+def _names(keys: list[str]) -> str:
+    return ", ".join(registry.BY_KEY[k].name for k in keys)
+
+
 def menu_screen(db: Session, uid: int) -> Screen:
-    keys = [k for k in registry.TOOLS]
-    btn = [{"text": registry.label(k, "available" if usable(db, k, uid) else "soon"), "callback_data": f"svc:o:{k}"} for k in keys]
+    ready = [k for k in registry.TOOLS if usable(db, k, uid)]
+    later = [k for k in registry.TOOLS if k not in ready]
+    btn = [{"text": registry.label(k, "available" if k in ready else "soon"), "callback_data": f"svc:o:{k}"} for k in ready + later]
     kb = [btn[i:i + 2] for i in range(0, len(btn), 2)] + [[{"text": "👤 My Account", "callback_data": "svc:acct"}]]
     return ("Kiwi Services", "One account · Price Chat members",
             "🥝 <b>Kiwi Services</b>\nUseful tools, right here in Telegram. Your Telegram is your account.\n"
-            "Tap a service to start. ⏳ = coming soon.", kb)
+            + (f"\n🟢 <b>Available</b>: {_names(ready)}" if ready else "") + (f"\n🟡 <b>Upcoming</b>: {_names(later)}" if later else "")
+            + "\n\n" + ("Tap a green one to start. " if ready else "") + ("Tap a yellow one to hear when it opens." if later else ""), kb)
 
 
 def soon_screen(db: Session, key: str, uid: int) -> Screen:
     s = registry.BY_KEY[key]
-    when = "coming next" if s.next else "coming soon"
+    when = "🟡 Upcoming"
     on = key in _notified(db, uid)
     lines = [f"{s.emoji} <b>{escape(s.name)}</b> · {when}", escape(s.line)]
     if s.next:
@@ -99,7 +105,7 @@ def soon_screen(db: Session, key: str, uid: int) -> Screen:
         lines.append("It opens to Price Chat members first.")
     lines.append("🔔 You'll get one message when it opens." if on else "Want a message when it's ready?")
     btn = {"text": "🔕 Stop the alert", "callback_data": f"svc:n:{key}"} if on else {"text": "🔔 Notify me", "callback_data": f"svc:n:{key}"}
-    return s.name, when.capitalize(), "\n".join(lines), [[btn], MENU_BACK]
+    return s.name, "Upcoming", "\n".join(lines), [[btn], MENU_BACK]
 
 
 def join_screen() -> Screen:
@@ -146,7 +152,7 @@ def account_screen(db: Session, uid: int, now: datetime | None = None) -> Screen
         else:
             soon = True
     if soon:
-        lines.append("⏳ More services: opening soon")
+        lines.append("🟡 More services: upcoming")
     days = ledger.member_days(db, member.id, 7, now)
     used = " · ".join(f"{n} {registry.BY_KEY[k].name if k != 'vpn' else 'VPN'} day{'s' if n != 1 else ''}"
                       for k, n in sorted(days.items(), key=lambda kv: -kv[1]))

@@ -582,6 +582,10 @@ async def queue(db: Session, client: Any, chat_id: int, uid: int, member: Any, k
     sess = _live(uid)
     if sess is not None:
         sess.last = dict(data) if file is None else None
+    if jobs.full(db, kind):
+        await client.send_message(chat_id, f"😓 {htmlmod.escape(name)} has a long line right now. Please try again in a few minutes. "
+                                           + NOTHING_USED, retry_buttons(key), html=True)
+        return None
     return await submit(db, client, chat_id, uid, member.id, key, data, file=file, mime=mime)
 
 

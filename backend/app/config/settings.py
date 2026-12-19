@@ -154,6 +154,9 @@ class Settings(BaseSettings):
     vpn_promo_min_active: int = Field(5, ge=1)
     # Kiwi Services in the bot (owner 2026-12-17, app/kiwi/): off | preview (the owner and VPN testers) | live (everyone)
     kiwi_services_mode: str = Field("off", pattern="^(off|preview|live)$")
+    # The AI services the owner approved for the public ("ai,sec,docs"): each opens by itself once a real request has been answered end to
+    # end in production (app/kiwi/launch.py). Empty = none.
+    kiwi_launch: str = ""
     # The website's chat bubble: a read-only preview of the PUBLIC Telegram group (first names only). Off = no bubble.
     website_chat_enabled: bool = True
     # Private S3-compatible bucket (Railway bucket: endpoint, region, key id, secret, name), named after the retired card

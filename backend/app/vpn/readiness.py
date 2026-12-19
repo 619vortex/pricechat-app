@@ -63,7 +63,7 @@ def checks(db: Session, now: datetime | None = None, report: dict[str, Any] | No
                    "off": "VPN_TELEGRAM_MODE=off: the bot has no KiwiVPN."}[m]))
     km = registry.mode()
     if km != "off":
-        ok = registry.available(db, "vpn")
+        ok = registry.stored_status(db, "vpn") == "available"  # Admin's switch; the bot's mode is the check above
         out.append(_c("services_vpn", "KiwiVPN in Kiwi Services", "pass" if ok else "fail",
                       "Public (available)." if ok else "Not public in Admin › Kiwi Services: the promo never posts a KiwiVPN day."))
     out.append(_c("open", "Access open", "pass" if s.enabled else "fail",

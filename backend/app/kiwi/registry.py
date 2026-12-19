@@ -108,6 +108,11 @@ def save(db: Session, **parts: Any) -> None:
     row.value, row.updated_at = {**(row.value or {}), **parts}, utcnow()
 
 
+def stored_status(db: Session, key: str, data: dict[str, Any] | None = None) -> str:
+    """Admin's choice for a service, before the guards in status()."""
+    return str(((data if data is not None else stored(db)).get("status") or {}).get(key, DEFAULT_STATUS[key]))
+
+
 def status(db: Session, key: str, data: dict[str, Any] | None = None, online: set[str] | None = None) -> str:
     """What a service is right now. Two guards (owner 2026-12-18, public launch): a service without a handler in code is "soon",
     whatever is stored; and an AI service stored as "available" is "soon" (Coming Soon, with Notify me) whenever the customer worker
@@ -115,6 +120,10 @@ def status(db: Session, key: str, data: dict[str, Any] | None = None, online: se
     (the owner's own testing)."""
     if key not in BY_KEY:
         raise KeyError(key)
+    if key == "vpn" and stored_status(db, key, data) == "available":  # members can only use it once the bot's VPN is live
+        from app.vpn import tg as vpn_tg
+
+        return {"live": "available", "preview": "preview"}.get(vpn_tg.mode(), "soon")
     want = ((data if data is not None else stored(db)).get("status") or {}).get(key, DEFAULT_STATUS[key])
     if want not in ("available", "preview") or key not in HANDLERS:
         return "soon"
@@ -179,5 +188,5 @@ def set_status(db: Session, key: str, value: str, confirm_public: bool = False) 
 
 
 def label(key: str, data_status: str) -> str:
-    s = BY_KEY[key]
-    return f"{s.emoji} {s.name}" + ("" if data_status in ("available", "preview") else " ⏳")
+    """A menu button: 🟢 works for this person now, 🟡 upcoming."""
+    return f"{'🟢' if data_status in ('available', 'preview') else '🟡'} {BY_KEY[key].name}"

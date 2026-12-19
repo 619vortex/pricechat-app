@@ -122,6 +122,21 @@ def set_allowance(db: Session, tier: str, service: str, limit: int, period: str)
     registry.save(db, allowances=saved)
 
 
+def prices(data: dict[str, Any]) -> dict[str, float | None]:
+    """The planned $ a month per paid tier (Admin). Kept for the day payments are approved: nothing reads them to charge anyone."""
+    saved = data.get("prices") or {}
+    return {t: (float(saved[t]) if isinstance(saved.get(t), (int, float)) else None) for t in TIERS if t != "member"}
+
+
+def set_prices(db: Session, values: dict[str, float | None]) -> None:
+    for t, v in values.items():
+        if t not in TIERS or t == "member":
+            raise ValueError(f"No price for {t}: membership is included.")
+        if v is not None and not 0 <= v <= 1000:
+            raise ValueError("A price of $0-1000 a month.")
+    registry.save(db, prices={**(registry.stored(db).get("prices") or {}), **values})
+
+
 def costs(db: Session, data: dict[str, Any] | None = None) -> dict[str, float | None]:
     saved = (data if data is not None else registry.stored(db)).get("costs") or {}
     out: dict[str, float | None] = {}

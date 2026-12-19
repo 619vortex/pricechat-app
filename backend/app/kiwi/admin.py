@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.kiwi import jobs, ledger, registry
+from app.kiwi import jobs, launch, ledger, registry
 from app.models.kiwi import KiwiEvent, KiwiJob, KiwiNotify, KiwiUsage
 from app.models.members import LinkedIdentity
 from app.models.vpn import VpnServer, VpnTgEvent
@@ -34,7 +34,9 @@ def settings_view(db: Session) -> dict[str, Any]:
             "ai_services": sorted(registry.KINDS),  # run on the customer worker: Preview first, then public with confirmation
             "allowances": ledger.allowances(db, data), "tiers": {k: {"name": v["name"], "active": v["active"], "entitlement": v["entitlement"]}
                                                                  for k, v in ledger.TIERS.items()},
-            "costs": ledger.costs(db, data), "vpn_cost_per_gb": ledger.vpn_cost_per_gb(db), "rest_days": promo.rest_days(db)}
+            "costs": ledger.costs(db, data), "vpn_cost_per_gb": ledger.vpn_cost_per_gb(db), "rest_days": promo.rest_days(db),
+            "promo_every_days": promo.every_days(db), "promo_mode": promo.mode(), "launch": launch.progress(db),
+            "prices": ledger.prices(data), "charging": False}  # prices are a plan on paper: nothing in Kiwi Services can charge
 
 
 def _tg_member(db: Session) -> dict[int, int]:

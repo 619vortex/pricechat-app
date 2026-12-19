@@ -463,12 +463,12 @@ def test_preview_services_work_only_for_preview_users(client: TestClient, db: Se
     heartbeat(client)
     assert registry.status(db, "ai") == "preview" and not registry.available(db, "ai")
     s = stap(db, t, UID, "svc:o:ai")  # a member outside the preview: Coming Soon, nothing starts
-    assert "coming soon" in s[2] and not flows.awaiting(UID)
+    assert "🟡 Upcoming" in s[2] and not flows.awaiting(UID)
     menu = ktg.menu_screen(db, UID)
-    assert "🧠 AI Assistant ⏳" in str(menu[3])
+    assert "🟡 AI Assistant" in str(menu[3])
     s = stap(db, t, OWNER_UID, "svc:o:ai")
     assert "Ask me anything" in s[2] and flows.awaiting(OWNER_UID)
-    assert "🧠 AI Assistant ⏳" not in str(ktg.menu_screen(db, OWNER_UID)[3])
+    assert "🟢 AI Assistant" in str(ktg.menu_screen(db, OWNER_UID)[3])
     from app.vpn import promo
 
     assert "AI Assistant" not in str(promo.services_rows(db)) or "coming" in str(promo.services_rows(db))  # never advertised as open

@@ -1256,7 +1256,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         from app.vpn import promo
 
         if promo.mode() == "off":
-            raise JobSkipped("VPN_TELEGRAM_MODE is off")
+            raise JobSkipped("KIWI_SERVICES_MODE and VPN_TELEGRAM_MODE are off")
         if not s.telegram_configured:
             raise JobSkipped("Telegram is not configured")
         client = make_client(s, runtime.telegram.transport)
@@ -1276,6 +1276,20 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         client = make_client(s, runtime.telegram.transport)
         try:
             return {"notify": await notify.run(ctx.db, client, ctx.now)}
+        finally:
+            await client.aclose()
+
+    async def kiwi_launch(ctx: JobContext) -> dict[str, Any]:
+        """Kiwi Services (app/kiwi/launch.py): open each approved AI service once a real request was answered end to end."""
+        from app.kiwi import launch, registry
+
+        if registry.mode() == "off" or not launch.wanted():
+            raise JobSkipped("nothing to launch (KIWI_LAUNCH)")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram is not configured")
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return {"launch": await launch.run(ctx.db, client, ctx.now)}
         finally:
             await client.aclose()
 
@@ -1337,6 +1351,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 600, vpn_promo, initial_delay_seconds=420, timeout_seconds=120),
         JobSpec("kiwi.notify", "Kiwi Services: Notify me", "Every 2 min: when a Kiwi service opens, exactly one message to each member who tapped Notify me (25 a run). KIWI_SERVICES_MODE preview: the owner only; off: nothing",
                 120, kiwi_notify, initial_delay_seconds=450, timeout_seconds=90),
+        JobSpec("kiwi.launch", "Kiwi Services: open verified services", "Every minute: each AI service in KIWI_LAUNCH (approved by the owner) is tested with one real request to the owner's private chat, and opened to everyone when the answer arrives. Three failed tests and it stays Upcoming for someone to look at",
+                60, kiwi_launch, initial_delay_seconds=90, timeout_seconds=60),
         JobSpec("kiwi.jobs", "Kiwi Services: customer jobs", "Every 30 s: Kiwi AI jobs on the Spark's customer worker. A lost lease goes back to the queue once, then fails; a job nobody takes in 5 min expires (the person is told; nothing is used); finished results that didn't reach Telegram are retried; every job's text and file is wiped within 10 min of finishing (numbers stay); idle AI chats are forgotten after 30 min",
                 30, kiwi_jobs, initial_delay_seconds=40, timeout_seconds=60),
         JobSpec("vpn.community", "Kiwi VPN: community check", "Every 10 min, while free access is for community members (VPN_FREE_SCOPE=community): asks Telegram whether each member with Kiwi VPN devices is still in the community group, once every 6 hours each (getChatMember on their own linked Telegram id only; no member list is read or kept). The sync uses the stored answer. Telegram down: the last answer stays",

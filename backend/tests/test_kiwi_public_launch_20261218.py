@@ -147,7 +147,7 @@ def services_live(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "kiwi_services_mode", "live", raising=False)
 
 
-def test_in_live_mode_every_ai_service_starts_as_coming_soon(db: Session, services_live: None) -> None:
+def test_in_live_mode_every_ai_service_starts_as_coming_soon(db: Session, services_live: None, live: None) -> None:
     st = registry.statuses(db)
     assert st["vpn"] == "available" and st["account"] == "available"
     assert {k: st[k] for k in ("ai", "sec", "docs", "images", "audio", "video", "stocks")} == {k: "soon" for k in ("ai", "sec", "docs", "images", "audio", "video", "stocks")}

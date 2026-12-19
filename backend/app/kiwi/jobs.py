@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
@@ -216,6 +216,16 @@ def create(db: Session, service: str, member_id: int | None, tg_user_id: int, ch
     db.add(job)
     db.flush()
     return job
+
+
+# The most requests that may wait per kind: what the Spark can answer before they would expire (QUEUE_MAX). Past it a new request is told
+# "busy" at once, instead of waiting five minutes for nothing.
+MAX_WAITING = {"ai.chat": 25, "sec.research": 20, "image.generate": 5, "audio.tts": 15, "doc.analyze": 5}
+
+
+def full(db: Session, kind: str) -> bool:
+    n = db.scalar(select(func.count()).select_from(KiwiJob).where(KiwiJob.kind == kind, KiwiJob.status.in_(CLAIMABLE)))
+    return int(n or 0) >= MAX_WAITING[kind]
 
 
 def in_flight(db: Session, tg_user_id: int, kind: str) -> bool:

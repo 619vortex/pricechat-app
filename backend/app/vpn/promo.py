@@ -5,14 +5,16 @@ One post a day at most, whatever it promotes: the guard (ex_settings "vpn_promo"
 Only the Kiwi VPN slot exists today. A slot is: a title, a few example lines, a numbers provider (real counts only, from
 the database), a caption, and a button (its text and /start payload).
 
-VPN_TELEGRAM_MODE: live -> the community group; preview -> the owner's private chat; off -> nothing.
+Live (the community group) as soon as KIWI_SERVICES_MODE or VPN_TELEGRAM_MODE is live; else preview (the owner's private chat) if either
+is; else nothing. What is named as open really is: KiwiVPN only while VPN_TELEGRAM_MODE is live, an AI service only while it is public.
+How often (owner 2026-12-19: every 24 hours; Admin › Kiwi Services): promo.every_days, 1 by default, 0 = paused.
 VPN_PROMO_MIN_USERS (default 10): fewer genuine registered members than this and the card shows no numbers at all; VPN_PROMO_MIN_ACTIVE
 (default 5): fewer genuine users today and "used today" is left out. Never a zero, never a made-up figure. Genuine = what the admin
 counts: the owner, testers and review seats are never in it (app/vpn/launch.py internal()).
 
 Kiwi Services (KIWI_SERVICES_MODE not off, 2026-12-17): the "services" slot ("Explore Kiwi Services", button "🥝 Explore
 Services") joins the rotation. A slot is eligible only when its service is available (the services slot always is, in the
-group once Kiwi Services is live, in the owner's preview while it's in preview). No post on the rest days (Sunday by default,
+group once Kiwi Services is live, in the owner's preview while it's in preview). No post on the rest days (none by default,
 Admin › Kiwi Services). Each slot has eight caption variants; the exact same caption is never posted twice within 14 days (if
 every caption of every eligible slot was, nothing is posted that day; with eight variants and alternating slots that doesn't happen,
 tests/test_kiwi_promo_20261217.py simulates 60 days).
@@ -29,7 +31,7 @@ import hashlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -127,7 +129,7 @@ def services_rows(db: Session) -> list[tuple[str, str]]:
     rows += [(s.name, "coming next") for s in tools if st[s.key] != "available" and s.next]
     rest = [s.name for s in tools if st[s.key] != "available" and not s.next]
     if rest:
-        rows.append((", ".join(rest[:2]) + " and more", "coming soon"))
+        rows.append((", ".join(rest[:2]) + (" and more" if len(rest) > 2 else ""), "upcoming"))
     return rows
 
 
@@ -235,7 +237,7 @@ CAPTIONS: dict[str, list[Callable[[Session], str]]] = {
         lambda db: ("🥝 <b>Kiwi Services</b> · One account, every tool\n"
                     f"{_open_names(db)}. More tools are on the way: tap Notify me on the ones you want."),
         lambda db: ("🥝 <b>Kiwi Services</b> · Built for Price Chat members\n"
-                    "Open the menu to set up KiwiVPN, see your account and choose which new tools you hear about first."),
+                    f"{_open_names(db)}. Open the menu to try it, see your account and choose which new tools you hear about first."),
         lambda db: ("🥝 <b>Kiwi Services</b> · Your toolkit in Telegram\n"
                     f"{_open_names(db)}. Tap Explore Services to see what's ready and what's coming."),
         lambda db: ("🥝 <b>Kiwi Services</b> · No new app to install\n"
@@ -259,7 +261,7 @@ CAPTIONS: dict[str, list[Callable[[Session], str]]] = {
     ],
 }
 REPEAT_DAYS = 14
-DEFAULT_REST_DAYS = [6]  # Sunday (Monday = 0)
+DEFAULT_REST_DAYS: list[int] = []  # every day (Monday = 0); owner 2026-12-19: once every 24 hours
 
 
 def _cap(db: Session) -> int:
@@ -279,12 +281,14 @@ def eligible(db: Session, key: str, promo_mode: str) -> bool:
     from app.kiwi import registry
 
     if key == "vpn":
-        return not services_on() or registry.available(db, "vpn")
+        return not services_on() or registry.available(db, "vpn") or (promo_mode == "preview" and registry.status(db, "vpn") == "preview")
     if key in ("services", "ai"):
         m = registry.mode()
         if key == "ai" and not ai_public(db):  # only PUBLIC AI services are ever promoted
             return False
-        return m == "live" or (m == "preview" and promo_mode == "preview")
+        if m == "live":
+            return any(registry.available(db, k) for k in registry.TOOLS)  # never a post that says nothing is open
+        return m == "preview" and promo_mode == "preview"
     return False
 
 
@@ -293,6 +297,14 @@ def rest_days(db: Session) -> list[int]:
 
     days = (registry.stored(db).get("promo") or {}).get("rest_days")
     return [int(d) for d in days if 0 <= int(d) <= 6] if isinstance(days, list) else list(DEFAULT_REST_DAYS)
+
+
+def every_days(db: Session) -> int:
+    """Days between two posts (Admin): 1 = daily, 0 = paused."""
+    from app.kiwi import registry
+
+    n = (registry.stored(db).get("promo") or {}).get("every_days", 1)
+    return n if isinstance(n, int) and 0 <= n <= 30 else 1
 
 
 def _numbers_line(numbers: list[tuple[str, str]]) -> str:
@@ -314,22 +326,28 @@ def choose(db: Session, promo_mode: str, now: datetime | None = None) -> tuple[S
     used_at: dict[str, str] = {f"{h['slot']}:{h['variant']}": h.get("day", "") for h in st.get("captions") or []}
     last = st.get("slot")
     groups = GROUPS[::-1] if last in GROUPS[0] else GROUPS  # after a KiwiVPN day the AI day, and the other way round
-    for key in [k for g in groups for k in g]:
+    keys = [k for g in groups for k in g]
+    if last == "ai" and not eligible(db, "vpn", promo_mode):  # without a KiwiVPN day the other two take turns
+        keys = ["services", "ai"]
+    for key in keys:
         if not eligible(db, key, promo_mode):
             continue
         slot = SLOTS[key]
         numbers = kiwi_numbers(db, now)
         order = sorted(range(len(CAPTIONS[key])), key=lambda i: (used_at.get(f"{key}:{i}", ""), i))
         for i in order:
-            text = CAPTIONS[key][i](db) + _numbers_line(numbers)
+            text = CAPTIONS[key][i](db) + ("" if key == "vpn" else "\n👉 /services") + _numbers_line(numbers)
             if _hash(text) not in recent:
                 return slot, text, numbers, i
     return None
 
 
 def mode() -> str:
-    m = str(getattr(get_settings(), "vpn_telegram_mode", "off") or "off")
-    return m if m in ("off", "preview", "live") else "off"
+    from app.kiwi import registry
+    from app.vpn import tg
+
+    on = {registry.mode(), tg.mode()}
+    return "live" if "live" in on else "preview" if "preview" in on else "off"
 
 
 def _state(db: Session) -> Any:
@@ -381,9 +399,17 @@ async def run(db: Session, client: Any, now: datetime | None = None) -> str:
     hour = int(getattr(get_settings(), "vpn_promo_utc_hour", 14))
     state = _state(db)
     today = now.date().isoformat()
-    if (state.value or {}).get("day") == today:
+    last = str((state.value or {}).get("day") or "")
+    if last == today and (state.value or {}).get("mode") == m:  # a preview to the owner doesn't use up the group's day
         db.commit()
         return "already posted today"
+    every = every_days(db)
+    if not every:
+        db.commit()
+        return "paused in Admin"
+    if last and (state.value or {}).get("mode") == m and (now.date() - date.fromisoformat(last)).days < every:
+        db.commit()
+        return f"every {every} days: not yet"
     if not hour <= now.hour < hour + WINDOW_HOURS:
         db.commit()
         return f"waiting for {hour:02d}:00 UTC"

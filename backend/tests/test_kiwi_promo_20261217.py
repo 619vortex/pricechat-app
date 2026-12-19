@@ -38,8 +38,9 @@ def test_eight_variants_per_slot_plain_and_honest(db: Session, svc_live: None, f
     assert promo.SLOTS["vpn"].button == "🥝 Get VPN" and promo.SLOTS["services"].button == promo.SLOTS["ai"].button == "🥝 Explore Services"
 
 
-def test_sixty_days_with_constant_numbers_post_every_day_but_sunday(db: Session, svc_live: None, fake: FakeNode) -> None:  # noqa: F811
+def test_sixty_days_with_constant_numbers_post_every_day_but_the_rest_day(db: Session, svc_live: None, fake: FakeNode) -> None:  # noqa: F811
     open_community(db, fake)
+    registry.save(db, promo={"rest_days": [6]})  # Admin chose Sunday (none by default since 2026-12-19)
     t = KTG()
     out = _days(db, t, 60)
     for i, o in enumerate(out):
@@ -74,7 +75,7 @@ def test_ai_slot_only_for_public_ai_services_and_names_only_those(db: Session, s
     t = KTG()
     out = _days(db, t, 13)
     slots = [re.match(r"posted (\w+)", o).group(1) for o in out if o.startswith("posted")]
-    assert slots == ["vpn", "ai"] * 6  # 13 days, one Sunday
+    assert slots == ["vpn", "ai"] * 6 + ["vpn"]  # 13 days, every day
     ai_caps = [x for x in t.out if x[0] == "photo" and "Kiwi AI" in x[2]]
     assert len(ai_caps) == 6 and all("Images" not in x[2] and "AI Assistant" in x[2] for x in ai_caps)
     assert ai_caps[0][3] == [[{"text": "🥝 Explore Services", "url": "https://t.me/cryptopricechatbot?start=services_ai"}]]

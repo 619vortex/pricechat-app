@@ -18,6 +18,9 @@ export type KiwiSettings = {
   costs: Record<string, number | null>;
   vpn_cost_per_gb: number | null;
   rest_days: number[];
+  promo_every_days?: number;
+  launch?: Record<string, { stage: string; detail?: string; at?: string }>;
+  prices?: Record<string, number | null>;
 };
 export type KiwiReport = {
   settings: KiwiSettings;
@@ -72,7 +75,7 @@ export type WorkerView = { online: boolean; online_kinds: string[]; accept_kinds
 /** AI services (run on the customer worker): Preview first, then "Make public". The backend sends the list (registry.KINDS);
  * this is only the fallback for an older backend. Document Analysis was missing here, so it had no Preview button. */
 const AI_FALLBACK = ["ai", "sec", "images", "audio", "docs"];
-const STATUS_LABEL: Record<string, string> = { available: "Available", preview: "Preview", soon: "Coming soon" };
+const STATUS_LABEL: Record<string, string> = { available: "Available", preview: "Preview", soon: "Upcoming" };
 const words = (k: string) => k.split("_").join(" ");
 
 /** "1.2 s" from milliseconds; "—" when there is nothing yet. */
@@ -357,6 +360,17 @@ function Settings({ s, onSaved }: { s: KiwiSettings; onSaved: () => void }) {
       <p className="muted small">$ per GPU-hour and token prices price each job (empty = not priced, nothing is guessed). Watts and $ per kWh feed the
         operating-cost estimate; while empty it uses the defaults shown and says so.</p>
       <CostForm costs={s.costs} onSave={(c) => save({ costs: c }, "Costs saved")} />
+      {Object.keys(s.launch ?? {}).length > 0 && <>
+        <h4>Opening by themselves</h4>
+        <p className="muted small">Each service you approved (KIWI_LAUNCH) opens once a real request to your own Telegram was answered.</p>
+        <ul aria-label="Launch progress">{Object.entries(s.launch ?? {}).map(([k, v]) => <li key={k}>{k}: <b>{v.stage}</b>{v.detail ? ` · ${v.detail}` : ""}</li>)}</ul>
+      </>}
+      {s.prices && <PriceForm prices={s.prices} names={Object.fromEntries(Object.entries(s.tiers).map(([k, t]) => [k, t.name]))}
+        onSave={(p) => save({ prices: p }, "Prices saved")} />}
+      {s.promo_every_days != null && <label className="field"><span>Promotion in the group</span>
+        <select aria-label="Promotion frequency" value={s.promo_every_days} onChange={(e) => save({ promo_every_days: Number(e.target.value) }, "Promotion saved")}>
+          {[...new Set([1, 2, 3, 7, 0, s.promo_every_days])].map((n) => <option key={n} value={n}>{n === 0 ? "Paused" : n === 1 ? "Every 24 hours" : `Every ${n} days`}</option>)}
+        </select></label>}
       <h4>Promo rest days</h4>
       <div className="row">
         {DAYS.map((d, i) => (
@@ -384,6 +398,23 @@ function AllowanceRow({ svc, a, onSave }: { svc: string; a: Allowance; onSave: (
       </td>
       <td><button type="button" onClick={() => onSave({ limit: Number(limit), period })}>Save</button></td>
     </tr>
+  );
+}
+
+function PriceForm({ prices, names, onSave }: { prices: Record<string, number | null>; names: Record<string, string>; onSave: (p: Record<string, number | null>) => void }) {
+  const keys = Object.keys(prices);
+  const [v, setV] = useState<Record<string, string>>(Object.fromEntries(keys.map((k) => [k, prices[k] == null ? "" : String(prices[k])])));
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); onSave(Object.fromEntries(keys.map((k) => [k, v[k].trim() === "" ? null : Number(v[k])]))); }}>
+      <h4>Planned prices</h4>
+      <p className="muted small">For planning only: nobody is charged and members don't see these.</p>
+      {keys.map((k) => (
+        <label key={k} className="field"><span>{names[k] ?? k} $ a month</span>
+          <input aria-label={`${k} price`} inputMode="decimal" value={v[k]} placeholder="not set" onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+        </label>
+      ))}
+      <button type="submit">Save prices</button>
+    </form>
   );
 }
 

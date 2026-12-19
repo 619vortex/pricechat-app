@@ -80,7 +80,7 @@ def future_handler(monkeypatch: pytest.MonkeyPatch, key: str = "video") -> None:
 # --- the registry and its guard --------------------------------------------------------------------------------------------
 
 
-def test_mode_default_off_and_services_in_the_menu_order(db: Session) -> None:
+def test_mode_default_off_and_services_in_the_menu_order(db: Session, live: None) -> None:
     assert Settings.model_fields["kiwi_services_mode"].default == "off" and registry.mode() == "off"
     assert [s.key for s in registry.SERVICES] == ["vpn", "ai", "stocks", "sec", "images", "video", "audio", "docs", "account"]
     assert registry.statuses(db) == {"vpn": "available", "ai": "soon", "stocks": "soon", "sec": "soon", "images": "soon",
@@ -88,7 +88,7 @@ def test_mode_default_off_and_services_in_the_menu_order(db: Session) -> None:
     assert [s.key for s in registry.SERVICES if s.next] == ["sec"]  # Company Research is the next to open
 
 
-def test_only_a_service_with_a_handler_can_be_available(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_a_service_with_a_handler_can_be_available(db: Session, live: None, monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("video", "stocks"):  # ai, sec, images, audio and docs are built since step 2 (test_kiwi_ai_20261217.py)
         with pytest.raises(registry.StatusError, match="isn't built"):
             registry.set_status(db, key, "available")
@@ -115,16 +115,17 @@ def test_services_command_off_does_nothing_new(db: Session) -> None:
     assert not [x for x in t.out if x[0] == "photo"]
 
 
-def test_menu_photo_with_two_buttons_a_row_and_hourglasses(db: Session, svc_live: None, fake: FakeNode) -> None:  # noqa: F811
+def test_menu_photo_with_two_buttons_a_row_and_green_or_yellow(db: Session, svc_live: None, fake: FakeNode) -> None:  # noqa: F811
     open_community(db, fake)
     t = KTG()
     run(bot.handle_command(db, t, UID, UID, "/services"))
     kind, chat, caption, kb, png = t.last
     assert kind == "photo" and chat == UID and png[:8] == b"\x89PNG\r\n\x1a\n"
     assert caption == ("🥝 <b>Kiwi Services</b>\nUseful tools, right here in Telegram. Your Telegram is your account.\n"
-                       "Tap a service to start. ⏳ = coming soon.")
-    assert kb_texts(t.last) == [["🛡️ KiwiVPN", "🧠 AI Assistant ⏳"], ["📊 Stock Analysis ⏳", "📑 Company Research ⏳"],
-                                ["🎨 Images ⏳", "🎬 Video ⏳"], ["🎙️ Audio ⏳", "📄 Documents ⏳"], ["👤 My Account"]]
+                       "\n🟢 <b>Available</b>: KiwiVPN\n🟡 <b>Upcoming</b>: AI Assistant, Stock Analysis, Company Research, Images, Video, "
+                       "Audio, Documents\n\nTap a green one to start. Tap a yellow one to hear when it opens.")
+    assert kb_texts(t.last) == [["🟢 KiwiVPN", "🟡 AI Assistant"], ["🟡 Stock Analysis", "🟡 Company Research"],
+                                ["🟡 Images", "🟡 Video"], ["🟡 Audio", "🟡 Documents"], ["👤 My Account"]]
     assert all(len(b["callback_data"].encode()) <= 64 for row in kb for b in row)
     run(bot.handle_command(db, t, UID, UID, "/start services_promo"))
     run(bot.handle_command(db, t, UID, UID, "/start services"))
@@ -153,10 +154,10 @@ def test_preview_is_for_the_owner_only(db: Session, svc_preview: None) -> None:
 def test_coming_soon_cards_and_notify_toggle(db: Session, svc_live: None) -> None:
     t = KTG()
     s = stap(db, t, UID, "svc:o:ai")
-    assert s[0] == "photo_edit" and s[2].startswith("🧠 <b>AI Assistant</b> · coming soon\nAsk anything in plain words")
+    assert s[0] == "photo_edit" and s[2].startswith("🧠 <b>AI Assistant</b> · 🟡 Upcoming\nAsk anything in plain words")
     assert kb_texts(s) == [["🔔 Notify me"], ["‹ Kiwi Services"]]
     s = stap(db, t, UID, "svc:o:sec")
-    assert "· coming next" in s[2] and "next Kiwi service to open" in s[2]
+    assert "· 🟡 Upcoming" in s[2] and "next Kiwi service to open" in s[2]
     s = stap(db, t, UID, "svc:n:ai")
     assert t.toasts[-1] == ktg.NOTIFY_ON and kb_texts(s)[0] == ["🔕 Stop the alert"] and "one message when it opens" in s[2]
     assert db.scalar(select(func.count()).select_from(KiwiNotify)) == 1
@@ -197,7 +198,7 @@ def test_account_activate_in_one_tap_with_the_group_check(db: Session, svc_live:
     s = stap(db, t, UID, "svc:act")
     assert t.toasts[-1] == "✅ Your Kiwi account is ready"
     assert s[2].startswith("👤 <b>My Account</b>\nKiwi Passport · linked to this Telegram\nPlan: Member")
-    assert "⏳ More services: opening soon" in s[2] and "opens soon" not in s[2] and "🕘 Last 7 days: no use yet" in s[2]
+    assert "🟡 More services: upcoming" in s[2] and "opens soon" not in s[2] and "🕘 Last 7 days: no use yet" in s[2]
     stap(db, t, UID, "svc:act")  # again: the same Passport, one registration
     assert db.scalar(select(func.count()).select_from(KiwiEvent).where(KiwiEvent.kind == "registered")) == 1
     assert ledger.registered(db) == {"accounts": 1, "eligible": 1}
@@ -347,6 +348,7 @@ def test_notify_job_is_registered() -> None:
 
 def test_promo_rotates_vpn_and_services_rests_on_sunday_and_never_repeats(db: Session, svc_live: None, fake: FakeNode) -> None:  # noqa: F811
     open_community(db, fake)
+    registry.save(db, promo={"rest_days": [6]})  # Admin chose Sunday (none by default since 2026-12-19)
     t = KTG()
     posted = []
     day = MON

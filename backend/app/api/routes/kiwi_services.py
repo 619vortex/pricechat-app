@@ -5,7 +5,7 @@ POST /kiwi/admin/test      a real request as the owner (flows.owner_test): throu
                           Telegram, counted like any other
 PUT  /kiwi/admin/settings  service status (guarded: preview / available need a handler in code; an AI service's "available" also needs
                           confirm_public and the customer worker online for it with a passing security check), allowances, costs,
-                          promo rest days
+                          promo rest days and frequency, planned prices (never charged)
 """
 
 from typing import Any
@@ -38,6 +38,8 @@ class KiwiSettingsIn(StrictInput):
     allowances: dict[str, dict[str, AllowanceIn]] | None = None  # {"member": {"ai": {"limit": 10, "period": "day"}}}
     costs: dict[str, float | None] | None = None  # ledger.COST_KEYS
     rest_days: list[int] | None = Field(None, max_length=7)
+    promo_every_days: int | None = Field(None, ge=0, le=30)  # 1 = daily, 0 = paused
+    prices: dict[str, float | None] | None = None  # planned $ a month per paid tier; nothing is charged
 
 
 @router.put("/kiwi/admin/settings")
@@ -55,6 +57,10 @@ def kiwi_settings(payload: KiwiSettingsIn, db: DbSession) -> dict[str, Any]:
             if any(not 0 <= d <= 6 for d in payload.rest_days):
                 raise ValueError("Rest days are 0 (Monday) to 6 (Sunday).")
             registry.save(db, promo={**(registry.stored(db).get("promo") or {}), "rest_days": sorted(set(payload.rest_days))})
+        if payload.promo_every_days is not None:
+            registry.save(db, promo={**(registry.stored(db).get("promo") or {}), "every_days": payload.promo_every_days})
+        if payload.prices is not None:
+            ledger.set_prices(db, payload.prices)
     except ValueError as e:
         db.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
