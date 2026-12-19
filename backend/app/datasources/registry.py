@@ -28,7 +28,7 @@ AUTH_TYPES = ("none", "header", "query", "body")  # body: a key a code collector
 # growth.sources notes): never read, not even as private evidence in an investigation. Yahoo is never used by the engine at all.
 INTERNAL_BLOCKED = frozenset({"yahoo", "binance", "okx", "bybit", "kraken", "defillama", "coinmetrics", "coingecko"})
 # commercial_ok=False sources whose terms ask for a paid licence or written consent rather than banning commercial use outright
-NEEDS_LICENCE = frozenset({"coinbase", "coingecko", "bybit", "kraken", "defillama"})
+NEEDS_LICENCE = frozenset({"coinbase", "coingecko", "bybit", "kraken", "defillama", "gmx", "bitstamp", "deribit", "dydx", "bitfinex", "census", "occ", "ustr", "snb", "ec"})
 
 
 @dataclass(frozen=True)
@@ -97,6 +97,17 @@ _DATA_META: dict[str, dict[str, Any]] = {
              "used_by": ("Originals discovery (growth.official.OecdCollector)",)},
     "cftc": {"kind": "official", "base_url": "https://publicreporting.cftc.gov/resource", "hosts": ("publicreporting.cftc.gov",),
              "used_by": ("Originals discovery (growth.official.CftcCollector)",)},
+    "gmx": {"kind": "market", "hosts": ("arbitrum-api.gmxinfra.io",), "used_by": ("wire detection, shadow (intel.markets)",)},
+    "bitstamp": {"kind": "market", "hosts": ("www.bitstamp.net",), "used_by": ("wire detection, shadow (intel.markets)",)},
+    "deribit": {"kind": "market", "hosts": ("www.deribit.com", "history.deribit.com"), "used_by": ("liquidations, shadow (intel.liquidations)",)},
+    "dydx": {"kind": "market", "hosts": ("indexer.dydx.trade",), "used_by": ("liquidations, shadow (intel.liquidations)",)},
+    "bitfinex": {"kind": "market", "hosts": ("api-pub.bitfinex.com",), "rate": 5, "used_by": ("liquidations, shadow (intel.liquidations)",)},
+    "bea": {"kind": "official", "hosts": ("apps.bea.gov", "www.bea.gov"), "used_by": ("announcements, shadow (intel.official)",)},
+    "census": {"kind": "official", "hosts": ("www.census.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "occ": {"kind": "official", "hosts": ("www.occ.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "ustr": {"kind": "official", "hosts": ("ustr.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "snb": {"kind": "official", "hosts": ("www.snb.ch",), "used_by": ("announcements, shadow (intel.official)",)},
+    "ec": {"kind": "official", "hosts": ("ec.europa.eu",), "used_by": ("announcements, shadow (intel.official)",)},
     "exchange_announcements": {"kind": "discovery", "used_by": ("Terminal narrative findings",)},
 }
 

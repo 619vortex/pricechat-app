@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 CONTEXT = 56  # candles on a move's chart when the move itself needs fewer
 BOARD_TILES = 24
 BOARD_FRESH = timedelta(hours=1)  # the board is read live, so it can only show an event this recent
+VENUES = {"hyperliquid": "Hyperliquid", "gmx": "GMX", "coinbase": "Coinbase", "bitstamp": "Bitstamp"}
 NAMES = {5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1d"}
 # a release's institution, or what it is about: keys of photography.LIBRARY
 RELEASE = {"fed": "fed", "ecb": "ecb", "treasury": "treasury", "eia_wpsr": "oil", "eia_wngsr": "natgas"}
@@ -64,6 +65,8 @@ def _coin(t: dict[str, Any]) -> str:
 
 def _subject(t: dict[str, Any]) -> str:
     """The photograph library's key for what the case is about, or ""."""
+    if t.get("kind") == "official":  # the wire's announcements and official fixings name their own subject
+        return str(t.get("photo") or "")
     if t.get("kind") == "release":
         return RELEASE.get(str(t.get("cal")), "")
     if t.get("kind") == "filing":
@@ -76,6 +79,11 @@ def event_for(t: dict[str, Any], headline: str) -> M.Event:
 
     kind, coin = t.get("kind"), _coin(t)
     s = PH.BY_KEY.get(_subject(t))
+    at = _t(t.get("at"))
+    if kind == "board":
+        return M.Event("market_wide", headline, end=at)
+    if kind == "liquidation":
+        return M.Event("liquidation", headline, symbols=(str(t.get("subject")),))
     if kind == "filing":
         return M.Event("corporate", headline, subjects=tuple(x for x in (s.name if s else "", str(t.get("name") or t.get("ticker") or "")) if x))
     if coin:
@@ -86,25 +94,31 @@ def event_for(t: dict[str, Any], headline: str) -> M.Event:
     return M.Event("official", headline, subjects=(s.name,) if s else ())
 
 
-def _candles(ctx: Any, ev: M.Event) -> list[M.Offer]:
+def _candles(ctx: Any, ev: M.Event, prefer: str = "") -> list[M.Offer]:
     """The moved market's own candles up to the event, short ones for a short move."""
     if not ev.symbols or ev.start is None or ev.end is None:
         return []
     step = M.interval_for(ev.start, ev.end)
     need = int((ev.end - ev.start).total_seconds() // 60 // step) + 2
     count = min(M.MAX_CANDLES, max(CONTEXT, need))
-    rows = ctx.candles(ev.symbols[0], NAMES[step], ev.end - timedelta(minutes=step * count), ev.end)
+    a = ev.end - timedelta(minutes=step * count)
+    if hasattr(ctx, "candles_with_venue"):  # a markets.Router: the chart names the venue that answered
+        venue, rows = ctx.candles_with_venue(ev.symbols[0], NAMES[step], a, ev.end, prefer=prefer)
+    else:
+        venue, rows = "hyperliquid", ctx.candles(ev.symbols[0], NAMES[step], a, ev.end)
     endms = ev.end.timestamp() * 1000
     ks = [V.Candle(datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc), r["o"], r["h"], r["l"], r["c"], r.get("v") or 0.0)
           for r in rows if r.get("n", 1) > 0 and r["t"] < endms][-count:]
-    return [M.Offer("candles", ev.symbols[0], data={"times": [k.t for k in ks], "minutes": step, "rows": ks})]
+    return [M.Offer("candles", ev.symbols[0], data={"times": [k.t for k in ks], "minutes": step, "rows": ks, "venue": venue})]
 
 
 def _board(ctx: Any, t: dict[str, Any], ev: M.Event, now: datetime) -> list[M.Offer]:
     """The live board of the leading market's side (crypto, or stocks), its change over 24 hours: only for a day-long event that is happening now."""
     from app.intel import watch as W
 
-    if t.get("window") == "1h" or ev.end is None or abs(now - ev.end) > BOARD_FRESH:
+    if t.get("tiles"):  # measured when the event was found, so it shows that moment whenever it is drawn
+        return [M.Offer("heatmap", data={"count": len(t["tiles"]), "tiles": [tuple(x) for x in t["tiles"]], "title": t["title"], "note": t["note"]})]
+    if t.get("window") == "1h" or not ev.symbols or ev.end is None or abs(now - ev.end) > BOARD_FRESH:
         return []
     stocks = ev.symbols[0].startswith("xyz:")
     tiles = []
@@ -115,6 +129,11 @@ def _board(ctx: Any, t: dict[str, Any], ev: M.Event, now: datetime) -> list[M.Of
                 tiles.append((label, r["vol"], (r["mark"] / r["prev"] - 1) * 100))
     tiles = tiles[:BOARD_TILES]
     return [M.Offer("heatmap", data={"count": len(tiles), "tiles": tiles, "title": "US stocks, 24 hours" if stocks else "Crypto, 24 hours"})]
+
+
+def _bars(t: dict[str, Any]) -> list[M.Offer]:
+    bars = [(datetime.fromisoformat(b[0]), b[1], b[2]) for b in t.get("bars") or []]
+    return [M.Offer("liquidations", data={"times": [b[0] for b in bars], "bars": bars})] if bars else []
 
 
 def _photo(ctx: Any, t: dict[str, Any], used: set[str]) -> list[M.Offer]:
@@ -152,7 +171,7 @@ def picture(db: Session, case: InvCase, headline: str, ctx: Any, now: datetime) 
     failed: list[str] = []
     for kind in M.plan(ev):
         try:
-            offers += {"candles": lambda: _candles(ctx, ev), "heatmap": lambda: _board(ctx, t, ev, now), "photo": lambda: _photo(ctx, t, used),
+            offers += {"candles": lambda: _candles(ctx, ev, str(t.get("venue") or "")), "liquidations": lambda: _bars(t), "heatmap": lambda: _board(ctx, t, ev, now), "photo": lambda: _photo(ctx, t, used),
                        "logo": lambda: _logo(t, ev)}[kind]()
         except Exception as e:  # noqa: BLE001 - an unreachable source means one option fewer, never a failed draft
             failed.append(f"{kind}: could not be read ({type(e).__name__})")
@@ -176,9 +195,12 @@ def picture(db: Session, case: InvCase, headline: str, ctx: Any, now: datetime) 
 def _draw(kind: str, o: M.Offer, t: dict[str, Any]) -> bytes:
     if kind == "candles":
         name = str(t.get("name") or "") if t.get("coin") else ""
-        return V.candles(o.data["rows"], name=name or o.subject.split(":")[-1], interval=NAMES[o.data["minutes"]], venue="Hyperliquid")
+        return V.candles(o.data["rows"], name=name or o.subject.split(":")[-1], interval=NAMES[o.data["minutes"]], venue=VENUES.get(o.data["venue"], o.data["venue"]))
     if kind == "heatmap":
-        return V.heatmap(o.data["tiles"], title=o.data["title"], note="Hyperliquid perpetuals. Bigger tile, more trading")
+        return V.heatmap(o.data["tiles"], title=o.data["title"], note=o.data.get("note") or "Hyperliquid perpetuals. Bigger tile, more trading")
+    if kind == "liquidations":
+        b = o.data["bars"]
+        return V.liquidations(b, title=f"{t.get('subject')} liquidations, per minute", note=f"{t.get('where')}, {b[0][0]:%d %b %Y, %H:%M} to {b[-1][0] + timedelta(minutes=1):%H:%M} UTC")
     if kind == "photo":
         return V.photo(o.data["img"], o.data["credit"])
     return V.logo_card(o.data["mark"], bg=V.BG)

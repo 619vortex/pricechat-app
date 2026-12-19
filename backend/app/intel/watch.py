@@ -156,7 +156,7 @@ def move_trigger(row: dict[str, Any], st: dict[str, Any], now: datetime) -> dict
     return {"kind": "move", "detector": "universe_sweep", "subject": m["subject"], "coin": row["coin"], "name": m["name"], "cls": m["cls"],
             "lane_class": "", "pct": round(pct, 4), "hours": 24, "start": INV._iso(now - timedelta(hours=24)), "t_move": INV._iso(now),
             "price": row["mark"], "ref": row["prev"], "line": round(Z_MOVE * st["sd"], 3), "direction": "up" if pct > 0 else "down",
-            "t_end_ms": end_ms, "t_end": datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc).isoformat(), "sources": ["hyperliquid"],
+            "t_end_ms": end_ms, "t_end": datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc).isoformat(), "sources": [row.get("venue", "hyperliquid")],
             "z": st["z"], "days_since_bigger": st["days_since_bigger"], "volume_usd": round(row["vol"]),
             "score": score_move(st["z"], pct, m["cls"], m["subject"], st["days_since_bigger"])}
 

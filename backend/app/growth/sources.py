@@ -55,6 +55,21 @@ SOURCES: dict[str, Source] = {s.name: s for s in (
     Source("liquidations", "OKX / Bybit / Binance liquidation feeds", "", False, "Liquidations: OKX, Bybit, Binance",
            "Price Chat's rollup of ts_liquidations (exchange WebSocket feeds). Rolled up internally only (store_only) so the history "
            "outlives the 35-day pruning; excluded from every detector", store_only=True),
+    # independent market data for the shadow wire (app.intel.markets / liquidations; terms read 2026-12-19). Detection only: none is cleared to publish
+    Source("gmx", "GMX", "https://docs.gmx.io", False, "Data: GMX", "public price API of a decentralised exchange; no terms that grant or refuse republishing its data were found"),
+    Source("bitstamp", "Bitstamp", "https://www.bitstamp.net/api/", False, "Data: Bitstamp",
+           "the API page: commercial use needs a signed Data License Agreement (partners@bitstamp.net); redistribution is possible under it"),
+    Source("deribit", "Deribit", "https://www.deribit.com/kb/terms-of-service", False, "Data: Deribit", "terms page could not be read by this desk yet: treated as not cleared"),
+    Source("dydx", "dYdX", "https://dydx.exchange/v4-terms", False, "Data: dYdX", "the software terms don't address republishing the indexer's public trades: treated as not cleared"),
+    Source("bitfinex", "Bitfinex", "https://www.bitfinex.com/legal/general/api-terms", False, "Data: Bitfinex", "it has separate Market Data Terms, not read yet: treated as not cleared"),
+    # official publishers whose re-use terms are still to be read: their announcements are found in shadow, not published
+    Source("census", "US Census Bureau", "https://www.census.gov/about/policies.html", False, "Source: US Census Bureau", "terms not read yet"),
+    Source("occ", "OCC", "https://www.occ.gov", False, "Source: OCC", "terms not read yet"),
+    Source("ustr", "USTR", "https://ustr.gov", False, "Source: USTR", "terms not read yet"),
+    Source("snb", "Swiss National Bank", "https://www.snb.ch", False, "Source: Swiss National Bank", "terms not read yet"),
+    Source("ec", "European Commission", "https://commission.europa.eu/legal-notice_en", False, "Source: European Commission", "terms not read yet"),
+    Source("bea", "US BEA", "https://www.bea.gov/help/faq/147", True, "Source: U.S. Bureau of Economic Analysis",
+           "read 2026-12-19: 'the information posted on this website may be used or reproduced without specific permission'; a citation is appreciated, no implied endorsement"),
     Source("okx", "OKX", "https://www.okx.com/help/api-agreement", False, "", "API agreement: personal, non-commercial only"),
     Source("bybit", "Bybit", "https://www.bybit.com/en/terms-service/", False, "", "not permitted"),
     Source("binance", "Binance", "https://www.binance.com/en/terms", False, "", "incl. data.binance.vision (CC BY-NC-SA); also blocked from Railway"),
