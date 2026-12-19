@@ -66,6 +66,10 @@
    "title": "Kiwi VPN Acceptable Use · Price Chat",
    "description": "What you can't use Kiwi VPN for, what happens after an abuse report, and what we can and can't see."
   },
+  "services": {
+   "title": "Kiwi Services · Price Chat",
+   "description": "Useful tools for Price Chat members in Telegram: what each one does, its free limit and an example."
+  },
   "privacy": {
    "title": "Privacy · Price Chat",
    "description": "How Price Chat handles member data, connected accounts and Kiwi XP."

@@ -82,14 +82,14 @@ def future_handler(monkeypatch: pytest.MonkeyPatch, key: str = "video") -> None:
 
 def test_mode_default_off_and_services_in_the_menu_order(db: Session, live: None) -> None:
     assert Settings.model_fields["kiwi_services_mode"].default == "off" and registry.mode() == "off"
-    assert [s.key for s in registry.SERVICES] == ["vpn", "ai", "stocks", "sec", "images", "video", "audio", "docs", "account"]
-    assert registry.statuses(db) == {"vpn": "available", "ai": "soon", "stocks": "soon", "sec": "soon", "images": "soon",
-                                     "video": "soon", "audio": "soon", "docs": "soon", "account": "available"}
+    assert [s.key for s in registry.SERVICES] == ["vpn", "ai", "research", "stocks", "sec", "images", "video", "audio", "transcribe", "docs", "account"]
+    assert registry.statuses(db) == {s.key: "available" if s.key in ("vpn", "account") else "soon" for s in registry.SERVICES}
     assert [s.key for s in registry.SERVICES if s.next] == ["sec"]  # Company Research is the next to open
 
 
 def test_only_a_service_with_a_handler_can_be_available(db: Session, live: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("video",):  # the others are built (test_kiwi_ai_20261217.py, test_kiwi_more_services_20261219.py)
+    monkeypatch.delitem(registry.HANDLERS, "video")  # all are built by now: one that isn't
+    for key in ("video",):
         with pytest.raises(registry.StatusError, match="isn't built"):
             registry.set_status(db, key, "available")
     with pytest.raises(registry.StatusError):
@@ -103,6 +103,8 @@ def test_only_a_service_with_a_handler_can_be_available(db: Session, live: None,
     registry.save(db, status={"video": "available"})
     assert registry.status(db, "video") == "soon"
     future_handler(monkeypatch)
+    assert registry.status(db, "video") == "soon"  # its worker isn't online
+    monkeypatch.setattr("app.kiwi.jobs.online_kinds", lambda db: {"video.generate"})
     assert registry.status(db, "video") == "available"
 
 
@@ -121,11 +123,14 @@ def test_menu_photo_with_two_buttons_a_row_and_green_or_yellow(db: Session, svc_
     run(bot.handle_command(db, t, UID, UID, "/services"))
     kind, chat, caption, kb, png = t.last
     assert kind == "photo" and chat == UID and png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert caption == ("🥝 <b>Kiwi Services</b>\nUseful tools, right here in Telegram. Your Telegram is your account.\n"
-                       "\n🟢 <b>Available</b>: KiwiVPN\n🟡 <b>Upcoming</b>: AI Assistant, Stock Analysis, Company Research, Images, Video, "
-                       "Audio, Documents\n\nTap a green one to start. Tap a yellow one to hear when it opens.")
-    assert kb_texts(t.last) == [["🟢 KiwiVPN", "🟡 AI Assistant"], ["🟡 Stock Analysis", "🟡 Company Research"],
-                                ["🟡 Images", "🟡 Video"], ["🟡 Audio", "🟡 Documents"], ["👤 My Account"]]
+    head, _, tail = caption.partition("\n\n🟡 <b>Upcoming</b>\n")
+    assert re.fullmatch(r"🥝 <b>Kiwi Services</b>\nFree for Price Chat members\. Your Telegram is your account\.\n\n🟢 <b>Available</b>\n"
+                        r"🛡️ <b>KiwiVPN</b>: private browsing · \d+ GB a month", head)
+    assert [ln.split("</b>")[0].split("<b>")[-1] for ln in tail.split("\n\n")[0].splitlines()] == [
+        registry.BY_KEY[k].name for k in registry.TOOLS if k != "vpn"] and " a day" not in tail  # limits only for what works now
+    assert tail.endswith("Tap a green one to start. Tap a yellow one to hear when it opens.")
+    assert kb_texts(t.last) == [["🟢 KiwiVPN", "🟡 AI Assistant"], ["🟡 Deep Research", "🟡 Stock Analysis"], ["🟡 Company Research", "🟡 Images"],
+                                ["🟡 Video", "🟡 Audio"], ["🟡 Transcribe", "🟡 Documents"], ["📖 Examples and limits", "👤 My Account"]]
     assert all(len(b["callback_data"].encode()) <= 64 for row in kb for b in row)
     run(bot.handle_command(db, t, UID, UID, "/start services_promo"))
     run(bot.handle_command(db, t, UID, UID, "/start services"))
@@ -251,7 +256,8 @@ def test_allowance_check_and_consume(db: Session) -> None:
     assert db.scalar(select(func.count()).select_from(KiwiActiveDay)) == 1  # one genuine-use day, however many jobs
     v = ledger.check(db, m, "video", 1, now)
     assert v["limit"] == 1 and v["period"] == "week" and v["reset_at"] == "2026-12-21T00:00:00+00:00"  # next Monday
-    assert {k: v["limit"] for k, v in ledger.DEFAULT_ALLOWANCES["member"].items()} == {"ai": 10, "sec": 3, "images": 3, "audio": 3, "video": 1, "docs": 2, "stocks": 3}
+    assert {k: v["limit"] for k, v in ledger.DEFAULT_ALLOWANCES["member"].items()} == {"ai": 10, "sec": 3, "images": 3, "audio": 3, "video": 1, "docs": 2, "stocks": 3,
+                                                                                               "transcribe": 5, "research": 2}
     assert ledger.check(db, m, "stocks", 4, now)["ok"] is False
     assert ledger.tier_of(db, m) == "member" and not ledger.TIERS["plus"]["active"] and not ledger.TIERS["pro"]["active"]
 
@@ -421,14 +427,15 @@ def test_bot_menu_and_welcome(db: Session, svc_live: None) -> None:
 # --- Admin --------------------------------------------------------------------------------------------------------------------
 
 
-def test_admin_report_and_settings(client: TestClient, db: Session, svc_live: None) -> None:
+def test_admin_report_and_settings(client: TestClient, db: Session, svc_live: None, monkeypatch: pytest.MonkeyPatch) -> None:
     r = client.get("/api/kiwi/admin")
     assert r.status_code == 200
     d = r.json()
     assert {"settings", "registered", "active", "services", "vpn", "cost", "limits", "promo", "notify", "health", "vortex"} <= set(d)
     assert len(d["registered"]["per_day"]) == 14 and d["active"] == {"dau": 0, "wau": 0, "mau": 0}
     assert d["cost"]["has_data"] is False and [f["slot"] for f in d["promo"]["funnel"]] == ["vpn", "services", "ai"]
-    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == ["account", "ai", "audio", "docs", "images", "sec", "stocks", "vpn"]
+    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == sorted(s.key for s in registry.SERVICES)
+    monkeypatch.delitem(registry.HANDLERS, "video")
     r = client.put("/api/kiwi/admin/settings", json={"status": {"video": "available"}})
     assert r.status_code == 400 and "isn't built" in r.json()["detail"]
     r = client.put("/api/kiwi/admin/settings", json={"allowances": {"member": {"ai": {"limit": 5, "period": "day"}}},

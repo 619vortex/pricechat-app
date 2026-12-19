@@ -39,7 +39,7 @@ TIERS: dict[str, dict[str, Any]] = {
 DEFAULT_ALLOWANCES: dict[str, dict[str, dict[str, Any]]] = {
     "member": {"ai": {"limit": 10, "period": "day"}, "sec": {"limit": 3, "period": "day"}, "images": {"limit": 3, "period": "day"},
                "audio": {"limit": 3, "period": "day"}, "video": {"limit": 1, "period": "week"}, "docs": {"limit": 2, "period": "day"},
-               "stocks": {"limit": 3, "period": "day"}},
+               "stocks": {"limit": 3, "period": "day"}, "transcribe": {"limit": 5, "period": "day"}, "research": {"limit": 2, "period": "day"}},
     "plus": {},  # inactive: set when (and if) Kiwi Plus is launched
     "pro": {},
 }
@@ -107,6 +107,12 @@ def allowances(db: Session, data: dict[str, Any] | None = None) -> dict[str, dic
                 merged[svc] = {"limit": int(v.get("limit", 0)), "period": v.get("period", "day")}
         out[tier] = merged
     return out
+
+
+def limit_text(db: Session, service: str, data: dict[str, Any] | None = None) -> str:
+    """"10 a day" for a member; "" when the service has no allowance of this kind (Kiwi VPN's is its monthly cap)."""
+    a = allowances(db, data)["member"].get(service)
+    return f"{a['limit']} a {a['period']}" if a and a["limit"] else ""
 
 
 def set_allowance(db: Session, tier: str, service: str, limit: int, period: str) -> None:

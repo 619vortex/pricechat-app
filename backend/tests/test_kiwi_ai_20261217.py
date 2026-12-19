@@ -474,8 +474,9 @@ def test_preview_services_work_only_for_preview_users(client: TestClient, db: Se
     assert "AI Assistant" not in str(promo.services_rows(db)) or "coming" in str(promo.services_rows(db))  # never advertised as open
 
 
-def test_admin_preview_needs_a_handler_and_public_needs_confirmation_and_a_secure_worker(client: TestClient, db: Session, tokens: None) -> None:  # noqa: F811
+def test_admin_preview_needs_a_handler_and_public_needs_confirmation_and_a_secure_worker(client: TestClient, db: Session, tokens: None, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     put = lambda body: client.put("/api/kiwi/admin/settings", json=body)  # noqa: E731
+    monkeypatch.delitem(registry.HANDLERS, "video")  # a service that isn't built
     assert put({"status": {"video": "preview"}}).status_code == 400
     assert put({"status": {"ai": "preview"}}).status_code == 200
     r = put({"status": {"ai": "available"}})

@@ -81,8 +81,8 @@ class Security(_Loose):
 class HeartbeatIn(_Loose):
     worker_id: str = Field(..., min_length=1, max_length=64)
     version: str = Field("", max_length=32)
-    kinds: list[str] = Field(default_factory=list, max_length=10)
-    models: dict[str, str] = Field(default_factory=dict, max_length=10)
+    kinds: list[str] = Field(default_factory=list, max_length=30)
+    models: dict[str, str] = Field(default_factory=dict, max_length=30)
     gpu: dict[str, Any] = Field(default_factory=dict, max_length=12)
     security: Security = Field(default_factory=Security)
     resources: dict[str, Any] = Field(default_factory=dict, max_length=60)  # v1.1: measured memory / pressure / pause state
@@ -111,7 +111,7 @@ def heartbeat(body: HeartbeatIn, request: Request, db: DbSession, authorization:
 
 class ClaimIn(_Loose):
     worker_id: str = Field(..., min_length=1, max_length=64)
-    kinds: list[str] = Field(default_factory=list, max_length=10)
+    kinds: list[str] = Field(default_factory=list, max_length=30)
     wait: int = Field(jobs.MAX_WAIT, ge=0, le=jobs.MAX_WAIT)  # an extension: tests and a quick check use 0
 
 

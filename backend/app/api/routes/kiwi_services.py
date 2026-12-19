@@ -20,6 +20,21 @@ from app.kiwi import admin, flows, ledger, registry
 router = APIRouter(tags=["kiwi-services"])
 
 
+@router.get("/kiwi/services")
+def kiwi_public(db: DbSession) -> dict[str, Any]:
+    """Public, for the website's Services page: each service, whether it is open to everyone now, its free limit and an example. A
+    service in preview reads "upcoming". The queue is a count per service ("" = a request starts at once); nothing about members."""
+    from app.kiwi import jobs, tg
+
+    live = registry.mode() == "live"
+    st = registry.statuses(db) if live else {}
+    queues = jobs.queue_state(db) if live else {}
+    return {"services": [{"key": s.key, "emoji": s.emoji, "name": s.name, "line": s.line, "example": s.example, "limit": tg.limit_of(db, s.key),
+                          "open": st.get(s.key) == "available",
+                          "queue": tg.queue_word(queues.get(registry.KINDS.get(s.key, ""))) if st.get(s.key) == "available" else ""} for s in registry.SERVICES if s.key != "account"],
+            "open_url": tg.start_url(db, "web") if live else None}
+
+
 @router.get("/kiwi/admin")
 def kiwi_admin(db: DbSession) -> dict[str, Any]:
     out = admin.report(db)
@@ -69,7 +84,7 @@ def kiwi_settings(payload: KiwiSettingsIn, db: DbSession) -> dict[str, Any]:
 
 
 class KiwiTestIn(StrictInput):
-    service: str = Field(..., pattern="^(ai|sec|docs)$")
+    service: str = Field(..., pattern="^(" + "|".join(flows.TEST_SERVICES) + ")$")
     text: str = Field(..., min_length=1, max_length=20_000)
 
 

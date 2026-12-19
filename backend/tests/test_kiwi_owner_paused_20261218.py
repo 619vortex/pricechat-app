@@ -151,4 +151,4 @@ def test_the_status_message_says_paused_with_cancel() -> None:
     text = flows.status_text("ai", "paused", 75)
     assert "Paused" in text and "continues by itself" in text and "Nothing is used" in text
     assert flows.status_buttons("j1", "paused")[0][0]["callback_data"] == "svc:x:j1"
-    assert flows.TRACK_FOR >= (jobs.QUEUE_MAX + jobs.PAUSE_MAX).total_seconds() + max(v["timeout_s"] for v in jobs.LIMITS.values())
+    assert flows.TRACK_FOR >= (max(jobs.QUEUE_MAX, *jobs.QUEUE_MAX_KIND.values()) + jobs.PAUSE_MAX).total_seconds() + max(v["timeout_s"] for v in jobs.LIMITS.values())

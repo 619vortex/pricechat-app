@@ -34,6 +34,7 @@ PAGES: dict[str, tuple[str, str]] = {
     "vpn/refunds": ("Kiwi VPN Refund Policy · Price Chat", "When a Kiwi VPN payment can be corrected or refunded, and what to do if a payment goes wrong."),
     "vpn/delete-account": ("Delete your Kiwi VPN account · Price Chat", "How to delete your Kiwi VPN and Price Chat account in the Android and iPhone apps or on the web, and what's deleted and kept."),
     "vpn/acceptable-use": ("Kiwi VPN Acceptable Use · Price Chat", "What you can't use Kiwi VPN for, what happens after an abuse report, and what we can and can't see."),
+    "services": ("Kiwi Services · Price Chat", "Useful tools for Price Chat members in Telegram: what each one does, its free limit and an example."),
     "privacy": ("Privacy · Price Chat", "How Price Chat handles member data, connected accounts and Kiwi XP."),
     "terms": ("Terms · Price Chat", "The rules of the Price Chat community and Kiwi XP."),
     "disclaimer": ("Disclaimer · Price Chat", "Price Chat content is for information and entertainment."),

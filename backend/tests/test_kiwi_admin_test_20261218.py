@@ -61,7 +61,7 @@ def test_it_refuses_plainly_and_queues_nothing(client: TestClient, db: Session, 
     open_all(client)
     r = send(client, "ai", "hello")  # no worker heartbeat: the bot's own "temporarily unavailable"
     assert r.status_code == 200 and r.json()["queued"] is False
-    assert send(client, "images", "a cat").status_code == 422  # only the three tested services
+    assert send(client, "vpn", "a cat").status_code == 422  # only the services that run on the worker
     assert db.scalar(select(KiwiJob)) is None
 
 

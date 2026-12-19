@@ -63,7 +63,7 @@ class ParsedMessage:
     reply_text: str = ""
     # the addresses behind hidden links ("click here" with a text_link entity): the link rule reads them like visible links
     link_urls: tuple[str, ...] = ()
-    # a document's handle (file_id, name, MIME type, size): only Kiwi Documents reads it, in a private chat, to fetch the file the
+    # the handle (file_id, name, MIME type, size) of a document, voice message or audio file: only Kiwi Documents and Transcribe read it, in a private chat, to fetch the file the
     # person sent for analysis. Nothing of it is stored (the file itself is never kept as a message).
     document: tuple[str, str, str, int] | None = None
 
@@ -131,7 +131,8 @@ def _forward(msg: dict[str, Any]) -> tuple[str | None, datetime | None]:
 
 
 def _document(msg: dict[str, Any]) -> tuple[str, str, str, int] | None:
-    d = msg.get("document")
+    # a voice message or an audio file too (Kiwi Transcribe); they carry no name of their own when recorded in Telegram
+    d = msg.get("document") or msg.get("voice") or msg.get("audio")
     if not isinstance(d, dict) or not isinstance(d.get("file_id"), str):
         return None
     size = d.get("file_size")

@@ -22,6 +22,16 @@ Added 2026-12-19, kind "stock.analyze" (Stock Analysis): input {"ticker":"AAPL",
 sec.research. Text: "📊 <b>Name</b> · TICKER", then points from the filings, each with its figure; no share price, no valuation, no buy or
 sell call. Optional file: the PNG revenue chart. Limits 180 s / 400 tokens. A worker offers it only together with sec.research.
 
+Added 2026-12-19, three more kinds:
+- "audio.stt" (Transcribe): input {"filename": "voice message"} and the recording as the job's file (like doc.analyze, <= 19 MB; audio/ogg,
+  audio/mpeg, audio/wav, audio/mp4 or audio/flac). Result: the text. Limits 240 s, "max_seconds": 600. Errors: no_speech, too_long,
+  unsupported_format.
+- "research.deep" (Deep Research): input {"question": "4 to 300 characters"}. Result: the answer with numbered sources (Telegram HTML).
+  Limits 300 s. Error source_error when the pages found don't answer it.
+- "video.generate" (Video): input {"prompt": "..."}. Result file: video/mp4, <= 8 MB, silent. Limits 600 s; it may wait 20 minutes in the
+  queue (others 5, images 10). Error unsafe as for images.
+A heartbeat's "kinds" and "models" and a claim's "kinds" may hold up to 30 entries.
+
 ## POST /claim  (long poll, server holds up to 25 s)
 Request JSON: { "worker_id": "...", "kinds": ["ai.chat", ...] }
 Response 204: nothing to do.
@@ -31,8 +41,8 @@ Response 200: { "job": { "id": "uuid", "kind": "ai.chat", "lease_s": 180,
 Lease: if no result before lease_s, the job is re-queued once, then failed.
 A doc.analyze job may also carry "file": { "url": "/api/kiwi/worker/jobs/{id}/input", "bytes": 48213, "mime": "application/pdf" }.
 
-## GET /jobs/{id}/input?worker_id=...  (doc.analyze only)
-The uploaded document's bytes (Content-Type = the "mime" above, Cache-Control: no-store), for the worker that holds the
+## GET /jobs/{id}/input?worker_id=...  (doc.analyze and audio.stt)
+The uploaded file's bytes (Content-Type = the "mime" above, Cache-Control: no-store), for the worker that holds the
 job's lease and only while it holds it. 404 for any other worker, an expired lease, a resolved job, or a job without a file.
 The worker keeps the bytes in memory only and never writes them to disk.
 
