@@ -126,7 +126,8 @@ def test_available_services_come_first_and_the_vpn_is_upcoming_until_its_bot_is_
     assert registry.status(db, "vpn") == "preview" and registry.available(db, "ai")
     s = ktg.menu_screen(db, UID)
     assert kb_texts(("", "", s[2], s[3]))[0] == ["🟢 AI Assistant", "🟡 KiwiVPN"]
-    assert "🟢 <b>Available</b>: AI Assistant\n🟡 <b>Upcoming</b>: KiwiVPN, Stock Analysis" in s[2] and len(s[2]) < 1024
+    assert "🟢 <b>Available</b>\n🧠 <b>AI Assistant</b>: ask anything · 10 a day\n\n🟡 <b>Upcoming</b>\n🛡️ <b>KiwiVPN</b>: private browsing\n" in s[2]
+    assert len(s[2]) < 1024
 
 
 def test_a_daily_post_names_only_what_is_open_and_links_to_services(db: Session, public: None) -> None:

@@ -31,6 +31,7 @@ export const PAGE_HEADS = {
   "vpn/refunds": { title: "Kiwi VPN Refund Policy · Price Chat", description: "When a Kiwi VPN payment can be corrected or refunded, and what to do if a payment goes wrong." },
   "vpn/delete-account": { title: "Delete your Kiwi VPN account · Price Chat", description: "How to delete your Kiwi VPN and Price Chat account in the Android and iPhone apps or on the web, and what's deleted and kept." },
   "vpn/acceptable-use": { title: "Kiwi VPN Acceptable Use · Price Chat", description: "What you can't use Kiwi VPN for, what happens after an abuse report, and what we can and can't see." },
+  services: { title: "Kiwi Services · Price Chat", description: "Useful tools for Price Chat members in Telegram: what each one does, its free limit and an example." },
   privacy: { title: "Privacy · Price Chat", description: "How Price Chat handles member data, connected accounts and Kiwi XP." },
   terms: { title: "Terms · Price Chat", description: "The rules of the Price Chat community and Kiwi XP." },
   disclaimer: { title: "Disclaimer · Price Chat", description: "Price Chat content is for information and entertainment." },

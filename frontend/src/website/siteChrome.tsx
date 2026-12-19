@@ -128,6 +128,7 @@ export function ecosystemLinks(home: HomeData | null, member: { username: string
   if (home?.predictions || on("/predictions")) out.push({ label: "Predictions", href: "/predictions", current: on("/predictions") });
   if (home?.trading_bot || on("/earn", "/trading-bot")) out.push({ label: "Earn", href: "/earn", current: on("/earn", "/trading-bot") });
   if (member || on("/vpn")) out.push({ label: "VPN", href: "/vpn", current: on("/vpn") });
+  out.push({ label: "Services", href: "/services", current: on("/services"), menuOnly: true });
   out.push({ label: "Leaderboard", href: "/leaderboard", current: on("/leaderboard", "/website/leaderboard"), menuOnly: true });
   return out;
 }

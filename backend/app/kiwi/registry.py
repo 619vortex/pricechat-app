@@ -33,19 +33,31 @@ class Service:
     line: str  # one honest line of what it will do (Coming Soon card)
     unit: str = ""  # what one allowance unit is, plural ("AI messages")
     next: bool = False  # the next one to open: its card says "coming next"
+    short: str = ""  # a few words for the menu's list
+    example: str = ""  # what to send, for Examples and limits
 
 
 SERVICES: tuple[Service, ...] = (
-    Service("vpn", "🛡️", "KiwiVPN", "Private browsing on your phone and PC, set up in a minute.", "GB"),
-    Service("ai", "🧠", "AI Assistant", "Ask anything in plain words and get a clear answer in seconds, right here in Telegram.", "AI messages"),
-    Service("stocks", "📊", "Stock Analysis", "A US company's sales, profit, cash and debt in plain words, from its own SEC filings.", "stock analyses"),
+    Service("vpn", "🛡️", "KiwiVPN", "Private browsing on your phone and PC, set up in a minute.", "GB",
+            short="private browsing", example="Tap KiwiVPN and pick your device"),
+    Service("ai", "🧠", "AI Assistant", "Ask anything in plain words and get a clear answer in seconds, right here in Telegram.", "AI messages",
+            short="ask anything", example="Explain the Bitcoin halving in simple words"),
+    Service("research", "🔎", "Deep Research", "Ask a question: it searches, reads several pages and answers with its sources.", "research answers",
+            short="an answer with sources", example="What does research say about coffee and sleep?"),
+    Service("stocks", "📊", "Stock Analysis", "A US company's sales, profit, cash and debt in plain words, from its own SEC filings.", "stock analyses",
+            short="a US company in plain words", example="AAPL"),
     Service("sec", "📑", "Company Research", "Type a ticker and get the latest 8-K, 10-Q and insider filings in plain words, straight from the SEC.",
-            "company reports", next=True),
-    Service("images", "🎨", "Images", "Describe a picture in one line and it arrives in the chat.", "pictures"),
-    Service("video", "🎬", "Video", "Short video clips from a one-line description.", "videos"),
-    Service("audio", "🎙️", "Audio", "Turn a few lines of text into a natural voice clip.", "audio clips"),
+            "company reports", next=True, short="SEC filings and insiders", example="$TSLA how much cash do they have?"),
+    Service("images", "🎨", "Images", "Describe a picture in one line and it arrives in the chat.", "pictures",
+            short="text to picture", example="A kiwi bird surfing at sunset, watercolor"),
+    Service("video", "🎬", "Video", "Short silent video clips from a one-line description.", "videos",
+            short="text to a short clip", example="A red fox walking through fresh snow"),
+    Service("audio", "🎙️", "Audio", "Turn a few lines of text into a natural voice clip.", "audio clips",
+            short="text to voice", example="Good morning! The team call starts at ten."),
+    Service("transcribe", "📝", "Transcribe", "Send a voice message or an audio file and get the words back as text.", "transcripts",
+            short="voice to text", example="Forward any voice message"),
     Service("docs", "📄", "Documents", "Send a PDF, Word or text file and get a short summary and the key points, then ask about it.",
-            "documents"),
+            "documents", short="summary and questions", example="Send a PDF, then ask about it"),
     Service("account", "👤", "My Account", "Your Kiwi Passport, plan, usage and alerts."),
 )
 BY_KEY = {s.key: s for s in SERVICES}
@@ -61,10 +73,13 @@ HANDLERS: dict[str, str] = {
     "images": "app.kiwi.flows.submit",  # image.generate
     "audio": "app.kiwi.flows.submit",  # audio.tts
     "docs": "app.kiwi.flows.handle_document",  # doc.analyze (an uploaded PDF / DOCX / TXT)
+    "transcribe": "app.kiwi.flows.handle_document",  # audio.stt (a voice message or an audio file)
+    "research": "app.kiwi.flows.submit",  # research.deep
+    "video": "app.kiwi.flows.submit",  # video.generate
 }
 # The services that run as jobs on the customer worker, and the job kind of each (docs/kiwi/WORKER_CONTRACT.md).
 KINDS: dict[str, str] = {"ai": "ai.chat", "sec": "sec.research", "images": "image.generate", "audio": "audio.tts", "docs": "doc.analyze",
-                         "stocks": "stock.analyze"}
+                         "stocks": "stock.analyze", "transcribe": "audio.stt", "research": "research.deep", "video": "video.generate"}
 SERVICE_OF_KIND = {v: k for k, v in KINDS.items()}
 DEFAULT_STATUS = {k: ("available" if k in ("vpn", "account") else "soon") for k in BY_KEY}
 

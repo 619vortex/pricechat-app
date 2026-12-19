@@ -41,6 +41,7 @@ const EarnBakedPage = lazy(() => import("./gummy/EarnGummyPage").then((m) => ({ 
 const EarnGummyPage = lazy(() => import("./gummy/EarnGummyPage").then((m) => ({ default: m.EarnGummyPage })));
 const PredictionsPage = lazy(() => import("./website/predictions").then((m) => ({ default: m.PredictionsPage })));
 const LearnPage = lazy(() => import("./website/rewards").then((m) => ({ default: m.LearnPage })));
+const ServicesPage = lazy(() => import("./website/services").then((m) => ({ default: m.ServicesPage })));
 const VpnPage = lazy(() => import("./website/vpn").then((m) => ({ default: m.VpnPage })));
 const VpnDesktopPage = lazy(() => import("./website/vpnDesktop").then((m) => ({ default: m.VpnDesktopPage })));
 const VpnDevicesPage = lazy(() => import("./website/vpn").then((m) => ({ default: m.VpnDevicesPage })));
@@ -75,6 +76,7 @@ function PublicSite() {
         <Route path="earn/committee" element={<Navigate to="/earn" replace />} />
         <Route path="trading-bot" element={page(<TradingBotPage />)} />
         <Route path="learn" element={page(<LearnPage />)} />
+        <Route path="services" element={page(<ServicesPage />)} />
         <Route path="vpn" element={page(<VpnPage />)} />
         <Route path="vpn/privacy" element={page(<LegalPage kind="vpnprivacy" />)} />
         <Route path="vpn/terms" element={page(<LegalPage kind="vpnterms" />)} />

@@ -1,4 +1,5 @@
-"""Kiwi AI services in the bot's private chat (step 2, owner 2026-12-17): AI Assistant, Company Research, Images, Audio, Documents.
+"""Kiwi AI services in the bot's private chat (step 2, owner 2026-12-17): AI Assistant, Company Research, Images, Audio, Documents
+(2026-12-19: Stock Analysis, Transcribe, Deep Research, Video).
 
 Path: the person opens a service from the Kiwi Services menu (svc:o:<key>) -> the bot waits for their next private message or file (a
 short in-memory session) -> checks (private chat, Passport, allowance, one job in flight per kind, the worker online for that kind
@@ -29,6 +30,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -46,22 +48,28 @@ MAX_MESSAGE = 2000
 MAX_IMAGE = 400
 MAX_AUDIO = 600
 MAX_QUESTION = 300
+MAX_RESEARCH = 300
 MAX_DOC_QUESTION = 500
 MAX_DOC_QUESTIONS = 5  # free follow-up questions per document
 DOC_CONTEXT = 20_000  # characters of a document's text kept (in memory) for follow-up questions
 ACTION_EVERY = 4.5  # Telegram shows a chat action for about 5 s; the status message is checked this often
 TICK = 10.0  # the status message's clock is refreshed at most this often
-TRACK_FOR = 34 * 60.0  # the longest a status message is kept up to date (queue 5 min + paused for the owner 20 min + the longest lease,
-#                       doc.analyze 480 s)
-ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice", "docs": "typing", "stocks": "typing"}
-UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document", "stocks": "analysis"}
+TRACK_FOR = 51 * 60.0  # the longest a status message is kept up to date (queue, 20 min for a video + paused for the owner 20 min + the
+#                       longest lease, video.generate 600 s)
+ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice", "docs": "typing", "stocks": "typing",
+           "transcribe": "typing", "research": "typing", "video": "upload_video"}
+UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document", "stocks": "analysis",
+        "transcribe": "transcript", "research": "answer", "video": "video"}
 MENU_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
 RESULT_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:m"}]  # under a result: a new menu card, the result stays
 NEW_CHAT = {"text": "🆕 New chat", "callback_data": "svc:new:ai"}
 NEW_DOC = {"text": "📄 New document", "callback_data": "svc:new:docs"}
+NEW_RESEARCH = {"text": "🔎 New question", "callback_data": "svc:new:research"}
 NEW_STOCK = {"text": "🔎 Another company", "callback_data": "svc:new:stocks"}
 WORKING = {"ai": "Thinking…", "sec": "Reading the SEC filings…", "images": "Painting your picture…",
-           "audio": "Recording your clip…", "docs": "Reading your document…", "stocks": "Going through the filings…"}
+           "audio": "Recording your clip…", "docs": "Reading your document…", "stocks": "Going through the filings…",
+           "transcribe": "Listening…", "research": "Searching and reading… this takes a minute or two.",
+           "video": "Filming your clip… this takes a few minutes."}
 UNAVAILABLE = "⏳ {name} is temporarily offline. Please try again in a few minutes. Nothing was used from your allowance."
 NOTHING_USED = "Nothing was used from your allowance."
 SORRY = {
@@ -73,6 +81,8 @@ SORRY = {
     "too_long": "📄 That document is too long for me (over {pages} pages or too much text). Try a shorter one.",
     "unsupported_format": "📄 I couldn't read that file. Send a PDF, Word (.docx) or .txt file.",
     "empty_doc": "📄 I couldn't find any text in that file. Scanned pages (pictures of text) aren't supported yet.",
+    "no_speech": "🔇 I couldn't hear any speech in that recording.",
+    "source_error": "🔎 I couldn't find enough to answer that well. Try other words, or a more specific question.",
     "bad_file": "😓 Sorry, something went wrong with the result. Please try again.",
     "unavailable": "😓 Sorry, {name} is busy right now. Please try again in a few minutes.",
 }
@@ -91,11 +101,19 @@ INTRO = {
     "audio": "🎙️ <b>Audio</b>\nSend some text (up to 600 characters) and get it back as a natural voice message.",
     "docs": "📄 <b>Documents</b>\nSend a PDF, Word (.docx) or .txt file, up to 10 MB and 40 pages.\nYou'll get a short summary and "
             "the key points, then you can ask me about it.\n🔒 The file is deleted once your summary is ready.",
+    "transcribe": "📝 <b>Transcribe</b>\nSend or forward a voice message or an audio file (MP3, M4A, WAV, OGG) and get the words as text. Many "
+                  "languages, up to 10 minutes and 19 MB.\n🔒 The recording is deleted once your text is ready.",
+    "research": "🔎 <b>Deep Research</b>\nAsk one question. I search, read several pages and answer with numbered sources you can open. It takes a "
+                "minute or two.\nI look in research papers and a small index of web pages, not the whole web, today's news or live prices.",
+    "video": "🎬 <b>Video</b>\nDescribe one scene in a line and I'll make a short silent clip. It takes a few minutes.\nNo real people, nothing "
+             "adult, violent or hateful.",
 }
 EXAMPLES: dict[str, tuple[str, ...]] = {
     "ai": ("Explain the Bitcoin halving in simple words", "Write a friendly reminder to a client who hasn't paid"),
     "images": ("A kiwi bird surfing at sunset, watercolor", "A cozy cabin in snowy mountains at night, digital art"),
     "audio": ("Good morning! Here's a quick reminder: the team call starts at ten.",),
+    "research": ("What does research say about coffee and sleep?", "How do proof of work and proof of stake differ?"),
+    "video": ("A red fox walking through fresh snow in a pine forest", "Waves rolling onto a beach at sunset, seen from above"),
 }
 DOC_TYPES = {"pdf": "application/pdf", "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
              "txt": "text/plain"}
@@ -396,12 +414,15 @@ def buttons(service: str, result: bool = False) -> list[list[dict[str, str]]]:
     back = RESULT_BACK if result else MENU_BACK
     if not result:
         return [back]
-    extra = {"ai": NEW_CHAT, "docs": NEW_DOC, "stocks": NEW_STOCK, "images": {"text": "🔁 Another one", "callback_data": "svc:r:images"}}.get(service)
+    extra = {"ai": NEW_CHAT, "docs": NEW_DOC, "stocks": NEW_STOCK, "images": {"text": "🔁 Another one", "callback_data": "svc:r:images"},
+             "research": NEW_RESEARCH}.get(service)
     return [[extra], back] if extra else [back]
 
 
 def retry_buttons(service: str) -> list[list[dict[str, str]]]:
     """Under a failed, expired or cancelled job: Try again (the same input; a document has to be sent again) and the way back."""
+    if service == "transcribe":  # the recording is gone: the person sends it again, the service is still open
+        return [RESULT_BACK]
     again = NEW_DOC if service == "docs" else {"text": "🔁 Try again", "callback_data": f"svc:r:{service}"}
     return [[again], RESULT_BACK]
 
@@ -533,17 +554,25 @@ async def handle_text(db: Session, client: Any, chat_id: int, uid: int, text: st
             await client.send_message(chat_id, "📊 Send a ticker or a company name, e.g. <code>AAPL</code> or <code>Coca-Cola</code>.", html=True)
             return True
         data = got
-    elif key == "images":
+    elif key == "transcribe":
+        await client.send_message(chat_id, "📝 Send or forward a voice message or an audio file, and I'll write down what is said.")
+        return True
+    elif key == "research":
+        if not 4 <= len(text) <= MAX_RESEARCH:
+            await client.send_message(chat_id, f"🔎 Please ask one question of 4 to {MAX_RESEARCH} characters.")
+            return True
+        data = {"question": text}
+    elif key in ("images", "video"):
         if len(text) > MAX_IMAGE:
             await client.send_message(chat_id, f"✂️ Please keep the description under {MAX_IMAGE} characters.")
             return True
         if unsafe_image(text):
             ledger.consume(db, member, key, 1, UNIT[key], "blocked", tg_user_id=uid, meta={"reason": "input_filter"})
             db.commit()
-            await client.send_message(chat_id, "🙅 I can't make that picture: no real people, nothing adult, violent or hateful, "
+            await client.send_message(chat_id, f"🙅 I can't make that {'picture' if key == 'images' else 'clip'}: no real people, nothing adult, violent or hateful, "
                                                "and no children. Try a different description.", buttons(key, True))
             return True
-        data = {"prompt": text, "size": "1024x1024"}
+        data = {"prompt": text, "size": "1024x1024"} if key == "images" else {"prompt": text}
     elif key == "docs":
         if sess.doc is None:
             await client.send_message(chat_id, "📄 Send me a file first: a PDF, Word (.docx) or .txt document, as a file.")
@@ -625,7 +654,7 @@ async def submit(db: Session, client: Any, chat_id: int, uid: int, member_id: in
     return job
 
 
-TEST_SERVICES = ("ai", "sec", "docs", "stocks", "audio", "images")
+TEST_SERVICES = ("ai", "sec", "docs", "stocks", "audio", "images", "transcribe", "research", "video")
 
 
 async def owner_test(db: Session, client: Any, key: str, text: str) -> dict[str, Any]:
@@ -673,10 +702,17 @@ async def owner_test(db: Session, client: Any, key: str, text: str) -> dict[str,
         if not text or len(text) > MAX_AUDIO:
             raise ValueError(f"Write a text of 1 to {MAX_AUDIO} characters.")
         data = {"text": text, "voice": "default"}
-    elif key == "images":
+    elif key == "transcribe":  # a short clip that ships with the code ("Hello, this is Kiwi...")
+        file, mime = TEST_CLIP.read_bytes(), AUDIO_TYPES["ogg"]
+        data = {"filename": "admin-test.ogg"}
+    elif key == "research":
+        if not 4 <= len(text) <= MAX_RESEARCH:
+            raise ValueError(f"Write one question of 4 to {MAX_RESEARCH} characters.")
+        data = {"question": text}
+    elif key in ("images", "video"):
         if not text or len(text) > MAX_IMAGE or unsafe_image(text):
-            raise ValueError(f"Describe a picture in 1 to {MAX_IMAGE} characters: no real people, nothing adult, violent or hateful, no children.")
-        data = {"prompt": text, "size": "1024x1024"}
+            raise ValueError(f"Describe it in 1 to {MAX_IMAGE} characters: no real people, nothing adult, violent or hateful, no children.")
+        data = {"prompt": text, "size": "1024x1024"} if key == "images" else {"prompt": text}
     else:  # docs: the text is the document (a .txt file), as if it had been sent as a file
         file = text.encode("utf-8")
         if not text or len(file) > jobs.MAX_DOC or not doc_bytes_ok("txt", file):
@@ -738,6 +774,9 @@ async def handle_document(db: Session, client: Any, chat_id: int, uid: int, docu
     sess, member = got
     if member is None:
         return True
+    if sess.service == "transcribe":
+        await _recording(db, client, chat_id, uid, member, document)
+        return True
     if sess.service != "docs":
         s = registry.BY_KEY[sess.service]
         await client.send_message(chat_id, f"📄 {htmlmod.escape(s.name)} doesn't read files. For documents, open "
@@ -770,6 +809,48 @@ async def handle_document(db: Session, client: Any, chat_id: int, uid: int, docu
     if job is not None:
         sess.doc, sess.history = None, []  # a new document: the old one's text and questions are forgotten
     return True
+
+
+AUDIO_TYPES = {"ogg": "audio/ogg", "mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4", "flac": "audio/flac"}
+TEST_CLIP = Path(__file__).resolve().parent / "assets" / "test-clip.ogg"
+
+
+def audio_format(b: bytes) -> str | None:
+    """ogg | mp3 | wav | m4a | flac from the file's first bytes (its name and declared type aren't trusted); None = something else."""
+    if b[:4] == b"OggS":
+        return "ogg"
+    if b[:4] == b"RIFF" and b[8:12] == b"WAVE":
+        return "wav"
+    if b[4:8] == b"ftyp":
+        return "m4a"
+    if b[:4] == b"fLaC":
+        return "flac"
+    if b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and (b[1] & 0xE6) in (0xE2, 0xE6)):
+        return "mp3"
+    return None
+
+
+async def _recording(db: Session, client: Any, chat_id: int, uid: int, member: Any, document: tuple[str, str, str, int]) -> None:
+    """A voice message or an audio file in Transcribe: checked, downloaded, queued as audio.stt."""
+    file_id, name, _, size = document
+    if size > jobs.MAX_AUDIO_IN:
+        await client.send_message(chat_id, f"📝 That recording is {size / 1024 / 1024:.1f} MB. The limit is {jobs.MAX_AUDIO_IN // (1024 * 1024)} MB.")
+        return
+    if jobs.in_flight(db, uid, registry.KINDS["transcribe"]):  # before the download: one at a time
+        await client.send_message(chat_id, "⏳ Still working on your last one: one moment, please.")
+        return
+    try:
+        blob = await client.download_file(file_id, jobs.MAX_AUDIO_IN)
+    except Exception as e:  # noqa: BLE001 - gone, or Telegram unreachable
+        logger.warning("Kiwi: recording not downloaded (%s)", type(e).__name__)
+        await client.send_message(chat_id, "😓 I couldn't download that recording. Please send it again.")
+        return
+    fmt = audio_format(blob)
+    if fmt is None:
+        await client.send_message(chat_id, "📝 I can read voice messages and MP3, M4A, WAV, OGG or FLAC files. Please send one of those.")
+        return
+    await queue(db, client, chat_id, uid, member, "transcribe", {"filename": safe_name(name, fmt) if name else "voice message"}, file=blob,
+                mime=AUDIO_TYPES[fmt])
 
 
 def remember_context(job: KiwiJob, meta: dict[str, Any]) -> None:
@@ -932,6 +1013,8 @@ def _mime_ok(kind: str, blob: bytes | None) -> str | None:
             return "audio/mpeg"
         if blob[:4] == b"RIFF":
             return "audio/wav"
+    if kind == "video.generate" and blob[4:8] == b"ftyp":
+        return "video/mp4"
     return None
 
 
@@ -956,10 +1039,11 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
     ok = job.status == "done"
     text = job.output or ""
     blob = job.file
-    mime = _mime_ok(job.kind, blob) if job.kind in ("image.generate", "audio.tts") else None
-    if ok and job.kind in ("image.generate", "audio.tts") and mime is None:
+    makes_file = job.kind in ("image.generate", "audio.tts", "video.generate")
+    mime = _mime_ok(job.kind, blob) if makes_file else None
+    if ok and makes_file and mime is None:
         ok, job.status, job.error = False, "failed", "bad_file"
-    if ok and job.kind in ("ai.chat", "sec.research", "doc.analyze", "stock.analyze") and not text.strip():
+    if ok and not makes_file and not text.strip():
         ok, job.status, job.error = False, "failed", "empty"
     ask = job.kind == "doc.analyze" and (job.input or {}).get("mode") == "ask"
     units = 0 if ask else sec_units(job.input) if job.kind == "sec.research" else 1  # SEC follow-up sections are free
@@ -980,7 +1064,9 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
         await _drop(client, chat, job.status_msg_id)
         if not ok:
             await client.send_message(chat, htmlmod.escape(_sorry(job, name)), kb, html=True)
-        elif job.kind == "ai.chat":  # the contract's Telegram-HTML subset (<b>, <i>, <a href>); the rest escaped
+        elif job.kind == "audio.stt":
+            await _send_text(client, chat, f"📝 <b>Your transcript</b>\n\n{clean_html(text)}", foot, kb)
+        elif job.kind in ("ai.chat", "research.deep"):  # the contract's Telegram-HTML subset (<b>, <i>, <a href>); the rest escaped
             await _send_text(client, chat, clean_html(text), foot, kb)
         elif job.kind == "sec.research":  # the report, its chart (if any) and the follow-up buttons
             await _send_sec(db, client, job, text, foot)
@@ -999,6 +1085,8 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
             caption = (clean_html(text)[:700] + foot) if text.strip() else foot.strip()
             if job.kind == "image.generate":
                 await client.send_photo(chat, blob, caption, kb, html=True)
+            elif job.kind == "video.generate":
+                await client.send_video(chat, blob, caption, kb, html=True)
             elif mime == "audio/ogg":
                 await client.send_voice(chat, blob, caption, kb, html=True)
             else:

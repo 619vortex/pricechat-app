@@ -3,6 +3,7 @@ caption), edited in place. Callbacks "svc:*" (64 bytes at most):
 
   svc:menu          the menu                       svc:o:<key>   open a service (KiwiVPN: its dashboard; others: Coming Soon)
   svc:n:<key>       Notify me on / off             svc:acct      My Account          svc:hist   Usage history
+  svc:help          Examples and limits
   svc:act           activate (group check + Passport, the same path as Kiwi VPN)          svc:plus   "Tell me about Kiwi Plus"
   svc:new:ai        AI Assistant: a new chat (forgets the conversation)      svc:m   the menu, from under a result (kept)
   svc:new:docs      Documents: a new document (forgets the last one)         svc:ex:<key>:<i>   send example i of a service
@@ -79,30 +80,58 @@ def _notified(db: Session, uid: int) -> set[str]:
 # --- screens -------------------------------------------------------------------------------------------------------------
 
 
-def _names(keys: list[str]) -> str:
-    return ", ".join(registry.BY_KEY[k].name for k in keys)
+def limit_of(db: Session, key: str) -> str:
+    """"10 a day", "50 GB a month"."""
+    if key == "vpn":
+        from app.vpn import tg as vpn_tg
+
+        return f"{vpn_tg.cap_gb(db)} GB a month"
+    return ledger.limit_text(db, key)
+
+
+def _line(db: Session, key: str, limits: bool) -> str:
+    s = registry.BY_KEY[key]
+    n = limit_of(db, key) if limits else ""
+    return f"{s.emoji} <b>{escape(s.name)}</b>: {escape(s.short)}" + (f" · {n}" if n else "")
+
+
+def help_screen(db: Session, uid: int) -> Screen:
+    """Examples and limits: for each service that works for this person, what to send and how much a day."""
+    lines = ["📖 <b>Examples and limits</b>", "Free for Price Chat members. Limits reset at 00:00 UTC. A request that fails uses nothing."]
+    for k in registry.TOOLS:
+        if usable(db, k, uid):
+            s = registry.BY_KEY[k]
+            lines += ["", f"{s.emoji} <b>{escape(s.name)}</b> · {limit_of(db, k)}", f"<i>{escape(s.example)}</i>"]
+    if len(lines) == 2:
+        lines += ["", "Nothing is open yet."]
+    return "Examples and limits", "What to send, and how much", "\n".join(lines), [MENU_BACK]
 
 
 def menu_screen(db: Session, uid: int) -> Screen:
     ready = [k for k in registry.TOOLS if usable(db, k, uid)]
     later = [k for k in registry.TOOLS if k not in ready]
     btn = [{"text": registry.label(k, "available" if k in ready else "soon"), "callback_data": f"svc:o:{k}"} for k in ready + later]
-    kb = [btn[i:i + 2] for i in range(0, len(btn), 2)] + [[{"text": "👤 My Account", "callback_data": "svc:acct"}]]
+    kb = [btn[i:i + 2] for i in range(0, len(btn), 2)] + [[
+        {"text": "📖 Examples and limits", "callback_data": "svc:help"}, {"text": "👤 My Account", "callback_data": "svc:acct"}]]
     return ("Kiwi Services", "One account · Price Chat members",
-            "🥝 <b>Kiwi Services</b>\nUseful tools, right here in Telegram. Your Telegram is your account.\n"
-            + (f"\n🟢 <b>Available</b>: {_names(ready)}" if ready else "") + (f"\n🟡 <b>Upcoming</b>: {_names(later)}" if later else "")
-            + "\n\n" + ("Tap a green one to start. " if ready else "") + ("Tap a yellow one to hear when it opens." if later else ""), kb)
+            "🥝 <b>Kiwi Services</b>\nFree for Price Chat members. Your Telegram is your account.\n"
+            + ("\n🟢 <b>Available</b>\n" + "\n".join(_line(db, k, True) for k in ready) + "\n" if ready else "")
+            + ("\n🟡 <b>Upcoming</b>\n" + "\n".join(_line(db, k, False) for k in later) + "\n" if later else "")
+            + "\n" + ("Tap a green one to start. " if ready else "") + ("Tap a yellow one to hear when it opens." if later else ""), kb)
 
 
 def soon_screen(db: Session, key: str, uid: int) -> Screen:
     s = registry.BY_KEY[key]
     when = "🟡 Upcoming"
+    limit = limit_of(db, key)
     on = key in _notified(db, uid)
     lines = [f"{s.emoji} <b>{escape(s.name)}</b> · {when}", escape(s.line)]
     if s.next:
         lines.append("It's the next Kiwi service to open, for Price Chat members first.")
     else:
         lines.append("It opens to Price Chat members first.")
+    if limit and key != "vpn":
+        lines.append(f"Starting limit: {limit}.")
     lines.append("🔔 You'll get one message when it opens." if on else "Want a message when it's ready?")
     btn = {"text": "🔕 Stop the alert", "callback_data": f"svc:n:{key}"} if on else {"text": "🔔 Notify me", "callback_data": f"svc:n:{key}"}
     return s.name, "Upcoming", "\n".join(lines), [[btn], MENU_BACK]
@@ -307,7 +336,7 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
         from app.kiwi import flows
 
         screen = await flows.sec_button(db, client, chat_id, uid, parts[1:])
-    elif parts[0] == "new" and key in ("ai", "docs", "stocks") and usable(db, key, uid):
+    elif parts[0] == "new" and key in ("ai", "docs", "stocks", "research") and usable(db, key, uid):
         from app.kiwi import flows
 
         screen = flows.new_screen(db, uid, key)
@@ -317,6 +346,8 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
         screen = soon_screen(db, key, uid)
     elif parts[0] == "n" and key in registry.TOOLS:
         toast, screen = _toggle(db, uid, key)
+    elif parts[0] == "help":
+        screen = help_screen(db, uid)
     elif parts[0] == "acct":
         screen = account_screen(db, uid)
     elif parts[0] == "hist":

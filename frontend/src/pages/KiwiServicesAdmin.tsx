@@ -31,7 +31,7 @@ export type KiwiReport = {
   vpn: { month_gb: number; servers: { name?: string; bytes?: number }[]; cap_gb: number; cost_per_gb: number | null; connected_now: number };
   cost: { days: Record<string, number | string>[]; gpu_seconds_14d: number; has_data: boolean };
   limits: Record<string, Record<string, number>>;
-  promo: { funnel: { slot: string; posts: number; clicks: number; people: number; registered: number; first_use: number }[]; plus_interest: number };
+  promo: { posts?: { at: string; slot: string; mode: string; opened: number; activated: number }[]; funnel: { slot: string; posts: number; clicks: number; people: number; registered: number; first_use: number }[]; plus_interest: number };
   notify: Record<string, { waiting: number; sent: number }>;
   health: { service: string; name: string; status: string; built: boolean; state: string; up?: number; servers?: number }[];
   vortex: { customer_token_set: boolean; customer_online: boolean; public_on_owner_token: boolean };
@@ -331,6 +331,8 @@ export function funnelText(f: KiwiReport["promo"]["funnel"][number]): string {
   return `${f.posts} posts → ${f.clicks} clicks → ${f.registered} sign-ups → ${f.first_use} first use`;
 }
 
+export const slotName = (slot: string): string => (slot === "vpn" ? "KiwiVPN" : slot === "ai" ? "Kiwi AI" : "Explore Kiwi Services");
+
 function Settings({ s, onSaved }: { s: KiwiSettings; onSaved: () => void }) {
   const [err, setErr] = useState<unknown>(null);
   const [msg, setMsg] = useState("");
@@ -441,8 +443,11 @@ const TEST_SAMPLE: Record<string, string> = {
   stocks: "AAPL",
   audio: "Good morning! Here's a quick reminder: the team call starts at ten.",
   images: "A kiwi bird surfing at sunset, watercolor",
+  transcribe: "(a short clip is sent)",
+  research: "What does research say about coffee and sleep?",
+  video: "A red fox walking through fresh snow in a pine forest",
 };
-const TEST_NAME: Record<string, string> = { ai: "AI Assistant", sec: "Company Research", docs: "Documents", stocks: "Stock Analysis", audio: "Audio", images: "Images" };
+const TEST_NAME: Record<string, string> = { ai: "AI Assistant", sec: "Company Research", docs: "Documents", stocks: "Stock Analysis", audio: "Audio", images: "Images", transcribe: "Transcribe", research: "Deep Research", video: "Video" };
 
 export function TestRequestCard({ statuses, onSent }: { statuses: Record<string, string>; onSent: () => void }) {
   const [svc, setSvc] = useState("ai");
@@ -469,7 +474,7 @@ export function TestRequestCard({ statuses, onSent }: { statuses: Record<string,
             {Object.keys(TEST_NAME).map((k) => <option key={k} value={k}>{TEST_NAME[k]}{statuses[k] === "preview" || statuses[k] === "available" ? "" : " (closed)"}</option>)}
           </select>
         </label>
-        <label>{svc === "sec" || svc === "stocks" ? "Ticker or company" : svc === "docs" ? "Document text (sent as a .txt file)" : svc === "audio" ? "Text to read aloud" : svc === "images" ? "Picture description" : "Question"}
+        <label>{svc === "sec" || svc === "stocks" ? "Ticker or company" : svc === "docs" ? "Document text (sent as a .txt file)" : svc === "audio" ? "Text to read aloud" : svc === "images" || svc === "video" ? "Description" : svc === "transcribe" ? "A short recorded clip is sent; nothing to write" : "Question"}
           <textarea rows={svc === "sec" || svc === "stocks" ? 1 : 4} value={text} onChange={(e) => setText(e.target.value)} maxLength={20000} />
         </label>
         <div>
@@ -584,7 +589,13 @@ export function KiwiServicesAdminPage() {
             : <Empty>No data yet: no AI job has run.</Empty>}
         </Card>
         <Card title="Daily promo">
-          <ul>{d.promo.funnel.map((f) => <li key={f.slot}><b>{f.slot === "vpn" ? "KiwiVPN" : f.slot === "ai" ? "Kiwi AI" : "Explore Kiwi Services"}</b>: {funnelText(f)}</li>)}</ul>
+          <ul>{d.promo.funnel.map((f) => <li key={f.slot}><b>{slotName(f.slot)}</b>: {funnelText(f)}</li>)}</ul>
+          <h4>Posts that went out</h4>
+          {d.promo.posts?.length
+            ? <table className="table"><thead><tr><th>Posted (UTC)</th><th>About</th><th>Opened within 24 h</th><th>New accounts within 24 h</th></tr></thead>
+                <tbody>{d.promo.posts.map((p) => <tr key={p.at}><td>{p.at.slice(0, 16).replace("T", " ")}</td><td>{slotName(p.slot)}</td><td>{p.opened}</td><td>{p.activated}</td></tr>)}</tbody></table>
+            : <Empty>No promotion has gone out yet.</Empty>}
+          <p className="muted small">People, not taps. You, testers and review accounts are left out.</p>
         </Card>
         <Card title="Vortex customer channel">
           <p>Customer token: {d.vortex.customer_token_set ? "set" : "not set"} · worker {d.vortex.customer_online ? "online" : "not seen"} ·

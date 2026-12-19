@@ -79,6 +79,27 @@ def _funnel(db: Session, since: datetime, firsts: dict[int, datetime], first_use
     return out
 
 
+def promo_log(db: Session, since: datetime) -> list[dict[str, Any]]:
+    """Every promotion that really went out (the event is written after Telegram accepted it), newest first, with what followed in the
+    24 hours after it: people who opened Kiwi Services from a promotion, and members who activated an account. The owner, testers and
+    review seats are not counted."""
+    from app.vpn import launch
+
+    skip = {int(x) for x in launch.internal(db)["tg"]}
+    posts = list(db.execute(select(KiwiEvent.at, KiwiEvent.service, KiwiEvent.src).where(KiwiEvent.kind == "promo_post", KiwiEvent.at >= since)
+                            .order_by(KiwiEvent.at.desc())))
+    rows = [(k, _aware(at), int(u)) for k, at, u, src in db.execute(select(KiwiEvent.kind, KiwiEvent.at, KiwiEvent.tg_user_id, KiwiEvent.src).where(
+        KiwiEvent.kind.in_(("click", "registered")), KiwiEvent.at >= since, KiwiEvent.tg_user_id.is_not(None)))
+        if int(u) not in skip and (k == "registered" or src in ("promo", "ai"))]
+    out = []
+    for at, slot, mode in posts:
+        a = _aware(at)
+        after = [(k, u) for k, t, u in rows if a <= t < a + timedelta(days=1)]
+        out.append({"at": a.isoformat(), "slot": slot, "mode": mode, "opened": len({u for k, u in after if k == "click"}),
+                    "activated": len({u for k, u in after if k == "registered"})})
+    return out
+
+
 def report(db: Session, now: datetime | None = None) -> dict[str, Any]:
     from app.tradingos import assist
     from app.vpn import launch
@@ -166,7 +187,7 @@ def report(db: Session, now: datetime | None = None) -> dict[str, Any]:
         "cost": {"days": [{"day": d, **{k: round(v, 4) for k, v in per.items()}} for d, per in sorted(cost_days.items())],
                  "gpu_seconds_14d": round(gpu_total, 1), "has_data": bool(cost_days) or gpu_total > 0},
         "limits": {s: dict(v) for s, v in limits.items()},
-        "promo": {"funnel": _funnel(db, since, firsts, first_use), "plus_interest": int(db.scalar(
+        "promo": {"posts": promo_log(db, since), "funnel": _funnel(db, since, firsts, first_use), "plus_interest": int(db.scalar(
             select(func.count(func.distinct(KiwiEvent.tg_user_id))).where(KiwiEvent.kind == "plus_interest")) or 0)},
         "notify": notify,
         "health": health,

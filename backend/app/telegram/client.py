@@ -243,6 +243,18 @@ class TelegramBotClient:
         ext = {"audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/ogg": "ogg"}.get(mime, "bin")
         return _sent(await self._call("sendAudio", data, files={"audio": (f"kiwi.{ext}", audio, mime)}))
 
+    async def send_video(self, chat_id: int | str, mp4: bytes, caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
+                         html: bool = False) -> dict[str, Any]:
+        """A short MP4 clip that plays in the chat (Kiwi Video)."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html), "supports_streaming": "true"}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        return _sent(await self._call("sendVideo", data, files={"video": ("kiwi.mp4", mp4, "video/mp4")}))
+
     async def send_document(self, chat_id: int | str, content: bytes, filename: str, caption: str = "", html: bool = False,
                             mime: str = "text/plain") -> dict[str, Any]:
         """A small generated file. Never a Kiwi VPN config: those hold a private key and go only through the one-time setup page

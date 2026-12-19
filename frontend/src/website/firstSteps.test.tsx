@@ -43,7 +43,7 @@ describe("one ecosystem nav", () => {
     const home = { predictions: true, trading_bot: true, categories: [], sections: { latest: true }, latest: [], trending: [], whats_it_worth: [],
                    originals: [], price_board: [], links: {} } as never;  // no videos yet: no Videos link
     const out = ecosystemLinks(home, { username: "kiwi" });
-    expect(out.map((l) => l.label)).toEqual(["Passport", "Predictions", "Earn", "VPN", "Leaderboard"]);
+    expect(out.map((l) => l.label)).toEqual(["Passport", "Predictions", "Earn", "VPN", "Services", "Leaderboard"]);
     expect(out.find((l) => l.label === "Leaderboard")!.menuOnly).toBe(true);
     expect(ecosystemLinks(home, null).map((l) => l.label)).not.toContain("VPN");  // a member perk
   });

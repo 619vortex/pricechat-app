@@ -34,6 +34,8 @@ WIPE_AFTER = timedelta(minutes=10)
 RETAIN = timedelta(days=90)  # numbers-only rows kept this long for Admin
 MAX_ATTEMPTS = 2  # one requeue after a lost lease, then failed
 MAX_FILE = 8 * 1024 * 1024
+MAX_AUDIO_IN = 19 * 1024 * 1024  # a recording to transcribe: Telegram lets a bot download files up to 20 MB
+FILE_KINDS = ("doc.analyze", "audio.stt")  # jobs that carry the person's own file to the worker
 MAX_DOC = 10 * 1024 * 1024  # an uploaded document (doc.analyze): kept in kiwi_jobs.file until the worker's result, then wiped
 PEAK_DAYS = 30  # daily GPU-memory peaks (from heartbeats) kept for Admin
 MAX_WAIT = 25  # long-poll seconds
@@ -45,6 +47,9 @@ LIMITS: dict[str, dict[str, int]] = {
     "image.generate": {"timeout_s": 150},
     "audio.tts": {"timeout_s": 120},
     "stock.analyze": {"timeout_s": 180, "max_tokens": 400},
+    "audio.stt": {"timeout_s": 240, "max_seconds": 600},
+    "research.deep": {"timeout_s": 300},
+    "video.generate": {"timeout_s": 600},
     # doc.analyze: 420 s for the worker's map-reduce (parts of ~6000 characters in the shared model's default context: a
     # 60,000-character document is ~10 note calls + a reduce + the summary). To be measured on the Spark.
     "doc.analyze": {"timeout_s": 420, "max_tokens": 900, "max_pages": 40, "max_chars": 60000},
@@ -221,7 +226,10 @@ def create(db: Session, service: str, member_id: int | None, tg_user_id: int, ch
 
 # The most requests that may wait per kind: what the Spark can answer before they would expire (QUEUE_MAX). Past it a new request is told
 # "busy" at once, instead of waiting five minutes for nothing.
-MAX_WAITING = {"ai.chat": 25, "sec.research": 20, "image.generate": 5, "audio.tts": 15, "doc.analyze": 5, "stock.analyze": 15}
+MAX_WAITING = {"ai.chat": 25, "sec.research": 20, "image.generate": 5, "audio.tts": 15, "doc.analyze": 5, "stock.analyze": 15,
+               "audio.stt": 10, "research.deep": 4, "video.generate": 2}
+# A clip takes minutes and the Spark makes one at a time: the next in line may wait longer than QUEUE_MAX.
+QUEUE_MAX_KIND = {"video.generate": timedelta(minutes=20), "image.generate": timedelta(minutes=10)}
 
 
 def full(db: Session, kind: str) -> bool:
@@ -266,7 +274,7 @@ def expire_stale(db: Session, now: datetime | None = None) -> list[KiwiJob]:
             if now <= deadline:
                 continue
             j.error = "unavailable"
-        elif _aware(j.created_at) < now - QUEUE_MAX:
+        elif _aware(j.created_at) < now - QUEUE_MAX_KIND.get(j.kind, QUEUE_MAX):
             j.error = "no_worker"
         else:
             continue
@@ -297,7 +305,7 @@ def claim_one(db: Session, worker_id: str, kinds: list[str], now: datetime | Non
             db.flush()
             db.refresh(job)
             out = {"id": job.id, "kind": job.kind, "lease_s": lease_s(job.kind), "input": job.input or {}, "limits": dict(LIMITS[job.kind])}
-            if job.kind == "doc.analyze" and job.file:  # the upload: fetched by the lease holder (GET /jobs/{id}/input)
+            if job.kind in FILE_KINDS and job.file:  # the upload: fetched by the lease holder (GET /jobs/{id}/input)
                 out["file"] = {"url": f"/api/kiwi/worker/jobs/{job.id}/input", "bytes": len(job.file), "mime": job.file_mime}
             return out
     return None
@@ -307,7 +315,7 @@ def job_input(db: Session, job_id: str, worker_id: str, now: datetime | None = N
     """An uploaded document, for the worker that holds the job's lease (and only while it does). NotFound otherwise."""
     now = now or utcnow()
     job = db.get(KiwiJob, job_id) if isinstance(job_id, str) and len(job_id) <= 36 else None
-    if (job is None or job.kind != "doc.analyze" or job.status != "leased" or not job.file or not worker_id
+    if (job is None or job.kind not in FILE_KINDS or job.status != "leased" or not job.file or not worker_id
             or job.worker_id != worker_id[:64] or (job.lease_until is not None and _aware(job.lease_until) < now)):
         raise NotFound(job_id)
     return job.file, job.file_mime or "application/octet-stream"

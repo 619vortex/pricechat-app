@@ -20,6 +20,19 @@ from app.kiwi import admin, flows, ledger, registry
 router = APIRouter(tags=["kiwi-services"])
 
 
+@router.get("/kiwi/services")
+def kiwi_public(db: DbSession) -> dict[str, Any]:
+    """Public, for the website's Services page: each service, whether it is open to everyone now, its free limit and an example. A
+    service in preview reads "upcoming". Nothing about members, the worker or the queue."""
+    from app.kiwi import tg
+
+    live = registry.mode() == "live"
+    st = registry.statuses(db) if live else {}
+    return {"services": [{"key": s.key, "emoji": s.emoji, "name": s.name, "line": s.line, "example": s.example, "limit": tg.limit_of(db, s.key),
+                          "open": st.get(s.key) == "available"} for s in registry.SERVICES if s.key != "account"],
+            "open_url": tg.start_url(db, "web") if live else None}
+
+
 @router.get("/kiwi/admin")
 def kiwi_admin(db: DbSession) -> dict[str, Any]:
     out = admin.report(db)
@@ -69,7 +82,7 @@ def kiwi_settings(payload: KiwiSettingsIn, db: DbSession) -> dict[str, Any]:
 
 
 class KiwiTestIn(StrictInput):
-    service: str = Field(..., pattern="^(ai|sec|docs)$")
+    service: str = Field(..., pattern="^(" + "|".join(flows.TEST_SERVICES) + ")$")
     text: str = Field(..., min_length=1, max_length=20_000)
 
 
