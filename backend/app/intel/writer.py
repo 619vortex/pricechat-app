@@ -20,7 +20,6 @@ compared. Nothing here publishes.
 
 from __future__ import annotations
 
-import json
 import re
 from datetime import date, datetime, timezone
 from typing import Any
@@ -28,9 +27,11 @@ from typing import Any
 from app.growth import factcheck as FC
 from app.growth import fmt
 from app.growth import gate
+from app.growth import sources as src
 from app.growth.findings import Finding, chart, n
+from app.intel.tools_adapter import ev_meta
 
-PROMPT_VERSION = "write-1"
+PROMPT_VERSION = "write-2"
 MAX_HEADLINE = 110
 MAX_TEXT = gate.MAX_LEN
 PLACE = re.compile(r"\{([a-z][a-z0-9_]{0,30})\}")  # the Finding's own pattern (growth.findings.PLACEHOLDER): what validates is what fills
@@ -53,7 +54,13 @@ SYSTEM = (
     "- Don't explain or editorialise ('this is unusual because', 'driven by', 'this compares'): state the facts and let them speak.\n"
     "- Each figure appears ONCE in the whole post: the headline carries the most striking one, the body adds what the headline does not.\n"
     "- Write like a sharp financial journalist: company and market names, never tickers; the measure the fact names (revenue is not "
-    "profit, 'earns' means profit); no labels like 'the period ended'. For a direction, prefer the {id_abs} version with rose / fell.\n"
+    "profit: a company 'earns' profit and 'takes in' revenue); always say WHICH measure a company figure is; no labels like 'the period "
+    "ended'. For a direction, prefer the {id_abs} version with rose / fell.\n"
+    "- Each date or period appears ONCE too. Never comment on the figures ('this result', 'the single period', 'the gap has'): say what "
+    "happened. A ratio reads '{ratio} as much as', never '{ratio} more than' or '{ratio} of'.\n"
+    "- CONNECTIONS lists how related markets moved over the same window. They are measured co-movement or divergence, never a cause: "
+    "'{cname} fell {cpct} the same day' is right; 'dragged down by', 'lifted', 'spilled over' are refused. Say two markets diverged or "
+    "moved together only where CONNECTIONS says so, with that market's figure in the same sentence.\n"
     "- Use only facts that say something. The headline carries the single most surprising true thing; the body (one to three sentences) "
     "says why it is unusual (its own history), what moved with it or did not, and what the primary sources show.\n"
     "- The cause: if CATALYST says verified, you may name it only through its placeholder {catalyst}. If it says none confirmed, never "
@@ -78,12 +85,17 @@ def schema() -> dict[str, Any]:
 # --- the facts table -------------------------------------------------------------------------------------------------------------------
 
 LABEL = {"pct": "the move", "change_pct": "change over the window read", "z": "times the market's typical daily move (size against its "
-         "own last 90 days)", "share": "share of past days with a bigger move", "price": "price", "last": "latest value", "level": "level"}
+         "own last 90 days)", "share": "share of past days with a bigger move", "price": "price", "last": "latest value", "level": "level",
+         "bp": "change in the yield over the same window", "same": "share of recent windows in which it moved the same way as the market in question"}
 
 
 def _written(name: str, value: float, source: str) -> str:
     if name in ("pct", "change_pct"):
         return fmt.pct(value, signed=True)
+    if name == "bp":
+        return f"{'+' if value > 0 else fmt.MINUS if value < 0 else ''}{abs(value):.0f} basis point" + ("" if round(abs(value)) == 1 else "s")
+    if name == "same":
+        return f"{value:.0f}%"
     if name == "z":
         return f"{abs(value):.1f}"
     if name == "share":
@@ -96,39 +108,82 @@ def _written(name: str, value: float, source: str) -> str:
 
 
 def _series_name(key: str) -> str:
-    from app.intel.investigate import SERIES_NAME
+    from app.intel.investigate import related_name
 
-    sk = ":".join(key.split(":")[:2])
-    got = SERIES_NAME.get(sk) or SERIES_NAME.get(key)
-    return (got[0] if isinstance(got, (tuple, list)) else got) if got else key
+    return related_name(key)
+
+
+def known_names() -> dict[str, str]:
+    """Ticker -> the name a reader knows, from the tables the detectors and the market lane already use (a ticker that IS the name, like
+    AMD or XRP, is left out)."""
+    from app.growth.detectors.common import NAMES
+    from app.growth.detectors.primary import SHORT
+    from app.newsdesk import marketlane as ml
+
+    out = {**NAMES, **SHORT}
+    out.update({k: i.name for k, i in ml.INSTRUMENTS.items() if i.cls in ("stocks", "crypto") and k not in out and k != "SPX"})
+    return {k: v for k, v in out.items() if v.upper() != k and "(" not in v}
+
+
+def subject_name(t: dict[str, Any]) -> str:
+    """What {name} may say: the trigger's own name, with a ticker turned into the company's or market's name. "" for a subject that is an
+    internal key (AVGO-INTC, ecb:EXR..., us-prices): the model is not offered one."""
+    from app.growth.detectors import market as M
+
+    raw = str(t.get("name") or t.get("subject") or "")
+    if raw in M.MARKETS:
+        return str(M.MARKETS[raw][0])
+    got = known_names().get(raw)
+    if got:
+        return got
+    return raw if t.get("name") else ("" if re.search(r"[-:/]", raw) else raw)
+
+
+TICKER_IN_LABEL = re.compile(r"\b[A-Z]{2,5}\b")
+
+
+def _means(label: str, names: dict[str, str]) -> str:
+    """A fact's label as the model reads it: names for tickers, plain words for the detectors' own shorthand."""
+    return TICKER_IN_LABEL.sub(lambda m: names.get(m.group(0), m.group(0)), label).replace(" rnd,", " research and development spending,")
 
 
 def facts(t: dict[str, Any], ev: list[Any], base: Finding | None) -> tuple[dict[str, dict[str, Any]], dict[str, str], list[dict[str, str]]]:
     """(numbers, words, table). numbers / words are the Finding's; table is what the model sees: id, how it reads, what it means."""
     numbers: dict[str, dict[str, Any]] = dict(base.numbers) if base else {}
     words: dict[str, str] = dict(base.words) if base else {}
-    words.setdefault("name", str(t.get("name") or t.get("subject") or ""))
+    if "name" not in words and subject_name(t):
+        words["name"] = subject_name(t)
+    if base and "span" not in words and any(re.search(r"\bone quarter\b", x) for x in base.templates):
+        words["span"] = "one quarter"  # the model may not type "quarter" (a number word), and the figure misleads without it
     covered = {round(float(v["value"]), 6) for v in numbers.values() if isinstance(v.get("value"), (int, float)) and v.get("check")}
     for e in ev:
         if e.kind != "number" or e.value is None or not e.recipe:
             continue
-        try:
-            name = json.loads(e.why or "{}").get("name") or ""
-        except json.JSONDecodeError:
-            name = ""
+        m = ev_meta(e)
+        name = str(m.get("name") or "")
+        skey = e.claim.split(": ")[0]
+        if skey.startswith("fred:DGS") and name in ("pct", "change_pct") or skey.startswith("cot:") and name == "change_pct":
+            continue  # the percent change OF a yield, or of a net position that can change sign, reads as something it is not
         if round(float(e.value), 6) in covered:
             continue
         key = f"e{e.id}"
-        what = _series_name(e.claim.split(": ")[0])
-        numbers[key] = FC.checked(n(e.value, _written(name, float(e.value), e.source_key), f"{what}: {LABEL.get(name, name)}"), e.recipe)
+        what = _series_name(skey)
+        lab = LABEL.get(name, name)
+        if name == "change_pct" and skey.startswith(("fred:", "ecb:", "bls:", "eia:")):
+            lab = "change from the reading just before it only (not over any longer period)"
+        numbers[key] = {**FC.checked(n(e.value, _written(name, float(e.value), e.source_key), f"{what}: {lab}"), e.recipe), "source": e.source_key}
+        rel = (m.get("stats") or {}).get("rel")
+        if rel:
+            numbers[key]["relation"] = rel
         covered.add(round(float(e.value), 6))
     for k, v in list(numbers.items()):
         txt = str(v.get("text") or "")
         if txt[:1] in "+-\u2212" and re.search(r"\d", txt) and not FC.is_label(v):
             numbers[f"{k}_abs"] = {**v, "text": txt[1:], "label": f"{v.get('label', '')} (without its sign: the words must give the direction)"}
     table = []
+    names = known_names()
     for k, v in numbers.items():
-        table.append({"id": k, "reads": str(v["text"]), "means": str(v.get("label") or "")})
+        table.append({"id": k, "reads": str(v["text"]), "means": _means(str(v.get("label") or ""), names)})
     for k, v in words.items():
         if k not in ("catalyst",) and not re.search(r"\d", str(v)):
             table.append({"id": k, "reads": str(v), "means": "a name or word you may use"})
@@ -143,10 +198,7 @@ def allowed_comparatives(base: Finding | None, ev: list[Any]) -> list[str]:
         for tpl in base.templates:
             out |= {c.lower() for c in gate.COMPARATIVES.findall(base.fill(tpl))}
     for e in ev:
-        try:
-            st = (json.loads(e.why or "{}").get("stats") or {}) if e.kind == "number" else {}
-        except json.JSONDecodeError:
-            st = {}
+        st = (ev_meta(e).get("stats") or {}) if e.kind == "number" else {}
         if st.get("since") or st.get("history_from"):
             out.add("biggest")
     return sorted(out)
@@ -168,10 +220,11 @@ def payload(case: Any, ev: list[Any], base: Finding | None, base_text: str = "",
     leads = [e.claim for e in ev if e.kind in ("filing", "release") and e.role in ("catalyst", "context")][:6]
     user = "\n".join([
         f"QUESTION: {case.question}",
-        f"MARKET / SUBJECT: {words.get('name')} ({t.get('kind')}, {t.get('detector')})",
+        f"MARKET / SUBJECT: {words.get('name') or (base.headline if base else t.get('subject'))} ({t.get('kind')}, {t.get('detector')})",
         f"HYPOTHESES: {hyps}",
         f"CATALYST: {catline}",
         "PRIMARY-SOURCE ITEMS READ: " + (" | ".join(leads) if leads else "none"),
+        "CONNECTIONS (same window, measured; never a cause): " + (connections_line(ev) or "none measured"),
         "ALLOWED COMPARATIVES: " + (", ".join(comps) if comps else "none"),
         "FACTS (use as {id}):",
         *[f"  {{{r['id']}}} reads \"{r['reads']}\": {r['means']}" for r in table],
@@ -191,12 +244,101 @@ def payload(case: Any, ev: list[Any], base: Finding | None, base_text: str = "",
 # --- validation ------------------------------------------------------------------------------------------------------------------------
 
 
+def connections_line(ev: list[Any]) -> str:
+    from app.intel.investigate import connections, related_name
+
+    said = {"together": "moved the same way, as it usually does", "opposite": "moved the opposite way, as it usually does",
+            "diverged": "DIVERGED from its usual pattern", "unlinked": "no stable link: context only", "quiet": "barely moved for it",
+            "main_quiet": "moved while the market in question barely did"}
+    return "; ".join(f"{related_name(c['key'])} {said[c['rel']]}" for c in connections(ev) if c["rel"] in said)
+
+
 STAT_CAUSE = re.compile(r"\b(catalyst|official release|company filing|filing explains|release explains|no release)\b", re.I)
-META = re.compile(r"\b(this compares|the (single )?period (ended|to)|this (shows|means|marks|is notable)|it is worth)\b", re.I)
+# commentary about the figures instead of the story. Placeholders are blanked before this runs: "The {qend} figure is" reads "The   figure is"
+META = re.compile(r"\b(this compares|the (single )?period (ended|to)|this (shows|means|marks|is notable)|it is worth|"
+                  r"this (single |one )?(period|result|statistic|figure|comparison|number|total)|"
+                  r"the (single )?\s*(period|figure|result|statistic)(?='s\b|\s+(is|was|stands|exceeds|generated|earned|covers|beats|tops|hit)\b))", re.I)
+EARN = re.compile(r"\bearn(s|ed|ing)?\b", re.I)
+MEASURES = (("profit", re.compile(r"\b(profits?|net income|earnings)\b", re.I)), ("revenue", re.compile(r"\b(revenues?|sales)\b", re.I)),
+            ("spending", re.compile(r"\b(spent|spending|research|rnd|buybacks?|buying back|repurchas\w*|outlays)\b", re.I)))
+SAYS = {"profit": re.compile(r"\b(profits?|net income|earn\w*)\b", re.I), "revenue": re.compile(r"\b(revenues?|sales)\b", re.I)}
+RATIO_MORE = re.compile(r"\{([a-z][a-z0-9_]*)\}\s+(?:(?:\w+\s+)?(?:more|larger|bigger|higher|greater)(?:\s+than)?\b|of\b)", re.I)
+# one market acting on another: co-movement is measured, a cause never is, whatever else the text names
+MARKET_CAUSE = re.compile(r"\b(dragg\w*|lift(s|ed|ing)|weigh(s|ed|ing)? on|spill\w*|contagion|in sympathy|pull(s|ed|ing) (it|them|down|up)|"
+                          r"push(es|ed|ing) (it|them|down|up)|boost(s|ed|ing)|fuel(s|led|ed|ling)|led (it|them) (higher|lower|down|up))\b", re.I)
+DIVERGED = re.compile(r"\b(diverg\w*|decoupl\w*|split from|broke (from|with)|parted|against (its|their|the) usual|unusually)\b", re.I)
+TOGETHER = re.compile(r"\b(in step|in tandem|in lockstep|moved together|alongside|as (it|they) usually (does|do)|as usual)\b", re.I)
+RATE_ACTS = {"raise": re.compile(r"\b(rais(?:e|es|ed|ing)|hik(?:e|es|ed|ing)|increas(?:e|es|ed))\b[^.]{0,24}\brates?\b|\brate (?:hike|rise|increase)\b", re.I),
+             "cut": re.compile(r"\b(cut|cuts|cutting|lower(?:s|ed)|trimm?(?:s|ed))\b[^.]{0,24}\brates?\b|\brate (?:cut|reduction)\b", re.I),
+             "hold": re.compile(r"\b(hold|holds|held|keeps?|kept|paus(?:e|es|ed)|left)\b[^.]{0,24}\brates?\b|\brates? (?:on hold|unchanged)\b", re.I)}
+BODIES = re.compile(r"\b(federal budget|federal government|the government|washington|the entire economy|the pentagon|wall street)\b", re.I)
+
+
+def measure_of(text: str) -> str:
+    """Which measure a label or sentence is about: the first one it names ("net profit per $100 of revenue" is profit), or ""."""
+    hits = [(m.start(), k) for k, rx in MEASURES if (m := rx.search(text or ""))]
+    return min(hits)[1] if hits else ""
+
+
+def meaning_problems(tpl: str, numbers: dict[str, Any], words: dict[str, str], base_text: str = "") -> list[str]:
+    """What the words claim ABOUT the figures, against what the evidence says they are (each of these passed the figures checks in the
+    2026-12-18 runs): the measure, the name, a repeated date, the size of a ratio, a policy decision, a relation between two markets."""
+    out: list[str] = []
+    bare = PLACE.sub(" ", tpl)
+
+    def text_of(m: re.Match[str]) -> str:
+        return str((numbers.get(m.group(1)) or {}).get("text") or words.get(m.group(1), ""))
+    filled = PLACE.sub(text_of, tpl)
+    figs = [k for k in PLACE.findall(tpl) if k in numbers and not FC.is_label(numbers[k])]
+    post = measure_of(base_text) or next((m for m in (measure_of(str(numbers[k].get("label") or "")) for k in figs) if m), "")
+    sents = re.split(r"(?<=[.;])\s+", tpl)
+    for sent in sents:
+        for m in EARN.finditer(sent):
+            near = [k for k in PLACE.findall(sent[m.end():]) if k in figs][:1] or [k for k in PLACE.findall(sent[:m.start()]) if k in figs][-1:]
+            for k in near:
+                got = measure_of(str(numbers[k].get("label") or "")) or post
+                if got and got != "profit":
+                    out.append(f"'{m.group(0)}' means profit, but {{{k}}} is {got}: say 'took in' or name the measure")
+        ids = [numbers[k] for k in PLACE.findall(sent) if k in numbers]
+        rels = {str(v.get("relation") or "") for v in ids}
+        if (d := DIVERGED.search(PLACE.sub(" ", sent))) and "diverged" not in rels:
+            out.append(f"'{d.group(0)}' claims a divergence that was not measured for a figure in that sentence")
+        if (d := TOGETHER.search(PLACE.sub(" ", sent))) and not rels & {"together"}:
+            out.append(f"'{d.group(0)}' claims two markets move together, which was not measured for a figure in that sentence")
+    if post in SAYS and base_text and not SAYS[post].search(filled):
+        out.append(f"the text never says what the figures are: {post}")
+    for tick, name in known_names().items():
+        if len(tick) > 1 and re.search(rf"(?<![\w$]){re.escape(tick)}(?!\w)", filled):
+            out.append(f"ticker '{tick}': write {name}")
+    seen: dict[str, int] = {}
+    for k in PLACE.findall(tpl):
+        if k in numbers and FC.is_label(numbers[k]):
+            seen[str(numbers[k]["text"])] = seen.get(str(numbers[k]["text"]), 0) + 1
+    for txt, c in seen.items():
+        if c > 1:
+            out.append(f"the date '{txt}' is repeated: say it once")
+    for m in RATIO_MORE.finditer(tpl):
+        if m.group(1) in numbers and _unit(numbers[m.group(1)]) == "ratio":
+            out.append(f"'{m.group(0)}' misstates a ratio: write '{{{m.group(1)}}} as much as'")
+    for m in re.finditer(r"\bsince \{([a-z][a-z0-9_]*)\}", tpl):
+        if re.search(r"\b(latest|now)\b", str((numbers.get(m.group(1)) or {}).get("label") or ""), re.I):
+            out.append(f"'since {{{m.group(1)}}}': that is the latest period, not when it began")
+    if m2 := MARKET_CAUSE.search(bare):
+        out.append(f"'{m2.group(0)}' says one thing moved another: only co-movement is measured")
+    known = base_text + " " + " ".join(words.values())
+    for act, rx in RATE_ACTS.items():
+        if (m3 := rx.search(filled)) and not rx.search(known):
+            out.append(f"'{m3.group(0)}' is a policy decision ({act}) the facts do not state")
+    for b in {x.lower() for x in BODIES.findall(filled)}:
+        if b not in known.lower():
+            out.append(f"'{b}' is not what the facts measure")
+    if "span" in words and "{span}" not in tpl and "quarter" not in bare.lower():
+        out.append("the larger figure is a single quarter's: say {span}")
+    return out
 
 
 def validate(out: Any, numbers: dict[str, Any], words: dict[str, str], comps: list[str], catalyst_verified: bool,
-             event: bool = True) -> tuple[str, str, list[str]]:
+             event: bool = True, *, base_text: str = "") -> tuple[str, str, list[str]]:
     """(headline, template text, problems). The template is headline + body with {id} placeholders; [] problems = usable."""
     probs: list[str] = []
     if not isinstance(out, dict):
@@ -241,7 +383,7 @@ def validate(out: Any, numbers: dict[str, Any], words: dict[str, str], comps: li
         probs.append("a cause is claimed without the verified catalyst")
     if "?" in tpl or "#" in tpl or re.search(r"[\U0001F300-\U0001FAFF]", tpl):
         probs.append("questions, hashtags and emojis are not used")
-    probs += comparison_problems(tpl, numbers)
+    probs += comparison_problems(tpl, numbers) + meaning_problems(tpl, numbers, words, base_text)
     filled = PLACE.sub(lambda m: str((numbers.get(m.group(1)) or {}).get("text") or words.get(m.group(1), "")), tpl)
     if len(filled) > MAX_TEXT:
         probs.append(f"the post is {len(filled)} characters once filled (limit {MAX_TEXT}): cut a sentence")
@@ -302,7 +444,9 @@ def finding(case: Any, base: Finding | None, numbers: dict[str, Any], words: dic
     if base is not None:
         import dataclasses
 
-        return dataclasses.replace(base, key=f"{base.key}:ai", templates=[tpl], numbers=nums, words=wds, comparatives=comps,
+        srcs = list(base.sources)  # a figure from another source brings that source into the licence gate
+        srcs += sorted({src.canonical(v["source"]) for k, v in nums.items() if k in used and v.get("source")} - {src.canonical(x) for x in srcs})
+        return dataclasses.replace(base, sources=srcs, key=f"{base.key}:ai", templates=[tpl], numbers=nums, words=wds, comparatives=comps,
                                    notes=[*base.notes, f"writer:{PROMPT_VERSION}"])
     day = as_of or datetime.now(timezone.utc).date()
     srcs = sources or list(t.get("sources") or [])
@@ -314,3 +458,50 @@ def finding(case: Any, base: Finding | None, numbers: dict[str, Any], words: dic
                    calculation="; ".join(f"{k} = {v.get('value')} ({v.get('label')})" for k, v in nums.items())[:500],
                    rarity=min(1.0, float(t.get("score") or 50) / 100), chart=ch, comparatives=comps, catalyst=dict(case.catalyst or {}),
                    notes=[f"writer:{PROMPT_VERSION}", f"family:{t.get('kind')}"])
+
+
+# --- which draft is the case's post ----------------------------------------------------------------------------------------------------
+
+
+MAX_FIGURES = 6  # more than this in one AI post reads as a table without the table
+TIGHTER = 0.85  # an AI draft with no new figure must be at least this much shorter than the template
+# what a template says about its figures that a rewrite may not lose (the figure would still be right, the sentence would not)
+QUALIFIERS = (("that the figure is revenue", re.compile(r"\brevenues?\b|\bsales\b", re.I)), ("that the figure is profit", re.compile(r"\bprofits?\b|\bnet income\b|\bearn", re.I)),
+              ("that the figure is one quarter's", re.compile(r"\bquarter", re.I)), ("the inflation adjustment", re.compile(r"\binflation|today's dollars|\breal\b|\badjusted", re.I)),
+              ("that no catalyst was confirmed", re.compile(r"no confirmed catalyst|no official release|no company filing", re.I)),
+              ("which rate it is", re.compile(r"reference rate|noon rate", re.I)), ("that it is a perpetual", re.compile(r"\bperp", re.I)))
+
+
+def _figures(rows: list[dict[str, Any]] | None) -> set[float]:
+    return {round(abs(float(r.get("value") or 0)), 4) for r in rows or [] if r.get("method") != "label"}
+
+
+def choose(template: Any, ai: Any) -> tuple[str, str]:
+    """("template" | "ai" | "", why): which of a case's two drafts is its post. Fixed rules in order, on drafts ALREADY verified by the same
+    gate: this only picks between two true texts, it can never pass one the gate refused. Arguments are InvDraft-like (body, verified,
+    blocked_by, numbers) or None."""
+    t_ok, a_ok = bool(template is not None and template.verified), bool(ai is not None and ai.verified)
+    if not t_ok and not a_ok:
+        return "", "no verified draft"
+    if not a_ok:
+        return "template", "the AI draft was refused" if ai is not None else "no AI draft"
+    if not t_ok:
+        return "ai", "the only verified draft"
+    extra = sorted(set(ai.blocked_by or []) - set(template.blocked_by or []))
+    if extra:
+        return "template", "the AI draft also needs rights to " + ", ".join(extra)
+    for what, rx in QUALIFIERS:
+        if rx.search(template.body) and not rx.search(ai.body):
+            return "template", "the AI draft dropped " + what
+    fa, ft = _figures(ai.numbers), _figures(template.numbers)
+    if len(fa) > MAX_FIGURES:
+        return "template", f"the AI draft carries {len(fa)} figures (limit {MAX_FIGURES})"
+    first = re.split(r"(?<=[.!])\s", ai.body, maxsplit=1)[0]
+    if not re.search(r"\d", first):
+        return "template", "the AI headline has no figure"
+    new = len(fa - ft)
+    if new:
+        return "ai", f"adds {new} verified figure{'' if new == 1 else 's'} the template lacks"
+    if len(ai.body) <= TIGHTER * len(template.body):
+        return "ai", f"says the same in {round(100 - 100 * len(ai.body) / len(template.body))}% fewer characters"
+    return "template", "the AI draft adds no figure and is not shorter"

@@ -281,3 +281,124 @@ def test_the_editors_reviews_reach_the_next_draft_same_kind_first(db: Session) -
     seen: list[str] = []
     INV.write_pass(db, lambda pay: seen.append(pay["user"]), ctx=FakeCtx(), fresh=Fresh(t2), now=NOW)
     assert "REJECTED" in seen[0] and "too flat: lead with what was unusual" in seen[0] and "APPROVED" in seen[0]
+
+
+# --- what the words claim about the figures (2026-12-19: each of these passed the figures checks on 2026-12-18) ----------------------------
+
+RIVAL = {"a_now": {"value": 107e9, "text": "$107 billion", "label": "Broadcom revenue, 12 months"},
+         "b_then": {"value": 62.1e9, "text": "$62.1 billion", "label": "Intel revenue, 12 months"}, "ratio": {"value": 1.8, "text": "1.8x", "label": "Broadcom / Intel"},
+         "then": {"value": 0, "text": "Oct 2017", "label": "the 12 months then ended"}, "yr": {"value": 0, "text": "Oct 2017", "label": "x"},
+         "now_end": {"value": 0, "text": "Nov 2026", "label": "latest 12 months end"}}
+REV = "Broadcom vs Intel, revenue over the past 12 months."
+
+
+def _m(tpl: str, base: str = REV, words: dict[str, str] | None = None, nums: dict[str, Any] | None = None) -> list[str]:
+    return WR.meaning_problems(tpl, nums or RIVAL, words or {"a": "Broadcom", "b": "Intel"}, base)
+
+
+@pytest.mark.parametrize("tpl,why", [
+    ("{a} revenue hit {a_now}. In {then}, {b} earned {b_then}.", "earned' means profit"),
+    ("{a} now earns {ratio} what {b} does in revenue.", "earns' means profit"),
+    ("AVGO revenue hit {a_now}.", "ticker 'AVGO': write Broadcom"),
+    ("{b} led on revenue in {then}. In {then} it made {b_then}.", "'Oct 2017' is repeated"),
+    ("{b} led on revenue in {then}. In {yr} it made {b_then}.", "'Oct 2017' is repeated"),
+    ("{a} made {ratio} more revenue than {b}.", "misstates a ratio"),
+    ("{a} made {ratio} of {b}'s revenue.", "misstates a ratio"),
+    ("{a} revenue hit {a_now}. The lead has flipped since {now_end}.", "latest period"),
+    ("{a} took in {a_now}, {ratio} as much as {b}.", "never says what the figures are: revenue"),
+    ("{a} revenue hit {a_now}, {ratio} the federal budget.", "'federal budget' is not what the facts measure"),
+])
+def test_the_words_must_match_what_the_figures_are(tpl: str, why: str) -> None:
+    assert any(why in p for p in _m(tpl)), _m(tpl)
+
+
+def test_true_wording_about_the_same_figures_passes() -> None:
+    assert _m("{a} took in {a_now} in revenue, {ratio} as much as {b}. In {then} {b} led with {b_then}.") == []
+    prof = {"v": {"value": 135e9, "text": "$135 billion", "label": "Amazon profit, 12 months"}}
+    assert _m("{a} earned {v}.", "Amazon vs Walmart, profit over the past 12 months.", nums=prof) == []
+    pay = {"w": {"value": 38.1, "text": "$38.10", "label": "average hourly pay now"}}
+    assert _m("The average worker earns {w} an hour.", "Hourly pay now.", nums=pay) == []
+
+
+def test_a_policy_decision_is_only_the_one_the_facts_state() -> None:
+    base = "The Fed raised rates by 25 basis points on Dec 9, 2026."
+    assert any("cut rates" in p for p in _m("The Fed cut rates by {a_now}.", base))
+    assert any("(hold)" in p for p in _m("Fed holds rates at {a_now}.", base))
+    assert not any("policy decision" in p for p in _m("The Fed raised rates by {a_now}.", base))
+
+
+@pytest.mark.parametrize("body", ["This single period's result exceeds that entire prior year's.", "The {then} figure is {ratio} as large.",
+                                  "The single period is {ratio} the full year.", "This statistic compares two periods."])
+def test_commentary_about_the_figures_is_refused(body: str) -> None:
+    probs = WR.validate({"headline": "{a} revenue hit {a_now}", "body": body}, RIVAL, {"a": "Broadcom", "b": "Intel"}, [], False, False)[2]
+    assert any("commentary" in p for p in probs), probs
+
+
+def _base(**kw: Any) -> Any:
+    from datetime import date
+
+    from app.growth.findings import Finding, chart, n
+
+    d = dict(key="k", format="filings", detector="quarter_beats_year", subject="JPM", headline="JPMorgan: one quarter's profit", numbers={
+        "qv": n(15.3e9, "$15.30B", "profit, latest quarter"), "qend": n(0, "Sep 2026", "quarter ended")}, words={},
+        templates=["JPMorgan made more profit in one quarter ({qv}, three months to {qend}) than in a whole year."], window="", series=[],
+        sources=["sec_edgar"], as_of=date(2026, 12, 1), calculation="", rarity=0.5, chart=chart("move_card", "t", "k", [], sources=["sec_edgar"], as_of=date(2026, 12, 1)))
+    return Finding(**{**d, **kw})
+
+
+def test_the_model_is_offered_names_never_tickers_or_internal_keys() -> None:
+    _, words, _ = WR.facts({"subject": "JPM"}, [], _base())
+    assert words["name"] == "JPMorgan" and words["span"] == "one quarter"
+    assert "name" not in WR.facts({"subject": "AVGO-INTC"}, [], _base())[1]
+    assert WR.subject_name({"subject": "ecb:EXR.D.CNY.EUR.SP00.A"}).startswith("The euro against the yuan")
+    nums = {"hi_rev": {"value": 1.0, "text": "$1 billion", "label": "NVDA revenue, 12 months"}}
+    assert WR.facts({"subject": "NVDA-WMT"}, [], _base(numbers={**_base().numbers, **nums}))[2][2]["means"] == "Nvidia revenue, 12 months"
+
+
+def test_a_single_quarters_figure_must_say_so() -> None:
+    nums, words, _ = WR.facts({"subject": "JPM"}, [], _base())
+    assert any("single quarter" in p for p in WR.meaning_problems("{name} profit hit {qv} in {qend}.", nums, words, "profit in one quarter"))
+    assert WR.meaning_problems("{name} made {qv} of profit in {span}, to {qend}.", nums, words, "profit in one quarter") == []
+
+
+# --- which draft is the post --------------------------------------------------------------------------------------------------------------
+
+
+def _d(body: str, vals: list[float], ok: bool = True, blocked: list[str] | None = None) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(body=body, verified=ok, blocked_by=blocked or [], numbers=[{"value": v, "method": "recipe"} for v in vals] + [{"value": 0, "method": "label"}])
+
+
+T = _d("Broadcom vs Intel, revenue over the past year: $107 billion and $59.9 billion.", [107, 59.9])
+
+
+@pytest.mark.parametrize("t,ai,which,why", [
+    (T, None, "template", "no AI draft"),
+    (T, _d("x", [1], ok=False), "template", "refused"),
+    (_d("x", [1], ok=False), _d("x", [1], ok=False), "", "no verified"),
+    (_d("x", [1], ok=False), T, "ai", "only verified"),
+    (T, _d("Broadcom revenue is $107 billion, 1.8x as much as Intel's.", [107, 1.8], blocked=["hyperliquid"]), "template", "rights to hyperliquid"),
+    (T, _d("Broadcom made $107 billion, 1.8x as much as Intel.", [107, 1.8]), "template", "dropped that the figure is revenue"),
+    (T, _d("Broadcom revenue: 1 2 3 4 5 6 7.", [1, 2, 3, 4, 5, 6, 7]), "template", "7 figures"),
+    (T, _d("Broadcom revenue passed Intel's. It is 1.8x as much.", [1.8]), "template", "headline has no figure"),
+    (T, _d("Broadcom revenue hit $107 billion, 1.8x as much as Intel's.", [107, 1.8]), "ai", "adds 1 verified figure"),
+    (T, _d("Broadcom revenue: $107 billion. Intel: $59.9 billion.", [107, 59.9]), "ai", "fewer characters"),
+    (T, _d(T.body + " Same again.", [107, 59.9]), "template", "adds no figure"),
+])
+def test_the_choice_between_two_drafts_is_by_fixed_rules(t: Any, ai: Any, which: str, why: str) -> None:
+    got = WR.choose(t, ai)
+    assert got[0] == which and why in got[1], got
+
+
+def test_the_choice_and_its_reason_are_recorded_and_a_refused_draft_never_hides_the_post(db: Session) -> None:
+    c, t = _concluded(db)
+    tmpl = INV.chosen_draft(db, c.id)
+    assert tmpl.writer == "template" and tmpl.chart_meta["chosen_why"] == "no AI draft"
+    INV.write_pass(db, lambda pay: {"headline": "{name} soared 9%", "body": "More."}, ctx=FakeCtx(), fresh=Fresh(t), now=NOW)
+    assert INV.chosen_draft(db, c.id).id == tmpl.id and INV.case_row(db, c)["draft"]["id"] == tmpl.id
+    INV.write_pass(db, lambda pay: {"headline": "{name} gained {chg} on {rday}", "body": "It closed at {lvl} after {catalyst}."}, ctx=FakeCtx(), fresh=Fresh(t), now=NOW)
+    drafts = list(db.scalars(select(InvDraft).where(InvDraft.case_id == c.id)))
+    marked = [d for d in drafts if (d.chart_meta or {}).get("chosen")]
+    assert len(marked) == 1 and marked[0].id == INV.chosen_draft(db, c.id).id
+    assert all("chosen_why" in d.chart_meta for d in drafts if d.verified) and "post: the" in c.stages["create"]["note"]

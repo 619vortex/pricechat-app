@@ -180,7 +180,7 @@ def test_deterministic_planner_by_anomaly_type() -> None:
     assert stock[:3] == ["calc.window_history", "sec.filings", "edgar.search"] and "calendar.fed" in stock
     crypto = INV.plan(_case(_move()))
     assert [t for t, _ in crypto][:2] == ["calc.window_history", "market_memory.candles"] and crypto[1][1]["coin"] == "ETH"
-    assert [t for t, _ in INV.plan(_case(_release("fed")))] == ["fred.series", "calc.move_history", "calc.cross_move"]
+    assert [t for t, _ in INV.plan(_case(_release("fed")))] == ["fred.series", "calc.move_history", "calc.cross_move", "calc.related_moves"]
     eia = INV.plan(_case(_release("eia_wpsr")))
     assert eia[0] == ("calc.move_history", {"series": "fred:DCOILWTICO", "day": "2026-12-10"})
 
