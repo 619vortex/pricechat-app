@@ -17,7 +17,9 @@ investigator may later write carries a recipe (growth.factcheck) so the verifier
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import statistics
 import time
 from dataclasses import dataclass, field
@@ -57,6 +59,31 @@ def licence_class(source_key: str, settings: Any = None) -> str:
         return src.status(source_key, settings)
     except Exception:  # noqa: BLE001 - settings unreadable in a bare run
         return "unknown"
+
+
+def ev_meta(e: Any) -> dict[str, Any]:
+    """What an evidence row's `why` records about its read: {tool, name, stats}. Rows written before 2026-12-19 may hold that JSON cut short
+    (300 characters at the read, 200 after verification), which lost the figure's name and unit: what is left of it is read field by field."""
+    raw = str(getattr(e, "why", "") or "")
+    if not raw.startswith("{"):
+        return {}
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        out: dict[str, Any] = {k: m.group(1) for k in ("tool", "name") if (m := re.search(rf'"{k}": "([^"]*)"', raw))}
+        st = {k: json.loads(v) for k, v in re.findall(r'"(\w+)": ("[^"]*"|-?[\d.]+(?:e-?\d+)?|null)(?=[,}])', raw) if k not in ("tool", "name")}
+        return {**out, **({"stats": st} if st else {})}
+
+
+def ev_why(tool: str, name: str, stats: dict[str, Any] | None, limit: int = 300) -> str:
+    """The `why` JSON, always whole: floats shortened, then the least used fields dropped until it fits the column."""
+    st = {k: (float(f"{v:.5g}") if isinstance(v, float) else v) for k, v in (stats or {}).items()}
+    for drop in (None, "window_from", "window_days", "t_start", "t_end", "close", "history_from", "z"):
+        st.pop(drop, None)
+        s = json.dumps({"tool": tool, "name": name, "stats": st or None}, default=str)
+        if len(s) <= limit:
+            return s
+    return json.dumps({"tool": tool, "name": name})[:limit]
 
 
 # --- context and budget ------------------------------------------------------------------------------------------------------------
@@ -218,6 +245,14 @@ SPECS: list[dict[str, Any]] = [
           "and the last time a move over the same window was at least as big the same way, in Hyperliquid's hourly history.",
           {"coin": {"type": "string"}, "end": _TIME, "hours": {"type": "integer", "minimum": 1, "maximum": 96}}, ["coin", "end", "hours"],
           "hyperliquid"),
+    _spec("calc.related_moves", "Deterministic: how related daily series moved between the SAME two days as `series` did on `day`, and whether that "
+          "is their usual relation (share of the last 250 shared moves in the same direction). Measured co-movement or divergence, never a cause. "
+          "`related`: comma-separated series keys. `at`: a release time; a series not observed before AND after it is left out.",
+          {"series": {"type": "string"}, "day": _DAY, "related": {"type": "string"}, "at": _TIME}, ["series", "day", "related"], ""),
+    _spec("calc.related_windows", "Deterministic: the same check for Hyperliquid markets over the same hourly window as `coin`'s move ending at `end`. "
+          "`related`: comma-separated coins.",
+          {"coin": {"type": "string"}, "end": _TIME, "hours": {"type": "integer", "minimum": 1, "maximum": 96}, "related": {"type": "string"}},
+          ["coin", "end", "hours", "related"], "hyperliquid"),
     _spec("calc.cross_move", "Deterministic: the same day's % change in another daily series (does a related market confirm the move?).",
           {"series": {"type": "string"}, "day": _DAY}, ["series", "day"], ""),
 ]
@@ -443,7 +478,134 @@ def _call(name: str, a: dict[str, Any], ctx: Ctx, sk: str, settings: Any) -> dic
                 "price": {"value": st["close"], "recipe": FC.hl_px(coin, "1h", st["t_end"])}}
         return _result(True, data={"coin": coin, "stats": st, "numbers": nums}, rows=len(rows), source_key="hyperliquid", url=HL_API,
                        recipe=nums["pct"]["recipe"], settings=settings)
+    if name == "calc.related_moves":
+        return _related_moves(a, ctx, settings)
+    if name == "calc.related_windows":
+        return _related_windows(a, ctx, settings)
     raise ValueError(f"tool {name} has no implementation")
+
+
+# --- related markets over the same window (CONNECT) --------------------------------------------------------------------------------------
+
+RELATED_N = 250  # shared past moves the usual relation is measured on
+RELATED_MIN = {"d": 100, "h": 30}  # fewer than this: no stated relation
+LINKED = 65.0  # % of shared moves in the same direction: the two usually move together (<= 35: opposite ways)
+QUIET = 0.5  # a move smaller than half its own usual size is not a move
+MAX_RELATED = 4
+
+
+def relation(main: float, other: float, past: list[tuple[float, float]], floor: int) -> dict[str, Any]:
+    """How `other`'s move relates to `main`'s, judged only by their own past moves (pairs of % changes over earlier windows, newest last):
+      together / opposite   linked, and this time too            diverged   linked, and this time not
+      unlinked              no stable link (or too little shared history to say)          quiet   it barely moved, for it
+      main_quiet  it moved while the market in question barely did (there is no move to relate it to)"""
+    used = [(a, b) for a, b in past if a != 0 and b != 0]
+    if len(past) < floor or not used:
+        return {"rel": "unlinked", "n": len(used)}
+    share = 100.0 * sum(1 for a, b in used if (a > 0) == (b > 0)) / len(used)
+    out: dict[str, Any] = {"same": share, "n": len(used)}
+    sd = [statistics.pstdev([p[i] for p in past[-90:]]) for i in (0, 1)]
+    if min(sd) <= 0 or abs(other) / sd[1] < QUIET:
+        return {**out, "rel": "quiet"}
+    if abs(main) / sd[0] < QUIET:
+        return {**out, "rel": "main_quiet"}
+    same_way = (main > 0) == (other > 0)
+    if 100 - LINKED < share < LINKED:
+        return {**out, "rel": "unlinked"}
+    usual_same = share >= LINKED
+    return {**out, "rel": ("together" if usual_same else "opposite") if same_way == usual_same else "diverged"}
+
+
+def _keys(s: str, main: str) -> list[str]:
+    return list(dict.fromkeys(x.strip() for x in s.split(",") if x.strip() and x.strip() != main))[:MAX_RELATED]
+
+
+def _usable(key: str, source: str) -> str:
+    """'' when the engine may draft from this series, else why not: the licence gate, before any read."""
+    if key.startswith("fred:") and not src.fred_public_domain(key[5:]):
+        return "not a public-domain FRED series"
+    return "" if src.commercial_ok(source) else f"{source}: terms not cleared"
+
+
+def _related_moves(a: dict[str, Any], ctx: Ctx, settings: Any) -> dict[str, Any]:
+    from app.growth.detectors import market as M
+
+    key, day = a["series"], _d(a["day"])
+    at = _t(a["at"]) if a.get("at") else None
+    pts = ctx.series(key)
+    vals = dict(pts)
+    d0 = _d(_move_stats(pts, day)["prev_day"])
+    days = [d for d, _ in pts if d <= d0]
+    items, skipped = [], []
+    for k in _keys(a["related"], key):
+        sk = _source_of(k)
+        why = _usable(k, sk)
+        if not why and at and not (M.observed(k, d0) < at <= M.observed(k, day)):
+            why = "its two observations do not span the release"
+        if not why:
+            try:
+                o = dict(ctx.series(k))
+                why = "" if o.get(day) and o.get(d0) else f"no observation on both {d0} and {day}"
+            except Exception as e:  # noqa: BLE001 - one source down: the others still count
+                why = primary.redact(f"{type(e).__name__}: {e}")[:120]
+        if why:
+            skipped.append({"series": k, "why": why})
+            continue
+        past = [((vals[y] / vals[x] - 1) * 100, (o[y] / o[x] - 1) * 100) for x, y in zip(days, days[1:]) if o.get(x) and o.get(y) and vals[x]][-RELATED_N:]
+        pct = (o[day] / o[d0] - 1) * 100
+        r = relation((vals[day] / vals[d0] - 1) * 100, pct, past, RELATED_MIN["d"])
+        r1, r0 = FC.recipe_for(k, day), FC.recipe_for(k, d0)
+        nums: dict[str, Any] = ({"bp": {"value": (o[day] - o[d0]) * 100, "recipe": FC.op("sub", r1, r0, k=100)}} if k.startswith("fred:DGS") else
+                                {"pct": {"value": pct, "recipe": FC.op("pct", r1, r0)}})
+        if r.get("same") is not None:
+            nums["same"] = {"value": r["same"], "recipe": FC.move_same(key, k, d0, RELATED_N)}
+        items.append({"series": k, "source": sk, "licence_class": licence_class(sk, settings), "numbers": nums,
+                      "stats": {"rel": r["rel"], "n": r["n"], "prev_day": d0.isoformat(), "day": day.isoformat(), "w": "d"}})
+    return _related_result(items, skipped, key, settings)
+
+
+def _related_windows(a: dict[str, Any], ctx: Ctx, settings: Any) -> dict[str, Any]:
+    coin, end, hours = a["coin"], _t(a["end"]), int(a["hours"])
+    why = _usable(coin, "hyperliquid")
+    if why:
+        return _result(False, source_key="hyperliquid", error=why, settings=settings)
+
+    def closes(c: str) -> tuple[list[dict[str, Any]], dict[int, float]]:
+        rows = [r for r in ctx.candles(c, "1h", end - timedelta(days=200), end + timedelta(hours=1)) if r["n"] > 0]
+        return rows, {r["t"]: r["c"] for r in rows}
+    rows, m = closes(coin)
+    st = window_stats(rows, end, hours)
+    if st is None:
+        return _result(False, source_key="hyperliquid", error=f"{coin}: no hourly candles around {end.isoformat()}", settings=settings)
+    t1, t0, step = st["t_end"], st["t_start"], hours * 3_600_000
+    n_ = min(RELATED_N, 195 * 24 // hours)
+    items, skipped = [], []
+    for c in _keys(a["related"], coin):
+        try:
+            _, o = closes(c)
+        except Exception as e:  # noqa: BLE001
+            skipped.append({"series": c, "why": primary.redact(f"{type(e).__name__}: {e}")[:120]})
+            continue
+        if not (o.get(t1) and o.get(t0)):
+            skipped.append({"series": c, "why": "did not trade at both ends of the window"})
+            continue
+        past = [((m[e] / m[e - step] - 1) * 100, (o[e] / o[e - step] - 1) * 100) for e in (t0 - i * step for i in range(n_))
+                if all(x in s for s in (m, o) for x in (e, e - step))][::-1]
+        pct = (o[t1] / o[t0] - 1) * 100
+        r = relation(st["pct"], pct, past, RELATED_MIN["h"])
+        nums = {"pct": {"value": pct, "recipe": FC.op("pct", FC.hl_px(c, "1h", t1), FC.hl_px(c, "1h", t0))}}
+        if r.get("same") is not None:
+            nums["same"] = {"value": r["same"], "recipe": FC.win_same(coin, c, t0, hours, n_)}
+        items.append({"series": c, "source": "hyperliquid", "licence_class": licence_class("hyperliquid", settings), "numbers": nums,
+                      "stats": {"rel": r["rel"], "n": r["n"], "t_start": t0, "t_end": t1, "w": "h"}})
+    return _related_result(items, skipped, coin, settings)
+
+
+def _related_result(items: list[dict[str, Any]], skipped: list[dict[str, str]], key: str, settings: Any) -> dict[str, Any]:
+    if not items:
+        return _result(False, error="no related market could be read over the same window: " + "; ".join(f"{s['series']} ({s['why']})" for s in skipped),
+                       settings=settings)
+    return _result(True, data={"series": key, "related": items, "skipped": skipped}, rows=len(items), settings=settings)
 
 
 def window_stats(rows: list[dict[str, Any]], end: datetime, hours: int) -> dict[str, Any] | None:

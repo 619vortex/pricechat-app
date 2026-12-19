@@ -239,7 +239,8 @@ def export(db: Session, out: Path, n_posts: int = 20) -> dict[str, Any]:
     # the 20: verified drafts by the loop's own score, one per subject, at most 5 of one kind (variety), never hand-picked
     cand = []
     for c in cases:
-        d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id, InvDraft.verified.is_(True)).order_by(InvDraft.id.desc()))
+        d = INV.chosen_draft(db, c.id)
+        d = d if d is not None and d.verified else None
         if d is not None and d.chart_png:
             cand.append((c, d))
     cand.sort(key=lambda x: -x[0].score)

@@ -139,6 +139,14 @@ def score_move(z: float, pct: float, cls: str, subject: str, days_since_bigger: 
     return round(min(100.0, s * w + 5), 1)
 
 
+def peers(row: dict[str, Any], liquid: list[dict[str, Any]], k: int = 2) -> list[str]:
+    """The k most traded other markets of the same class in the same snapshot: what an unexpected mover is read against over the same
+    window (investigate.plan), so a stock nobody watches is compared with its own kind and not only with the index."""
+    cls = market_of(row["coin"])["cls"]
+    same = [r for r in liquid if r["coin"] != row["coin"] and r["dex"] == row["dex"] and market_of(r["coin"])["cls"] == cls]
+    return [r["coin"] for r in sorted(same, key=lambda r: -r["vol"])[:k]]
+
+
 def move_trigger(row: dict[str, Any], st: dict[str, Any], now: datetime) -> dict[str, Any]:
     from app.intel import investigate as INV
 
@@ -180,7 +188,7 @@ def sweep(ctx: Any, rows: list[dict[str, Any]], state: dict[str, Any], now: date
             continue
         st = move_stats(pct, daily)
         if st and (st["z"] >= Z_MOVE or (st["z"] >= Z_RARE and st["days_since_bigger"] >= min(RARE_DAYS, st["history_days"]) and st["history_days"] >= 90)):
-            out.append(move_trigger(r, st, now))
+            out.append({**move_trigger(r, st, now), "peers": peers(r, liquid)})
         if st and daily and "v" in daily[-1]:
             med = statistics.median([d["c"] * d["v"] for d in daily[-30:]])
             if med > 0 and r["vol"] / med >= VOLUME_SPIKE:

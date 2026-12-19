@@ -48,7 +48,7 @@ from app.models.investigations import STAGES, InvCase, InvDraft, InvEvidence, In
 log = logging.getLogger(__name__)
 NY = ZoneInfo("America/New_York")
 
-BUDGET = {"steps_max": 10, "tools_max": 8, "seconds_max": 240.0, "tokens_max": 60_000}
+BUDGET = {"steps_max": 11, "tools_max": 9, "seconds_max": 240.0, "tokens_max": 60_000}
 NO_CATALYST = "no confirmed catalyst"
 # the owner's editorial priorities (2026-12-17), in order: added to the originality score for RANK
 PRIORITY = {"catalyst_move": 40, "move": 30, "record": 25, "comparison": 18, "cross_market": 15, "institutional": 12, "filing": 10,
@@ -67,6 +67,27 @@ RELATED = {"SPX": "xyz:GOLD", "BTC": "ETH", "ETH": "BTC", "SOL": "BTC", "XRP": "
            "WTI": "xyz:BRENTOIL", "BRENT": "xyz:CL", "NATGAS": "xyz:CL", "EURUSD": "xyz:GBP", "GBPUSD": "xyz:EUR", "USDJPY": "xyz:EUR"}
 CAL_NAMES = {"fed": "the Federal Reserve's FOMC statement", "ecb": "the ECB's monetary policy decision", "bls": "the BLS release",
              "eia_wpsr": "the EIA's weekly petroleum report", "eia_wngsr": "the EIA's weekly gas storage report"}
+
+
+# CONNECT: the markets each class is read against over the same window (calc.related_moves / related_windows). The tool drops any series
+# whose terms are not cleared, that did not trade at both ends, or (for a release) that was not observed before and after it.
+RELATED_SERIES = {
+    "fx_eur": ("fred:DGS2", "fred:DTWEXBGS", "px:XYZ-GOLD:close", "px:BTC:close"),
+    "fx_usd": ("fred:DGS2", "ecb:EXR.D.USD.EUR.SP00.A", "px:XYZ-GOLD:close", "px:XYZ-SPX:close"),
+    "rates_us": ("fred:DGS2", "px:XYZ-GOLD:close", "px:XYZ-SPX:close", "px:BTC:close", "fred:DTWEXBGS"),
+    "oil": ("fred:DCOILWTICO", "fred:DCOILBRENTEU", "fred:DHHNGSP", "fred:DGS10", "px:XYZ-SPX:close"),
+    "gas": ("fred:DCOILWTICO", "fred:DCOILBRENTEU"),
+    "metals": ("px:XYZ-SILVER:close", "px:XYZ-GOLD:close", "fred:DGS10", "fred:DTWEXBGS"),
+    "crypto": ("px:BTC:close", "px:ETH:close", "px:XYZ-SPX:close", "px:XYZ-GOLD:close"),
+    "macro": ("px:XYZ-SPX:close", "fred:DGS2", "px:XYZ-GOLD:close", "px:BTC:close")}
+RELATED_COINS = {
+    "crypto": ("BTC", "ETH", "xyz:SP500", "xyz:GOLD"), "metals": ("xyz:GOLD", "xyz:SILVER", "xyz:COPPER", "xyz:EUR"),
+    "oil": ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:SP500"), "gas": ("xyz:CL", "xyz:BRENTOIL"),
+    "stock": ("xyz:SP500", "xyz:XYZ100"), "fx_eur": ("xyz:EUR", "xyz:GBP", "xyz:JPY", "xyz:GOLD"),
+    "fx_usd": ("xyz:JPY", "xyz:EUR", "xyz:GBP", "xyz:GOLD"), "macro": ("xyz:SP500", "xyz:GOLD", "xyz:EUR", "BTC")}
+REL_WORDS = {"together": "moved together as usual", "opposite": "moved opposite ways as usual", "diverged": "diverged from the usual pattern",
+             "unlinked": "no stable link", "quiet": "barely moved",
+             "main_quiet": "moved, while the market in question barely did"}
 
 
 def _utc(t: Any) -> datetime:
@@ -256,6 +277,10 @@ RELEASE_SERIES = {"fed": [("fred.series", {"series_id": "DFEDTARU"}), ("calc.mov
                   "eia_wngsr": [("calc.move_history", "fred:DHHNGSP"), ("cftc.cot", {"market_code": "023651"})]}
 
 
+def _others(keys: Any, main: str) -> list[str]:
+    return list(dict.fromkeys(k for k in keys if k != main))[:TA.MAX_RELATED]
+
+
 def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
     """The deterministic planner: which tools, by anomaly type (an FX move -> ECB/FRED rates + the calendars; energy -> EIA + the calendar;
     a stock -> SEC filings + EDGAR full text + the calendar; crypto -> Market Memory + cross-market + the calendar)."""
@@ -270,6 +295,9 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
                     ("edgar.search", {"query": t["name"], "start": t["start"], "end": t["t_move"]})]
         rel = RELATED.get(t["subject"], "xyz:SP500" if cls == "stock" else "BTC")
         out.append(("market_memory.candles", {"coin": rel, "interval": "1h", "start": t["start"], "end": t["t_move"]}))
+        coins = _others([*(t.get("peers") or []), *RELATED_COINS.get(cls, RELATED_COINS["macro"])], t["coin"])
+        out.append(("calc.related_windows", {"coin": t["coin"], "end": _utc(t.get("t_end") or t["t_move"]).isoformat(), "hours": int(t["hours"]),
+                                             "related": ",".join(coins)}))
         if cls == "oil":
             out.append(("fred.series", {"series_id": "DCOILWTICO"}))
         if cls.startswith("fx"):
@@ -319,6 +347,10 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
                 out.append((tool, {"series": arg, "day": release_day(arg, at).isoformat()}))
             else:
                 out.append((tool, arg))
+        main = next((a for tl, a in RELEASE_SERIES.get(t["cal"], []) if tl == "calc.move_history" and isinstance(a, str)), None)
+        if main:
+            out.append(("calc.related_moves", {"series": main, "day": release_day(main, at).isoformat(), "at": at.isoformat(),
+                                               "related": ",".join(_others(RELATED_SERIES.get(cls, RELATED_SERIES["macro"]), main))}))
         return out
     # a discovery Finding
     det, subj = t.get("detector", ""), t.get("subject", "")
@@ -328,6 +360,8 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
         key = series[0] if series else subj
         if key.startswith(("fred:", "ecb:", "px:")):
             out.append(("calc.move_history", {"series": key, "day": day}))
+            out.append(("calc.related_moves", {"series": key, "day": day,
+                                               "related": ",".join(_others(RELATED_SERIES.get(cls, RELATED_SERIES["macro"]), key))}))
         if key.startswith("ecb:EXR"):
             out.append(("ecb.rates", {"rate": "DFR"}))
             out.append(("calc.cross_move", {"series": "fred:DEXUSEU", "day": day}))
@@ -425,16 +459,18 @@ def evidence_from(db: Session, case: InvCase, step: InvStep, res: dict[str, Any]
         out.append(InvEvidence(case_id=case.id, step_id=step.id, kind="filing" if e.get("kind") in ("sec", "efts") else "release", role=role,
                                claim=f"{e.get('title')}"[:400], source_key=TA.CAL_SOURCE.get(e.get("kind", ""), sk), url=str(e.get("url") or "")[:600],
                                at=at, fetched_at=fetched, recipe={"event": e}, why=why[:300], licence_class=lic))
-    for name, num in (data.get("numbers") or {}).items():
+    reads = [(data, sk, lic)] + [(r, r.get("source") or "", r.get("licence_class") or "") for r in data.get("related") or []]
+    for data, sk, lic, name, num in [(d, s, lc, nm, v) for d, s, lc in reads for nm, v in (d.get("numbers") or {}).items()]:
         if num.get("value") is None:
             continue
         label = {"last": "latest value", "change_pct": "change", "pct": "move", "level": "level", "z": "size against 90 days", "share":
-                 "share of days with a bigger move", "price": "price"}.get(name, name)
+                 "share of days with a bigger move", "price": "price", "bp": "change in basis points",
+                 "same": "share of recent windows moving the same way"}.get(name, name)
         what = data.get("series") or data.get("coin") or step.tool
         out.append(InvEvidence(case_id=case.id, step_id=step.id, kind="number", role="supports" if step.tool.startswith("calc.") else "context",
                                claim=f"{what}: {label} = {num['value']:.6g}"[:400], source_key=data.get("source") or sk, url=str(res.get("url") or "")[:600],
                                at=None, fetched_at=fetched, value=float(num["value"]), recipe=num.get("recipe") or {}, licence_class=lic,
-                               why=json.dumps({"tool": step.tool, "name": name, "stats": data.get("stats")}, default=str)[:300]))
+                               why=TA.ev_why(step.tool, name, data.get("stats"))))
     for e in out:
         db.add(e)
     db.flush()
@@ -448,6 +484,8 @@ def _summary(tool: str, res: dict[str, Any]) -> str:
     if "events" in d:
         evs = d["events"]
         return (f"{len(evs)} releases/filings" + (f"; latest: {evs[-1]['title']} at {evs[-1]['at']}" if evs else ""))[:500]
+    if "related" in d:
+        return connections_note([(r["series"], r["stats"]["rel"]) for r in d["related"]])[:500]
     if "stats" in d:
         st = d["stats"]
         return ("move {:+.2f}%".format(st["pct"]) + (f", z {st['z']:.1f}" if st.get("z") else "") + (f", last as big {st['since']}" if st.get("since") else ", biggest in the history read")
@@ -673,20 +711,14 @@ def _num_by(ev: list[InvEvidence], tool: str, name: str, series: str | None = No
     for e in ev:
         if e.kind != "number" or not e.recipe:
             continue
-        try:
-            meta = json.loads(e.why or "{}")
-        except json.JSONDecodeError:
-            continue
+        meta = TA.ev_meta(e)
         if meta.get("tool") == tool and meta.get("name") == name and (series is None or series in e.claim):
             return e
     return None
 
 
 def _stats_of(e: InvEvidence) -> dict[str, Any]:
-    try:
-        return json.loads(e.why or "{}").get("stats") or {}
-    except json.JSONDecodeError:
-        return {}
+    return TA.ev_meta(e).get("stats") or {}
 
 
 LEVEL_FMT = {"fred:DGS2": lambda v: f"{v:.2f}%", "fred:DGS10": lambda v: f"{v:.2f}%", "fred:DTWEXBGS": lambda v: f"{v:.2f}",
@@ -695,6 +727,67 @@ LEVEL_FMT = {"fred:DGS2": lambda v: f"{v:.2f}%", "fred:DGS10": lambda v: f"{v:.2
 SERIES_NAME = {"fred:DGS2": "the two-year Treasury yield", "fred:DGS10": "the ten-year Treasury yield", "fred:DTWEXBGS": "the Fed's broad dollar index",
                "ecb:EXR.D.USD.EUR.SP00.A": "the euro's ECB reference rate", "fred:DCOILWTICO": "WTI crude", "fred:DCOILBRENTEU": "Brent crude",
                "fred:DHHNGSP": "U.S. natural gas", "fred:DEXUSEU": "the Fed's euro noon rate"}
+
+
+COIN_NAME = {"BTC": "Bitcoin", "ETH": "Ether", "xyz:SP500": "the S&P 500 perpetual", "xyz:XYZ100": "the Nasdaq-100 perpetual", "xyz:GOLD": "gold",
+             "xyz:SILVER": "silver", "xyz:COPPER": "copper", "xyz:CL": "WTI crude", "xyz:BRENTOIL": "Brent crude", "xyz:NATGAS": "natural gas",
+             "xyz:EUR": "the euro", "xyz:GBP": "the pound", "xyz:JPY": "the yen",
+             "px:BTC:close": "Bitcoin", "px:ETH:close": "Ether", "px:XYZ-GOLD:close": "gold", "px:XYZ-SILVER:close": "silver",
+             "px:XYZ-SPX:close": "the S&P 500 perpetual", "px:XYZ-NDX:close": "the Nasdaq-100 perpetual"}
+
+
+def related_name(key: str) -> str:
+    """What a reader calls a series key or a Hyperliquid coin."""
+    got = SERIES_NAME.get(key) or COIN_NAME.get(key)
+    if got or not key.startswith("xyz:"):
+        return got or key
+    from app.intel import watch as W
+    from app.intel import writer as WR
+
+    return WR.known_names().get(key[4:]) or W.market_of(key)["name"]
+
+
+def connections(ev: list[InvEvidence]) -> list[dict[str, Any]]:
+    """Every related market read over the same window: {key, rel, move (evidence row), same (evidence row or None), w}. The strongest first:
+    a divergence from a tight link, then a usual relation that held, then the rest."""
+    got: dict[tuple[Any, str], dict[str, Any]] = {}
+    for e in ev:
+        if e.kind != "number" or not e.recipe:
+            continue
+        m = TA.ev_meta(e)
+        if m.get("tool") not in ("calc.related_moves", "calc.related_windows"):
+            continue
+        key, st = e.claim.split(": ")[0], m.get("stats") or {}
+        c = got.setdefault((e.step_id, key), {"key": key, "rel": st.get("rel") or "unlinked", "w": st.get("w") or "d", "move": None, "same": None})
+        c["same" if m.get("name") == "same" else "move"] = e
+    order = {"diverged": 0, "together": 1, "opposite": 1}
+    return sorted((c for c in got.values() if c["move"] is not None),
+                  key=lambda c: (order.get(c["rel"], 2), -abs((c["same"].value if c["same"] is not None else 50) - 50)))
+
+
+def connections_note(pairs: list[tuple[str, str]]) -> str:
+    return "; ".join(f"{related_name(k)}: {REL_WORDS.get(r, r)}" for k, r in pairs)
+
+
+def connection_sentence(ev: list[InvEvidence], nums: dict[str, Any], words: dict[str, str]) -> tuple[str, str]:
+    """(one sentence on the strongest measured relation, its source key) or ("", ""): what the other market did over the same window and how
+    often the two move the same way. Never why."""
+    c = next((c for c in connections(ev) if c["rel"] in ("diverged", "together", "opposite") and c["same"] is not None), None)
+    if c is None:
+        return "", ""
+    from app.intel import writer as WR
+
+    e, s = c["move"], c["same"]
+    name = TA.ev_meta(e).get("name") or "pct"
+    txt = WR._written("bp", abs(e.value), "").lstrip("+") if name == "bp" else fmt.pct(abs(e.value), signed=False)
+    nums["cpct"] = {**FC.checked(n(e.value, txt, "the related market's change over the same window"), e.recipe), "relation": c["rel"], "source": e.source_key}
+    nums["csame"] = {**FC.checked(n(s.value, f"{s.value:.0f}%", "share of recent windows in which the two moved the same way"), s.recipe), "source": s.source_key}
+    nm = related_name(c["key"])
+    words["cname"] = nm[:1].upper() + nm[1:]
+    span, hist = ("over the same hours", "recent windows of that length") if c["w"] == "h" else ("the same day", "recent shared trading days")
+    verb = "rose" if e.value > 0 else "fell"
+    link = "though the two moved" if c["rel"] == "diverged" else "and the two moved"
+    return f" {{cname}} {verb} {{cpct}} {span}, {link} the same way on {{csame}} of {hist}.".replace("on {csame} of recent windows", "in {csame} of recent windows"), e.source_key
 
 
 def _strip_tail(t: str) -> str:
@@ -745,18 +838,22 @@ def build_finding(db: Session, case: InvCase, ev: list[InvEvidence], cat: dict[s
         cross = ""
         e_x = _num_by(ev, "calc.cross_move", "pct")
         if e_x is not None:
-            xs = json.loads(e_x.why).get("stats") or {}
+            xs = _stats_of(e_x)
             skey = e_x.claim.split(":")[0] + ":" + e_x.claim.split(":")[1] if e_x.claim.count(":") >= 2 else ""
             p_main = _stats_of(e_pct).get("prev_day") if e_pct is not None else None
             if skey in SERIES_NAME and abs(e_x.value or 0) >= 0.05 and xs and (p_main is None or xs.get("prev_day") == p_main):
                 nums["xpct"] = FC.checked(n(e_x.value, fmt.pct(abs(e_x.value), signed=False), "the related market's change that day"), e_x.recipe)
                 words["xname"] = SERIES_NAME[skey][0].upper() + SERIES_NAME[skey][1:]
                 cross = " {xname} " + ("rose" if e_x.value > 0 else "fell") + " {xpct} the same day."
-        tpls2, nums, words = M.with_catalyst([x + hist + cross for x in tpls] + [x + hist for x in tpls] + list(tpls), nums, words, cat)
+        conn, csrc = connection_sentence(ev, nums, words)
+        more = [src.canonical(s) for s in ([e_x.source_key] if cross and e_x is not None else []) + ([csrc] if conn else []) if s]
+        tpls2, nums, words = M.with_catalyst(([x + hist + conn for x in tpls] + [x + conn for x in tpls] if conn else []) + [x + hist + cross for x in tpls]
+                                             + [x + hist for x in tpls] + list(tpls), nums, words, cat)
         if "biggest" not in comps:
             comps.append("biggest")
         comps += ["only"]
-        f = dataclasses.replace(f, templates=tpls2, numbers=nums, words=words, catalyst=cat, comparatives=comps)
+        f = dataclasses.replace(f, templates=tpls2, numbers=nums, words=words, catalyst=cat, comparatives=comps,
+                                sources=list(dict.fromkeys([*f.sources, *more])))
         return f, ""
     return dataclasses.replace(f, templates=tpls or f.templates), ""
 
@@ -811,7 +908,8 @@ def _lane_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) -> 
             nums["xpct"] = FC.checked(n(e_x.value, fmt.pct(abs(e_x.value), signed=False), "related market over the same hours"), e_x.recipe)
             words["xname"] = rel_name[0].upper() + rel_name[1:]
             cross = " {xname} " + ("rose" if e_x.value > 0 else "fell") + " {xpct} over the same hours."
-    tail_tpls, nums, words = M.with_catalyst([base + hist, base + hist + cross, base], nums, words, cat)
+    conn, _ = connection_sentence(ev, nums, words)
+    tail_tpls, nums, words = M.with_catalyst(([base + hist + conn, base + conn] if conn else []) + [base + hist, base + hist + cross, base], nums, words, cat)
     day1 = end.date()
     f = Finding(key=f"lane:{case.key}", format="extremes", detector="market_lane", subject=t["subject"], headline=question_of(t)[:200],
                 numbers=nums, words=words, templates=tail_tpls, window=f"{t['start']}..{t['t_move']}", series=[f"hl1h:{t['coin']}"],
@@ -903,10 +1001,7 @@ def _move_read(ev: list[InvEvidence], name: str, key: str, day: date) -> InvEvid
     for e in ev:
         if e.kind != "number" or not e.recipe:
             continue
-        try:
-            meta = json.loads(e.why or "{}")
-        except json.JSONDecodeError:
-            continue
+        meta = TA.ev_meta(e)
         r = e.recipe or {}
         same = _leaf_day(r, key) == day or (r.get("key") == key and str(r.get("date")) == str(day))
         if meta.get("tool") == "calc.move_history" and meta.get("name") == name and same:
@@ -921,10 +1016,7 @@ def _release_move(ev: list[InvEvidence], at: datetime) -> tuple[InvEvidence | No
     for e in ev:
         if e.kind != "number" or not e.recipe:
             continue
-        try:
-            meta = json.loads(e.why or "{}")
-        except json.JSONDecodeError:
-            continue
+        meta = TA.ev_meta(e)
         if meta.get("tool") != "calc.move_history" or meta.get("name") != "pct":
             continue
         bad = spans_release(e, at)
@@ -980,9 +1072,11 @@ def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) 
             xn = SERIES_NAME[xkey]
             words["xname"] = xn[0].upper() + xn[1:]
             extra = " {xname} " + ("rose" if e_x.value > 0 else "fell") + " {xpct}."
-    tpls = [head + extra, head, "After {rel} on {rday}, {name} " + move + to + "{lvl}."]
+    conn, csrc = connection_sentence(ev, nums, words)
+    tpls = ([head + conn] if conn else []) + [head + extra, head, "After {rel} on {rday}, {name} " + move + to + "{lvl}."]
     tpls, nums, words = M.with_catalyst(tpls, nums, words, cat, say_verified=False)
-    srcs = sorted({e_pct.source_key or "fred"} | ({e_x.source_key} if extra and e_x is not None and e_x.source_key else set()))
+    srcs = sorted({e_pct.source_key or "fred"} | ({e_x.source_key} if extra and e_x is not None and e_x.source_key else set())
+                  | ({csrc} if conn and csrc else set()))
     f = Finding(key=f"release:{case.key}", format="macro", detector="release_reaction", subject=t["cal"], headline=t["title"][:200],
                 numbers=nums, words=words, templates=tpls, window=t["at"], series=[key], sources=srcs, as_of=_utc(t["at"]).date(),
                 calculation=f"{key} on the first observation after {t['at']}: {e_pct.value:.4f}%", rarity=0.5 + min(0.4, (st.get("z") or 0) / 10),
@@ -1130,7 +1224,12 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
                 h["evidence"] = [cat["evidence_id"]]
         elif cat.get("status") == "none confirmed":
             h["status"] = "supported" if txt == NO_CATALYST else ("refuted" if ("filing" in txt or "release" in txt or "central bank" in txt or "EIA" in txt) else "unknown")
-        if "cross-market" in txt:
+        linked = [c for c in connections(ev) if c["rel"] in ("together", "opposite", "diverged")]
+        if "cross-market" in txt and linked:  # measured against each pair's own history, not a fixed size
+            held = [c for c in linked if c["rel"] != "diverged"]
+            h["status"] = "supported" if len(held) * 2 > len(linked) else "refuted"
+            h["evidence"] = [c["move"].id for c in linked]
+        elif "cross-market" in txt:
             x = _num_by(ev, "market_memory.candles", "change_pct") or _num_by(ev, "calc.cross_move", "pct")
             if x is not None and x.value is not None:
                 same = (x.value > 0) == ((case.trigger or {}).get("direction", "up") == "up")
@@ -1148,7 +1247,9 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
     case.status = "concluded"
     case.concluded_at = now
     case.pending = {}
-    _stage(case, "connect", "history and related markets checked" if any(e.kind == "number" for e in ev) else "nothing connected", now)
+    cons = connections(ev)
+    _stage(case, "connect", connections_note([(c["key"], c["rel"]) for c in cons]) if cons else
+           "history checked; no related market read over the same window" if any(e.kind == "number" for e in ev) else "nothing connected", now)
     db.commit()
     # VERIFY + CREATE. The deterministic planner's reads come first: a model's reads add evidence where the plan has none, never replace
     # the planned series (the 2026-12-18 shadow run wrote a BLS release up with the ten-year yield the model happened to read first).
@@ -1193,7 +1294,8 @@ def _draft(db: Session, case: InvCase, f: Finding, *, fresh: Any, settings: Any,
         if e is not None and r.get("method") == "recipe":
             e.verified = bool(r.get("ok"))
             e.recomputed = r.get("recomputed")
-            e.why = (e.why or "")[:200] if r.get("ok") else str(r.get("why") or "")[:300]
+            if not r.get("ok"):  # a figure that recomputes keeps its read's record whole: the evidence writer needs its name and unit
+                e.why = str(r.get("why") or "")[:300]
     verified = res["fact_gate"] == "pass" and bool(fc.get("ok"))
     problems = list(res.get("fact_problems") or [])
     tp = release_window_problem(f)  # TEMPORAL_EVIDENCE_V1, at the verifier: whatever wrote the draft
@@ -1243,8 +1345,37 @@ def _draft(db: Session, case: InvCase, f: Finding, *, fresh: Any, settings: Any,
     elif case.status != "verified":
         case.status = "rejected"
         case.error = "; ".join(problems)[:500]
+    select_draft(db, case, now)
     db.commit()
     return d
+
+
+def select_draft(db: Session, case: InvCase, now: datetime) -> InvDraft | None:
+    """Which of the case's drafts is its post: the latest template draft against the latest AI draft, by writer.choose's fixed rules. The
+    choice and its reason are recorded on every draft compared (chart_meta.chosen / chosen_why) and on the case's create stage."""
+    from app.intel import writer as WR
+
+    db.flush()  # the draft just added is one of the two compared, whatever the session's autoflush
+    drafts = list(db.scalars(select(InvDraft).where(InvDraft.case_id == case.id).order_by(InvDraft.id)))
+
+    def last(ai: bool) -> InvDraft | None:
+        mine = [d for d in drafts if d.writer.startswith("llm") == ai]
+        return next((d for d in reversed(mine) if d.verified), mine[-1] if mine else None)
+    tmpl, ai = last(False), last(True)
+    which, why = WR.choose(tmpl, ai)
+    pick = {"template": tmpl, "ai": ai}.get(which)
+    for d in drafts:
+        d.chart_meta = {**{k: v for k, v in (d.chart_meta or {}).items() if k not in ("chosen", "chosen_why")},
+                        **({"chosen": d is pick, "chosen_why": why} if d in (tmpl, ai) else {})}
+    if pick is not None and tmpl is not None and ai is not None:
+        _stage(case, "create", f"post: the {'AI' if which == 'ai' else 'template'} draft ({why})", now)
+    return pick
+
+
+def chosen_draft(db: Session, case_id: int) -> InvDraft | None:
+    """The case's post (select_draft), else its latest draft (cases drafted before the choice existed)."""
+    drafts = list(db.scalars(select(InvDraft).where(InvDraft.case_id == case_id).order_by(InvDraft.id.desc())))
+    return next((d for d in drafts if (d.chart_meta or {}).get("chosen")), drafts[0] if drafts else None)
 
 
 WRITE_WINDOW = timedelta(days=2)
@@ -1299,21 +1430,25 @@ def write_pass(db: Session, writer: Callable[[dict[str, Any]], Any] | None, *, c
         if verified_cat:
             words["catalyst"] = CAL_WORDS.get(str(cat.get("kind") or ""), "the official release")
         comps = WR.allowed_comparatives(base, ev)
-        event = (c.trigger or {}).get("kind") in ("move", "release", "crowding", "cross", "filing") or verified_cat
-        _, tpl, probs = WR.validate(out, numbers, words, comps, verified_cat, event)
+        event = WR.is_event(c.trigger or {}, cat)
+        base_text = " ".join(base.fill(x) for x in base.templates) if base is not None else ""
+        unconf = WR.must_say_unconfirmed(base, cat)
+        _, tpl, probs = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text, say_unconfirmed=unconf)
         label = f"llm:{model}" if model else "llm"
         if probs:
             _stage(c, "create", (f"{label} refused: " + "; ".join(probs))[:280], now)
             db.add(InvDraft(case_id=c.id, headline=str(out.get("headline") or "")[:300] if isinstance(out, dict) else "", body=tpl, x_text="",
                             writer=label, numbers=[], verified=False, problems=probs[:12], originality=0, band="", licence="blocked", blocked_by=[],
                             chart_png=None, chart_meta={"refused": True}, review="pending"))
+            db.flush()
+            select_draft(db, c, now)
             if not retry:  # one repair round: the model sees exactly why (the next pass; a channel writer gets a new job)
                 c.pending = {"write": True, "retry": {"problems": probs[:8], "text": tpl[:600]}}
             elif c.status == "concluded":
                 c.status, c.error = "rejected", "; ".join(probs)[:500]
             db.commit()
             continue
-        head, _, _ = WR.validate(out, numbers, words, comps, verified_cat, event)
+        head, _, _ = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text, say_unconfirmed=unconf)
         cs = _case_chart(ctx, c)
         if cs is not None:  # the picture says what the validated headline says, its hero the headline's first figure
             cs["headline"] = head
@@ -1592,7 +1727,7 @@ def case_row(db: Session, c: InvCase) -> dict[str, Any]:
     ver = [e for e in nums if e.verified]
     checked = [e for e in nums if e.verified is not None]
     steps = _steps(db, c)
-    d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id).order_by(InvDraft.id.desc()))
+    d = chosen_draft(db, c.id)
     return {"id": c.id, "key": c.key, "origin": c.origin, "question": c.question, "subject": c.subject, "asset_class": c.asset_class,
             "trigger": {k: v for k, v in (c.trigger or {}).items() if k not in ("seen",)}, "status": c.status, "stage": c.stage, "planner": c.planner,
             "sources_queried": sorted({s.tool for s in steps if s.kind == "tool"}), "tool_calls": sum(1 for s in steps if s.kind == "tool"),

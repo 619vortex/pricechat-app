@@ -75,6 +75,17 @@ def move_share(key: str, d: date | str, years: int = 10) -> dict[str, Any]:
     return {"src": "move_share", "key": key, "date": str(d)[:10], "years": int(years)}
 
 
+def move_same(key: str, other: str, d0: date | str, n: int = 250) -> dict[str, Any]:
+    """Of the last n daily moves of `key` ending on or before d0 (so the move being explained is never in its own baseline), the share (%)
+    in which `other` moved the same way between the same two days. Days on which either did not change are left out."""
+    return {"src": "move_same", "key": key, "other": other, "date": str(d0)[:10], "n": int(n)}
+
+
+def win_same(coin: str, other: str, t0_ms: int, hours: int, n: int) -> dict[str, Any]:
+    """The same for two Hyperliquid markets over the n back-to-back windows of `hours` ending at t0_ms (hourly closes)."""
+    return {"src": "win_same", "coin": coin, "other": other, "t": int(t0_ms), "hours": int(hours), "n": int(n)}
+
+
 def hl_px(coin: str, interval: str, t_ms: int) -> dict[str, Any]:
     """The close of one Hyperliquid candle (interval 1h / 15m / 4h), identified by its open time in ms (intraday moves, the investigator)."""
     return {"src": "hl_px", "coin": coin, "interval": interval, "t": int(t_ms)}
@@ -368,6 +379,32 @@ class Source:
             raise KeyError(f"{key}: no history before {d}")
         return 100.0 * sum(1 for r in prev if r >= ch) / len(prev)
 
+    @staticmethod
+    def _same_share(pairs: list[tuple[float, float]]) -> float:
+        used = [(a, b) for a, b in pairs if a != 0 and b != 0]
+        if not used:
+            raise KeyError("no shared moves")
+        return 100.0 * sum(1 for a, b in used if (a > 0) == (b > 0)) / len(used)
+
+    def move_same(self, key: str, other: str, d: str, n: int = 250) -> float:
+        a, b = self._daily(key, d, n * 2 + 60), self._daily(other, d, n * 2 + 60)
+        days = sorted(x for x in a if x <= d)
+        moves = [(a[y] - a[x], b[y] - b[x]) for x, y in zip(days, days[1:]) if x in b and y in b]
+        return self._same_share(moves[-n:])
+
+    def win_same(self, coin: str, other: str, t: int, hours: int, n: int) -> float:
+        from app.growth.collectors import HL_API
+
+        step, got = hours * 3_600_000, []
+        for c in (coin, other):
+            rows = self.fetch.post(HL_API, {"type": "candleSnapshot", "req": {"coin": c, "interval": "1h", "startTime": t - n * step, "endTime": t + 3_599_999}})
+            got.append({int(k["t"]): float(k["c"]) for k in rows or [] if int(k.get("n") or 0) > 0})
+        if HL_API not in self.urls:
+            self.urls.append(HL_API)
+        a, b = got
+        ends = [t - i * step for i in range(n)]
+        return self._same_share([(a[e] - a[e - step], b[e] - b[e - step]) for e in ends if all(x in s for s in (a, b) for x in (e, e - step))])
+
     def hl_px(self, coin: str, interval: str, t: int) -> float:
         from app.growth.collectors import HL_API
 
@@ -417,6 +454,10 @@ class Source:
                 return self.move_z(r["key"], r["date"], int(r.get("n", 90)))
             if s == "move_share":
                 return self.move_share(r["key"], r["date"], int(r.get("years", 10)))
+            if s == "move_same":
+                return self.move_same(r["key"], r["other"], r["date"], int(r.get("n", 250)))
+            if s == "win_same":
+                return self.win_same(r["coin"], r["other"], int(r["t"]), int(r["hours"]), int(r["n"]))
             if s == "hl_px":
                 return self.hl_px(r["coin"], r["interval"], int(r["t"]))
             raise ValueError(f"unknown source {s}")
