@@ -56,9 +56,18 @@ class Model:
         self.glc = gpu_lease_client
         threading.Thread(target=self._idle, daemon=True, name="gpu-idle").start()
 
+    def customers(self) -> bool:
+        """A Kiwi or Price Chat customer holds the GPU or waits for it."""
+        with contextlib.suppress(Exception):
+            return any(t.get("holders") or t.get("waiting") for t in self.glc.status()["tenants"].values() if not t.get("owner"))
+        return False  # the broker can't be asked: acquire() below says the same, as Waiting
+
     def _hold(self) -> None:
         from app.intel.official import Waiting
 
+        if self.customers():  # customers come first: this work can always wait
+            self.drop()
+            raise Waiting("customers are using the GPU")
         if self.held is not None and self.held.expires_at - time.time() < 2:  # its renewal was refused: the GPU went to someone else
             self.drop()
         if self.held is None:
@@ -112,6 +121,32 @@ class Model:
                 return None
             finally:
                 self.used = time.monotonic()
+
+
+class Saving:
+    """Saves what a job has written so far before each slow call (a page, the model), so no write lock is held while it waits: the other
+    jobs share this one SQLite file. Only from the job's own thread: a session is not shared between threads."""
+
+    def __init__(self, db: Any, target: Any) -> None:
+        self._db, self._target, self._thread = db, target, threading.get_ident()
+
+    def _save(self) -> None:
+        if threading.get_ident() == self._thread:
+            self._db.commit()
+
+    def __call__(self, *a: Any, **k: Any) -> Any:
+        self._save()
+        return self._target(*a, **k)
+
+    def __getattr__(self, name: str) -> Any:
+        got = getattr(self._target, name)
+        return Saving._method(self, got) if callable(got) else got
+
+    def _method(self, fn: Any) -> Any:
+        def call(*a: Any, **k: Any) -> Any:
+            self._save()
+            return fn(*a, **k)
+        return call
 
 
 def page_server(port: int) -> ThreadingHTTPServer:
@@ -170,7 +205,11 @@ async def serve(a: argparse.Namespace) -> None:
         return primary.Fetch(ua=UA, timeout=30, on_result=lambda *_a, **_k: None)
 
     async def investigations(ctx: Any) -> dict[str, Any]:
-        r = await asyncio.to_thread(investigate.tick, ctx.db, s, ctx.now, fetch=fetch(), thinker=model and model.think, writer=model and model.think, model=a.model if model else "", max_cases=2)
+        def work() -> Any:
+            think = Saving(ctx.db, model.think) if model else None
+            return investigate.tick(ctx.db, s, ctx.now, fetch=Saving(ctx.db, fetch()), thinker=think, writer=think, model=a.model if model else "", max_cases=2)
+
+        r = await asyncio.to_thread(work)
         return json.loads(json.dumps(r, default=str))
 
     async def history(ctx: Any) -> dict[str, Any]:

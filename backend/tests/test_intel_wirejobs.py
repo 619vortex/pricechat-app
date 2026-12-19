@@ -286,6 +286,45 @@ def test_the_newsroom_shows_posts_what_was_left_out_and_why(db: Session, web: We
     assert newsroom.snapshot(db, ON)["posts"] == []  # a draft that failed its checks is never shown as a post
 
 
+def _script() -> Any:
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("newsroom_script", Path(__file__).parents[1] / "scripts" / "intel_newsroom.py")
+    m = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(m)  # type: ignore[union-attr]
+    return m
+
+
+def test_the_newsroom_gives_way_to_customers() -> None:
+    m = _script()
+    asked: list[str] = []
+    tenants = {"owner": {"owner": True, "holders": 1, "waiting": 0}, "kiwi": {"owner": False, "holders": 0, "waiting": 0}}
+    model = object.__new__(m.Model)
+    lease = SimpleNamespace(expires_at=9e12, start_renewing=lambda: lease, release=lambda: asked.append("released"))
+    model.name, model.held, model.glc = "x", None, SimpleNamespace(status=lambda: {"tenants": tenants}, acquire=lambda *a, **k: asked.append("acquired") or lease)
+    model._hold()
+    assert asked == ["acquired"]  # the owner's own work doesn't count as a customer
+    tenants["kiwi"]["waiting"] = 1
+    with pytest.raises(OF.Waiting):
+        model._hold()
+    assert asked == ["acquired", "released"] and model.held is None
+
+
+def test_slow_calls_hold_no_write_open() -> None:
+    import threading
+
+    m, seen = _script(), []
+    db = SimpleNamespace(commit=lambda: seen.append("saved"))
+    f = m.Saving(db, SimpleNamespace(json=lambda u: seen.append(u) or 1, calls=3))
+    assert f.json("page") == 1 and f.calls == 3 and m.Saving(db, lambda p: seen.append(p))("question") is None
+    assert seen == ["saved", "page", "saved", "question"]
+    t = threading.Thread(target=f.json, args=("other",))
+    t.start()
+    t.join()
+    assert seen[-2:] == ["question", "other"]  # never from another thread
+
+
 def test_the_newsroom_route_reads_only_and_is_not_public() -> None:
     from app.main import create_app
     from app.security import admin_auth
