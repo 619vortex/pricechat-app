@@ -29,6 +29,7 @@ FED = {"H10": {"RXI$US_N.B.EU": "USD_PER_EUR", "RXI$US_N.B.UK": "USD_PER_GBP", "
                "JRXWTFB_N.B": "DOLLAR_INDEX"},
        "H15": {"RIFLGFCM03_N.B": "UST_3M", "RIFLGFCY02_N.B": "UST_2Y", "RIFLGFCY05_N.B": "UST_5Y", "RIFLGFCY10_N.B": "UST_10Y", "RIFLGFCY30_N.B": "UST_30Y"}}
 BITSTAMP = {"BTC": date(2011, 8, 18), "ETH": date(2017, 8, 17), "XRP": date(2017, 1, 1), "LTC": date(2017, 6, 1)}
+PIECE = 900  # days a request
 CLASSES = (("forex", ("fed:", "ecb:EXR")), ("rates", ("fed:UST", "ecb:FM", "tsy:")), ("commodities and metals", ("wb:", "cot:")), ("crypto", ("bs:", "cb:", "px:")),
            ("economy", ("bls:", "oecd:")), ("company results", ("sec:",)))
 
@@ -116,10 +117,18 @@ def collect(db: Session, *, settings: Any = None, fetch: Any = None, now: dateti
         router = MK.Router(fetch)
 
         def coin(c: str, first: date) -> dict[str, list[tuple[date, float]]]:
-            last = store.last_day(db, f"bs:{c}:close")  # whole once, then the last days
-            a = datetime(*(max(first, last - timedelta(days=5)) if last else first).timetuple()[:3], tzinfo=timezone.utc)
-            rows = router.candles_from("bitstamp", c, "1d", a, now)
-            return {f"bs:{c}:close": [(d, r["c"]) for r in rows if (d := datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc).date()) < now.date()]}
+            key = f"bs:{c}:close"
+            last, oldest = store.last_day(db, key), store.first_day(db, key)
+            whole = last is None or oldest is None or (oldest - first).days > 30  # whole once, then the last days
+            a = datetime(*(first if whole else max(first, last - timedelta(days=5))).timetuple()[:3], tzinfo=timezone.utc)  # type: ignore[operator]
+            pts: dict[date, float] = {}
+            while a < now:  # Bitstamp answers with at most 1,000 days, the newest ones: ask for its history piece by piece
+                b = min(a + timedelta(days=PIECE), now)
+                for r in router.candles_from("bitstamp", c, "1d", a, b):
+                    if (d := datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc).date()) < now.date():
+                        pts[d] = r["c"]
+                a = b
+            return {key: sorted(pts.items())}
 
         for c, first in BITSTAMP.items():
             step(f"bitstamp {c}", "bitstamp", lambda c=c, f=first: coin(c, f))

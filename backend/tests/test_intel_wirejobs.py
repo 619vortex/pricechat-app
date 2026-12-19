@@ -253,6 +253,28 @@ def test_the_feds_file_is_read_by_series_and_its_no_data_days_are_dropped() -> N
     assert LH.fed_series(SimpleNamespace(bytes=lambda u: buf.getvalue()), "H10") == {"fed:USD_PER_EUR": [(date(1999, 1, 4), 1.18)]}
 
 
+def test_crypto_history_is_read_whole_in_pieces_even_after_a_short_first_run(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.growth import store
+
+    asked: list[tuple[str, int]] = []
+
+    def venue(self: Any, v: str, coin: str, interval: str, a: datetime, b: datetime) -> list[dict[str, Any]]:
+        asked.append((coin, (b - a).days))
+        days = [b - timedelta(days=i) for i in range(0, (b - a).days + 1)][:1000]  # the newest 1,000 only
+        return [{"t": d.timestamp() * 1000, "c": 5.0} for d in days]
+
+    monkeypatch.setattr("app.intel.markets.Router.candles_from", venue)
+    monkeypatch.setattr(LH, "BITSTAMP", {"BTC": date(2011, 8, 18)})
+    now = datetime(2026, 12, 19, 9, tzinfo=timezone.utc)
+    store.upsert(db, "bs:BTC:close", [(date(2024, 3, 25), 1.0), (date(2026, 12, 18), 1.0)], "bitstamp")
+    LH.collect(db, settings=None, fetch=SimpleNamespace(), now=now, steps=("crypto",))
+    got = store.load(db, "bs:BTC:close")
+    assert got[0][0] <= date(2011, 8, 19) and got[-1][0] == date(2026, 12, 18) and len(got) > 5500
+    asked.clear()
+    LH.collect(db, settings=None, fetch=SimpleNamespace(), now=now, steps=("crypto",))
+    assert len(asked) == 1 and asked[0][1] <= 7  # the next day only tops up
+
+
 def test_company_results_keep_quarters_and_years_apart_and_the_latest_restatement() -> None:
     row = lambda v, s, e, f: {"val": v, "start": s, "end": e, "filed": f}  # noqa: E731
     facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [row(10, "2025-01-01", "2025-03-31", "2025-05-01"), row(11, "2025-01-01", "2025-03-31", "2026-05-01"),
