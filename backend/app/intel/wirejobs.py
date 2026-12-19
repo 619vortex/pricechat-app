@@ -2,6 +2,7 @@
 
     intel.wire       every minute: liquidations; every 2: market moves and the board; every 15: price records
     intel.wire_docs  every minute: the official feeds that are due
+    intel.wire_crypto  every minute: exchange notices and crypto feeds; every 5 to 15: votes, filings, the chain, search leads (app.intel.crypto)
     intel.wire_slow  every 10 minutes: SEC filings; every 6 hours: fixings and the US close (apart, so they never hold up an announcement)
 
 State (one ex_settings row per job, so a restart or another server carries on where this one stopped):
@@ -26,6 +27,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.intel import crypto as CR
 from app.intel import liquidations as LQ
 from app.intel import markets as MK
 from app.intel import official as OF
@@ -35,9 +37,11 @@ from app.models.investigations import InvCase, InvDraft
 log = logging.getLogger(__name__)
 LOOKBACK = timedelta(hours=72)
 BREAK = timedelta(minutes=10)  # passes further apart than this: the watch was interrupted
-LANES = {"fast": {"liquidations": 60, "market": 120, "records": 900}, "docs": {"official": 60}, "slow": {"filings": 600, "daily": 21600}}
-KEY = {"fast": "intel.wire", "docs": "intel.wire_docs", "slow": "intel.wire_slow"}
+LANES = {"fast": {"liquidations": 60, "market": 120, "records": 900}, "docs": {"official": 60}, "slow": {"filings": 600, "daily": 21600},
+         "crypto": {"exchanges": 60, "crypto": 60, "votes": 600, "crypto_filings": 300, "rules": 900, "chain": 900, "leads": 900}}
+KEY = {"fast": "intel.wire", "docs": "intel.wire_docs", "slow": "intel.wire_slow", "crypto": "intel.wire_crypto"}
 PER_PASS, PASS_S = 12, 45.0  # a pass stops starting documents after this long: the feeds are read again before the rest of a backlog
+SEARCH: Any = None  # search(q), rest() and read(urls, seconds), set by scripts/intel_newsroom.py; None elsewhere
 _LOCAL: dict[str, Any] = {}  # this process's venue clients and liquidation tape; rebuilt after a restart
 
 
@@ -53,7 +57,7 @@ def _tools(kind: str, make_fetch: Callable[[], Any]) -> dict[str, Any]:
         f = make_fetch()
         r = MK.Router(f)
         r.photo = TA.Ctx(f).photo  # type: ignore[attr-defined]
-        t = _LOCAL[kind] = {"fetch": f, "router": r, "tape": LQ.Tape(f, now=_now(), back=timedelta(minutes=62)), "lock": threading.Lock()}
+        t = _LOCAL[kind] = {"fetch": f, "router": r, "search": SEARCH, "tape": LQ.Tape(f, now=_now(), back=timedelta(minutes=62)), "lock": threading.Lock()}
     return t
 
 
@@ -90,9 +94,9 @@ def _liquidations(t: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
     return W.liquidation_finds(t["tape"], now)
 
 
-def _official(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> Iterator[dict[str, Any]]:
+def _official(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any, all_feeds: tuple[OF.Feed, ...] | None = None, more: list[dict[str, Any]] | None = None) -> Iterator[dict[str, Any]]:
     due = st.setdefault("feeds", {})
-    feeds = tuple(f for f in OF.FEEDS if now >= _dt(due.get(f.key)))
+    feeds = tuple(f for f in (OF.FEEDS if all_feeds is None else all_feeds) if now >= _dt(due.get(f.key)))
     items, errors = OF.poll(t["fetch"], now, back=LOOKBACK, seen=set(st["seen"]), feeds=feeds)
     for f in feeds:
         bad = f.key in errors
@@ -101,7 +105,7 @@ def _official(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) ->
         count[f.key] = fails
         due[f.key] = (now + timedelta(seconds=min(f.every * (1 + fails), 3600) - 5)).isoformat()
     st["errors"] = {**{k: v for k, v in (st.get("errors") or {}).items() if k not in {f.key for f in feeds}}, **errors}
-    yield from _documents(t, st, now, ask, items)
+    yield from _documents(t, st, now, ask, items + (more or []))
 
 
 def _documents(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any, items: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -109,15 +113,15 @@ def _documents(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any, i
     next is read: what has just been published first, then any backlog in the order it was published."""
     q = st.setdefault("queue", {})
     for i in items:
-        q.setdefault(OF.uid(i), {**{k: i[k] for k in ("title", "url", "summary", "timed", "ticker", "name") if k in i}, "at": i["at"].isoformat(), "feed": i["feed"].key, "found": _now().isoformat()})
+        q.setdefault(OF.uid(i), {**{k: i[k] for k in ("title", "url", "summary", "timed", "ticker", "name", "document") if k in i}, "at": i["at"].isoformat(), "feed": i["feed"].key, "found": _now().isoformat()})
     for u in [u for u, x in q.items() if now - _dt(x["at"]) > LOOKBACK]:
         q.pop(u)
-    feeds = {f.key: f for f in OF.FEEDS}
+    feeds = {**CR.BY_KEY, **{f.key: f for f in OF.FEEDS}}
     t0 = _now()
     for u, x in sorted(q.items(), key=lambda kv: (now - _dt(kv[1]["at"]) > W.JUST_IN, kv[1]["at"]))[:PER_PASS]:
         if (_now() - t0).total_seconds() > PASS_S:
             break
-        f = feeds.get(x["feed"]) or (OF.Feed(x["feed"], f"{x['name']} 8-K, SEC", x["url"], "sec_edgar", "") if x["feed"].startswith("8k:") else None)
+        f = feeds.get(x["feed"]) or (OF.Feed(x["feed"], f"{x['name']} 8-K, SEC", x["url"], "sec_edgar", "", topic="crypto" if x.get("document") else "") if x["feed"].startswith("8k:") else None)
         if f is None:  # a feed that has been removed since
             q.pop(u)
             continue
@@ -128,6 +132,26 @@ def _documents(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any, i
             st["seen"] = [*st["seen"], u][-4000:]
         st["left"] = [*(st.get("left") or []), *({**y, "read_at": _now().isoformat()} for y in left)][-200:]
         yield from finds
+
+
+def _crypto(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> Iterator[dict[str, Any]]:
+    more, bad = CR.incidents(t["fetch"], now, LOOKBACK, set(st["seen"]))
+    errors = st.setdefault("errors", {})
+    for k in [k for k in errors if k.startswith("st:")]:
+        errors.pop(k)
+    errors.update(bad)
+    yield from _official(t, st, now, ask, CR.FEEDS, more)
+
+
+def _exchanges(t: dict[str, Any], st: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
+    finds, bad = CR.exchange_finds(t["fetch"], now, LOOKBACK)
+    st["errors"] = {**{k: v for k, v in (st.get("errors") or {}).items() if not k.startswith("ex:")}, **bad}
+    return finds
+
+
+def _leads(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> Iterator[dict[str, Any]]:
+    if t["search"] is not None:  # only where this machine has the search engine (the Spark)
+        yield from _documents(t, st, now, ask, CR.leads(t["search"], st, now, LOOKBACK, set(st["seen"])))
 
 
 def _filings(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> Iterator[dict[str, Any]]:
@@ -163,7 +187,12 @@ def run(kind: str, db: Session, settings: Any = None, *, ask: Any = None, make_f
         lanes: dict[str, Callable[[], Iterable[dict[str, Any]]]] = {
             "liquidations": lambda: _liquidations(t, now), "market": lambda: _market(t, now), "records": lambda: W.record_finds(t["router"], now),
             "official": lambda: _official(t, st, now, ask), "filings": lambda: _filings(t, st, now, ask),
-            "daily": lambda: W.official_record_finds(t["fetch"], now) + W.us_close_find(t["router"], now)}
+            "daily": lambda: W.official_record_finds(t["fetch"], now) + W.us_close_find(t["router"], now),
+            "exchanges": lambda: _exchanges(t, st, now), "crypto": lambda: _crypto(t, st, now, ask), "leads": lambda: _leads(t, st, now, ask),
+            "votes": lambda: _documents(t, st, now, ask, CR.votes(t["fetch"], now, LOOKBACK, set(st["seen"]))),
+            "crypto_filings": lambda: _documents(t, st, now, ask, CR.filings(t["fetch"], now, LOOKBACK, set(st["seen"]))),
+            "rules": lambda: _documents(t, st, now, ask, CR.rules(t["fetch"], now, LOOKBACK, set(st["seen"])) + CR.sanctions(t["fetch"], now, LOOKBACK, set(st["seen"]))),
+            "chain": lambda: CR.difficulty_finds(t["fetch"], now, LOOKBACK)}
         health, made = st.setdefault("lanes", {}), []
         for lane, every in LANES[kind].items():
             h = health.setdefault(lane, {"fails": 0})
@@ -173,6 +202,8 @@ def run(kind: str, db: Session, settings: Any = None, *, ask: Any = None, make_f
             try:
                 for f in lanes[lane]():
                     try:
+                        if kind == "crypto" and not W.already(db, f, now):
+                            f["market"] = CR.reaction(t["router"], f, now)
                         d = W.store(db, f, t["router"], _now(), settings, since=_dt(p["since"]))
                     except Exception as e:  # noqa: BLE001 - and one find failing never loses the next
                         db.rollback()
@@ -241,7 +272,9 @@ def specs(settings: Any, *, ask: Any = None, make_fetch: Callable[[], Any] | Non
             JobSpec("intel.wire_docs", "Wire: announcements (shadow)", "Every minute: central banks, regulators, statistics offices, companies and SEC filings; one factual line each, "
                     "checked against its document. Never publishes", 60, job("docs"), initial_delay_seconds=25, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600),
             JobSpec("intel.wire_slow", "Wire: filings and fixings (shadow)", "Every minute, and works when something is due: SEC filings every 10 minutes, official fixings and the US close every "
-                    "6 hours. Never publishes", 60, job("slow"), initial_delay_seconds=40, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600)]
+                    "6 hours. Never publishes", 60, job("slow"), initial_delay_seconds=40, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600),
+            JobSpec("intel.wire_crypto", "Wire: crypto (shadow)", "Every minute: exchange listings and delistings, protocols, network incidents and regulators; every 5 to 15 minutes: DAO votes, "
+                    "SEC filings about crypto, sanctions, the chain and search leads. Never publishes", 60, job("crypto"), initial_delay_seconds=50, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600)]
 
 
 __all__ = ["KEY", "LANES", "channel_ask", "latency", "run", "specs"]

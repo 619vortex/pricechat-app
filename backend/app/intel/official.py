@@ -38,6 +38,8 @@ class Feed:
     skip: str = ""  # titles that are never news for this channel
     keep: str = ""  # when set, only titles matching this are read (an institution that publishes mostly about other things)
     every: int = 300  # seconds between reads: 60 for those whose decisions move markets within minutes
+    topic: str = ""  # "crypto": judged by app.intel.crypto's scale of importance
+    says: bool = False  # a firm publishing its own findings: the line must name it
 
 
 def uid(it: dict[str, Any]) -> str:
@@ -170,6 +172,8 @@ def poll(fetch: Any, now: datetime, *, back: timedelta, seen: set[str] | None = 
 def read_document(fetch: Any, it: dict[str, Any]) -> str:
     """The announcement's own text: an HTML page, a PDF (through poppler's pdftotext, where the machine has it), or the European Commission's
     document API (its pages are empty without JavaScript). "" when it can't be read: the title then stands alone or the item waits."""
+    if it.get("document"):  # came with its text (a status page, a vote, a filing already opened)
+        return str(it["document"])
     url = it["url"].replace("http://", "https://", 1)
     if (m := re.search(r"presscorner/detail/en/([a-z]+)_(\d\d)_(\d+)", url)):
         d = fetch.json(f"https://ec.europa.eu/commission/presscorner/api/documents?reference={m[1].upper()}/{m[2]}/{m[3]}&language=en")
@@ -253,11 +257,16 @@ def caption(it: dict[str, Any], text: str, ask: Callable[[str, str, dict[str, An
     """{text, by, importance, problems}. `ask(system, user, schema)` is the local model. Text "" = nothing safe to say."""
     tried: list[str] = []
     src = f"{it['title']}. {it.get('summary') or ''} {text}"
+    system = SYSTEM
+    if it["feed"].topic == "crypto":
+        from app.intel.crypto import IMPORTANCE
+
+        system += IMPORTANCE
     if ask is not None and len(text) > 200:
         note, summary = "", f"{it['summary']}\n" if it.get("summary") else ""  # some feeds (Census) give the figures there and link to a landing page
         for _ in range(2):
             try:
-                a = ask(SYSTEM, f"Institution: {it['feed'].name}\nPublished: {it['at']:%d %B %Y}\nTitle: {it['title']}\n\nDOCUMENT\n{summary}{text[:9000]}\n{note}", SCHEMA) or {}
+                a = ask(system, f"Institution: {it['feed'].name}\nPublished: {it['at']:%d %B %Y}\nTitle: {it['title']}\n\nDOCUMENT\n{summary}{text[:9000]}\n{note}", SCHEMA) or {}
                 cap = " ".join(str(a.get("caption") or "").split()).strip('"')
                 imp = int(a.get("importance") or 0)
             except Waiting:
@@ -265,7 +274,9 @@ def caption(it: dict[str, Any], text: str, ask: Callable[[str, str, dict[str, An
             except Exception as e:  # noqa: BLE001
                 tried.append(f"model: {type(e).__name__}")
                 break
-            bad = caption_problems(cap, src)
+            bad = caption_problems(cap, src + (f" {it['feed'].name}" if it["feed"].topic else ""))
+            if it["feed"].says and it["feed"].name.split()[0].lower() not in cap.lower():
+                bad.append(f"must say that {it['feed'].name} says so")
             if not bad:
                 try:
                     v = ask(CHECK_SYSTEM, f"SENTENCE\n{cap}\n\nDOCUMENT\n{src[:9500]}", CHECK_SCHEMA) or {}

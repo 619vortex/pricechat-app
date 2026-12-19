@@ -337,7 +337,7 @@ def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *,
             left.append({"feed": f.key, "title": it["title"], "url": it["url"], "caption": c["text"], "importance": c["importance"], "why": why})
             continue
         out.append({"key": f"official:{hashlib.sha1(OF.uid(it).encode()).hexdigest()[:20]}", "size": float(c["importance"] or 0), "kind": "official", "at": it["at"], "fresh": True,
-                    "major": f.key in ("fed", "ecb", "boe", "boj", "snb", "boc", "rba", "rbnz", "riksbank", "rbi") and bool(RATES.search(c["text"])), "text": c["text"].rstrip(".") + ".", "flag": f.flag, "sources": [f.name],
+                    "topic": f.topic, "major": f.key in ("fed", "ecb", "boe", "boj", "snb", "boc", "rba", "rbnz", "riksbank", "rbi") and bool(RATES.search(c["text"])), "text": c["text"].rstrip(".") + ".", "flag": f.flag, "sources": [f.name],
                     "licences": [f.licence], "url": it["url"], "timed": it.get("timed", True), "found": it.get("found") or now,
                     "trigger": {"kind": "filing", "subject": f.key, "ticker": ticker, "name": company, "cls": "stock", "at": it["at"].isoformat()} if ticker else
                                {"kind": "official", "subject": f.key, "cls": "macro", "photo": f.photo, "at": it["at"].isoformat()},
@@ -375,7 +375,7 @@ def filing_finds(fetch: Any, now: datetime, *, back: timedelta, subs: dict[str, 
 def already(db: Session, f: dict[str, Any], now: datetime) -> bool:
     """Told within REPEAT, unless it has grown by GROWN; an announcement, a filing or a fixing is told once."""
     rows = list(db.scalars(select(InvCase).where(InvCase.key.like(f"wire:{f['key']}%")).order_by(InvCase.id.desc()).limit(5)))
-    if f["kind"] in ("official", "filing") or f["key"].startswith(("fix:", "close:")):
+    if f["kind"] in ("official", "filing", "exchange", "chain") or f["key"].startswith(("fix:", "close:")):
         return bool(rows)
     for c in rows:
         at = c.opened_at if c.opened_at.tzinfo else c.opened_at.replace(tzinfo=timezone.utc)
@@ -410,7 +410,7 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
     d = InvDraft(case_id=c.id, headline=text[:300], body=caption(lab, text, f["sources"]), x_text="", writer="wire", numbers=[], verified=True, problems=[], originality=0, band="",
                  licence="blocked" if missing else "publishable", blocked_by=missing, chart_png=png,
                  chart_meta={**meta, "label": lab, "sources": f["sources"], "url": f["url"], "event_at": f["at"].isoformat(), "found_at": (f.get("found") or now).isoformat(),
-                             "drafted_at": datetime.now(timezone.utc).isoformat(), "live": bool(since and f.get("timed", True) and f["at"] >= since), "kind_of_news": f["kind"]}, review="pending")
+                             "drafted_at": datetime.now(timezone.utc).isoformat(), "live": bool(since and f.get("timed", True) and f["at"] >= since), "kind_of_news": f["kind"], **({"market": f["market"]} if f.get("market") else {})}, review="pending")
     db.add(d)
     db.commit()
     return d

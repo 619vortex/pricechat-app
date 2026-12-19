@@ -4,7 +4,7 @@ configured, and those variables are blanked before the app loads.
 
     python scripts/intel_newsroom.py --home ~/pricechat-newsroom/data [--port 8791] [--lease-client DIR] [--no-model]
 
-Jobs: intel.wire, intel.wire_docs (app.intel.wirejobs), intel.investigate (the existing loop) and growth.history (once a day).
+Jobs: intel.wire, intel.wire_docs, intel.wire_slow, intel.wire_crypto (app.intel.wirejobs), intel.investigate (the existing loop) and growth.history (once a day).
 Restart-safe: job rows, queues and what was already told are in the database; the scheduler lease keeps a second copy on standby.
 The model (--model) runs on this machine under a GPU broker lease, taken when a document needs it and given back after 15 idle seconds;
 while the owner is using the GPU the documents wait in line. The page listens on the loopback address only."""
@@ -123,6 +123,26 @@ class Model:
                 self.used = time.monotonic()
 
 
+class Search:
+    """The Spark's installed SearXNG and Crawl4AI (/opt/kiwi-worker/research), run as this service's own short-lived processes on a private Unix
+    socket in its own folder. Nothing is shared with the customer worker: not its process, its queue or what customers ask."""
+
+    def __init__(self, root: str, home: Path) -> None:
+        sys.path.append(root)
+        from kiwi_worker.handlers.research import Web  # type: ignore[import-not-found]
+
+        self.web = Web(str(Path(root) / "research"), str(home))
+
+    def search(self, q: str) -> list[dict[str, Any]]:
+        return self.web.search(q)
+
+    def read(self, urls: list[str], timeout: int) -> list[dict[str, Any]]:
+        return self.web.read(urls, timeout)
+
+    def rest(self) -> None:
+        self.web.side.stop()
+
+
 class Saving:
     """Saves what a job has written so far before each slow call (a page, the model), so no write lock is held while it waits: the other
     jobs share this one SQLite file. Only from the job's own thread: a session is not shared between threads."""
@@ -215,6 +235,12 @@ async def serve(a: argparse.Namespace) -> None:
     async def history(ctx: Any) -> dict[str, Any]:
         return await asyncio.to_thread(longhistory.collect, ctx.db, settings=s, fetch=primary.Fetch(ua=UA, timeout=120, on_result=lambda *_a, **_k: None))
 
+    if (Path(a.search_root) / "research").is_dir():
+        try:
+            wirejobs.SEARCH = Search(a.search_root, Path(a.home).expanduser())
+        except Exception as e:  # noqa: BLE001 - no search engine means no leads; every other source still works
+            log.warning("newsroom: no search: %s: %s", type(e).__name__, e)
+
     specs = wirejobs.specs(s, ask=model.ask if model else None, make_fetch=fetch) + [
         JobSpec("intel.investigate", "Investigations (shadow)", "The existing investigation loop, two cases a pass", 300, investigations, initial_delay_seconds=120, timeout_seconds=1800, own_lane=True),
         JobSpec("growth.history", "Long history", "Once a day", 86400, history, initial_delay_seconds=5, timeout_seconds=3600, retry_failed_seconds=3600, own_lane=True)]
@@ -229,6 +255,8 @@ async def serve(a: argparse.Namespace) -> None:
     await stop.wait()
     await sched.stop()
     server.shutdown()
+    if wirejobs.SEARCH is not None:
+        wirejobs.SEARCH.rest()
     if model:
         model.drop()
 
@@ -240,6 +268,7 @@ def main() -> None:
     ap.add_argument("--model", default="qwen3.8:27b")
     ap.add_argument("--no-model", action="store_true")
     ap.add_argument("--lease-client", default=str(Path.home() / "vortex" / "robot-brain-lab"))
+    ap.add_argument("--search-root", default="/opt/kiwi-worker")
     a = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(message)s")
     environment(Path(a.home).expanduser())

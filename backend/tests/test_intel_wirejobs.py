@@ -84,7 +84,7 @@ def test_off_by_default_and_registered_only_in_shadow() -> None:
     from app.config.settings import Settings
 
     assert Settings.model_fields["intel_wire"].default == "off" and Settings.model_fields["growth_history_enabled"].default is False
-    assert WJ.specs(SimpleNamespace(intel_wire="off")) == [] and [s.name for s in WJ.specs(ON)] == ["intel.wire", "intel.wire_docs", "intel.wire_slow"]
+    assert WJ.specs(SimpleNamespace(intel_wire="off")) == [] and [s.name for s in WJ.specs(ON)] == ["intel.wire", "intel.wire_docs", "intel.wire_slow", "intel.wire_crypto"]
     assert all(s.own_lane for s in WJ.specs(ON))  # never in the way of the other jobs
 
 

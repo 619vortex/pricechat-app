@@ -29,7 +29,7 @@ def snapshot(db: Session, settings: Any = None, now: datetime | None = None, *, 
         out.append({"id": r.id, "case": r.case_id, "from": "wire" if r.origin == "wire" else "investigation", "text": r.body or r.headline, "label": m.get("label") or "", "picture": bool(r.pic),
                     "picture_kind": m.get("kind") or "", "why": m.get("why") or "", "url": m.get("url") or "", "event_at": m.get("event_at"), "found_at": m.get("found_at"),
                     "drafted_at": m.get("drafted_at") or _iso(r.created_at), "live": bool(m.get("live")), "publishable": r.licence == "publishable", "blocked_by": r.blocked_by or [],
-                    "review": r.review, "writer": r.writer})
+                    "review": r.review, "writer": r.writer, "market": m.get("market")})
     cases = []
     for c in db.scalars(select(InvCase).where(InvCase.origin != "wire").order_by(InvCase.opened_at.desc()).limit(30)):
         steps = list(db.scalars(select(InvStep).where(InvStep.case_id == c.id).order_by(InvStep.n)))
@@ -37,13 +37,14 @@ def snapshot(db: Session, settings: Any = None, now: datetime | None = None, *, 
                       "planner": c.planner, "cause": str((c.catalyst or {}).get("name") or (c.catalyst or {}).get("title") or ""), "error": c.error or "",
                       "steps": [{"kind": s.kind, "tool": s.tool, "ok": s.ok, "summary": s.summary} for s in steps][-8:]})
     counts = {k: n for k, n in db.execute(select(InvCase.status, func.count()).where(InvCase.origin != "wire").group_by(InvCase.status))}
-    both = (state["docs"], state["slow"])
+    both = (state["docs"], state["slow"], state["crypto"])
     queue = [x for s in both for x in (s.get("queue") or {}).values()]
     left = sorted((x for s in both for x in (s.get("left") or [])), key=lambda x: x["read_at"], reverse=True)
     lanes = [{"lane": lane, "every": LANE[lane], **{k: h.get(k) for k in ("ok_at", "fails", "error", "seconds")}} for s in state.values() for lane, h in (s.get("lanes") or {}).items()]
     return {"now": now.isoformat(), "posts": out, "left": left[:80],
             "waiting": [{"title": x["title"], "feed": x["feed"], "at": x["at"], "found": x["found"]} for x in queue][:40],
-            "investigations": cases, "case_counts": counts, "lanes": lanes, "venues": (state["fast"].get("venues") or {}), "feed_errors": state["docs"].get("errors") or {}, "feeds": len(state["docs"].get("feeds") or {}),
+            "investigations": cases, "case_counts": counts, "lanes": lanes, "venues": (state["fast"].get("venues") or {}), "feed_errors": {**(state["docs"].get("errors") or {}), **(state["crypto"].get("errors") or {})},
+            "feeds": sum(len(state[k].get("feeds") or {}) for k in ("docs", "crypto")), "leads": list(reversed(state["crypto"].get("leads") or []))[:40],
             "watch": {k: s.get("passes") or {} for k, s in state.items()}, "latency": WJ.latency(db, now, 24),
             "drafts_today": db.scalar(select(func.count()).select_from(InvDraft).where(InvDraft.created_at >= now - timedelta(hours=24))) or 0}
 
