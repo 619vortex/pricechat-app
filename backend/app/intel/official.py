@@ -40,6 +40,11 @@ class Feed:
     every: int = 300  # seconds between reads: 60 for those whose decisions move markets within minutes
 
 
+def uid(it: dict[str, Any]) -> str:
+    """What makes an item itself. A statistics office publishes each month's figures at one address, so there the day counts too."""
+    return f"{it['url']}#{it['at']:%Y-%m-%d}" if it["feed"].key in ("census", "bea", "bls", "ons") else str(it["url"])
+
+
 class Waiting(Exception):
     """The caption model has been asked and hasn't answered yet, or isn't available now: the item is tried again on the next pass."""
 
@@ -158,7 +163,7 @@ def poll(fetch: Any, now: datetime, *, back: timedelta, seen: set[str] | None = 
         if isinstance(got, str):
             errors[f.key] = got
             continue
-        items += [i for i in got if now - back <= i["at"] <= now + timedelta(minutes=5) and i["url"] not in (seen or ()) and worth_reading(i)]
+        items += [i for i in got if now - back <= i["at"] <= now + timedelta(minutes=5) and uid(i) not in (seen or ()) and worth_reading(i)]
     return sorted(items, key=lambda i: i["at"], reverse=True), errors
 
 
@@ -249,10 +254,10 @@ def caption(it: dict[str, Any], text: str, ask: Callable[[str, str, dict[str, An
     tried: list[str] = []
     src = f"{it['title']}. {it.get('summary') or ''} {text}"
     if ask is not None and len(text) > 200:
-        note = ""
+        note, summary = "", f"{it['summary']}\n" if it.get("summary") else ""  # some feeds (Census) give the figures there and link to a landing page
         for _ in range(2):
             try:
-                a = ask(SYSTEM, f"Institution: {it['feed'].name}\nPublished: {it['at']:%d %B %Y}\nTitle: {it['title']}\n\nDOCUMENT\n{text[:9000]}\n{note}", SCHEMA) or {}
+                a = ask(SYSTEM, f"Institution: {it['feed'].name}\nPublished: {it['at']:%d %B %Y}\nTitle: {it['title']}\n\nDOCUMENT\n{summary}{text[:9000]}\n{note}", SCHEMA) or {}
                 cap = " ".join(str(a.get("caption") or "").split()).strip('"')
                 imp = int(a.get("importance") or 0)
             except Waiting:
@@ -385,4 +390,4 @@ def filings(fetch: Any, now: datetime, *, back: timedelta, watch: dict[str, int]
     return out
 
 
-__all__ = ["COMPANIES", "FEEDS", "Feed", "Waiting", "eightk_items", "submissions", "caption", "caption_problems", "filings", "page_text", "read_document", "parse_feed", "period_pair", "poll", "title_caption", "worth_reading"]
+__all__ = ["COMPANIES", "FEEDS", "Feed", "Waiting", "eightk_items", "submissions", "caption", "caption_problems", "filings", "page_text", "read_document", "parse_feed", "period_pair", "poll", "title_caption", "uid", "worth_reading"]

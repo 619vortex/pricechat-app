@@ -37,11 +37,13 @@ def snapshot(db: Session, settings: Any = None, now: datetime | None = None, *, 
                       "planner": c.planner, "cause": str((c.catalyst or {}).get("name") or (c.catalyst or {}).get("title") or ""), "error": c.error or "",
                       "steps": [{"kind": s.kind, "tool": s.tool, "ok": s.ok, "summary": s.summary} for s in steps][-8:]})
     counts = {k: n for k, n in db.execute(select(InvCase.status, func.count()).where(InvCase.origin != "wire").group_by(InvCase.status))}
-    docs = state["docs"]
+    both = (state["docs"], state["slow"])
+    queue = [x for s in both for x in (s.get("queue") or {}).values()]
+    left = sorted((x for s in both for x in (s.get("left") or [])), key=lambda x: x["read_at"], reverse=True)
     lanes = [{"lane": lane, "every": LANE[lane], **{k: h.get(k) for k in ("ok_at", "fails", "error", "seconds")}} for s in state.values() for lane, h in (s.get("lanes") or {}).items()]
-    return {"now": now.isoformat(), "posts": out, "left": list(reversed(docs.get("left") or []))[:80],
-            "waiting": [{"title": x["title"], "feed": x["feed"], "at": x["at"], "found": x["found"]} for x in (docs.get("queue") or {}).values()][:40],
-            "investigations": cases, "case_counts": counts, "lanes": lanes, "venues": (state["fast"].get("venues") or {}), "feed_errors": docs.get("errors") or {}, "feeds": len(docs.get("feeds") or {}),
+    return {"now": now.isoformat(), "posts": out, "left": left[:80],
+            "waiting": [{"title": x["title"], "feed": x["feed"], "at": x["at"], "found": x["found"]} for x in queue][:40],
+            "investigations": cases, "case_counts": counts, "lanes": lanes, "venues": (state["fast"].get("venues") or {}), "feed_errors": state["docs"].get("errors") or {}, "feeds": len(state["docs"].get("feeds") or {}),
             "watch": {k: s.get("passes") or {} for k, s in state.items()}, "latency": WJ.latency(db, now, 24),
             "drafts_today": db.scalar(select(func.count()).select_from(InvDraft).where(InvDraft.created_at >= now - timedelta(hours=24))) or 0}
 

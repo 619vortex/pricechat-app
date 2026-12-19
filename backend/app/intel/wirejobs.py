@@ -1,7 +1,8 @@
 """The fast wire as scheduled jobs (2026-12-19): continuous discovery with its state in the database. Shadow: it stores drafts, never publishes.
 
     intel.wire       every minute: liquidations; every 2: market moves and the board; every 15: price records
-    intel.wire_docs  every minute: the official feeds that are due; every 10: SEC filings; every 6 hours: fixings and the US close
+    intel.wire_docs  every minute: the official feeds that are due
+    intel.wire_slow  every 10 minutes: SEC filings; every 6 hours: fixings and the US close (apart, so they never hold up an announcement)
 
 State (one ex_settings row per job, so a restart or another server carries on where this one stopped):
     due        when each lane runs next                         seen / found   documents already handled / when each was first seen
@@ -34,9 +35,9 @@ from app.models.investigations import InvCase, InvDraft
 log = logging.getLogger(__name__)
 LOOKBACK = timedelta(hours=72)
 BREAK = timedelta(minutes=10)  # passes further apart than this: the watch was interrupted
-LANES = {"fast": {"liquidations": 60, "market": 120, "records": 900}, "docs": {"official": 60, "filings": 600, "daily": 21600}}
-KEY = {"fast": "intel.wire", "docs": "intel.wire_docs"}
-PER_PASS = 12  # documents per pass: a backlog drains over several passes instead of holding one for long
+LANES = {"fast": {"liquidations": 60, "market": 120, "records": 900}, "docs": {"official": 60}, "slow": {"filings": 600, "daily": 21600}}
+KEY = {"fast": "intel.wire", "docs": "intel.wire_docs", "slow": "intel.wire_slow"}
+PER_PASS, PASS_S = 12, 45.0  # a pass stops starting documents after this long: the feeds are read again before the rest of a backlog
 _LOCAL: dict[str, Any] = {}  # this process's venue clients and liquidation tape; rebuilt after a restart
 
 
@@ -108,20 +109,23 @@ def _documents(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any, i
     next is read: what has just been published first, then any backlog in the order it was published."""
     q = st.setdefault("queue", {})
     for i in items:
-        q.setdefault(i["url"], {**{k: i[k] for k in ("title", "url", "summary", "timed", "ticker", "name") if k in i}, "at": i["at"].isoformat(), "feed": i["feed"].key, "found": _now().isoformat()})
+        q.setdefault(OF.uid(i), {**{k: i[k] for k in ("title", "url", "summary", "timed", "ticker", "name") if k in i}, "at": i["at"].isoformat(), "feed": i["feed"].key, "found": _now().isoformat()})
     for u in [u for u, x in q.items() if now - _dt(x["at"]) > LOOKBACK]:
         q.pop(u)
     feeds = {f.key: f for f in OF.FEEDS}
-    for x in sorted(q.values(), key=lambda x: (now - _dt(x["at"]) > W.JUST_IN, x["at"]))[:PER_PASS]:
+    t0 = _now()
+    for u, x in sorted(q.items(), key=lambda kv: (now - _dt(kv[1]["at"]) > W.JUST_IN, kv[1]["at"]))[:PER_PASS]:
+        if (_now() - t0).total_seconds() > PASS_S:
+            break
         f = feeds.get(x["feed"]) or (OF.Feed(x["feed"], f"{x['name']} 8-K, SEC", x["url"], "sec_edgar", "") if x["feed"].startswith("8k:") else None)
         if f is None:  # a feed that has been removed since
-            q.pop(x["url"])
+            q.pop(u)
             continue
         seen: set[str] = set()
         finds, left, _ = W.official_finds(t["fetch"], now, ask, seen=seen, items=[{**x, "at": _dt(x["at"]), "found": _dt(x["found"]), "feed": f}])
         if seen:  # handled; otherwise the model hasn't answered and it keeps its place
-            q.pop(x["url"])
-            st["seen"] = [*st["seen"], x["url"]][-4000:]
+            q.pop(u)
+            st["seen"] = [*st["seen"], u][-4000:]
         st["left"] = [*(st.get("left") or []), *({**y, "read_at": _now().isoformat()} for y in left)][-200:]
         yield from finds
 
@@ -139,7 +143,7 @@ def _dt(s: Any) -> datetime:
 
 
 def run(kind: str, db: Session, settings: Any = None, *, ask: Any = None, make_fetch: Callable[[], Any] | None = None, now: datetime | None = None) -> dict[str, Any]:
-    """One pass of a job ("fast" or "docs"). Never publishes. `ask` is the caption model; None = through the intel channel."""
+    """One pass of a job (a key of KEY). Never publishes. `ask` is the caption model; None = through the intel channel."""
     from app.growth import primary
     from app.terminal.signals import _setting
 
@@ -235,7 +239,9 @@ def specs(settings: Any, *, ask: Any = None, make_fetch: Callable[[], Any] | Non
     return [JobSpec("intel.wire", "Wire: markets (shadow)", "Every minute: forced liquidations, market moves shown by two venues, the crypto board and price records, stored as drafts with "
                     "their picture and licence verdict. Never publishes", 60, job("fast"), initial_delay_seconds=20, timeout_seconds=600, own_lane=True, max_backoff_seconds=600),
             JobSpec("intel.wire_docs", "Wire: announcements (shadow)", "Every minute: central banks, regulators, statistics offices, companies and SEC filings; one factual line each, "
-                    "checked against its document. Never publishes", 60, job("docs"), initial_delay_seconds=25, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600)]
+                    "checked against its document. Never publishes", 60, job("docs"), initial_delay_seconds=25, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600),
+            JobSpec("intel.wire_slow", "Wire: filings and fixings (shadow)", "Every minute, and works when something is due: SEC filings every 10 minutes, official fixings and the US close every "
+                    "6 hours. Never publishes", 60, job("slow"), initial_delay_seconds=40, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600)]
 
 
 __all__ = ["KEY", "LANES", "channel_ask", "latency", "run", "specs"]

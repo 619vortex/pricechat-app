@@ -84,7 +84,7 @@ def test_off_by_default_and_registered_only_in_shadow() -> None:
     from app.config.settings import Settings
 
     assert Settings.model_fields["intel_wire"].default == "off" and Settings.model_fields["growth_history_enabled"].default is False
-    assert WJ.specs(SimpleNamespace(intel_wire="off")) == [] and [s.name for s in WJ.specs(ON)] == ["intel.wire", "intel.wire_docs"]
+    assert WJ.specs(SimpleNamespace(intel_wire="off")) == [] and [s.name for s in WJ.specs(ON)] == ["intel.wire", "intel.wire_docs", "intel.wire_slow"]
     assert all(s.own_lane for s in WJ.specs(ON))  # never in the way of the other jobs
 
 
@@ -93,6 +93,33 @@ def test_a_document_is_told_once_and_survives_a_restart(db: Session, web: Web, m
     assert len(go(db, web, T0)["drafts"]) == 1
     monkeypatch.setattr(WJ, "_LOCAL", {})  # the process died; only the database is left
     assert go(db, web, T0 + timedelta(minutes=2))["drafts"] == [] and len(drafts(db)) == 1
+
+
+def test_every_pass_is_saved_even_when_it_finds_nothing(db: Session, web: Web) -> None:
+    for i in range(3):
+        go(db, web, T0 + timedelta(minutes=2 * i))
+    st = state(db)
+    assert st["passes"]["last"] == (T0 + timedelta(minutes=4)).isoformat() and st["passes"]["since"] == T0.isoformat() and st["passes"]["breaks"] == 0
+    assert datetime.fromisoformat(st["feeds"]["boc"]) > T0 + timedelta(minutes=4)
+
+
+def test_next_months_figures_at_the_same_address_are_news_again(db: Session, web: Web, monkeypatch: pytest.MonkeyPatch) -> None:
+    f = OF.Feed("census", "Census Bureau", FEED.url, "census", "🇺🇸")
+    monkeypatch.setattr(OF, "FEEDS", (f,))
+    for month in (0, 31):
+        at = T0 + timedelta(days=month)
+        web.items = [("https://b.example/retail", at, "Advance Monthly Sales for Retail")]
+        go(db, web, at + timedelta(minutes=1))
+        go(db, web, at + timedelta(minutes=3))
+    assert len(drafts(db)) == 2
+
+
+def test_a_statistic_without_its_figure_is_not_a_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    f = OF.Feed("census", "Census Bureau", "u", "census", "🇺🇸")
+    monkeypatch.setattr(OF, "read_document", lambda *a: "text")
+    for cap, kept in (("Census Bureau publishes monthly retail sales for November 2026.", 0), ("US retail sales rise 0.6% in November 2026.", 1)):
+        monkeypatch.setattr(OF, "caption", lambda it, text, ask, cap=cap: {"text": cap, "by": "t", "importance": 8, "problems": []})
+        assert len(W.official_finds(None, T0, answer, seen=set(), items=[{"at": T0, "title": "Retail", "url": "https://x/9", "feed": f, "summary": ""}])[0]) == kept
 
 
 def test_what_came_out_during_an_outage_is_picked_up_afterwards_without_a_label(db: Session, web: Web) -> None:

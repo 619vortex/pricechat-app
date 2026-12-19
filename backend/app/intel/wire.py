@@ -44,6 +44,7 @@ GROWN = 1.5
 NEW = 0.8  # half an hour ago the move was still under this share of its line: hovering around the line is not news that just came in
 BOARD_MIN, BOARD_SHARE, BOARD_MEDIAN = 15, 0.8, 4.0  # coins read, share moving one way, median percent
 MIN_IMPORTANCE = 6
+STATISTICS = ("census", "bea", "bls", "ons")  # "publishes its monthly figures" says nothing without one of them
 POLITICAL = ("whitehouse", "ustr", "ec")  # institutions that speak about everything: only what touches a market
 RATES = re.compile(r"\b(raises?|cuts?|lowers?|holds?|keeps?|maintains?|leaves?)\b.*\b(rates?|bank rate|basis points)\b|\binterest rates? (unchanged|at)\b", re.I)
 NY = ZoneInfo("America/New_York")
@@ -309,14 +310,14 @@ def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *,
             text = ""
             log.info("wire: %s unreadable: %s", it["url"], type(e).__name__)
         if f.key.startswith("8k:") and not text:  # its title is ours, not the company's: nothing to say without the filing itself
-            seen.add(it["url"])
+            seen.add(OF.uid(it))
             left.append({"feed": f.key, "title": it["title"], "url": it["url"], "caption": "", "importance": None, "why": ["the filing's text could not be read from here"]})
             continue
         try:
             c = OF.caption(it, text, ask)
         except OF.Waiting:
             continue
-        seen.add(it["url"])
+        seen.add(OF.uid(it))
         ticker, company = it.get("ticker"), it.get("name")
         if f.key in OF.COMPANIES:
             ticker, company = OF.COMPANIES[f.key]
@@ -326,6 +327,8 @@ def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *,
             why = ["no link to a market"]
         elif (f.key.startswith("8k:") and "results" in it["title"]) and not re.search(r"\$ ?\d|\d%", c["text"]):
             why = ["results without a figure"]
+        elif f.key in STATISTICS and not re.search(r"\d", re.sub(r"\b(19|20)\d\d\b", "", c["text"])):
+            why = ["a statistic without its figure"]
         elif any(_same_news(x, f.key, c["text"], it["at"]) for x in out):
             why = ["the same decision, told already"]
         else:
@@ -333,7 +336,7 @@ def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *,
         if why:
             left.append({"feed": f.key, "title": it["title"], "url": it["url"], "caption": c["text"], "importance": c["importance"], "why": why})
             continue
-        out.append({"key": f"official:{hashlib.sha1(it['url'].encode()).hexdigest()[:20]}", "size": float(c["importance"] or 0), "kind": "official", "at": it["at"], "fresh": True,
+        out.append({"key": f"official:{hashlib.sha1(OF.uid(it).encode()).hexdigest()[:20]}", "size": float(c["importance"] or 0), "kind": "official", "at": it["at"], "fresh": True,
                     "major": f.key in ("fed", "ecb", "boe", "boj", "snb", "boc", "rba", "rbnz", "riksbank", "rbi") and bool(RATES.search(c["text"])), "text": c["text"].rstrip(".") + ".", "flag": f.flag, "sources": [f.name],
                     "licences": [f.licence], "url": it["url"], "timed": it.get("timed", True), "found": it.get("found") or now,
                     "trigger": {"kind": "filing", "subject": f.key, "ticker": ticker, "name": company, "cls": "stock", "at": it["at"].isoformat()} if ticker else

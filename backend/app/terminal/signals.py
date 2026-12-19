@@ -32,6 +32,7 @@ Market intelligence (no network: the market lane's own price memory, Hyperliquid
 
 from __future__ import annotations
 
+import copy
 import asyncio
 import html
 import json
@@ -136,7 +137,7 @@ def _setting(db: Session, key: str, now: datetime) -> tuple[Any, dict[str, Any]]
         st = ExSetting(key=key, value={}, updated_at=now)
         db.add(st)
         db.flush()
-    return st, dict(st.value or {})
+    return st, copy.deepcopy(st.value or {})  # a real copy: changed in place, the old and new values are one object and nothing is saved
 
 
 def add(db: Session, key: str, kind: str, source: str, title: str, at: datetime, *, url: str | None = None, tier: int = 0,
