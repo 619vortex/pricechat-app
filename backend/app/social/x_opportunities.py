@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import StructuredOutputError, complete_structured, salvage_items, unit_score
+from app.community import ai_consent
 from app.community.formatting import strip_citations
 from app.community.vectors import from_blob
 from app.db.base import utcnow
@@ -193,7 +194,8 @@ async def detect_x_opportunities(
     report.relevant = len(candidates)
 
     topic_vecs = [(t, from_blob(t.centroid)) for t in db.scalars(select(CommunityTopic).where(
-        CommunityTopic.status == TopicStatus.ACTIVE, CommunityTopic.review_status != "rejected")) if t.centroid]
+        CommunityTopic.status == TopicStatus.ACTIVE, CommunityTopic.review_status != "rejected")) if t.centroid] if ai_consent.reuse_on() else []
+    # ^ Telegram topics in X prompts are chat-derived reuse: only with COMMUNITY_AI_REUSE=on (app/community/ai_consent.py)
     post_vecs = {r.post_id: from_blob(r.vector) for r in db.scalars(select(SocialPostVector).where(
         SocialPostVector.post_id.in_([p.id for p, _ in candidates]), SocialPostVector.model == (embedding_model or "")))}
     prefs = PreferenceModel(db, "social_opportunity")

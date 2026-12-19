@@ -9,7 +9,6 @@ const INSIGHT: Insight = {
     sightings: [{ lane: "x-intel", ref: "topic:9", at: "2026-11-19T08:00:00Z", title: "Bybit drained", status: "lead" },
       { lane: "telegram", ref: "501", at: "2026-11-19T09:00:00Z", title: "Hackers drain $400M from Bybit exchange", status: "told" }] },
   performance: { impressions: 4200, engagements: 90, age_hours: 10, reach: 1.4, engagement: 1.2, index: 1.3, bait: false },
-  chief: { status: "off" },
 };
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -30,7 +29,6 @@ describe("story panel › your verdict", () => {
     expect(await screen.findByText(/told 2×/)).toBeTruthy();
     expect(screen.getByText(/first seen on X .* by @osint_watch, confirmed 38 min later/)).toBeTruthy();
     expect(screen.getByText(/1.30× a typical post/)).toBeTruthy();
-    expect(screen.getByText(/off until you approve it/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Missed story" }) as HTMLButtonElement).disabled).toBe(true);  // it was published
     fireEvent.click(screen.getByRole("button", { name: "Wrong image" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Wrong image" }).getAttribute("aria-pressed")).toBe("true"));

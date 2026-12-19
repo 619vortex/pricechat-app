@@ -1,0 +1,24 @@
+/* Admin › Finance (FinanceAdmin.tsx) */
+.fin-page > * + * { margin-top: 16px; }
+.fin-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fin-bars li { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto; gap: 10px; align-items: center; font-size: 14px; }
+.fin-bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.fin-bar > span { display: block; height: 100%; background: var(--info); border-radius: 4px; }
+.fin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; padding: 12px 0; }
+.fin-form label { display: grid; gap: 4px; font-size: 13px; }
+.fin-form .fin-wide { grid-column: 1 / -1; }
+.fin-costs td { vertical-align: top; }
+.fin-notes { max-width: 46ch; }
+.fin-row-actions { white-space: nowrap; }
+.fin-cancelled td { opacity: 0.55; }
+.fin-set { color: var(--warn); }
+.fin-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.fin-reading { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; min-width: 0; }
+.fin-reading p { margin: 4px 0; }
+.fin-detail { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.fin-detail li { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.fin-detail li span { color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .fin-bars li { grid-template-columns: 1fr auto; }
+  .fin-bars .fin-bar { grid-column: 1 / -1; grid-row: 2; }
+}

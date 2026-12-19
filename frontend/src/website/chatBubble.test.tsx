@@ -64,6 +64,6 @@ describe("community chat bubble", () => {
 
   it("stays off the sign-in and Passport pages, where it covered the buttons", () => {
     expect(["/join", "/website/join", "/passport", "/passport/x"].every(bubbleHiddenOn)).toBe(true);
-    expect(["/", "/vpn", "/joint", "/pokemon"].some(bubbleHiddenOn)).toBe(false);
+    expect(["/", "/vpn", "/joint", "/leaderboard"].some(bubbleHiddenOn)).toBe(false);
   });
 });

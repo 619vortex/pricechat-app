@@ -23,7 +23,10 @@ from sqlalchemy.orm import Session
 
 from app.config.settings import Settings, get_settings
 from app.db.base import utcnow
+from app.db.singleton import get_or_create
 from app.models.alerts import OwnerAlert, OwnerAlertSettings
+
+_PROCESS_STARTED = __import__("time").time()  # the Invite Manager offline check waits this process's first 30 min
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +44,7 @@ VPN_MIN_HEALTHY = 2  # public servers that must be healthy while the VPN is open
 
 
 def settings_row(db: Session) -> OwnerAlertSettings:
-    row = db.get(OwnerAlertSettings, 1)
-    if row is None:
-        row = OwnerAlertSettings(id=1)
-        db.add(row)
-        db.flush()
-    return row
+    return get_or_create(db, OwnerAlertSettings, lambda: OwnerAlertSettings(id=1))
 
 
 # --- linking the owner's chat from Admin (2026-11-18: owner alerts were "logged only" for days: no chat id was ever set) ------------
@@ -258,6 +256,99 @@ async def flush_pending(db: Session, *, settings: Settings | None = None, transp
         return 0
 
 
+# --- the daily health digest (owner, 2026-11-29: "Consolidate repetitive owner notifications into a daily health digest. Critical
+# failures remain immediate.") ----------------------------------------------------------------------------------------------------------
+# Routing is by alert key, decided here for every caller of notify_owner. Default: immediate. Only the kinds below, which repeat and
+# flap without needing action within the hour, wait for the digest. A ":recovered" message follows the kind it recovers from.
+DIGEST_PREFIX = "digest:"
+DIGEST_LAST_KEY = "digest:last"
+DIGEST_HOUR_UTC = 5  # 09:00 Dubai
+DIGEST_MAX = 40
+DIGEST_KINDS = ("ops:slow_jobs", "ops:newsdesk_feeds", "ops:silence:newsdesk", "newsdesk:slot:",
+                "newsdesk:skipped", "newsdesk:lost:", "validation:", "trending:source:", "brand:", "tiktok:", "vpn:traffic:", "job:")
+CRITICAL_JOBS = ("job:system.", "job:predictions.", "job:vpn.", "job:tradingos.", "job:tradingbot.", "job:members.verify", "job:workers.verify",
+                 "job:newsdesk.tick",
+                 "job:newsdesk.telegram", "job:newsdesk.editor")  # owner, 2026-12-02: publishing or the editor failing repeatedly is told at once
+
+
+def is_digest(key: str) -> bool:
+    """True when `key` goes to the daily digest; False = the owner hears at once."""
+    base = key[: -len(":recovered")] if key.endswith(":recovered") else key
+    if base.startswith(CRITICAL_JOBS) or base.startswith("ops:silence:backup"):
+        return False
+    return base.startswith(DIGEST_KINDS)
+
+
+def _queue_digest(db: Session, key: str, text: str, now: datetime) -> None:
+    dkey = (DIGEST_PREFIX + key)[:128]
+    row = db.get(OwnerAlert, dkey)
+    if row is None:
+        row = OwnerAlert(key=dkey, sent_count=0)
+        db.add(row)
+    row.last_sent_at, row.sent_count, row.last_text, row.open = now, (row.sent_count or 0) + 1, text[:2000], True
+
+
+def digest_items(db: Session) -> list[OwnerAlert]:
+    return sorted(db.scalars(select(OwnerAlert).where(OwnerAlert.key.like(DIGEST_PREFIX + "%"), OwnerAlert.key != DIGEST_LAST_KEY,
+                                                     OwnerAlert.open.is_(True))),
+                  key=lambda r: _aware(r.last_sent_at) if r.last_sent_at else datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+
+
+def _area(key: str) -> str:
+    k = key[len(DIGEST_PREFIX):]
+    for prefix, name in (("ops:", "Server and jobs"), ("job:", "Server and jobs"), ("newsdesk:", "News Desk"), ("validation:", "News Desk"),
+                         ("trending:", "Trending"), ("brand:", "Brand Manager"), ("tiktok:", "Brand Manager"), ("vpn:", "Kiwi VPN")):
+        if k.startswith(prefix):
+            return name
+    return "Other"
+
+
+async def send_digest(db: Session, *, settings: Settings | None = None, transport: Any = None, now: datetime | None = None,
+                      force: bool = False) -> int:
+    """Once a day (from DIGEST_HOUR_UTC): everything queued since the last digest, grouped by area, newest first, in one message.
+    Returns how many items were sent. Never raises; nothing queued = nothing sent."""
+    now = now or utcnow()
+    try:
+        last = db.get(OwnerAlert, DIGEST_LAST_KEY)
+        last_at = _aware(last.last_sent_at) if last is not None and last.last_sent_at else None
+        due = now.hour >= DIGEST_HOUR_UTC and (last_at is None or last_at.date() < now.date())
+        if not (force or due):
+            return 0
+        rows = digest_items(db)
+        if last is None:
+            last = OwnerAlert(key=DIGEST_LAST_KEY, sent_count=0)
+            db.add(last)
+        last.last_sent_at = now
+        if not rows:
+            db.commit()
+            return 0
+        chat = owner_chat(db)
+        if chat is None:
+            db.commit()
+            return 0
+        groups: dict[str, list[str]] = {}
+        for r in rows[:DIGEST_MAX]:
+            times = f" (x{r.sent_count})" if (r.sent_count or 0) > 1 else ""
+            groups.setdefault(_area(r.key), []).append(f"- {_when(_aware(r.last_sent_at)) if r.last_sent_at else '?'}{times}: "
+                                                         f"{(r.last_text or '').strip().splitlines()[0][:300] if (r.last_text or '').strip() else ''}")
+        body = "\n\n".join(f"{area}\n" + "\n".join(lines) for area, lines in groups.items())
+        more = f"\n(+{len(rows) - DIGEST_MAX} more)" if len(rows) > DIGEST_MAX else ""
+        text = (f"Price Chat daily health digest: {len(rows)} item(s) since the last one. Critical problems are still sent at once.\n\n"
+                + body + more)[:3900]
+        await send_text(settings or get_settings(), chat, text, transport)
+        for r in rows:
+            r.open = False
+        last.sent_count = (last.sent_count or 0) + 1
+        last.last_text = f"{len(rows)} item(s)"
+        db.commit()
+        logger.info("Owner alerts: daily health digest sent (%d items)", len(rows))
+        return len(rows)
+    except Exception as exc:  # noqa: BLE001 - tried again on the next check
+        db.rollback()
+        logger.warning("Owner alerts: daily health digest not sent (%s)", type(exc).__name__)
+        return 0
+
+
 def _when(now: datetime) -> str:
     return now.strftime("%Y-%m-%d %H:%M UTC")
 
@@ -287,6 +378,18 @@ async def notify_owner(db: Session, key: str, text: str, *, settings: Settings |
         row = db.get(OwnerAlert, key)
         if cooldown and row is not None and row.last_sent_at is not None and now - _aware(row.last_sent_at) < window:
             return False
+        if (settings or get_settings()).owner_alert_digest and is_digest(key):  # repetitive and not urgent: kept for the daily health digest (send_digest), the cooldown applies as if sent
+            _queue_digest(db, key, text, now)
+            row = db.get(OwnerAlert, key)
+            if row is None:
+                row = OwnerAlert(key=key)
+                db.add(row)
+            row.last_sent_at, row.sent_count, row.last_text = now, (row.sent_count or 0) + 1, text[:2000]
+            if open_ is not None:
+                row.open = open_
+            db.commit()
+            logger.info("Owner alert queued for the daily digest [%s]", key)
+            return True
         chat = owner_chat(db) or await discover_owner_chat(db, settings=settings, transport=transport, now=now)
         if chat is None:
             _queue_pending(db, key, text, now, "no owner Telegram chat set")
@@ -640,3 +743,40 @@ def settings_out(db: Session, settings: Settings | None = None) -> dict[str, Any
     return {"enabled": row.enabled, "telegram_chat": row.telegram_chat, "delivers": problem is None, "problem": problem,
             "recent": [{"key": a.key, "last_sent_at": a.last_sent_at, "sent_count": a.sent_count, "open": a.open,
                         "text": a.last_text} for a in recent]}
+
+
+# --- Invite Manager PC offline (owner, 2026-12-07: "Fix watchdog recovery and offline reporting") ------------------------------------
+IM_OFFLINE_AFTER = timedelta(minutes=30)
+IM_REMIND = timedelta(hours=12)
+
+
+async def check_invite_manager(db: Session, *, settings: Settings | None = None, transport: Any = None, now: datetime | None = None,
+                               relay: Any = None, process_started: float | None = None) -> str:
+    """Tells the owner once when the desktop Invite Manager has not polled the relay for 30 min (again every 12 h while it stays away),
+    and once when it is back. 2026-12-07: the PC was signed out for 8 h overnight and nobody heard. The relay's last poll is held in
+    memory, so after a server restart it waits 30 min of this process's own uptime before calling the PC offline."""
+    import time as _time
+
+    from app.invite_manager.relay import RELAY
+
+    relay = relay or RELAY
+    now = now or utcnow()
+    key = "invite_manager:offline"
+    started = process_started if process_started is not None else _PROCESS_STARTED
+    seen = relay.last_seen_wall
+    if relay.online():
+        if _is_open(db, key):
+            text = f"Price Chat: Invite Manager back\nThe Invite Manager on your PC is connected again.\nTime: {_when(now)}"
+            if await notify_owner(db, f"{key}:recovered", text, settings=settings, transport=transport, now=now, cooldown=False):
+                _close(db, key)
+                return "recovered"
+        return "online"
+    away = (_time.time() - seen) if seen else (_time.time() - started)
+    if away < IM_OFFLINE_AFTER.total_seconds():
+        return "waiting"
+    last = datetime.fromtimestamp(seen, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if seen else "not since the server restarted"
+    text = (f"Price Chat alert: Invite Manager offline\nThe Invite Manager on your PC has not connected for {int(away // 60)} min "
+            f"(last seen {last}).\nIt runs only while you are signed in to Windows; the watchdog restarts it every 5 min after that.\n"
+            f"Time: {_when(now)}")
+    sent = await notify_owner(db, key, text, settings=settings, transport=transport, now=now, open_=True, cooldown=IM_REMIND)
+    return "alerted" if sent else "offline"

@@ -176,7 +176,7 @@ const HOME_REQ = { ...HOME, todo: [
 const TG = (kill: boolean, mainnet: boolean) => ({ switches: { live: mainnet, kill, killed_at: null, gate_signal_enter: false, global_paused: false, mainnet_execution: mainnet, live_phrase: "x" }, referral: { codes: [], url: "" }, window_hours: 24 });
 const communityRoutes = (
   <>
-    {["community", "trading-bot", "rank-rewards", "workers", "invite-bot", "invite-bot/send"].map((p) => <Route key={p} path={p} element={<CommunityHub />} />)}
+    {["community", "trading-bot", "rank-rewards", "workers"].map((p) => <Route key={p} path={p} element={<CommunityHub />} />)}
     <Route path="telegram" element={<CommunityPage />} />
     <Route path="members" element={<MembersPage />} />
   </>
@@ -195,11 +195,12 @@ describe("Community: one page instead of nine tabs (stage 4)", () => {
     expect(tg.textContent).toContain("Mainnet from TelegramOFF");
     expect(tg.closest(".hub-panel")).toBeNull();  // a card on the page, not inside a fold
     expect(tg.querySelector("a")!.getAttribute("href")).toBe("/telegram-trading");
-    for (const id of ["rewards", "vip", "workers", "invites"]) expect((container.querySelector(`#panel-${id}`) as HTMLDetailsElement).open).toBe(false);
+    expect(container.querySelector("#panel-invites")).toBeNull();  // the Invite Manager has its own tab (2026-11-29)
+    for (const id of ["rewards", "vip", "workers"]) expect((container.querySelector(`#panel-${id}`) as HTMLDetailsElement).open).toBe(false);
   });
 
   it("opens the right panel for each old address", async () => {
-    for (const [path, id] of [["/trading-bot", "vip"], ["/rank-rewards", "rewards"], ["/workers", "workers"], ["/invite-bot/send", "invites"], ["/invite-bot", "invites"]]) {
+    for (const [path, id] of [["/trading-bot", "vip"], ["/rank-rewards", "rewards"], ["/workers", "workers"]]) {
       serve();
       const { container, unmount } = shell(path, communityRoutes);
       await flush();

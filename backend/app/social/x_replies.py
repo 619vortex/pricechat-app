@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import complete_structured
+from app.community import ai_consent
 from app.learning.operator import drafting_hints
 from app.models.enums import ApprovalStatus, CrossSignalStatus, Platform, SocialAction
 from app.models.social import SocialPost
@@ -157,7 +158,7 @@ def _context(db: Session, opp: SocialOpportunity, post: SocialPost) -> tuple[lis
         lines.append(f"Price Chat knowledge: {(k.get('title') or '').strip()} {k.get('snippet') or k.get('content') or ''}".strip()[:240])
     sig = next((c for c in db.scalars(select(CrossSignal).where(CrossSignal.status == CrossSignalStatus.ACTIVE))
                 if post.id in (c.x_post_ids or [])), None)
-    if sig is not None:
+    if sig is not None and ai_consent.reuse_on():  # Telegram community lines in X prompts: COMMUNITY_AI_REUSE (app/community/ai_consent.py)
         lines.append(f"Telegram community signal: members are discussing '{sig.topic_name}' ({sig.telegram_messages_24h} messages in 24h "
                      f"from {sig.telegram_participants} people). This is discussion, not fact.")
         if sig.telegram_topic_id:

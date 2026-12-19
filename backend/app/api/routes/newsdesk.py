@@ -9,7 +9,7 @@ from app.api.deps import DbSession, Runtime
 from app.api.schemas import StrictInput
 from app.db.base import utcnow
 from app.models.newsdesk import NdPost
-from app.newsdesk import engine, sources
+from app.newsdesk import engine, safety, sources
 from app.newsdesk import telegram as telegram_lane
 from app.services.agent_service import get_agent_config
 from app.api.routes.newsdesk_editorial import router as editorial_router  # noqa: E402,I001
@@ -65,6 +65,8 @@ class SettingsInput(StrictInput):
     mode: Literal["dry_run", "live"] | None = None
     kill_switch: bool | None = None
     market_pause: bool | None = None  # no desk-measured market post (moves, data posts, market checks, liquidations) released or delivered
+    liq_pause: bool | None = None  # liquidation posts only (the safety stop sets it on liquidation-data problems; price news goes on)
+    class_pause_clear: list[Literal["crypto", "index", "stock", "commodity", "all"]] | None = None  # resume asset classes the safety stop paused
     resume: bool | None = None
     target_per_day: int | None = Field(None, ge=1, le=48)
     max_breaking_per_day: int | None = Field(None, ge=0, le=24)
@@ -105,6 +107,22 @@ def update(payload: SettingsInput, db: DbSession, runtime: Runtime) -> dict[str,
             state.pop("market_pause_reason", None)
             state.pop("market_pause_at", None)
         s.state = state
+    if "liq_pause" in data:
+        on = bool(data.pop("liq_pause"))
+        state = {**(s.state or {}), "liq_pause": on}
+        if not on:  # resumed: liquidation anomalies count afresh from now (their own count only: a price problem keeps its count)
+            state[safety.reset_key("liq")] = utcnow().isoformat()
+            state.pop("liq_pause_reason", None)
+            state.pop("liq_pause_at", None)
+        s.state = state
+    if "class_pause_clear" in data:  # 2026-11-24: resume asset classes a price-data safety stop paused; anomalies count afresh from now
+        clear = set(data.pop("class_pause_clear") or [])
+        state = dict(s.state or {})
+        classes = dict(state.get("class_pause") or {})
+        state["class_pause"] = {} if "all" in clear else {k: v for k, v in classes.items() if k not in clear}
+        for cls in (safety.PRICE_CLASSES if "all" in clear else clear):  # each resumed class counts afresh; the others keep their count
+            state[safety.reset_key(cls)] = utcnow().isoformat()
+        s.state = state
     if "categories" in data:
         data["categories"] = {c: bool(data["categories"].get(c, False)) for c in sources.CATEGORIES}
     for k, v in data.items():
@@ -142,7 +160,7 @@ class NetworkInput(StrictInput):
     emergency: bool | None = None  # stop Telegram and X at once until turned off
     data_posts: bool | None = None  # Viral Engine 2.0: data posts and the daily MARKETS GONE MAD
     experiments: bool | None = None  # Viral Engine 2.0: about one story in five tries its runner-up factual hook
-    post_style: Literal["wire", "clean", "classic"] | None = None  # wire: short factual headlines, earned tags, real charts or text only; clean: picture first; classic: the older layout
+    post_style: Literal["wire", "clean", "classic"] | None = None  # wire: short factual headlines, earned tags, real charts or text only; clean: picture first; "classic" (retired 2026-12-08) is saved as clean
 
 
 @router.get("/network")

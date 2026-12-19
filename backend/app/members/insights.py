@@ -168,13 +168,27 @@ def next_steps(missions: list[dict[str, Any]], limit: int = 3) -> list[dict[str,
     return [{"mission_id": m["id"], "title": m["title"], "xp": m["xp"], "platform": m["platform"]} for m in open_[:limit]]
 
 
-def public_profile(db: Session, username: str) -> dict[str, Any] | None:
-    """Only what a member chose to show: username, rank, badges, join date. Never accounts, XP history or ids."""
+def public_profile(db: Session, username: str, admin_view: bool = False) -> dict[str, Any] | None:
+    """Only what a member chose to show: username, rank, badges, join date. Never accounts, XP history or ids.
+    GUMMY's official character account (members/gummy_passport.py) shows his own page instead, only while GUMMY_PASSPORT_MODE lets
+    this viewer see it (live: everyone; preview: admins)."""
+    from app.config.settings import get_settings
+    from app.members import gummy_passport
     from app.members.service import badges_of, rank_out
 
     m = db.scalar(select(Member).where(Member.username_key == username.lower()))
     if m is None or not m.public_profile or m.status != "active":
         return None
+    if gummy_passport.is_official(db, m):
+        from app.gummy_game import characters
+
+        settings = get_settings()
+        with characters.use(gummy_passport.character_of(db, m) or "gummy"):
+            if not gummy_passport.visible(settings, admin_view):
+                return None
+            ch = gummy_passport.character(db, settings, admin_view)
+        return {"username": m.username, "joined_at": m.created_at.isoformat(), "rank": ch["companion"]["rank"], "badges": [], "roles": [],
+                "official": True, "character": ch}
     return {"username": m.username, "joined_at": m.created_at.isoformat(), "rank": rank_out(ledger.rank_for(db, m.rank_score)),
             "badges": [{"key": b["key"], "name": b["name"], "description": b["description"]} for b in badges_of(db, m)],
             "roles": _roles(db, m.id)}

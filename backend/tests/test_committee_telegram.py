@@ -470,9 +470,10 @@ def test_help_and_menus_list_the_new_commands() -> None:
         assert c in bot.HELP
     for c in ("/signal DOGE", "/chart BTC 1h", "/vpn", "/alert BTC 85000"):  # nothing removed
         assert c in bot.HELP
+    # the "/" menus were cut to the most used commands (owner, 2026-12-08: short menus, one per place); the committee is in /help
     names = [c for c, _ in bot.MENU_PRIVATE]
-    assert {"committee", "debate", "research", "risk", "signal", "vpn", "help"} <= set(names)
-    assert {"committee", "debate", "research", "risk", "signal", "help"} <= {c for c, _ in bot.MENU_GROUP}
+    assert {"signal", "help"} <= set(names)
+    assert {"signal", "help"} <= {c for c, _ in bot.MENU_GROUP}
     assert all(len(d) <= 256 for _, d in bot.MENU_PRIVATE + bot.MENU_GROUP)
 
 

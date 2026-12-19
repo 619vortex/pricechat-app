@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import complete_structured
-from app.community import provenance
+from app.community import ai_consent, provenance
 from app.community.formatting import format_messages, sample_evenly, strip_citations, valid_ids
 from app.community.questions import recurring_questions
 from app.community.tuning import CommunityTuning
@@ -77,6 +77,7 @@ def _window_messages(
         TelegramMessage.sent_at < end,
         TelegramMessage.author_is_bot.is_(False),
         (TelegramMessage.category.is_(None)) | (TelegramMessage.category != MessageCategory.NOISE),
+        ai_consent.clause(),  # Telegram's terms: only members who consented in this chat (app/community/ai_consent.py)
     )
     if source_id is not None:
         stmt = stmt.where(TelegramMessage.source_id == source_id)
@@ -145,7 +146,7 @@ async def generate_summary(
         period_end=end,
         headline=out.headline.strip()[:300] or "Community summary",
         body=render_body(out),
-        data={**data, "overview": out.overview.strip(), "invalid_citations_dropped": dropped},
+        data={**data, "overview": out.overview.strip(), "invalid_citations_dropped": dropped, ai_consent.GATE_KEY: ai_consent.VERSION},
         message_count=len(messages),
         participant_count=len({m.author_id for m in messages if m.author_id is not None}),
         provider=result.provider,

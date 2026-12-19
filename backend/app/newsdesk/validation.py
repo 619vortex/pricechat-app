@@ -133,7 +133,9 @@ def audit_image(headline: str, image: bytes | None, meta: dict[str, Any], platfo
 
             img = Image.open(io.BytesIO(image))
             want = FRAMES["x" if platform == "x" else "telegram"]
-            if img.size != want:
+            if kind == "photo" and img.size != want:
+                # only our own photo renderer crops to the platform frame: a publisher's link preview and the data cards and templates have
+                # their own sizes (production 2026-12-01: every link preview and the weekly card were flagged as "stretched")
                 problems.append(f"frame {img.size[0]}x{img.size[1]}, expected {want[0]}x{want[1]} (stretched or mis-cropped)")
             if kind == "photo":
                 bad = editor.pixel_problem(img.convert("RGB"), ui=False, sharp_min=photography.LIBRARY_SHARP_MIN)
@@ -156,14 +158,18 @@ def audit_image(headline: str, image: bytes | None, meta: dict[str, Any], platfo
         problems.append("no credit drawn on the picture")
     elif len(credit) > CREDIT_MAX or not clean.drawable(credit):
         problems.append(f"credit too long or undrawable for a phone ({len(credit)} characters)")
-    if lib:
-        people = {s.key for s in photography.PEOPLE} | {p[0].key for p in photography.PAIRS}
+    if lib and not lib.startswith("emblem:"):  # an emblem (app/newsdesk/emblems) is chosen by its own rule: the story names it
+        people = {s.key for s in photography.PEOPLE} | {p[0].key for p in photography.PAIRS} | {t[0].key for t in photography.TRIOS}
         named = photography.people_of(headline)
         subject = photography.subject_of(headline)
         expected = {k for k in ((named[0].key if named else ""), (subject.key if subject else "")) if k}
+        if named:  # owner, 2026-12-04: a person with no usable photo is shown by their company or institution (emblems.PERSON_ORG)
+            from app.newsdesk import emblems
+
+            expected |= {emblems.PERSON_ORG.get(named[0].key, "")} - {""}
         if expected and lib not in expected and not meta.get("symbol_subject"):
             problems.append(f"off-subject: the {lib} photo for a story about {', '.join(sorted(expected))}")
-        if lib in people or lib == "binance":
+        if lib in people or lib in photography.PORTRAITS:
             if clean.ACT_OF_VIOLENCE.search(headline or ""):
                 problems.append(f"a portrait ({lib}) on a story of violence")
             if not str(meta.get("who") or ""):
@@ -176,7 +182,10 @@ def record_image(db: Session, platform: str, ref: str, ev: Any, image: bytes | N
     try:
         if not image or _row(db, "image", f"{platform}:{ref}") is not None:
             return
-        headline = str(getattr(ev, "headline", "") or getattr(ev, "title", "") or "")
+        from app.newsdesk import photography
+
+        # the words the picture was chosen from (a headline in capitals is read after the source's title: photography.story_text)
+        headline = photography.story_text(str(getattr(ev, "headline", "") or ""), str(getattr(ev, "title", "") or ""))
         problems = audit_image(headline, image, meta, platform)
         data = {"platform": platform, "ref": ref, "event": getattr(ev, "id", None), "headline": headline[:300], "link": link,
                 "kind": meta.get("kind"), "library": meta.get("library"), "title": meta.get("title"), "credit": meta.get("credit_line"),
@@ -268,7 +277,7 @@ async def tick(db: Session, now: datetime | None = None, *, settings: Any = None
             d = r.data or {}
             if r.kind == "candidate":
                 text = (f"Price Chat validation: {r.flag}\n#{d.get('id')} {str(d.get('title') or '')[:160]}\nRefused: {str(d.get('why') or '')[:200]}\n"
-                        f"Terminal › Settings › Validation")
+                        f"Terminal › Settings › Diagnostics › Validation")
             else:
                 text = f"Price Chat validation: {d.get('platform')} picture flagged\n{str(d.get('headline') or '')[:160]}\n{r.flag[:300]}\n{d.get('link') or ''}"
             await notify_owner(db, f"validation:{r.kind}:{r.ref}", text, settings=settings, transport=transport, now=now)
@@ -287,7 +296,7 @@ async def tick(db: Session, now: datetime | None = None, *, settings: Any = None
                 what = "updated with the first 10 pictures"
             text = (f"Price Chat validation report {what}: {data['candidates']} real candidates, {data['published']} published, {data['refused']} refused, "
                     f"{len(data['possible_false_negatives'])} possible false negatives; extraordinary (shadow) would add {data['extraordinary_shadow']['would_add']}; "
-                    f"pictures audited {data['images']['audited']}, flagged {data['images']['flagged']}. Terminal › Settings › Validation")
+                    f"pictures audited {data['images']['audited']}, flagged {data['images']['flagged']}. Terminal › Settings › Diagnostics › Validation")
             await notify_owner(db, f"validation:report:{what}", text, settings=settings, transport=transport, now=now, cooldown=False)
             out["report"] = what
         db.commit()

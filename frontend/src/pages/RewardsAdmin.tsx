@@ -2,6 +2,7 @@ import { useState } from "react";
 import { request } from "../api/client";
 import { useApi } from "../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, Tabs, relativeTime, type Tone } from "../components/ui";
+import { GummyWelcomeTab } from "./GummyWelcomeAdmin";
 
 /** Admin → Rank Rewards: what each Kiwi rank unlocks, the Kiwi Chick lessons, the Knight trading reward
  *  (funding, terms, claims) and Royal WhatsApp VIP access. Every change is in the history tab. The WhatsApp link is write-only
@@ -21,7 +22,7 @@ interface Claim {
 }
 interface Audit { id: number; at: string; actor: string; action: string; member_id: number | null; claim_id: number | null; details: Record<string, unknown> }
 
-type Tab = "rewards" | "content" | "knight" | "royal" | "history";
+type Tab = "rewards" | "content" | "knight" | "royal" | "gummy" | "history";
 const TONE: Record<string, Tone> = { PENDING: "warn", APPROVED: "good", FULFILLED: "good", REJECTED: "bad", REVOKED: "bad", ACTIVE: "good", PAUSED: "warn", NOT_CONFIGURED: "neutral" };
 const put = <T,>(path: string, body: unknown) => request<T>(path, { method: "PUT", body: JSON.stringify(body) });
 const post = <T,>(path: string, body: unknown = {}) => request<T>(path, { method: "POST", body: JSON.stringify(body) });
@@ -33,9 +34,10 @@ export function RewardsAdminPage() {
     <div className="page">
       <PageHeader title="Rank rewards" subtitle="What each Kiwi rank unlocks, and reward claims waiting for you." />
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[
-        { key: "rewards", label: "Rewards" }, { key: "knight", label: "$10 claims" }, { key: "royal", label: "VIP requests" },
+        { key: "rewards", label: "Rewards" }, { key: "knight", label: "$10 claims" }, { key: "royal", label: "VIP requests" }, { key: "gummy", label: "GUMMY welcome" },
         { key: "content", label: "Beginner lessons" }, { key: "history", label: "History", more: true },
       ]} />
+      {tab === "gummy" ? <GummyWelcomeTab /> : <>
       <ApiErrorBanner error={ov.failure} />
       {!ov.data ? <Loading /> : (
         <>
@@ -46,6 +48,7 @@ export function RewardsAdminPage() {
           {tab === "history" && <HistoryTab />}
         </>
       )}
+      </>}
     </div>
   );
 }

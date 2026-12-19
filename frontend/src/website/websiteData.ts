@@ -57,7 +57,7 @@ export const site = {
     // The community sign-up, under the social links
     joinTitle: "Your Kiwi starts here.",
     joinLines: ["Join Price Chat.", "Participate.", "Earn your rank."],
-    joinCta: "Join Price Chat",
+    joinCta: "Get your free Kiwi Passport", // the same words as the hero button: one action, one name
     // what a first-time visitor gets, in one line under the call to action (signed-out visitors only)
     joinNote: "Free, no password. Earn Kiwi XP for watching, reading and chatting, and unlock rewards as your Kiwi ranks up.",
   },

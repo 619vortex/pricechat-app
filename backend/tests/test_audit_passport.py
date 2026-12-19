@@ -22,7 +22,6 @@ from app.tradingbot import service as tb_service
 
 # fixtures reused from the regular suite (imported so pytest registers them here)
 from tests.test_trading_bot import addr, prove, sign, tb  # noqa: F401
-from tests.test_packs import _set as pack_cards
 
 
 def _signed_in(db: Session, c: TestClient, age_days: int = 5) -> Member:
@@ -108,40 +107,6 @@ def test_wallet_sign_in_limit_per_wallet_across_addresses(tb: Any) -> None:  # n
     codes = [client.post("/api/members/auth/wallet/nonce", json={"address": a}, headers={"X-Forwarded-For": f"203.0.113.{i + 1}"}).status_code
              for i in range(11)]
     assert codes[:10] == [200] * 10 and codes[10] == 400  # a pool of network addresses doesn't buy one wallet unlimited tries
-
-
-# --- PP-3: Pack Giveaway XP no longer eats the 60/day overall cap -----------------------------------------------------
-
-
-def test_pack_xp_does_not_crowd_out_the_daily_visit_or_read_and_earn(client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.members import packs
-
-    pack_cards(db)
-    monkeypatch.setattr(packs, "COOLDOWN", timedelta(0))
-    m = _signed_in(db, client)  # +20 "Joined" (website)
-    for _ in range(8):  # +40 pack XP: used to bring the day's automatic XP to the 60 cap
-        assert client.post("/api/members/packs/base/open").json()["xp"] == 5
-    client.get("/api/members/session")  # the daily visit
-    assert db.scalar(select(ReputationEvent.id).where(ReputationEvent.member_id == m.id, ReputationEvent.event_type == "website.login"))
-    r = ledger.award(db, m, "website.x_post_read", "x-read:1")
-    assert r.awarded  # was refused "overall_cap"
-    for _ in range(12):  # packs keep their own 100/day (20 packs)
-        assert client.post("/api/members/packs/base/open").json()["xp"] == 5
-    assert client.post("/api/members/packs/base/open").json()["xp"] == 0
-
-
-def test_pack_xp_is_left_out_of_the_batch_totals_too(db: Session) -> None:
-    ensure_catalog(db)
-    m = service.create_member(db)
-    m.created_at = utcnow() - timedelta(days=5)
-    db.commit()
-    day = ledger.day_of(utcnow())
-    for i in range(8):
-        assert ledger.award(db, m, "pack.open", f"pack:t{i}", source="website").awarded
-    with ledger.batch(db):
-        assert ledger.award(db, m, "website.x_post_read", "x-read:batch", commit=False).awarded
-    db.commit()
-    assert ledger._paid_today(db, m.id, day, sources=ledger.AUTOMATIC_SOURCES) == 20 + 1  # "Joined" + the read; no pack XP
 
 
 # --- PP-6: daily caps hold under parallel requests ---------------------------------------------------------------------

@@ -11,6 +11,9 @@ from app.models.enums import FeedbackDecision, FeedbackTarget, ReviewStatus
 from app.models.memory import Memory, MemoryEmbedding
 from app.providers.errors import ProviderUnavailableError
 from tests.conftest import FakeEmbedder
+import pytest
+
+pytestmark = pytest.mark.usefixtures("all_consented")  # community AI features: consent + COMMUNITY_AI_REUSE assumed (tests/conftest.py)
 
 
 def _memory(db: Session, agent: AgentConfig, content: str = "Members ask about fees") -> Memory:

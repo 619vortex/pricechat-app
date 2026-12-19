@@ -74,6 +74,8 @@ def _probe(scheduler: Any) -> tuple[bool, str, dict[str, str]]:
     from app.models.routing import ScheduledJob
 
     state = "off" if scheduler is None or scheduler._loop_task is None else "stale" if scheduler._loop_task.done() else "ok"
+    if state == "ok" and getattr(scheduler, "standby", False):  # another scheduler holds the lease (app/scheduler/lease.py)
+        state = "standby"
     words = {"jobs": "off", "backup": "off"}
     try:
         with SessionLocal() as db:

@@ -25,8 +25,6 @@ CATEGORIES: dict[str, dict[str, str]] = {
     "crypto_news": {"label": "Breaking crypto news", "template": "breaking_news"},
     "crypto_market": {"label": "Bitcoin and altcoin market updates", "template": "price_alert"},
     "crypto_derivatives": {"label": "Crypto derivatives: big moves, funding, open interest (Hyperliquid)", "template": "price_alert"},
-    "pokemon_market": {"label": "Pokémon card market stories", "template": "pokemon_spotlight"},
-    "pokemon_rare": {"label": "Rare collectible discoveries", "template": "pokemon_spotlight"},
     "facts": {"label": "Interesting crypto and finance facts", "template": "top_facts"},
     "pricechat_highlights": {"label": "Highlights from Price Chat content", "template": "youtube_highlight"},
     "finance_trends": {"label": "Finance trends: the words many outlets suddenly use (trend scan)", "template": "breaking_news"},
@@ -35,7 +33,6 @@ CATEGORIES: dict[str, dict[str, str]] = {
 TEMPLATES: dict[str, dict[str, Any]] = {
     "breaking_news": {"label": "A · Breaking News", "accent": "#ff3b5c", "banner": "BREAKING", "scenes": ["hook", "facts", "source", "outro"]},
     "price_alert": {"label": "B · Crypto Price Alert", "accent": "#00e58f", "banner": "PRICE ALERT", "scenes": ["hook", "chart", "facts", "outro"]},
-    "pokemon_spotlight": {"label": "C · Pokémon Card Spotlight", "accent": "#e6c46e", "banner": "CARD SPOTLIGHT", "scenes": ["hook", "card", "facts", "outro"]},
     "top_facts": {"label": "D · Top 5 Facts", "accent": "#7c5cff", "banner": "TOP 5 FACTS", "scenes": ["hook", "list", "outro"]},
     "youtube_highlight": {"label": "E · YouTube Highlight", "accent": "#ff0033", "banner": "FROM OUR CHANNEL", "scenes": ["hook", "thumbnail", "facts", "outro"]},
 }
@@ -50,14 +47,13 @@ STRATEGY: dict[str, Any] = {
     "voice_name": "am_michael",  # the Kokoro narrator (VOICES)
     "voice_speed": 1.1,  # 0.8-1.4: short videos are watched fast
     "categories": list(CATEGORIES),
-    "category_weights": {"crypto_news": 1.0, "crypto_market": 1.0, "crypto_derivatives": 0.9, "pokemon_market": 1.0, "pokemon_rare": 0.8, "facts": 0.7,
+    "category_weights": {"crypto_news": 1.0, "crypto_market": 1.0, "crypto_derivatives": 0.9, "facts": 0.7,
                          "pricechat_highlights": 0.6, "finance_trends": 0.9},
     "templates": {k: {"accent": v["accent"], "banner": v["banner"]} for k, v in TEMPLATES.items()},
     # built per video by app/brand_manager/hashtags.py: always → this story's own (coin, card, grade) → the writer's → category
     "hashtags": {"always": ["#pricechat"], "per_category": {
         "crypto_news": ["#cryptonews", "#crypto", "#bitcoin"], "crypto_market": ["#crypto", "#cryptotrading", "#altcoins"],
         "crypto_derivatives": ["#crypto", "#cryptotrading", "#hyperliquid"],
-        "pokemon_market": ["#pokemoncards", "#pokemontcg", "#pokemon"], "pokemon_rare": ["#pokemoncards", "#vintagepokemon", "#pokemontcg"],
         "facts": ["#crypto", "#cryptofacts", "#bitcoin"], "pricechat_highlights": ["#crypto", "#cryptonews"],
         "finance_trends": ["#finance", "#marketnews", "#investing"]}, "max": 5},
     # schedule (local times in `timezone`)
@@ -97,7 +93,7 @@ CREATIVE_OPTIONS: dict[str, dict[str, str]] = {
     "narration": {"ai": "AI narrator", "upload": "Uploaded human narration", "none": "No narration (on-screen text)"},
     # the hook writer: "old" = script v4 alone; "new" = Kiwi hook layer (worker/pricechat_worker/kiwi.py) with code-checked rules
     "writer": {"old": "Standard writer", "new": "Kiwi hook writer (A/B)"},
-    "style": {"auto": "Auto (from the story)", "pokemon": "Pokémon card sale", "crypto": "Crypto news", "trading": "Trading / price move",
+    "style": {"auto": "Auto (from the story)", "crypto": "Crypto news", "trading": "Trading / price move",
               "viral": "Viral money story", "community": "Community highlight"},
     "tone": {"auto": "Auto", "breaking": "Breaking news", "funny": "Funny / sarcastic", "dramatic": "Dramatic", "educational": "Educational",
              "collectible": "Collectible discovery"},
@@ -138,12 +134,6 @@ FACTS: tuple[dict[str, str], ...] = (
      "url": "https://bitcoin.org/bitcoin.pdf"},
     {"fact": "The first Bitcoin transaction sent 10 BTC from Satoshi Nakamoto to Hal Finney in block 170, on January 12, 2009.",
      "source": "Bitcoin blockchain, block 170", "url": "https://mempool.space/block/170"},
-    {"fact": "The first Pokémon Trading Card Game set, the Japanese Expansion Pack (Base Set), came out in October 1996.",
-     "source": "The Pokémon Company", "url": "https://www.pokemon.com/"},
-    {"fact": "Pokémon cards were first released in English by Wizards of the Coast in January 1999.", "source": "The Pokémon Company",
-     "url": "https://www.pokemon.com/"},
-    {"fact": "PSA grades trading cards on a 1 to 10 scale; a PSA 10 is 'Gem Mint'.", "source": "PSA grading standards",
-     "url": "https://www.psacard.com/gradingstandards"},
     {"fact": "Bitcoin's genesis block carries a newspaper headline: 'The Times 03/Jan/2009 Chancellor on brink of second bailout for banks'.",
      "source": "Bitcoin blockchain, block 0", "url": "https://mempool.space/block/0"},
     {"fact": "Bitcoin aims for one new block about every 10 minutes, and its mining difficulty adjusts every 2,016 blocks.",
@@ -161,9 +151,6 @@ FACTS: tuple[dict[str, str], ...] = (
      "url": "https://www.reuters.com/"},
     {"fact": "On January 10, 2024, the US SEC approved the first spot Bitcoin exchange-traded funds.", "source": "U.S. Securities and Exchange Commission",
      "url": "https://www.sec.gov/"},
-    {"fact": "The original English Pokémon Base Set has 102 cards.", "source": "The Pokémon Company", "url": "https://www.pokemon.com/"},
-    {"fact": "Pikachu Illustrator cards were never sold in packs: they were prizes for a 1998 illustration contest run by CoroCoro Comic in Japan.",
-     "source": "The Pokémon Company / CoroCoro Comic", "url": "https://www.pokemon.com/"},
 )
 
 CRYPTO_FEEDS: tuple[tuple[str, str], ...] = (
@@ -188,8 +175,8 @@ COINS: tuple[tuple[str, str, str], ...] = (
 
 # Kokoro narrators the worker can use (strategy.voice_name), best first; mixes blend two of them.
 VOICES: dict[str, str] = voices.ALL
-# The first defaults, replaced as a whole when a brand still has them saved (they put #crypto on Pokémon videos and
-# never used the category tags).
+# The first defaults, replaced as a whole when a brand still has them saved (they put #crypto on every video and never
+# used the category tags). They name the retired Pokémon categories because that is what those brands have saved.
 _OLD_ALWAYS = ["#crypto", "#pricechat"]
 _OLD_PER_CATEGORY = {"crypto_news": ["#cryptonews", "#bitcoin"], "crypto_market": ["#bitcoin", "#altcoins"],
                      "pokemon_market": ["#pokemon", "#pokemoncards"], "pokemon_rare": ["#pokemon", "#vintagepokemon"],
@@ -197,7 +184,11 @@ _OLD_PER_CATEGORY = {"crypto_news": ["#cryptonews", "#bitcoin"], "crypto_market"
 
 
 _CATEGORIES_BEFORE = {"v1": ("crypto_news", "crypto_market", "pokemon_market", "pokemon_rare", "facts", "pricechat_highlights"),
-                      "v2": ("crypto_news", "crypto_market", "crypto_derivatives", "pokemon_market", "pokemon_rare", "facts", "pricechat_highlights")}
+                      "v2": ("crypto_news", "crypto_market", "crypto_derivatives", "pokemon_market", "pokemon_rare", "facts", "pricechat_highlights"),
+                      "v3": ("crypto_news", "crypto_market", "crypto_derivatives", "pokemon_market", "pokemon_rare", "facts", "pricechat_highlights",
+                             "finance_trends")}
+# Content Studio values of the retired Pokémon features a brand may still have saved: read as these (never rejected on save)
+_RETIRED_CREATIVE = {"style": {"pokemon": "auto"}}
 
 
 def merged(overrides: dict[str, Any] | None) -> dict[str, Any]:
@@ -213,6 +204,14 @@ def merged(overrides: dict[str, Any] | None) -> dict[str, Any]:
     # a brand that saved the category list before a new category existed gets it too (only when it had chosen ALL of them)
     if any(set(out["categories"]) == set(before) for before in _CATEGORIES_BEFORE.values()):
         out["categories"] = list(dict.fromkeys(list(out["categories"]) + list(CATEGORIES)))
+    # categories that no longer exist (the retired Pokémon ones) are dropped; a brand that chose only those gets them all
+    known = [k for k in out["categories"] if k in CATEGORIES]
+    out["categories"] = known if known or not out["categories"] else list(CATEGORIES)
+    creative = out.get("creative")
+    if isinstance(creative, dict):
+        for k, gone in _RETIRED_CREATIVE.items():
+            if creative.get(k) in gone:
+                creative[k] = gone[creative[k]]
     tags = out["hashtags"]
     if tags.get("always") == _OLD_ALWAYS:
         tags["always"] = list(STRATEGY["hashtags"]["always"])

@@ -5,7 +5,9 @@ Flow
   1. Visiting /website/join/<code> stores the code in an httpOnly cookie (pc_ref) and counts a click. Nothing is paid.
   2. When that browser creates a NEW member (any sign-in), a Referral row is written: referrer -> referred, "joined".
      Refused (status "rejected"): unknown / disabled code, a code of a banned member, the referrer's own browser
-     session (self-referral). A member can only ever be referred once (unique referred_id).
+     session (self-referral). A member can only ever be referred once (unique referred_id). A Passport created by
+     signing in with a Telegram account that pressed Start on a member's bot invite (crew_<code>) and carries no code in
+     the browser is attributed through that invite instead (attribute_from_crew).
   3. The referral qualifies on the invited member's first qualifying ledger event AFTER joining (by default: linking
      X or Telegram, or taking part in the Price Chat Telegram; set in the dashboard). Then, through the XP ledger:
      referrer +referral.qualified, invited member +referral.welcome. Both are idempotent ledger rows
@@ -13,21 +15,24 @@ Flow
      an account and joining again through the same friend pays nothing twice.
 Limits: rewards per referrer per UTC day (settings.referral_daily_limit; extra qualifications wait for the next day),
 the rules' own caps, and a review flag when one referrer's invites keep coming from the same browser.
+Growth Center: funnel() gives link opens, attributed sign-ups and qualified referrals for a period.
 Identity is always the internal member id, never a username.
 """
 
 import hashlib
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db.singleton import get_or_create
 from app.db.base import utcnow
 from app.members import xp as ledger
 from app.models.members import LinkedIdentity, Member, ProgramSettings, Referral, ReferralCode, ReputationEvent, XPRule
+from app.telegram import destinations
 
 REFERRER_RULE = "referral.qualified"
 WELCOME_RULE = "referral.welcome"
@@ -37,13 +42,8 @@ CODE_PREFIX = "kiwi"
 
 
 def program(db: Session) -> ProgramSettings:
-    row = db.get(ProgramSettings, 1)
-    if row is None:
-        row = ProgramSettings(id=1, referral_qualifying_events=list(DEFAULT_QUALIFYING), updates_channel="@Pricechatupdates",
-                              leaderboard_periods=["all", "week"])
-        db.add(row)
-        db.flush()
-    return row
+    return get_or_create(db, ProgramSettings, lambda: ProgramSettings(id=1, referral_qualifying_events=list(DEFAULT_QUALIFYING),
+                                                                      updates_channel=destinations.NEWS, leaderboard_periods=["all", "week"]))
 
 
 def browser_hash(browser: str | None) -> str | None:
@@ -86,7 +86,9 @@ def owner_of(db: Session, code: str | None) -> Member | None:
     if row is None:
         return None
     member = db.get(Member, row.member_id)
-    return member if member is not None and member.status == "active" else None
+    from app.members.gummy_passport import is_official
+
+    return member if member is not None and member.status == "active" and not is_official(db, member) else None
 
 
 def record_visit(db: Session, code: str | None) -> bool:
@@ -96,8 +98,30 @@ def record_visit(db: Session, code: str | None) -> bool:
     if row is None or not program(db).referrals_enabled:
         return False
     row.clicks += 1
+    _count_open(db)
     db.commit()
     return True
+
+
+OPENS_KIND, OPENS_KEY = "referral", "link_open"  # usage_counters: invite-link opens per UTC day (the code's own total has no date)
+
+
+def _count_open(db: Session) -> None:
+    """One more invite-link open today, for the Growth Center's per-period numbers. Atomic: never loses a parallel open."""
+    from sqlalchemy import update
+
+    from app.models.social_intel import UsageCounter
+
+    day = utcnow().strftime("%Y-%m-%d")
+    bump = (update(UsageCounter).where(UsageCounter.day == day, UsageCounter.kind == OPENS_KIND, UsageCounter.key == OPENS_KEY)
+            .values(count=UsageCounter.count + 1))
+    if db.execute(bump).rowcount:
+        return
+    try:
+        with db.begin_nested():
+            db.add(UsageCounter(day=day, kind=OPENS_KIND, key=OPENS_KEY, count=1, seconds=0.0))
+    except IntegrityError:  # a parallel open created today's row first
+        db.execute(bump)
 
 
 # --- attribution ---------------------------------------------------------------------------------------------------
@@ -126,6 +150,22 @@ def attribute(db: Session, new_member: Member, code: str | None, *, browser: str
             ledger.raise_flag(db, referrer, "referral_pattern", f"{same} invited members joined from the same browser",
                               {"referral_id": ref.id, "count": same})
     return ref
+
+
+def attribute_from_crew(db: Session, new_member: Member, tg_user_id: str, *, browser: str | None,
+                        browser_member: Member | None) -> Referral | None:
+    """A member just CREATED by signing in with Telegram, with no invite code in this browser: if this Telegram account
+    pressed Start on a member's personal bot invite (t.me/<bot>?start=crew_<code>, members/crew.py) and that invite was not
+    refused there (self / bot / existing member), the Passport is attributed to that inviter exactly like a website invite.
+    Pays nothing by itself: the referral qualifies only through the same rules as every other one."""
+    from app.models.members import CrewReferral
+
+    if not str(tg_user_id).isdigit():
+        return None
+    crew = db.scalar(select(CrewReferral).where(CrewReferral.tg_user_id == int(tg_user_id), CrewReferral.status != "rejected",
+                                                CrewReferral.referrer_id.is_not(None)))
+    code = db.scalar(select(ReferralCode.code).where(ReferralCode.member_id == crew.referrer_id)) if crew is not None else None
+    return attribute(db, new_member, code, browser=browser, browser_member=browser_member) if code else None
 
 
 # --- qualification -------------------------------------------------------------------------------------------------
@@ -229,3 +269,62 @@ def stats(db: Session, member: Member) -> dict[str, Any]:
 
 def invite_link(public_url: str, code: str) -> str:
     return f"{public_url.rstrip('/')}/website/join/{code}"
+
+
+REFUSED_AT_SIGNUP = ("unknown_code", "self_referral")  # a Referral row refused when it was written: never attributed
+
+
+def crew_also_qualified(since: datetime | None = None, until: datetime | None = None) -> Any:
+    """SQL condition on a CrewReferral row: the same person (their Telegram account, linked to the Passport) is already
+    counted as a qualified Passport referral of the same inviter, in the same window. One friend counts once on the
+    referrals leaderboard and in funnel(), even when they used both invites."""
+    from sqlalchemy import String, and_, cast
+
+    from app.models.members import CrewReferral
+
+    q = select(Referral.id).join(LinkedIdentity, and_(LinkedIdentity.member_id == Referral.referred_id, LinkedIdentity.platform == "telegram"))\
+        .where(Referral.status == "qualified", Referral.referrer_id == CrewReferral.referrer_id,
+               LinkedIdentity.platform_user_id == cast(CrewReferral.tg_user_id, String))
+    if since is not None:
+        q = q.where(Referral.qualified_at >= since)
+    if until is not None:
+        q = q.where(Referral.qualified_at < until)
+    return q.exists()
+
+
+def funnel(db: Session, since: datetime, until: datetime | None = None) -> dict[str, Any]:
+    """The "Referrals" acquisition source for the Growth Center, for [since, until) (until: now).
+
+    link_opens   website invite links opened by signed-out browsers (/website/join/<code>; per UTC day, so the window is
+                 widened to whole days; dated only since this counter was added, older opens are in each code's undated
+                 total) and Start
+                 presses on members' personal Telegram bot invites (t.me/<bot>?start=crew_<code>)
+    signups      Passports created through an invite in the window (refused ones, such as self-referrals, apart)
+    qualified    referrals that became genuine in the window and were credited: Passport referrals that qualified, plus
+                 Telegram invites verified in the community (Invite your crew); `credited` counts each friend once
+    Read-only; no personal data, only counts."""
+    from app.models.members import CrewReferral
+    from app.models.social_intel import UsageCounter
+
+    until = until or utcnow()
+
+    def n(stmt: Any) -> int:
+        return int(db.scalar(stmt) or 0)
+
+    web_opens = n(select(func.coalesce(func.sum(UsageCounter.count), 0)).where(
+        UsageCounter.kind == OPENS_KIND, UsageCounter.key == OPENS_KEY,
+        UsageCounter.day >= since.strftime("%Y-%m-%d"), UsageCounter.day <= (until - timedelta(microseconds=1)).strftime("%Y-%m-%d")))
+    tg_opens = n(select(func.count()).select_from(CrewReferral).where(CrewReferral.created_at >= since, CrewReferral.created_at < until))
+    created = (Referral.created_at >= since, Referral.created_at < until)
+    signups = n(select(func.count()).select_from(Referral).where(*created, Referral.referrer_id.is_not(None),
+                                                                 or_(Referral.reason.is_(None), Referral.reason.not_in(REFUSED_AT_SIGNUP))))
+    refused = n(select(func.count()).select_from(Referral).where(*created, Referral.reason.in_(REFUSED_AT_SIGNUP)))
+    web_q = n(select(func.count()).select_from(Referral).where(Referral.status == "qualified", Referral.qualified_at >= since,
+                                                               Referral.qualified_at < until))
+    crew_window = (CrewReferral.status == "verified", CrewReferral.verified_at >= since, CrewReferral.verified_at < until)
+    tg_q = n(select(func.count()).select_from(CrewReferral).where(*crew_window))
+    tg_only = n(select(func.count()).select_from(CrewReferral).where(*crew_window, ~crew_also_qualified(since, until)))
+    return {"since": since.isoformat(), "until": until.isoformat(),
+            "link_opens": {"website": web_opens, "telegram": tg_opens, "total": web_opens + tg_opens},
+            "signups": signups, "signups_refused": refused,
+            "qualified": {"passport": web_q, "telegram": tg_q, "credited": web_q + tg_only}}

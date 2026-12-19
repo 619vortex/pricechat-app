@@ -37,3 +37,17 @@ class ScheduledJob(Base):
     run_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     failure_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class SchedulerLease(Base):
+    """One running scheduler per database (ops hygiene, 2026-12-17; app/scheduler/lease.py). The holder renews `expires_at`; a second
+    scheduler on the same database (a doubled replica) stays a standby until the lease lapses. One row per role ("platform"; the
+    Spark's "intel" role later)."""
+
+    __tablename__ = "scheduler_leases"
+
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    holder: Mapped[str] = mapped_column(String(128), nullable=False)
+    acquired_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    renewed_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)

@@ -12,12 +12,12 @@ export type ScanRow = { story: number; title: string; link: string; source: stri
   state: "verified" | "held" | "rejected"; why: string; evidence: string; confirmed_by: string[]; world_monitor_confirms: string[]; important: boolean;
   roundup: boolean; event: Ev };
 type Feed = { url: string; name?: string; items?: number; newest?: string | null; problem?: string | null; world_monitor: boolean; new?: number };
-export type Scan = { at: string; hours: number; counts: Record<string, number>; world_monitor_found: number; world_monitor_confirmed: number; next_slot_dubai: string;
+export type Scan = { at: string; hours: number; counts: Record<string, number>; world_monitor_found: number; world_monitor_confirmed: number;
   stories: ScanRow[]; feeds: Feed[]; feeds_checked_at: string | null; note: string };
 type Link = { name: string; url: string; kind: string };
 type Pkg = { ok: boolean; final: boolean; x_text?: string; telegram_html?: string; links?: Link[]; line?: string; copy?: { writer: string; rejected?: string[] }; error?: string;
   checks?: { check: string; passed: boolean; detail: string; platform: string }[] };
-type Upcoming = { at: string; next_slot_dubai: string; x_links: boolean; simultaneous: string;
+type Upcoming = { at: string; x_links: boolean; simultaneous: string;
   posts: { event: number; when: string; will_post: boolean; status: string; score: number; image: string; package: Pkg }[] };
 
 const STATE_TONE = { verified: "good", held: "warn", rejected: "neutral" } as const;
@@ -79,7 +79,7 @@ function ScanView({ data }: { data: Scan }) {
         <Stat label="World Monitor finds / verified" value={`${data.world_monitor_found} / ${data.world_monitor_confirmed}`} />
       </div>
       <p className="small muted">Feeds checked {data.feeds_checked_at ? relativeTime(data.feeds_checked_at) : "not yet"} · {wm.length} World Monitor outlets
-        {down.length ? ` · not answering: ${down.map((f) => f.name).join(", ")}` : " · all answering"} · next slot {data.next_slot_dubai} Dubai. {data.note}</p>
+        {down.length ? ` · not answering: ${down.map((f) => f.name).join(", ")}` : " · all answering"}. {data.note}</p>
       <div className="row" style={{ gap: 6, flexWrap: "wrap", margin: "8px 0" }}>
         {(["all", "verified", "world"] as Filter[]).map((f) => (
           <button key={f} className={`btn btn-sm${filter === f ? " btn-primary" : ""}`} onClick={() => setFilter(f)}>
@@ -164,7 +164,7 @@ function AppView({ data }: { data: AppSnap }) {
 }
 
 function NextView({ data }: { data: Upcoming }) {
-  if (data.posts.length === 0) return <Empty>Nothing lined up for the {data.next_slot_dubai} Dubai slot yet. An empty slot stays empty rather than posting filler.</Empty>;
+  if (data.posts.length === 0) return <Empty>Nothing lined up yet. Nothing is posted to fill the day: a story goes when one passes.</Empty>;
   return (
     <>
       <p className="small muted">{data.simultaneous} Links on X are {data.x_links ? "on" : "off"}.</p>

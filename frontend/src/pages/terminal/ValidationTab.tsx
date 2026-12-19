@@ -1,5 +1,6 @@
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
+import { shows, type SettingsPart } from "./parts";
 
 /** Settings › Validation (owner, 2026-11-19): the validation round kept in production. Every News Desk candidate's decision, audience score,
  *  evidence and exact reason; the extraordinary-news shadow verdict (not live); each published picture's automated audit (rule-based, AI
@@ -11,11 +12,6 @@ type Img = { platform: string; ref: string; headline: string; link: string; libr
 type Report = { generated_at: string; candidates: number; published: number; refused: number; refusal_reasons: [string, number][];
   possible_false_negatives: { id: number; title: string; why_flagged: string; gate_reason: string }[]; extraordinary_shadow: { would_add: number; titles: string[] };
   images: { audited: number; flagged: number }; note: string };
-type Cost = { per_review: number; per_day: number; per_month: number };
-type Chief = { enabled: boolean; status: string; shortlisted: number; queued_off: number; reviewed: number; spent_today: number; daily_cap: number; model: string;
-  cost: { candidates_per_day: number; mean_input_tokens: number; output_tokens_assumed: number; by_model: Record<string, Cost> };
-  agreement: Record<string, number>; labelled: { n: number; gate_right: number; editor_right: number }; invalid_reasons: number; blocked_unverified: number;
-  disagreements: { event: number; title: string; gate: string; editor: string; why_care: string; owner: string[] }[] };
 type Feedback = { counts: Record<string, number>; labels: Record<string, string>; rows: { target: string; verdict: string; title: string; published: boolean; gate?: string; at: string }[] };
 type Memory = { enforced: boolean; days: number; storylines: number; told: number; followed_up: number;
   leads: { seen: number; confirmed: number; unconfirmed: number; median_lead_minutes: number | null; accounts: { account: string; leads: number; confirmed: number }[] } };
@@ -26,22 +22,23 @@ type Gap = { subject: string; candidates: number; published: number };
 type Part<T> = T | { error: string };
 export type ValidationData = { candidates: { count: number; target: number; published: number; flagged: number }; images: { count: number; target: number; flagged: number };
   extraordinary_live: boolean; vision: string; rows: Cand[]; image_rows: Img[]; report: Report | null;
-  chief?: Part<Chief>; feedback?: Part<Feedback>; memory?: Part<Memory>; performance?: Part<Perf>; photo_gaps?: Gap[] };
+  feedback?: Part<Feedback>; memory?: Part<Memory>; performance?: Part<Perf>; photo_gaps?: Gap[] };
 
-const MODEL: Record<string, string> = { "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5" };
-const usd = (n: number) => (n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 function ok<T extends object>(x: Part<T> | undefined): x is T {
   return !!x && !("error" in x);
 }
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 
-export function ValidationTab() {
+/** `part`: "pictures" the published pictures' audit and the photos the library lacks; "diagnostics" everything else. Without `part`, all. */
+export function ValidationTab({ part }: { part?: SettingsPart } = {}) {
   const { data, error } = useApi(() => request<ValidationData>("/terminal/validation"), 60_000);
   if (!data) return <div className="t2-body">{error ? <p className="t2-problem">{String(error)}</p> : <p className="t2-meta">Loading…</p>}</div>;
   const c = data.candidates, im = data.images, r = data.report;
+  const on = (p: SettingsPart) => shows(part, p);
   return (
     <div className="t2-body">
+      {on("diagnostics") && <>
       <section className="t2-section">
         <h4>Progress</h4>
         <div className="t2-row"><span>Real candidates judged</span><strong>{Math.min(c.count, c.target)} / {c.target}{c.count > c.target ? ` (${c.count} recorded)` : ""}</strong></div>
@@ -50,18 +47,18 @@ export function ValidationTab() {
         <div className="t2-row"><span>Extraordinary news</span><strong>{data.extraordinary_live ? "Live" : "Shadow (judged, never published)"}</strong></div>
         <div className="t2-row"><span>AI vision</span><strong>{data.vision === "off" ? "Off (no paid calls)" : data.vision}</strong></div>
       </section>
-      {ok(data.chief) && <ChiefSection c={data.chief} />}
       {ok(data.feedback) && <FeedbackSection f={data.feedback} />}
       {ok(data.memory) && <MemorySection m={data.memory} />}
       {ok(data.performance) && <PerfSection p={data.performance} />}
-      {data.photo_gaps && data.photo_gaps.length > 0 && (
+      </>}
+      {on("pictures") && data.photo_gaps && data.photo_gaps.length > 0 && (
         <section className="t2-section">
           <h4>Photos the library lacks</h4>
           <p className="t2-fine">Subjects real candidates named that have no licensed library photo (published stories count double).</p>
           <ul className="t2-plain">{data.photo_gaps.map((g) => <li key={g.subject}>{g.subject}: {g.candidates} candidate{g.candidates === 1 ? "" : "s"}, {g.published} published</li>)}</ul>
         </section>
       )}
-      {r ? (
+      {on("diagnostics") && (r ? (
         <section className="t2-section">
           <h4>Report · {when(r.generated_at)}</h4>
           <div className="t2-row"><span>Published / refused</span><strong>{r.published} / {r.refused} of {r.candidates}</strong></div>
@@ -72,8 +69,8 @@ export function ValidationTab() {
           {r.possible_false_negatives.map((f) => <p key={f.id} className="t2-problem">#{f.id} {f.title}: {f.why_flagged}</p>)}
           <p className="t2-fine">{r.note}</p>
         </section>
-      ) : <p className="t2-fine">The report is made automatically when {c.target} candidates have been judged.</p>}
-      <section className="t2-section">
+      ) : <p className="t2-fine">The report is made automatically when {c.target} candidates have been judged.</p>)}
+      {on("pictures") && <section className="t2-section">
         <h4>Pictures</h4>
         {data.image_rows.length === 0 && <p className="t2-meta">No picture published since validation started.</p>}
         {data.image_rows.map((i) => (
@@ -82,8 +79,8 @@ export function ValidationTab() {
             <p className="t2-fine">{i.library ? `${i.library} · ` : ""}{i.credit}{i.link ? <> · <a href={i.link} target="_blank" rel="noreferrer">open</a></> : null}</p>
             {i.problems.map((p) => <p key={p} className="t2-problem">{p}</p>)}
           </div>))}
-      </section>
-      <section className="t2-section">
+      </section>}
+      {on("diagnostics") && <section className="t2-section">
         <h4>Candidates (newest first)</h4>
         {data.rows.length === 0 && <p className="t2-meta">No candidate since validation started.</p>}
         {data.rows.map((x) => (
@@ -95,33 +92,8 @@ export function ValidationTab() {
             <p className="t2-fine">Extraordinary (shadow): {x.extraordinary_would_publish ? "would publish: " : ""}{x.extraordinary}</p>
             {x.flag && <p className="t2-problem">{x.flag}</p>}
           </div>))}
-      </section>
+      </section>}
     </div>
-  );
-}
-
-function ChiefSection({ c }: { c: Chief }) {
-  const rows = Object.entries(c.cost.by_model);
-  return (
-    <section className="t2-section">
-      <h4>AI editor-in-chief (shadow)</h4>
-      <div className="t2-row"><span>Status</span><strong>{c.enabled ? `On, shadow only · ${MODEL[c.model] ?? c.model}` : "Off until you approve it (no paid calls)"}</strong></div>
-      <div className="t2-row"><span>Shortlisted real candidates</span><strong>{c.shortlisted}{c.reviewed ? ` · ${c.reviewed} reviewed` : ""}</strong></div>
-      {c.enabled && <div className="t2-row"><span>Spent today</span><strong>{usd(c.spent_today)} of {usd(c.daily_cap)}</strong></div>}
-      {rows.length > 0 && (
-        <>
-          <p className="t2-fine">What it would cost, from the {c.shortlisted} real candidates stored so far (about {c.cost.candidates_per_day} a day, {c.cost.mean_input_tokens} input tokens each, {c.cost.output_tokens_assumed} output assumed):</p>
-          <ul className="t2-plain">{rows.map(([m, x]) => <li key={m}>{MODEL[m] ?? m}: {usd(x.per_review)} a story · {usd(x.per_day)} a day · {usd(x.per_month)} a month</li>)}</ul>
-        </>
-      )}
-      {c.reviewed > 0 && (
-        <>
-          <ul className="t2-plain">{Object.entries(c.agreement).map(([k, n]) => <li key={k}>{n} × {k}</li>)}</ul>
-          {c.labelled.n > 0 && <p className="t2-fine">Against your feedback ({c.labelled.n} stories): gate right {c.labelled.gate_right}, AI editor right {c.labelled.editor_right}.</p>}
-          {c.disagreements.map((d) => <p key={d.event} className="t2-fine">#{d.event} {d.title}: gate {d.gate}, editor {d.editor}. {d.why_care}</p>)}
-        </>
-      )}
-    </section>
   );
 }
 

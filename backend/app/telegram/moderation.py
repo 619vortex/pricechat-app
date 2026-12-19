@@ -16,7 +16,9 @@ Enforcement:
   · the ladder: the 1st strike mutes for 12 hours, the 2nd for 24 hours, the 3rd and later for good. Every mute says which rule,
     what comes next and who to contact. /unmute lifts a mute (add "reset" to clear the strikes); /strikes shows someone's record;
   · admins are never muted by the bot, and the bot only acts in allow-listed groups. It needs to be an admin there with the
-    "Delete messages" and "Ban users" rights; without them it says so instead of failing silently.
+    "Delete messages" right; without it, it says so instead of failing silently.
+  · since 2026-11-10 (NO_MUTES) the ladder above is off: a rule-breaking message is deleted and a warning recorded, never a mute
+    or a ban. /unmute then lifts nothing (there's nothing to lift) and "/unmute reset" clears the warnings.
 """
 
 from __future__ import annotations
@@ -46,13 +48,34 @@ RULE_NAMES = {1: "advertising without admin permission", 2: "sexual, porn or dis
               4: "the group rules", 5: "links, scams or a language other than English"}
 LADDER: tuple[timedelta | None, ...] = (timedelta(hours=12), timedelta(hours=24), None)  # None: for good
 COMMANDS = ("/warn", "/unmute", "/strikes")
-NEEDS_RIGHTS = "I need to be a group admin with the \"Delete messages\" and \"Ban users\" rights to enforce the rules."
+NEEDS_RIGHTS = "I need to be a group admin with the \"Delete messages\" right to enforce the rules."
 
 _LINK = re.compile(r"(?i)(?:https?://|www\.)\S+|\b(?:t\.me|telegram\.me|telegram\.dog)/\S+"
                    r"|(?<![@\w.])\b[a-z0-9-]{2,}(?:\.[a-z0-9-]+)*\.(?:com|io|xyz|net|org|gg|finance|exchange|club|site|online|ly|ru|cc|info|vip)\b(?:/\S*)?")
 # Bare domains only on TLDs that are rarely ordinary words or tickers (not .ai/.me/.top/.co/.pro/.app/.link: "Fetch.ai", "lol.me too",
 # "the dip.Top"), and never inside an e-mail address. Written links (https://, www., t.me/) are always caught.
 _ALLOWED = ("pricechat.live", "t.me/pricechatupdates", "t.me/botpricechat")
+
+
+# Banned words (owner, 2026-12-01: "make the telegram bot automatically delete/censor the word brather"). Telegram bots can't edit other
+# people's messages, so a message containing one is deleted (and a warning recorded, never a mute). Spelling tricks are caught too:
+# any case, a plural, letters split by spaces, dots, dashes, underscores or asterisks, and look-alike characters (@ or 4 for a, 3 for e).
+BANNED_WORDS = ("brather",)
+_LOOKALIKE = {"a": "[a@4]", "e": "[e3]", "i": "[i1!]", "o": "[o0]", "s": "[s$5]", "t": "[t7]"}
+_SEP = r"[\s._*\-]*"
+
+
+def _word_pattern(word: str) -> str:
+    return _SEP.join(f"(?:{_LOOKALIKE.get(ch, re.escape(ch))})+" for ch in word.lower()) + r"(?:s|z|es)?"
+
+
+_BANNED = re.compile(r"(?<![a-z0-9])(?:" + "|".join(_word_pattern(w) for w in BANNED_WORDS) + r")(?![a-z0-9])", re.I)
+
+
+def banned_in(text: str | None) -> str | None:
+    """The banned word in a message, as written ("" never), or None."""
+    m = _BANNED.search(text or "")
+    return m.group(0) if m else None
 
 
 def esc(s: Any) -> str:
@@ -106,7 +129,8 @@ NO_MUTES = True  # owner, 2026-11-10: the bot never mutes or bans anyone. It onl
 
 
 async def lift_all_mutes(db: Session, client: Any) -> int:
-    """Every mute the bot gave is lifted and its strike cleared (owner, 2026-11-10). Returns how many members were unmuted."""
+    """Every mute the bot gave that is still active is lifted (owner, 2026-11-10). Returns how many members were unmuted.
+    Warnings are kept: the strike rows stay counted (/strikes survives a restart, QA 12-08), only their mute ends now."""
     now = utcnow()
     done: set[tuple[int, int]] = set()
     for row in list(db.scalars(select(TgStrike).where(TgStrike.cleared.is_(False)))):
@@ -119,7 +143,6 @@ async def lift_all_mutes(db: Session, client: Any) -> int:
             except Exception as e:  # noqa: BLE001 - left the group, or no rights: try again next process start
                 logger.warning("rules: couldn't lift the mute of %s in %s (%s)", row.user_id, row.chat_id, type(e).__name__)
                 continue
-        row.cleared = True
         if active:
             row.permanent, row.muted_until = False, now
     db.commit()
@@ -220,6 +243,19 @@ async def command(db: Session, client: Any, chat_id: int, issuer_id: int, anonym
         state = "" if last is None else (" · muted for good" if last.permanent else
                                          (f" · muted until {last.muted_until:%d %b %H:%M} UTC" if last.muted_until and last.muted_until > utcnow() else ""))
         return f"{esc(reply_author_name or target)}: {n} strike(s){state}. Next: {_next(n)}."
+    if cmd == "/unmute" and NO_MUTES:  # nothing to lift: the bot never mutes (lift_all_mutes ended the old mutes at start-up)
+        reset = any(w.lower() == "reset" for w in rest)
+        n = strikes(db, chat_id, target)
+        if reset:
+            for row in db.scalars(select(TgStrike).where(TgStrike.chat_id == chat_id, TgStrike.user_id == target, TgStrike.cleared.is_(False))):
+                row.cleared = True
+            db.commit()
+        if message_id:
+            await delete_quietly(client, chat_id, message_id)
+        who = esc(reply_author_name or "The member")
+        if reset:
+            return f"{who}: nothing to lift, the bot never mutes. {n} warning(s) cleared."
+        return f"{who}: nothing to lift, the bot never mutes. {n} warning(s) on record; send /unmute reset to clear them."
     if cmd == "/unmute":
         reset = any(w.lower() == "reset" for w in rest)
         try:
@@ -260,6 +296,25 @@ async def command(db: Session, client: Any, chat_id: int, issuer_id: int, anonym
     return text
 
 
+async def check_words(db: Session, client: Any, chat_id: int, user_id: int, name: str | None, message_id: int, text: str) -> str | None:
+    """A banned word from a non-admin: the message is deleted and a warning recorded (never a mute), like a link."""
+    found = banned_in(text)
+    if not found:
+        return None
+    try:
+        if await is_admin(client, chat_id, user_id):
+            return None
+    except Exception:  # noqa: BLE001 - Telegram didn't answer: never act on a guess
+        return None
+    text = await punish(db, client, chat_id, user_id, name, None, f"banned word: {found[:60]}", "auto", message_id)
+    if text == NEEDS_RIGHTS:
+        if chat_id not in _no_rights_logged:
+            _no_rights_logged.add(chat_id)
+            logger.warning("rules: no rights to delete a banned word in %s; give the bot Delete messages", chat_id)
+        return None
+    return text or None
+
+
 async def check_links(db: Session, client: Any, chat_id: int, user_id: int, name: str | None, message_id: int, text: str,
                       bot_username: str | None) -> str | None:
     """Rule 5, automatically: a link from a non-admin is deleted and its author goes one step up the ladder."""
@@ -275,6 +330,6 @@ async def check_links(db: Session, client: Any, chat_id: int, user_id: int, name
     if text == NEEDS_RIGHTS:  # the automatic check stays quiet without rights (no reply to every link); the log says it once per group
         if chat_id not in _no_rights_logged:
             _no_rights_logged.add(chat_id)
-            logger.warning("rules: no rights to enforce the link rule in %s; give the bot Delete messages + Ban users", chat_id)
+            logger.warning("rules: no rights to enforce the link rule in %s; give the bot Delete messages", chat_id)
         return None
     return text or None

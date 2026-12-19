@@ -5,6 +5,7 @@ A move counts only from bars at or before `now`, and only while the latest bar i
 Each window has its own alert line per asset group (the move must beat it); `ratio` is how many times over the line it went.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -235,9 +236,49 @@ def extreme(q: sources.Quote, item: dict[str, Any], now: datetime) -> Move | Non
     return None
 
 
+# Price milestones (owner, 2026-11-24: "significant Bitcoin and other asset price milestones"). `step`: a level the desk watches every this
+# much (the watchlist's own step wins); `ROUND`: the levels readers treat as round numbers ($60,000 bitcoin, $4,000 gold, S&P 7,000).
+# Production 2026-11-20 missed bitcoin breaking below $60,000: a crossing was stored as a 1% "move" and judged a routine one.
+DEFAULT_STEPS: dict[str, float] = {"BTC-USD": 5000, "ETH-USD": 500, "SOL-USD": 25, "XRP-USD": 0.5, "^GSPC": 250, "^IXIC": 1000, "^DJI": 1000,
+                                   "GC=F": 100, "SI=F": 5, "CL=F": 10, "BZ=F": 10, "HG=F": 0.5}
+ROUND: dict[str, float] = {"BTC-USD": 10000, "ETH-USD": 1000, "SOL-USD": 100, "XRP-USD": 1, "^GSPC": 1000, "^IXIC": 5000, "^DJI": 5000,
+                           "GC=F": 500, "SI=F": 10, "CL=F": 50, "BZ=F": 50, "HG=F": 1}
+
+
+def step_of(item: dict[str, Any]) -> float:
+    return float(item.get("step") or DEFAULT_STEPS.get(str(item.get("symbol") or ""), 0) or 0)
+
+
+def is_round(symbol: str, level: float, step: float) -> bool:
+    unit = ROUND.get(symbol) or (step * 10 if step else 0)
+    return bool(unit) and level > 0 and abs(level / unit - round(level / unit)) < 1e-9
+
+
+def milestone_context(m: Move, series: list[tuple[datetime, float]], now: datetime) -> dict[str, Any]:
+    """What a level means, from the asset's own daily closes (never a guess): whether it is a round number, when the price last closed on
+    the far side of it (`since`; empty = no close there in the whole record), how far back the record goes, and whether the price is past
+    every close in the record. Today's own bar is left out (it already holds today's price)."""
+    if m.kind not in ("milestone", "high", "low") or not series:
+        return {}
+    closes = [(t, c) for t, c in series if (now - (t if t.tzinfo else t.replace(tzinfo=now.tzinfo))).total_seconds() > 20 * 3600]
+    if len(closes) < 20:
+        return {}
+    up = m.up
+    level = m.level if m.kind == "milestone" else m.price
+    beyond = [t for t, c in closes if (c >= level if up else c <= level)]
+    first = closes[0][0]
+    ctx: dict[str, Any] = {
+        "level": level, "up": up, "round": m.kind == "milestone" and is_round(m.symbol, level, step_of(m.item)),
+        "since": beyond[-1].date().isoformat() if beyond else "", "since_days": (now.date() - beyond[-1].date()).days if beyond else None,
+        "record_from": first.date().isoformat(), "span_days": (now.date() - first.date()).days,
+        "record": (m.price > max(c for _, c in closes)) if up else (m.price < min(c for _, c in closes)),
+    }
+    return ctx
+
+
 def milestone(q: sources.Quote, item: dict[str, Any], now: datetime) -> Move | None:
     """A round level crossed in the last half hour and held by 0.5% (a price hovering on $50 isn't crossing it again and again)."""
-    step = item.get("step")
+    step = step_of(item)
     ts = now.timestamp()
     price, before = price_at(q, ts, tolerance=FRESH), price_at(q, ts - 1800, tolerance=900)
     if not step or not price or not before:
@@ -298,6 +339,106 @@ def detect(quotes: dict[str, sources.Quote], watchlist: list[dict[str, Any]], no
                             session=lead.session, figures=figs[:4])
                 found = [m for m in found if m not in same] + [wide]
     return sorted(found, key=lambda m: -m.ratio)
+
+
+# --- cross-asset context (owner, 2026-11-24) ---------------------------------------------------------------------------------------
+# A market post says what the markets around it did over the SAME window, measured the same way, so a reader sees whether a move is the
+# asset's own or the whole market's. Figures only: no cause is ever stated or implied here (a cause comes only from a corroborated story).
+RELATED: dict[str, tuple[str, ...]] = {
+    "CRYPTO": ("^IXIC", "GC=F", "CL=F"), "BTC-USD": ("^IXIC", "GC=F", "ETH-USD"), "ETH-USD": ("BTC-USD", "^IXIC", "GC=F"),
+    "SOL-USD": ("BTC-USD", "^IXIC"), "XRP-USD": ("BTC-USD", "^IXIC"),
+    "US-STOCKS": ("BTC-USD", "GC=F", "CL=F"), "^GSPC": ("BTC-USD", "GC=F", "CL=F"), "^IXIC": ("BTC-USD", "GC=F", "CL=F"),
+    "^DJI": ("BTC-USD", "GC=F", "CL=F"), "NVDA": ("^IXIC", "BTC-USD"), "TSLA": ("^IXIC", "BTC-USD"), "AAPL": ("^IXIC",),
+    "GC=F": ("^GSPC", "BTC-USD", "SI=F"), "SI=F": ("GC=F", "^GSPC", "BTC-USD"), "CL=F": ("^GSPC", "GC=F", "BTC-USD"),
+    "BZ=F": ("^GSPC", "GC=F", "BTC-USD"), "HG=F": ("^GSPC", "GC=F", "CL=F"),
+}
+SAME_WINDOW = {"15m": "In the same 15 minutes", "1h": "In the same hour", "4h": "In the same 4 hours", "24h": "In the same 24 hours",
+               "day": "Since the same close"}
+
+
+def related_items(m: Move) -> list[dict[str, Any]]:
+    by = {x["symbol"]: x for x in watch_items(sources.DEFAULT_WATCHLIST)}
+    return [by[s] for s in RELATED.get(m.symbol, ()) if s in by]
+
+
+def _same_window_change(m: Move, q: sources.Quote, item: dict[str, Any]) -> float | None:
+    end = m.as_of.timestamp()
+    last = [b for b in q.bars if b[0] <= end + 60 and b[1] > 0]
+    if not last or end - last[-1][0] > FRESH:
+        return None  # its market is shut or its price is old: nothing is printed rather than a stale figure
+    price = last[-1][1]
+    equity = item.get("group") in EQUITY_GROUPS
+    if m.window == "day":
+        if equity:
+            then = q.previous_close
+        elif m.ref_at is not None:
+            then = price_at(q, m.ref_at.timestamp(), tolerance=1800)
+        else:
+            then = None
+    elif m.window in WINDOWS:
+        secs = WINDOWS[m.window]
+        then = price_near(q, end - secs, before=end) if equity else price_at(q, end - secs, tolerance=max(600, int(secs * 0.05)))
+    else:
+        return None
+    if not then or then <= 0:
+        return None
+    change = (price - then) / then * 100
+    if safety.plausible_move(str(item.get("group") or "stock"), m.window or "24h", change):
+        return None  # a broken bar never becomes context
+    return change
+
+
+def cross_asset(m: Move, quotes: dict[str, sources.Quote], now: datetime) -> list[dict[str, Any]]:
+    """What the related markets did over the move's own window (at most three), measured from their own quotes; [] for a level or an
+    extreme (no window), or when no related market has a fresh price."""
+    if m.kind not in ("move", "wide") or not m.window:
+        return []
+    out = []
+    members = {n for n, _ in m.members}
+    for item in related_items(m):
+        q = quotes.get(item["symbol"])
+        if q is None or not q.bars or item.get("name") in members:
+            continue
+        change = _same_window_change(m, q, item)
+        if change is not None:
+            out.append({"name": str(item.get("name") or item["symbol"]), "symbol": item["symbol"], "change": round(change, 2)})
+    return out[:3]
+
+
+def cross_line(m: Move, cross: list[dict[str, Any]]) -> str:
+    if not cross:
+        return ""
+    figs = ", ".join(f"{c['name']} {'+' if c['change'] > 0 else '−' if c['change'] < 0 else ''}{abs(c['change']):.1f}%" for c in cross)
+    return f"{SAME_WINDOW.get(m.window, 'Meanwhile')}: {figs}."
+
+
+# Words that would turn a related market's figure into a cause or an effect ("Bitcoin slides as Nasdaq drops", "gold weighed on
+# silver"). Co-movement in the desk's own words ("In the same hour: Nasdaq -1.5%") is the only way the figures are printed.
+CAUSAL = re.compile(r"\b(as|after|amid|on|because|due|thanks|driven|drove|drives?|drag\w*|weigh\w*|lift\w*|follow\w*|track\w*|led|lead\w*|"
+                    r"spark\w*|trigger\w*|fuel\w*|caus\w*|behind|pressur\w*|spill\w*|contagion|sen[dt]\w*|push\w*|pull\w*|hit\w*|"
+                    r"knock\w*|boost\w*|spook\w*|rattl\w*|response|reaction|react\w*|link\w*|tied|blam\w*|so|therefore|hence)\b", re.I)
+
+
+def cross_problems(facts: dict[str, Any] | None, texts: dict[str, str]) -> list[str]:
+    """Review of the cross-asset context (2026-11-24): a writer's copy may use a related market's figure only as the desk prints it, in
+    its own sentence that starts with the same-window words. Never in the headline, and never in a sentence that links it to the move as a
+    cause or an effect: no source says one moved the other. [] when the copy is clean or the event carries no related markets."""
+    names = [str(c.get("name") or "") for c in (facts or {}).get("cross") or [] if c.get("name")]
+    if not names:
+        return []
+    starts = tuple(SAME_WINDOW.values()) + ("Meanwhile",)
+    problems = []
+    for where, text in texts.items():
+        for sentence in re.split(r"(?<=[.!?])\s+", str(text or "")):
+            hit = next((n for n in names if re.search(rf"\b{re.escape(n)}\b", sentence, re.I)), None)
+            if hit is None:
+                continue
+            if where in ("headline", "short"):
+                problems.append(f"the {where} names {hit}, a related market: its figure is context, never the story")
+            elif not sentence.strip().startswith(starts) and CAUSAL.search(sentence):
+                problems.append(f"the {where} links {hit}'s move to this one (\"{sentence.strip()[:80]}\"): a related market's figure is context, "
+                                f"never a cause or an effect")
+    return problems
 
 
 def watch_items(watchlist: list[dict[str, Any]]) -> list[dict[str, Any]]:

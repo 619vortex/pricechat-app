@@ -1,0 +1,52 @@
+# Deploy the backend to Railway from GitHub's Linux runners (owner, 2026-12-01: "Resolve the Railway deployment blocker safely
+# without disabling Windows security"). Windows Smart App Control blocks railway.exe on the owner's PC and has no per-file
+# exceptions, so the Railway CLI runs here instead. Same rules as scripts/deploy-production.sh:
+#   - only the head of `production` deploys (the tag must point at origin/production);
+#   - Railway's PROD_COMMIT (the commit in production) must be an ancestor: a deploy can never undo a fix;
+#   - PROD_COMMIT is set to this commit afterwards.
+# Trigger: push a tag deploy-prod-<anything> on production's head (scripts/deploy-production.sh does it with DEPLOY_BACKEND_VIA=actions).
+# A tag-triggered workflow runs from the tagged commit, so it doesn't need to be on main.
+# Secret: RAILWAY_TOKEN, a Railway PROJECT token for the pricechat project's production environment (Project Settings > Tokens).
+name: Deploy backend
+
+on:
+  push:
+    tags: ["deploy-prod-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Only the head of production
+        run: |
+          git fetch -q origin production
+          head="$(git rev-parse origin/production)"
+          [ "$GITHUB_SHA" = "$head" ] || { echo "Refused: the tag is on $GITHUB_SHA, production's head is $head."; exit 1; }
+          [ -n "$RAILWAY_TOKEN" ] || { echo "Refused: the RAILWAY_TOKEN secret isn't set."; exit 1; }
+      - name: Railway CLI
+        run: npm install -g @railway/cli@4 && railway --version
+      - name: Never undo what's in production
+        run: |
+          prev="$(railway variables --service api --kv | sed -n 's/^PROD_COMMIT=//p' | tr -d '\r')"
+          echo "production has: ${prev:-nothing recorded}"
+          if [ -n "$prev" ]; then
+            git cat-file -e "$prev^{commit}" || { echo "Refused: PROD_COMMIT $prev isn't in this repository."; exit 1; }
+            git merge-base --is-ancestor "$prev" "$GITHUB_SHA" || { echo "Refused: $GITHUB_SHA doesn't contain $prev (production). This deploy would undo it."; exit 1; }
+          fi
+      - name: Deploy (service api)
+        run: railway up backend --path-as-root --service api --ci
+      - name: Record PROD_COMMIT
+        run: railway variables --service api --set "PROD_COMMIT=$GITHUB_SHA" --skip-deploys > /dev/null && echo "PROD_COMMIT=$GITHUB_SHA"

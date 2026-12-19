@@ -206,7 +206,10 @@ async def record_feedback(
         await _reindex_memory(db, target, embedder)
 
     vector, model = None, None
-    if embedder is not None:
+    from app.community import ai_consent
+
+    chat_derived = kind in (FeedbackTarget.TOPIC, FeedbackTarget.QUESTION, FeedbackTarget.OPPORTUNITY)
+    if embedder is not None and (not chat_derived or ai_consent.reuse_on()):  # learning on Telegram-derived text: COMMUNITY_AI_REUSE
         try:
             vector = to_blob(normalise((await embedder.embed([text[:2000]], purpose="document"))[0]))
             model = embedder.model

@@ -88,6 +88,10 @@ LIMITS = {
     # drain the shared bucket above. Every route charges only after its checks pass (audit M1)
     "vpn_anon_ip": Bucket(burst=10, every=600, shared_burst=100_000, shared_every=0.001),
     "vpn_support": Bucket(burst=5, every=720, shared_burst=60, shared_every=10),  # Kiwi VPN bug reports / feedback, per member: 5 an hour
+    "vpn_tg": Bucket(burst=20, every=2, shared_burst=2000, shared_every=0.01),  # Kiwi VPN bot buttons, per Telegram user
+    "kiwi_tg": Bucket(burst=20, every=2, shared_burst=2000, shared_every=0.01),  # Kiwi Services menu buttons, per Telegram user
+    "vpn_tg_activate": Bucket(burst=3, every=60, shared_burst=300, shared_every=0.5),  # "Activate Kiwi VPN" taps, per Telegram user
+    "vpn_setup_link": Bucket(burst=6, every=300, shared_burst=300, shared_every=1),  # one-time setup links made, per Telegram user
     "vpn_key": Bucket(burst=30, every=5, shared_burst=600, shared_every=0.1),  # anonymous key requests, per client
     "vpn_new": Bucket(burst=5, every=600, shared_burst=120, shared_every=5),  # new anonymous keys, per client
     "vpn_reviewer": Bucket(burst=5, every=120, shared_burst=60, shared_every=5),  # the store-review password sign-in, per client
@@ -96,6 +100,8 @@ LIMITS = {
     # needs a handful; the shared bucket is generous so a flood from one script can't lock everyone else out of signing in
     "signin": Bucket(burst=10, every=6, shared_burst=600, shared_every=0.05),
     "vortex_auth": Bucket(burst=5, every=60, shared_burst=30, shared_every=10),  # failed bearer tokens on /api/vortex/*
+    "kiwi_worker_auth": Bucket(burst=5, every=60, shared_burst=30, shared_every=10),  # failed bearer tokens on /api/kiwi/worker/*
+    "kiwi_worker": Bucket(burst=120, every=0.25, shared_burst=100_000, shared_every=0.001),  # the customer worker's own calls (good token)
     # the public signal chart images (a candle fetch + render per signal per minute): the terminal shows up to ~10 at once
     "chart": Bucket(burst=20, every=3, shared_burst=300, shared_every=0.1),
     # starting a Kiwi AI Investment Committee run (each can cost several model calls; the daily limit per member still applies)
@@ -109,11 +115,8 @@ LIMITS = {
     "tg_trade_button": Bucket(burst=6, every=1, shared_burst=100_000, shared_every=0.001),
     # the public candles under a committee run's chart (cached per market for a minute; a page loads them once per run shown)
     "committee_chart": Bucket(burst=20, every=3, shared_burst=300, shared_every=0.1),
-    # visitors' Pokémon Market reads (card pages, charts, tables): a person browsing opens a few a second at most; a crawler
-    # walking /api/pokemon/cards/<id> one id after another held every database connection on 2026-10-23
     # inbound webhooks (signature-checked): TikTok delivers in bursts after an outage; this only stops a flood of junk
     "webhook": Bucket(burst=120, every=0.1, shared_burst=600, shared_every=0.02),
-    "market": Bucket(burst=60, every=0.5, shared_burst=1200, shared_every=0.01),
 }
 
 

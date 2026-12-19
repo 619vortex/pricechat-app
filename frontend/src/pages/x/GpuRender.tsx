@@ -42,7 +42,7 @@ export function GpuRender() {
         {w && <span className="small muted">{w.info.gpu ?? "GPU"} · seen {w.last_seen_at ? relativeTime(w.last_seen_at) : "never"}{w.info.loaded ? ` · ${w.info.loaded === true ? "model loaded" : `${w.info.loaded} loaded`}` : " · idle"}{w.info.ocr ? " · text check on" : ""}</span>}
         <button className="btn btn-sm" disabled={busy} onClick={() => void toggle()}>{data.enabled ? "Turn GPU pictures off" : "Turn GPU pictures on"}</button>
       </div>
-      {data.models && <p className="small muted">Scheduled slots: {MODEL_NAME[data.models.slot] ?? data.models.slot}, painted before the slot opens · Breaking: {MODEL_NAME[data.models.breaking] ?? data.models.breaking}</p>}
+      {data.models && <p className="small muted">Stories: {MODEL_NAME[data.models.slot] ?? data.models.slot} · Breaking: {MODEL_NAME[data.models.breaking] ?? data.models.breaking}</p>}
       <div className="stat-grid">
         <Stat label="Rendered, 24 hours" value={String(done)} />
         <Stat label="Success rate" value={`${Math.round(data.success_rate * 100)}%`} />

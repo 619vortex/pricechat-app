@@ -4,10 +4,10 @@ No traffic logs. A device row holds only which account owns which PUBLIC key on 
 and this month's bytes. The client's private key is generated, put in the config returned once, and never stored.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Boolean, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, true
+from sqlalchemy import JSON, BigInteger, Boolean, Date, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
@@ -106,6 +106,8 @@ class VpnAccount(IdMixin, TimestampMixin, Base):
     is_owner: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)  # the devices made in Admin: never charged, no key, no member
     reminded_until: Mapped[datetime | None] = mapped_column(UTCDateTime())  # the end date the last expiry reminder was about: new time means new reminders
     reminder_stage: Mapped[int | None] = mapped_column(Integer)  # 3, 1 or 0: days left when that reminder went
+    # The location picked in the Telegram bot (app/vpn/tg.py): new setups use it; None = the recommended server (migration 0151)
+    preferred_server_id: Mapped[int | None] = mapped_column(Integer)  # no foreign key: a deleted server simply means "recommended"
 
 
 class VpnPayment(IdMixin, TimestampMixin, Base):
@@ -202,3 +204,50 @@ class VpnSupportReport(IdMixin, TimestampMixin, Base):
     app_version: Mapped[str | None] = mapped_column(String(32))
     diagnostics: Mapped[str | None] = mapped_column(Text)  # the app's own diagnostics text, at most support.MAX_DIAGNOSTICS characters
     done_at: Mapped[datetime | None] = mapped_column(UTCDateTime())  # the owner marked it handled
+
+
+class VpnSetupToken(IdMixin, Base):
+    """A one-time link from the Telegram bot to the setup page (app/vpn/setup.py), 15 minutes, single use. Only the token's
+    SHA-256 is kept. The page makes the device when the member presses the button (POST), so a link scanner that only opens
+    it (GET) uses nothing up. The config with its private key exists only in that one response."""
+
+    __tablename__ = "vpn_setup_tokens"
+    __table_args__ = (Index("ix_vpn_setup_tokens_account", "account_id", "used_at"),)
+
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    account_id: Mapped[int] = mapped_column(ForeignKey("vpn_accounts.id", ondelete="CASCADE"), nullable=False)
+    member_id: Mapped[int | None] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"))
+    server_id: Mapped[int | None] = mapped_column(ForeignKey("vpn_servers.id", ondelete="SET NULL"))
+    platform: Mapped[str] = mapped_column(String(12), nullable=False)  # android | ios
+    device_name: Mapped[str] = mapped_column(String(32), nullable=False)
+    preview: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)  # the owner testing while closed
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    device_id: Mapped[int | None] = mapped_column(Integer)  # the device it made (no foreign key: the device may be deleted later)
+
+
+class VpnActiveDay(IdMixin, Base):
+    """An account that really used Kiwi VPN on a UTC day: the 5-minute sync saw a fresh handshake or new bytes on one of its
+    devices or browser logins. Daily / weekly / monthly active users are distinct accounts here. Opening the bot never counts."""
+
+    __tablename__ = "vpn_active_days"
+    __table_args__ = (UniqueConstraint("day", "account_id", name="uq_vpn_active_days_day_account"),)
+
+    day: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("vpn_accounts.id", ondelete="CASCADE"), index=True, nullable=False)
+
+
+class VpnTgEvent(IdMixin, Base):
+    """The Telegram launch funnel (app/vpn/launch.py): click (with its source), view, registered, setup_link, first_setup,
+    first_connect, promo_post. A Telegram user id and/or account; never a message's text."""
+
+    __tablename__ = "vpn_tg_events"
+    __table_args__ = (Index("ix_vpn_tg_events_kind_at", "kind", "at"), Index("ix_vpn_tg_events_user_kind", "tg_user_id", "kind"))
+
+    at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    tg_user_id: Mapped[int | None] = mapped_column(BigInteger)
+    member_id: Mapped[int | None] = mapped_column(Integer)
+    account_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    src: Mapped[str] = mapped_column(String(24), default="", server_default="", nullable=False)

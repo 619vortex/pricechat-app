@@ -302,49 +302,92 @@ def record_line(db: Session) -> str:
             + (f" · avg {s['avg_r']:+.2f}R" if s["avg_r"] is not None else "") + " · /record")
 
 
+def px(v: float | None, way: str = "") -> str:
+    """A price without needless decimals (owner, 2026-12-01): 60,812 · 1,696 · 23.41 · 0.8123 · 0.00001234. `way` "up"/"down" rounds
+    an entry-zone edge inward, so a shown zone is never wider than the real one (the exact values are in Full analysis)."""
+    import math
+
+    if v is None:
+        return "?"
+    a_ = abs(v)
+    if a_ >= 1_000:
+        r = math.ceil(v) if way == "up" else math.floor(v) if way == "down" else round(v)
+        return f"{r:,.0f}"
+    if a_ >= 1:
+        q = 100
+        r = (math.ceil(v * q) if way == "up" else math.floor(v * q) if way == "down" else round(v * q)) / q
+        return f"{r:,.2f}"
+    return f(v)
+
+
+def _zone(lo: float, hi: float) -> str:
+    a, b = px(lo, "up"), px(hi, "down")
+    try:
+        if float(a.replace(",", "")) > float(b.replace(",", "")):  # a zone narrower than the rounding step: rounding inward would flip it
+            a, b = px(lo), px(hi)
+    except ValueError:
+        pass
+    return f"{a}–{b}"
+
+
+def _plain(text_: str) -> str:
+    """A rule's condition for people: its numbers in px() and without the technical bracket (that stays in Full analysis)."""
+    import re
+
+    t = re.sub(r"\s*\([^)]*\)", "", str(text_))
+    # only prices: a number with a thousands separator or 2+ decimals, not part of a word ("24h", "$500M", "0.5 ATR" stay as they are)
+    return re.sub(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d{2,})(?![\w.])",
+                  lambda m: px(float(m.group(1).replace(",", ""))), t).strip()
+
+
+TREND_WORD = {"up": "up", "down": "down", "flat": "sideways", None: "unclear"}
+
+
+def kiwi_take(c: TsSignalCard) -> str:
+    """One short, actionable line that only restates what the rules decided (owner, 2026-12-01: "never contradicts the signal
+    rules"). LONG/SHORT: where the plan is valid and what cancels it. WAIT: no trade, and the first missing condition of the side
+    closest to a setup (signals' own condition), or what blocks both sides. Never a call of its own."""
+    d = c.data or {}
+    if c.plan:  # what the numbers above don't say: is price in the zone now, and when the plan dies
+        p = c.plan
+        here = p["lo"] <= float(c.price or 0) <= p["hi"]
+        return ("In the entry zone now. " if here else "Not in the entry zone yet: don't chase. ") + f"Void after {_when(p['expires'])}."
+    if d.get("blockers"):
+        return "No trade either way: " + esc(_plain(d["blockers"][0])) + "."
+    if d.get("note"):
+        return "No trade: chart read only on this market."
+    met = d.get("met") or {}
+    if not met:
+        return f"No trade: not enough {c.timeframe} history yet."
+    side = max(met, key=lambda s_: met[s_][0])
+    need = ((d.get("triggers") or {}).get(side) or [])
+    if need and str(need[0]).startswith("plan check:"):  # every condition met, yet the plan itself failed (a level in the way, R/R)
+        return f"No trade. The {side.lower()} setup fails its plan check: {esc(_plain(str(need[0])[len('plan check:'):].strip()))}."
+    first = esc(_plain(need[0])) if need else "every condition to line up"
+    lead_ = first[0].lower() + first[1:] if len(first) > 1 and first[1].islower() else first  # "price back..." but "MACD", "RSI", "EMA20"
+    return f"No trade. {side.capitalize()} needs {lead_}."
+
+
 def text(db: Session | None, c: TsSignalCard, lead: str = "") -> str:
-    """The compact card, Telegram HTML (fits a 1024-character photo caption too)."""
-    d, i = c.data or {}, (c.data or {}).get("inds") or {}
-    out = ([lead, ""] if lead else []) + _head(c)
+    """The compact card (owner, 2026-12-01: 60-70% shorter): asset, timeframe, price, 24h; trend and the signal; entry, target,
+    stop, R/R; one Kiwi Take. Indicators, funding, OI, volume, levels, TP2, leverage and the record are in Full analysis (details)."""
+    d = c.data or {}
+    chg = d.get("change_24h")
+    move = f" · {chg:+.1f}%".replace("-", "−") if chg is not None else ""
+    trend = f"trend {TREND_WORD.get((d.get('tfs') or {}).get(c.timeframe), 'unclear')}"
+    hl = c.venue == "hyperliquid"  # the default market: the coin alone; anywhere else the pair and the venue, so nobody mixes them up
+    name = esc(c.coin or c.tag) if hl else esc(c.tag)
+    where = "" if hl else f" · {esc(d.get('label') or c.venue)}"
+    out = [lead, ""] if lead else []
     if c.plan:
         p = c.plan
-        mid = (p["lo"] + p["hi"]) / 2
-        lev = f"{p['lev'][0]}x" if p["lev"][0] == p["lev"][1] else f"{p['lev'][0]}–{p['lev'][1]}x"
-        rules = d.get("rules") or [0, 0]
-        out += [f"Confidence <b>{c.confidence}</b> · rules {rules[0]}/{rules[1]} · 15m/1h/4h {d.get('agree', 0)}/3 agree", "",
-                "<code>"
-                f"Entry {f(p['lo'])} – {f(p['hi'])}\n"
-                f"SL    {f(p['stop'])}  {_pct(p['stop'], mid)}\n"
-                f"TP1   {f(p['tp1'])}  {_pct(p['tp1'], mid)}  {p['rr1']:.1f}R\n"
-                f"TP2   {f(p['tp2'])}  {_pct(p['tp2'], mid)}  {p['rr2']:.1f}R\n"
-                f"Lev   {lev}</code>",
-                f"⛔ Invalid if price trades {f(p['stop'])} or the zone isn't filled by {_when(p['expires'])}"]
+        dot = "🟢" if c.verdict == "LONG" else "🔴"
+        out += [f"{dot} <b>{c.verdict} {name} {c.timeframe}</b>{where} · {px(c.price)}{move}",
+                f"{trend.capitalize()} · {c.confidence.lower()} confidence",
+                f"<code>Entry  {_zone(p['lo'], p['hi'])}\nTarget {px(p['tp1'])} · Stop {px(p['stop'])} · R/R {p['rr1']:.1f}</code>",
+                f"🥝 {kiwi_take(c)}", WAIT_LINE]
     else:
-        met = d.get("met") or {}
-        if d.get("note"):
-            out.append(f"Chart read only: {esc(d['note'])}")
-        elif met:
-            out.append(f"No setup yet · LONG {met['LONG'][0]}/{met['LONG'][1]} · SHORT {met['SHORT'][0]}/{met['SHORT'][1]} conditions met")
-        if d.get("blockers"):
-            out.append("⛔ Blocked both ways: " + esc("; ".join(d["blockers"])) + ". No setup until this clears.")
-        heads = {"LONG": "▲ <b>LONG when</b>", "SHORT": "▼ <b>SHORT when</b>"}
-        order = sorted(heads, key=lambda s_: -(met.get(s_) or [0])[0])  # the side closer to a setup first, in full; the other in short
-        for n_side, side in enumerate(order):
-            need = (d.get("triggers") or {}).get(side) or []
-            room = MAX_TRIGGERS if n_side == 0 else FAR_TRIGGERS
-            if need:
-                more = f"\n  +{len(need) - room} more · Details" if len(need) > room else ""
-                out += ["", heads[side], "\n".join(f"• {esc(n)}" for n in need[:room]) + more]
-        if not met and not d.get("note"):
-            out.append(f"Not enough {c.timeframe} history for a read yet.")
-    out += ["", f"<code>{tf_row(d.get('tfs') or {})}</code>"]
-    row = ind_row(i)
-    if row:
-        out.append(row)
-    if c.plan and db is not None:
-        out += ["", record_line(db), RISK_LINE]
-    else:
-        out += ["", WAIT_LINE]
+        out += [f"⏸ <b>WAIT {name} {c.timeframe}</b>{where} · no trade", f"{px(c.price)}{move} · {trend}", f"🥝 {kiwi_take(c)}", WAIT_LINE]
     return "\n".join(out)
 
 
@@ -352,18 +395,36 @@ def _mark(ok: bool | None) -> str:
     return "✅" if ok else "▫️" if ok is None else "❌"
 
 
-def details(c: TsSignalCard) -> str:
+def details(c: TsSignalCard, db: Session | None = None) -> str:
     """Every rule with its value, the timeframes, the market: the long read, on request."""
     d, i = c.data or {}, (c.data or {}).get("inds") or {}
-    out = [f"📋 <b>{esc(c.tag)} · {c.timeframe} · the full read</b>"]
+    out = [f"📊 <b>{esc(c.tag)} · {c.timeframe} · full analysis</b>"]
     if c.plan:
+        p = c.plan
+        mid = (p["lo"] + p["hi"]) / 2
+        lev = f"{p['lev'][0]}x" if p["lev"][0] == p["lev"][1] else f"{p['lev'][0]}–{p['lev'][1]}x"
+        rules = d.get("rules") or [0, 0]
+        out += ["", "<code>"
+                f"Entry  {f(p['lo'])}–{f(p['hi'])}\n"
+                f"TP1    {f(p['tp1'])}  {_pct(p['tp1'], mid)}  {p['rr1']:.1f}R\n"
+                f"TP2    {f(p['tp2'])}  {_pct(p['tp2'], mid)}  {p['rr2']:.1f}R\n"
+                f"Stop   {f(p['stop'])}  {_pct(p['stop'], mid)}\n"
+                f"Lev    {lev}</code>",
+                f"Invalid if price trades {f(p['stop'])} or the zone isn't filled by {_when(p['expires'])}.",
+                f"Confidence {c.confidence}: rules {rules[0]}/{rules[1]}, 15m/1h/4h {d.get('agree', 0)}/3 agree"]
         out += ["", "<b>Rules (all must pass)</b>", *(f"{_mark(x.get('ok'))} {esc(x['rule'])}: {esc(x['value'])}" for x in d.get("checks") or [])]
     else:
+        met = d.get("met") or {}
+        if met:
+            out += ["", f"Setup: LONG {met['LONG'][0]}/{met['LONG'][1]} · SHORT {met['SHORT'][0]}/{met['SHORT'][1]} conditions met"]
         for side, rows in (d.get("sides") or {}).items():
             out += ["", f"<b>{side}</b> {d['met'][side][0]}/{d['met'][side][1]}", *(f"{_mark(ok)} {esc(need)}" for ok, need in rows)]
         if d.get("blockers"):
             out += ["", "<b>Market (both sides)</b>", *(f"❌ {esc(b)}" for b in d["blockers"])]
-    out += ["", "<b>Trend</b> " + " · ".join(f"{t} {(d.get('tfs') or {}).get(t) or 'n/a'}" for t in TFS)]
+    out += ["", f"<b>Trend</b> <code>{tf_row(d.get('tfs') or {})}</code>"]
+    row = ind_row(i)
+    if row:
+        out.append("<b>Indicators</b> " + row)
     mk = []
     if i.get("volume_24h"):
         mk.append(f"24h vol ${i['volume_24h'] / 1e6:,.0f}M")
@@ -377,14 +438,16 @@ def details(c: TsSignalCard) -> str:
         mk.append(f"depth ${i['depth'] / 1e3:,.0f}k")
     if mk:
         out.append("<b>Market</b> " + " · ".join(mk))
-    lv = [x for x in (f"S {f(i['support'])}" if i.get("support") else "", f"R {f(i['resistance'])}" if i.get("resistance") else "") if x]
+    lv = [x for x in (f"Support {px(i['support'])}" if i.get("support") else "", f"Resistance {px(i['resistance'])}" if i.get("resistance") else "") if x]
     if lv:
         out.append("<b>Levels</b> " + " · ".join(lv) + " (48-candle swing)")
     if i.get("atr"):
-        out.append(f"<b>ATR</b> {f(i['atr'])} · EMA20 {f(i['ema20'])} · EMA50 {f(i['ema50'])}")
+        out.append(f"<b>ATR</b> {px(i['atr'])} · EMA20 {px(i['ema20'])} · EMA50 {px(i['ema50'])}")
     out += ["", f"Card #{c.id} · read {c.updated_at.astimezone(timezone.utc).strftime('%H:%M UTC') if c.updated_at else ''} on closed "
                 f"{c.timeframe} candles · prices from {esc(d.get('label') or c.venue)}",
             RISK_LINE if c.plan else WAIT_LINE]
+    if c.plan and db is not None:  # the setup record moved here from the card (owner, 2026-12-01)
+        out.insert(-1, record_line(db))
     return "\n".join(out)
 
 
@@ -399,7 +462,7 @@ def buttons(c: TsSignalCard, view: str = "card") -> list[list[dict[str, str]]]:
         row1.append({"text": "🔔 Alert Me", "callback_data": k + "a"})
     row1.append({"text": "🔄 Refresh", "callback_data": k + "r"})
     row2 = [{"text": "⚡ Trade", "callback_data": k + "t"}] if tradable(c) else []
-    row2.append({"text": "◀ Card", "callback_data": k + "s"} if view == "details" else {"text": "📋 Details", "callback_data": k + "d"})
+    row2.append({"text": "◀ Card", "callback_data": k + "s"} if view == "details" else {"text": "📊 Full analysis", "callback_data": k + "d"})
     return [row1, row2]
 
 
@@ -420,10 +483,12 @@ def chart_png(c: TsSignalCard, candles: list[Any]) -> bytes:
     d, i = c.data or {}, (c.data or {}).get("inds") or {}
     p = c.plan
     plan = PlanView(p["side"], (p["lo"], p["hi"]), p["stop"], p["tp1"], p["tp2"]) if p else None
-    marks = [] if p else [(m[0], m[1], "LONG" == m[2]) for m in d.get("marks") or []]
-    title = f"{c.tag} · {c.timeframe} · {c.verdict if p else 'WAIT'}"
-    return chart.render_study(candles, title, d.get("label") or c.venue, show=min(120, len(candles)), interval_ms=INTERVALS[c.timeframe] * 1000,
-                              levels=(i.get("support"), i.get("resistance")), plan=plan, change=d.get("change_24h"),
+    price = float(c.price or 0)
+    marks = [] if p else sorted(((m[0], m[1], "LONG" == m[2]) for m in d.get("marks") or []), key=lambda m: abs(m[0] - price))[:2]
+    title = f"{c.tag} · {c.timeframe} · {c.verdict if p else 'WAIT · no trade'}"
+    # owner, 2026-12-01: readable on a phone: 72 candles, the plan or two trigger lines, support/resistance in Full analysis
+    return chart.render_study(candles, title, d.get("label") or c.venue, show=min(72, len(candles)), interval_ms=INTERVALS[c.timeframe] * 1000,
+                              levels=None, plan=plan, change=d.get("change_24h"),
                               source=d.get("label") or "Hyperliquid", marks=marks)
 
 
@@ -452,22 +517,20 @@ def wait_stats(db: Session) -> dict[str, Any]:
 
 
 def record_text(db: Session) -> str:
+    """/record (bot declutter, 2026-12-01: 13 lines down to about 6): setups and WAIT cards, every one counted; the legend in one
+    short line; the older plan ideas one command away."""
     s, w = setup_stats(db), wait_stats(db)
-    out = ["📈 <b>/signal record</b> · every card, nothing removed", "",
-           f"<b>LONG/SHORT setups</b> · {s['shown']} shown · {s['open']} still open"]
+    out = ["📈 <b>/signal record</b> · every card, nothing removed",
+           f"<b>LONG/SHORT setups</b> · {s['shown']} shown · {s['open']} still open"
+           + ("" if s["graded"] else " · none graded yet")]
     if s["graded"]:
-        out.append(f"<code>graded {s['graded']:>4}\nTP1    {s['tp1']:>4}\nSL     {s['sl']:>4}\ntimed  {s['timed_out']:>4}  (filled, no level in "
-                   f"{record.RESOLVE_WITHIN} candles)\nunfill {s['unfilled']:>4}  (zone never reached)</code>")
-        if s["avg_r"] is not None:
-            out.append(f"Average result of the {s['filled']} filled: {s['avg_r']:+.2f}R (before fees)")
-    else:
-        out.append("None graded yet.")
-    out += ["", f"<b>WAIT</b> · {w['shown']} shown · {w['graded']} graded"]
-    if w["graded"]:
-        out.append(f"Over the next {WAIT_GRADE} candles price went on average {w['up']:+.1f}% up and {w['down']:+.1f}% down at its extremes; "
-                   f"in {w['big']} of {w['graded']} it ran more than 2 ATR one way.")
-    out += ["", "TP1 = target before stop · SL = stop first (both in one candle counts as SL) · R = result in risk units.",
-            WAIT_LINE]
+        out.append(f"<code>graded {s['graded']:>4} · TP1 {s['tp1']} · SL {s['sl']} · timed {s['timed_out']} · unfill {s['unfilled']}</code>"
+                   + (f"\nAverage of the {s['filled']} filled: {s['avg_r']:+.2f}R (before fees)" if s["avg_r"] is not None else ""))
+    out.append(f"<b>WAIT</b> · {w['shown']} shown · {w['graded']} graded"
+               + (f" · next {WAIT_GRADE} candles: {w['up']:+.1f}% up / {w['down']:+.1f}% down on average, {w['big']} ran 2+ ATR"
+                  if w["graded"] else ""))
+    out.append(f"<i>TP1 = target first · SL = stop first · timed = no level in {record.RESOLVE_WITHIN} candles · R = risk units. "
+               "Older plan ideas: /record ideas. Not financial advice.</i>")
     return "\n".join(out)
 
 
@@ -561,7 +624,7 @@ async def callback(db: Session, client: Any, cq: dict[str, Any], uid: int, data:
     if action in ("d", "s"):
         try:
             if action == "d":
-                await client.edit_message_text(chat_id, mid, details(c), html=True, buttons=buttons(c, "details"))
+                await client.edit_message_text(chat_id, mid, details(c, db), html=True, buttons=buttons(c, "details"))
             else:
                 await client.edit_message_text(chat_id, mid, text(db, c), html=True, buttons=buttons(c))
         except Exception as e:  # noqa: BLE001 - "message is not modified" and the like
@@ -625,29 +688,39 @@ async def _alert(db: Session, client: Any, cq: dict[str, Any], uid: int, c: TsSi
         if btn:
             await alerts.callback(db, client, cq, uid, btn[0][0]["callback_data"])
             return
+    await setup_alert(db, client, cq, uid, c.coin, c.tag, c.timeframe, c.price, c.id, "Alert Me")
+
+
+async def setup_alert(db: Session, client: Any, cq: dict[str, Any], uid: int, coin: str, tag: str, tf: str, price: float,
+                      card_id: int | None = None, again: str = "Set Alert") -> None:
+    """A message when this market's read on this timeframe becomes a valid LONG or SHORT setup (check_setups, on every closed
+    candle, for 7 days), for whoever pressed: /signal's Alert Me on a WAIT card and /chart's Set Alert on a WAIT (bot)."""
+    from app.tradingos import alerts
+    from app.tradingos.bot import _answer
+
     same = db.scalar(select(TsPriceAlert).where(TsPriceAlert.telegram_user_id == uid, TsPriceAlert.status == "active",
-                                                TsPriceAlert.kind == "setup", TsPriceAlert.coin == c.coin.upper()))
-    if same is not None and (same.plan or {}).get("tf") == c.timeframe:
-        await _answer(client, cq, uid, f"Already watching {c.tag} {c.timeframe} for you (alert #{same.id}).", dm=False)
+                                                TsPriceAlert.kind == "setup", TsPriceAlert.coin == coin.upper()))
+    if same is not None and (same.plan or {}).get("tf") == tf:
+        await _answer(client, cq, uid, f"Already watching {tag} {tf} for you (alert #{same.id}).", dm=False)
         return
     if not alerts._room(db, uid):
         await _answer(client, cq, uid, f"You have {alerts.MAX_ACTIVE} active alerts (the most). Remove one first: /alerts", alert=True)
         return
-    a = alerts.create(db, uid, c.coin.upper(), "setup", c.price, c.price, None, {"tf": c.timeframe, "card": c.id, "tag": c.tag, "checked": 0})
+    a = alerts.create(db, uid, coin.upper(), "setup", price, price, None, {"tf": tf, "card": card_id, "tag": tag, "checked": 0})
     a.expires_at = utcnow() + SETUP_ALERT_TTL
     db.commit()
     try:
-        await client.send_message(uid, f"🔔 Alert #{a.id}: I'll message you when {esc(c.tag)} on {c.timeframe} becomes a valid LONG or SHORT "
-                                       f"setup (checked on every closed {c.timeframe} candle, for 7 days).\n/alerts lists yours.", html=True)
+        await client.send_message(uid, f"🔔 Alert #{a.id}: I'll message you when {esc(tag)} on {tf} becomes a valid LONG or SHORT "
+                                       f"setup (checked on every closed {tf} candle, for 7 days).\n/alerts lists yours.", html=True)
     except Exception:  # noqa: BLE001 - never pressed Start: no private alert possible
         from app.telegram.ingestion import get_bot_state
 
         db.delete(a)
         db.commit()
         name = get_bot_state(db).bot_username or "cryptopricechatbot"
-        await _answer(client, cq, uid, f"Open t.me/{name} and press Start, then tap Alert Me again: alerts come privately.", alert=True, dm=False)
+        await _answer(client, cq, uid, f"Open t.me/{name} and press Start, then tap {again} again: alerts come privately.", alert=True, dm=False)
         return
-    await _answer(client, cq, uid, f"Watching {c.tag} {c.timeframe} for a valid setup. Details sent privately.", dm=False)
+    await _answer(client, cq, uid, f"Watching {tag} {tf} for a valid setup. Details sent privately.", dm=False)
 
 
 def trade_args(c: TsSignalCard, max_loss: float | None = None) -> list[str]:

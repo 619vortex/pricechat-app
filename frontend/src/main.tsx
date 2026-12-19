@@ -19,6 +19,7 @@ window.addEventListener("vite:preloadError", (event) => {
 // once the app runs, its own head (useHead) replaces it, so nothing is left twice.
 document.querySelectorAll("head [data-seo-shell]").forEach((el) => el.remove());
 import "./styles.css";
+import { PageViews } from "./website/track";
 
 // The public website is loaded on demand so its fonts and styles never weigh on the dashboard.
 const Website = lazy(() => import("./website/Website").then((m) => ({ default: m.Website })));
@@ -29,14 +30,16 @@ const passport = () => import("./website/passport");
 const ProfilePage = lazy(() => passport().then((m) => ({ default: m.ProfilePage })));
 const PublicProfilePage = lazy(() => passport().then((m) => ({ default: m.PublicProfilePage })));
 const LeaderboardPage = lazy(() => community().then((m) => ({ default: m.LeaderboardPage })));
-const GiveawayPage = lazy(() => import("./website/giveaway").then((m) => ({ default: m.GiveawayPage })));
 const LegalPage = lazy(() => community().then((m) => ({ default: m.LegalPage })));
-const PublicMarket = lazy(() => import("./website/market").then((m) => ({ default: m.PublicMarket })));
 const TradingBotPage = lazy(() => import("./website/tradingbot").then((m) => ({ default: m.TradingBotPage })));
 const KiwiBrainPage = lazy(() => import("./website/kiwibrain").then((m) => ({ default: m.KiwiBrainPage })));
 const LunchPage = lazy(() => import("./website/arbitrage").then((m) => ({ default: m.LunchPage })));
 const FundingPage = lazy(() => import("./website/arbitrage").then((m) => ({ default: m.FundingPage })));
 const KalshiPage = lazy(() => import("./website/kalshi").then((m) => ({ default: m.KalshiPage })));
+// GUMMY on life support (/earn/gummy): its own retro look, live DEX figures, the Kiwi Passport
+const EarnBakedPage = lazy(() => import("./gummy/EarnGummyPage").then((m) => ({ default: m.EarnBakedPage })));
+const EarnGummyPage = lazy(() => import("./gummy/EarnGummyPage").then((m) => ({ default: m.EarnGummyPage })));
+const PredictionsPage = lazy(() => import("./website/predictions").then((m) => ({ default: m.PredictionsPage })));
 const LearnPage = lazy(() => import("./website/rewards").then((m) => ({ default: m.LearnPage })));
 const VpnPage = lazy(() => import("./website/vpn").then((m) => ({ default: m.VpnPage })));
 const VpnDesktopPage = lazy(() => import("./website/vpnDesktop").then((m) => ({ default: m.VpnDesktopPage })));
@@ -50,19 +53,24 @@ const page = (el: React.ReactNode) => <Suspense fallback={null}>{el}</Suspense>;
 function PublicSite() {
   return (
     <BrowserRouter>
+      <PageViews />
       <Routes>
         <Route index element={page(<Website />)} />
         <Route path="content" element={page(<ContentArchive />)} />
         <Route path="passport" element={page(<ProfilePage />)} />
         <Route path="join" element={page(<JoinPage />)} />
+        {/* the short link to pin in the Price Chat Telegram: sign in with Telegram so your chat starts earning XP */}
+        <Route path="tg" element={<Navigate to="/join?via=telegram" replace />} />
         <Route path="join/:code" element={page(<JoinPage />)} />
         <Route path="leaderboard" element={page(<LeaderboardPage />)} />
-        <Route path="giveaway" element={page(<GiveawayPage />)} />
+        <Route path="predictions" element={page(<PredictionsPage />)} />
         <Route path="earn" element={page(<TradingBotPage />)} />
         <Route path="earn/brain" element={page(<KiwiBrainPage />)} />
         <Route path="earn/lunch" element={page(<LunchPage />)} />
         <Route path="earn/funding" element={page(<FundingPage />)} />
         <Route path="earn/kalshi" element={page(<KalshiPage />)} />
+        <Route path="earn/baked" element={page(<EarnBakedPage />)} />
+        <Route path="earn/gummy" element={page(<EarnGummyPage />)} />
         <Route path="earn/arbitrage" element={<Navigate to="/earn/lunch" replace />} />
         <Route path="earn/committee" element={<Navigate to="/earn" replace />} />
         <Route path="trading-bot" element={page(<TradingBotPage />)} />
@@ -78,7 +86,6 @@ function PublicSite() {
         <Route path="vpn/delete-account" element={page(<VpnDeleteAccountPage />)} />
         <Route path="arena" element={<Navigate to="/passport#realm" replace />} />
         <Route path="realm" element={<Navigate to="/passport#realm" replace />} />
-        <Route path="pokemon/*" element={page(<PublicMarket />)} />
         <Route path="u/:username" element={page(<PublicProfilePage />)} />
         {/* earlier addresses (links already shared, OAuth return pages) */}
         <Route path="website/preview" element={page(<Website />)} />

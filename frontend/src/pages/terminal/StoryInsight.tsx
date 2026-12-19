@@ -2,15 +2,14 @@ import { useEffect, useState } from "react";
 import { request } from "../../api/client";
 
 /** The story panel's editorial extras (owner, 2026-11-19): one-click Great / Boring / Wrong image / Missed story feedback stored against the
- *  real event or topic, the story so far across every lane (story memory, with X leads), how its X post performed, and the AI editor's
- *  shadow verdict when it has one. Feedback never changes a post or a decision by itself. */
+ *  real event or topic, the story so far across every lane (story memory, with X leads) and how its X post performed. Feedback never
+ *  changes a post or a decision by itself. */
 
 type Sighting = { lane: string; ref: string; at: string; title: string; status: string; by?: string };
 export type Insight = {
   feedback: string[]; published: boolean; picture: boolean;
   memory: { id: number; first: string; told: number; sightings: Sighting[]; lead_at: string | null; lead_by: string; confirmed_at: string | null } | null;
   performance: { impressions: number; engagements: number; age_hours: number; reach: number; engagement: number; index: number; bait: boolean } | null | { error: string };
-  chief: { status: string; verdict?: string; why_care?: string; best_angle?: string; problems?: string[] } | null;
 };
 
 const BUTTONS = [
@@ -74,11 +73,6 @@ export function StoryInsight({ target }: { target: string }) {
           <ul className="t2-plain">{mem.sightings.slice(-5).map((s, i) => (
             <li key={i} className="t2-fine">{when(s.at)} · {LANES[s.lane] ?? s.lane} · {STATUS[s.status] ?? s.status}: {s.title}</li>))}</ul>
         </>
-      )}
-      {data?.chief && (
-        <p className="t2-fine"><strong>AI editor (shadow):</strong> {data.chief.status === "reviewed"
-          ? `${data.chief.verdict}. ${data.chief.why_care ?? ""}${data.chief.problems?.length ? ` (${data.chief.problems.join("; ")})` : ""}`
-          : "not reviewed: the AI editor is off until you approve it."}</p>
       )}
     </section>
   );

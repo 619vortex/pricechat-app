@@ -28,6 +28,7 @@ from app.models.members import (
 from app.models.social import SocialPost
 from app.services.activity import ActivityLogger
 from app.workers import service as wk
+from app.telegram import destinations
 
 router = APIRouter(tags=["members-admin"])
 ACTOR = "dashboard"
@@ -67,14 +68,16 @@ def overview(db: DbSession) -> dict[str, Any]:
     ensure_catalog(db)
     now = utcnow()
     week, month = now - timedelta(days=7), now - timedelta(days=30)
-    count = lambda *w: int(db.scalar(select(func.count()).select_from(Member).where(*w)) or 0)  # noqa: E731
+    from app.members.gummy_passport import human
+
+    count = lambda *w: int(db.scalar(select(func.count()).select_from(Member).where(human(db), *w)) or 0)  # noqa: E731  people only
     today = ledger.day_of(now)
     ranks = ledger.ranks(db)
-    dist = dict(db.execute(select(Member.rank_level, func.count()).group_by(Member.rank_level)).all())
+    dist = dict(db.execute(select(Member.rank_level, func.count()).where(human(db)).group_by(Member.rank_level)).all())
     linked = dict(db.execute(select(LinkedIdentity.platform, func.count()).group_by(LinkedIdentity.platform)).all())
     days = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(29, -1, -1)]
     joined: dict[str, int] = {}
-    for created in db.scalars(select(Member.created_at).where(Member.created_at >= month)):
+    for created in db.scalars(select(Member.created_at).where(Member.created_at >= month, human(db))):
         joined[ledger.day_of(created)] = joined.get(ledger.day_of(created), 0) + 1
     over_time, running = [], count(Member.created_at < month)
     for d in days:
@@ -344,9 +347,7 @@ def delete_member(public_id: str, payload: Reason, db: DbSession) -> dict[str, A
     m = _member(db, public_id)
     username = m.username
     ledger.audit(db, None, ACTOR, "member_deleted_by_staff", {"member_number": m.id, "reason": payload.reason})
-    from app.exchange.ledger import detach_member
-
-    detach_member(db, m.id)  # the paper exchange keeps its ledger whole (an anonymous account)
+    service.detach_exchange_account(db, m.id)  # the retired paper exchange keeps its ledger whole (an anonymous account)
     db.delete(m)
     db.commit()
     ActivityLogger(db).log("member_admin_action", f"Member account deleted ({payload.reason})", actor=ACTOR, details={"username": username})
@@ -846,6 +847,8 @@ def program_update(payload: ProgramUpdate, db: DbSession) -> dict[str, Any]:
     ensure_catalog(db)
     s = referrals.program(db)
     changes = payload.model_dump(exclude_none=True)
+    if bad := destinations.first_problem(changes, ("updates_channel", "crew_chat")):
+        raise HTTPException(400, bad)
     if "referral_qualifying_events" in changes:
         known = set(db.scalars(select(XPRule.event_type)))
         bad = [e for e in changes["referral_qualifying_events"] if e not in known or e.startswith("referral.")]

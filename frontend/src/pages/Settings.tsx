@@ -7,14 +7,13 @@ import { JobsCard } from "../components/JobsCard";
 import { OwnerAlertsCard } from "../components/OwnerAlertsCard";
 import { ModelStatusCard } from "../components/ModelStatusCard";
 import { RoutingCard } from "../components/RoutingCard";
-import { PsaConnectionCard } from "./pokemon/psa";
 import { Advanced, Badge, Card, ErrorBanner, Loading, PageHeader, Tabs, label } from "../components/ui";
 
-type Tab = "safety" | "jobs" | "ai" | "psa";
+type Tab = "safety" | "jobs" | "ai";
 
 export function SettingsPage() {
   const [params, setParams] = useSearchParams();
-  const tab = (["safety", "jobs", "ai", "psa"].includes(params.get("tab") ?? "") ? params.get("tab") : "safety") as Tab;
+  const tab = (["safety", "jobs", "ai"].includes(params.get("tab") ?? "") ? params.get("tab") : "safety") as Tab;
   const { data, error, reload } = useApi(api.safety);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -33,7 +32,6 @@ export function SettingsPage() {
       <PageHeader title="Settings" subtitle="The emergency stop, background jobs and AI models." />
       <Tabs<Tab> value={tab} onChange={(t) => setParams(t === "safety" ? {} : { tab: t })} tabs={[
         { key: "safety", label: "Emergency stop & limits" }, { key: "jobs", label: "Background jobs" }, { key: "ai", label: "AI models" },
-        { key: "psa", label: "PSA (Pokémon grading)", more: true },
       ]} />
       {tab === "safety" && (!data ? (error ? <ErrorBanner message={error} /> : <Loading />) : <SafetySettings data={data} run={run} />)}
       {tab === "jobs" && <><OwnerAlertsCard /><JobsCard /></>}
@@ -43,7 +41,6 @@ export function SettingsPage() {
           <Advanced label="Which AI model does which task"><RoutingCard /></Advanced>
         </>
       )}
-      {tab === "psa" && <PsaConnectionCard />}
       <ErrorBanner message={actionError} />
     </>
   );

@@ -34,7 +34,6 @@ def _iso(t: datetime | None) -> str | None:
 
 
 def scan(db: Session, now: datetime, hours: int = 12, categories: dict[str, bool] | None = None, desk_state: dict[str, Any] | None = None) -> dict[str, Any]:
-    p = events.policy(desk_state)
     rows = list(db.scalars(select(NdStory).where(NdStory.created_at >= now - timedelta(hours=36))))
     ready, other = chaos.candidates(rows, {}, now, max_age=timedelta(hours=hours), categories=categories)
     promoted = {v.story.id: v for v in events.important(other, rows, now)}
@@ -64,7 +63,7 @@ def scan(db: Session, now: datetime, hours: int = 12, categories: dict[str, bool
     counts = {k: sum(1 for r in out if r["state"] == k) for k in ("verified", "held", "rejected")}
     return {"at": now.isoformat(), "hours": hours, "counts": counts, "world_monitor_found": sum(1 for r in out if r["world_monitor"]),
             "world_monitor_confirmed": sum(1 for r in out if r["state"] == "verified" and (r["world_monitor"] or r["world_monitor_confirms"])),
-            "next_slot_dubai": events.slot_label(events.next_slot(now, p)), "stories": out,
+            "stories": out,
             "feeds": sorted(feeds, key=lambda f: (not f["world_monitor"], f.get("name") or "")), "feeds_checked_at": health.get("at"),
             "note": "Market claims show as unchecked here: the desk checks them against live prices when it decides."}
 
@@ -103,7 +102,7 @@ async def package_for(db: Session, ev: NdEvent, settings: Any = None) -> dict[st
 
 
 async def upcoming(db: Session, now: datetime, settings: Any = None, desk_state: dict[str, Any] | None = None, limit: int = 6) -> dict[str, Any]:
-    """What goes out next: released posts still owed to a platform first, then the next slot's candidates in the desk's order."""
+    """What goes out next: released posts still owed to a platform first, then the waiting candidates in the desk's order."""
     from app.newsdesk import queue
 
     q = queue.build(db, now, desk_state)
@@ -119,9 +118,9 @@ async def upcoming(db: Session, now: datetime, settings: Any = None, desk_state:
         ev = db.get(NdEvent, c["event"])
         if ev is None:
             continue
-        out.append({"event": ev.id, "when": f"{q['next_slot_dubai']} Dubai slot" if c["will_post"] else "not at the next slot", "will_post": c["will_post"],
+        out.append({"event": ev.id, "when": "next, when its spacing allows" if c["will_post"] else "not next", "will_post": c["will_post"],
                     "status": c["status"], "score": c["score"], "gates": c["gates"], "image": c["image"], "package": await package_for(db, ev, settings)})
-    return {"at": now.isoformat(), "next_slot": q["next_slot"], "next_slot_dubai": q["next_slot_dubai"], "posts": out,
+    return {"at": now.isoformat(), "posts": out,
             "x_links": network.x_links_on((desk_state or {})), "simultaneous": "X posts the moment Telegram delivers (same words, links and picture)."}
 
 

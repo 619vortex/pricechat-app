@@ -344,9 +344,9 @@ def test_claim_long_polls_without_a_session(client: TestClient, db: Session, md:
     real = vortex._claim_once
     monkeypatch.setattr(vortex, "POLL_EVERY", 0.05)
 
-    def counting(n: int, seen: bool) -> list[dict[str, Any]]:
+    def counting(n: int, seen: bool, who: str = "owner") -> list[dict[str, Any]]:
         looks.append(seen)
-        return real(n, seen)
+        return real(n, seen, who)
     monkeypatch.setattr(vortex, "_claim_once", counting)
     assert api(client, "claim", {"wait": 1}).json() == {"jobs": []}
     assert len(looks) > 5 and looks[0] is True and not any(looks[1:])

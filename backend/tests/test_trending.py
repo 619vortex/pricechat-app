@@ -490,7 +490,8 @@ def test_spacing_daily_limits_and_the_shared_cap(db: Session) -> None:
                   published_at=NOW - timedelta(minutes=10)))
     db.commit()
     assert "the News Desk posted 10 min ago" in coordinate.spacing_problem(db, s, NOW)
-    assert "News Desk slot" in coordinate.spacing_problem(db, s, NOW.replace(hour=11, minute=50) + timedelta(hours=0))
+    # flexible pacing (2026-12-04): no fixed News Desk times to keep clear of, only its actual posts
+    assert coordinate.spacing_problem(db, s, NOW.replace(hour=11, minute=50)) is None
     db.add(TtPost(topic_id=1, category="crypto", status="dry_run", text="t", sources=[], checks=[], metrics={}, published_at=NOW - timedelta(minutes=60)))
     db.commit()
     assert "last trend post was 60 min ago" in coordinate.spacing_problem(db, s, NOW)

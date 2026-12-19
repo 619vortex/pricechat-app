@@ -173,7 +173,9 @@ def test_a_slot_with_only_weak_stories_stays_empty(db: Session) -> None:
     a = _news(db, "w1", "Nvidia NVDA stock up 3% as earnings beat Expectations. Neoclouds surge.", 70, ["CNBC", "Seeking Alpha"], age_min=20)
     b = _news(db, "w2", "Democrats probe whether Howard Lutnick helped Cantor avoid Nvidia losses", 66, ["Axios", "The Guardian"], age_min=20)
     assert events.release(db, SLOT + timedelta(minutes=1), events.policy({})) is None
-    assert "why should anyone care?" in a.why and "why should anyone care?" in b.why
+    # the editor's verdict (app/newsdesk/importance, 2026-11-23), recorded on each: nothing happened that the headline states
+    assert "nothing happened" in a.why and "nothing happened" in b.why
+    assert a.facts["editor"]["tier"] == b.facts["editor"]["tier"] == "noise"
 
 
 def test_a_keyword_major_no_longer_breaks_through_the_lane(db: Session) -> None:
@@ -194,7 +196,7 @@ def test_a_new_state_strike_still_breaks_through_at_once(db: Session) -> None:
     db.commit()
     ev = _news(db, "qeshm", "US jets strike IRGC missile launch site on Iran's Qeshm Island", 78, ["Reuters", "Al Jazeera"], age_min=5, now=BETWEEN)
     got = events.release(db, BETWEEN, events.policy({}))
-    assert got is not None and got.id == ev.id and got.facts["newsworthy"]["strength"] in ("strong", "major")
+    assert got is not None and got.id == ev.id and got.facts["editor"]["tier"] == "major" and got.slot == "breaking"
 
 
 # --- 5: one post = one event --------------------------------------------------------------------------------------------------------
@@ -261,6 +263,18 @@ def test_trending_never_auto_posts_a_story_with_no_consequence(db: Session) -> N
 
 
 def test_a_study_or_pilot_is_not_an_outcome(db: Session) -> None:
+    from app.config.settings import get_settings
+
+    _s = get_settings()
+    _prev = _s.newsdesk_newsworthy_gate
+    _s.newsdesk_newsworthy_gate = "enforce"  # this test exercises the enforced gate (production default is shadow since 2026-12-17)
+    try:
+        _study_body(db)
+    finally:
+        _s.newsdesk_newsworthy_gate = _prev
+
+
+def _study_body(db: Session) -> None:
     """Production 2026-11-18 12:04 UTC, first slot after this gate went live: "Citi and Circle to help World Bank study stablecoin payouts"
     was released as an institution on crypto rails. A study is not an outcome; the delivery gate refuses it even after release."""
     assert not newsworthy.assess("Citi and Circle to help World Bank study stablecoin payouts").ok
@@ -268,7 +282,15 @@ def test_a_study_or_pilot_is_not_an_outcome(db: Session) -> None:
                  topic="crypto", evidence="two outlets", status="released", released_at=NOW, facts={}, sources=[])
     db.add(ev)
     db.commit()
+    # 2026-11-23 (one decision pipeline): worth-a-post is decided once, at release; the delivery gate does not judge again with another rule.
+    # 2026-12-17: but an event released with NO verdict (the release paths stopped asking, e3b8373 / 7ec5344) is judged once at delivery
+    from app.newsdesk import importance
+
+    assert importance.judge(ev.title, outlets=2).tier == importance.NOISE
     assert editorial.delivery_gate(db, ev, NOW, "telegram").startswith("not newsworthy")
+    assert ev.facts["newsworthy"]["ok"] is False  # the verdict is kept: X following Telegram reads it, it is not re-judged
+    ev.facts = {**ev.facts, "newsworthy": {"ok": True, "why": "passed at release"}}
+    assert editorial.delivery_gate(db, ev, NOW, "telegram") == ""  # a verdict given at release stands
 
 
 def test_a_trend_post_queued_before_the_gate_is_judged_again_before_it_goes(db: Session) -> None:

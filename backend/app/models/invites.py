@@ -12,13 +12,14 @@ from sqlalchemy import BigInteger, Boolean, ForeignKey, Index, Integer, String, 
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
+from app.telegram import destinations
 
 
 class InviteSettings(IdMixin, TimestampMixin, Base):
     __tablename__ = "invite_settings"
 
     api_id: Mapped[int | None] = mapped_column(Integer)  # the API hash is in the encrypted secret store ("invite_api_hash")
-    invite_link: Mapped[str] = mapped_column(String(200), default="https://t.me/PriceChat", nullable=False)
+    invite_link: Mapped[str] = mapped_column(String(200), default=destinations.link(destinations.COMMUNITY), nullable=False)
     dm_message: Mapped[str] = mapped_column(Text, nullable=False)
     group_message: Mapped[str] = mapped_column(Text, nullable=False)
     daily_limit: Mapped[int] = mapped_column(Integer, default=20, nullable=False)  # per account, all invitations

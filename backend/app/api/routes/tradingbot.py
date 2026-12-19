@@ -19,6 +19,7 @@ from app.api.deps import DbSession, Runtime
 from app.api.routes.members import SessionToken, _current, _require
 from app.api.schemas import StrictInput
 from app.security import admin_auth
+from app.telegram import destinations
 from app.tradingbot import service
 from app.tradingbot.hyperliquid import InfoClient
 
@@ -506,6 +507,8 @@ class SettingsIn(StrictInput):
 
 @router.put("/tradingbot/admin/settings")
 def admin_settings(payload: SettingsIn, request: Request, db: DbSession) -> dict[str, Any]:
+    if bad := destinations.first_problem(payload.model_dump(exclude_none=True), ("telegram_group_id",)):
+        raise HTTPException(400, bad)
     try:
         s = service.update_settings(db, _actor(db, request), payload.model_dump(exclude_none=True))
     except service.AccessError as e:

@@ -190,6 +190,7 @@ def test_processing_job_summary_line(tg_client: TestClient, fake_telegram: FakeT
     assert pilot["authorised_chats"] == 1 and pilot["last_message_at"] and pilot["last_processed_at"]
 
 
+@pytest.mark.usefixtures("all_consented")  # since the consent gate (2026-12-03); the gate itself: test_community_ai_consent_20261203.py
 def test_cross_signal_x_evidence_and_ranking_signal(x_client: TestClient, fake_x: FakeX, fake_telegram: FakeTelegram) -> None:
     _telegram_with_messages(x_client, fake_telegram, FUNDING)
     x_client.post("/api/jobs/community.process/run")
@@ -218,6 +219,7 @@ def test_cross_signal_x_evidence_and_ranking_signal(x_client: TestClient, fake_x
 # --- human feedback: edit is recorded for every target -------------------------------------------------
 
 
+@pytest.mark.usefixtures("all_consented")  # since the consent gate (2026-12-03); the gate itself: test_community_ai_consent_20261203.py
 def test_edit_feedback_for_topics_questions_and_opportunities(tg_client: TestClient, fake_telegram: FakeTelegram, db) -> None:  # type: ignore[no-untyped-def]
     from tests.test_learning_drafts import _opp
 

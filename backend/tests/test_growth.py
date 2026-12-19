@@ -21,6 +21,9 @@ from tests.conftest import FakeProvider
 from tests.fakes import OUR_ID, FakeTelegram, FakeX
 from tests.test_x_operator import _approve, _live, _opportunity
 from tests.test_x_social import connect
+import pytest
+
+pytestmark = pytest.mark.usefixtures("all_consented")  # community AI features: consent + COMMUNITY_AI_REUSE assumed (tests/conftest.py)
 
 FUNDING = ["funding rates are spiking on bitcoin today", "bitcoin funding rates are spiking again",
            "why are funding rates spiking on bitcoin", "funding rates on bitcoin are spiking hard today"]

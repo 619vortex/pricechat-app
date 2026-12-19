@@ -235,11 +235,15 @@ def test_every_command_reply_links_the_bot_channel(db: Session, md: MD, vs: Fake
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/chart BTC 1h", group=True, reply_to=3))
     asyncio.run(bot.handle_command(db, tg, 1, 9, "/nonsense"))
     assert len(tg.sent) == 4
-    sign_up = "🎁 4% off Hyperliquid fees: https://api.pricechat.live/api/r/footer?src=tg"  # tracked: counts the click, 302s to the referral link
-    for kind, _chat, text, *_ in tg.sent:  # the bot channel, then the Hyperliquid sign-up link below it (Earn settings)
-        assert text.endswith(f"📢 Signals: @botpricechat\n{sign_up}"), (kind, text[-140:])
-    assert tg.sent[2][0] == "photo" and len(tg.sent[2][2]) <= 1024
-    assert tg.sent[0][2].startswith("🎁 <b>4% off Hyperliquid fees</b>")  # /help opens with the sign-up pitch
+    sign_up = "4% off Hyperliquid fees: https://api.pricechat.live/api/r/footer?src=tg"  # tracked: counts the click, 302s to the referral link
+    for kind, _chat, text, *_ in (tg.sent[1], tg.sent[3]):  # the bot channel, then the Hyperliquid sign-up link on the same line (2026-12-01)
+        assert text.endswith(f"📢 Signals: @botpricechat · {sign_up}"), (kind, text[-140:])
+    # /help: the channel alone, and no Hyperliquid pitch any more (owner, 2026-12-08: trading isn't promoted)
+    assert tg.sent[0][2].endswith("📢 Signals: @botpricechat") and tg.sent[0][2].count("/api/r/") == 0
+    # /chart (owner, 2026-12-05): no footer and no raw referral link in the caption; the Trade button carries the tracked link
+    assert tg.sent[2][0] == "photo" and len(tg.sent[2][2]) <= 1024 and "http" not in tg.sent[2][2] and "@botpricechat" not in tg.sent[2][2]
+    assert [b["url"] for row in tg.sent[2][3] for b in row if "url" in b] == ["https://api.pricechat.live/api/r/chart?src=tg"]
+    assert tg.sent[0][2].startswith(bot.HELP)  # /help opens with what the bot does (was the sign-up pitch until 2026-12-08)
 
 
 def test_signal_cards_and_announcements_carry_the_referral_link(db: Session) -> None:

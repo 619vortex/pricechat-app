@@ -67,12 +67,13 @@ def test_a_setup_card_has_the_whole_plan_from_the_rules(db: Session, md: StudyMD
     mid = (p["lo"] + p["hi"]) / 2
     assert (p["lo"], p["hi"], p["stop"], p["tp1"], p["rr1"]) == (min(a.entry), max(a.entry), a.stop, a.target, a.rr)
     assert p["tp2"] == pytest.approx(risk.tp2_of(mid, a.target)) and p["rr2"] > p["rr1"]  # TP2 exactly as execution places it
-    for part in ("🟢 <b>LONG  $SOLUSD</b>", "Entry", "SL", "TP1", "TP2", "Lev", "⛔ Invalid if price trades", "15m", "1h", "4h", "RSI", "MACD",
-                 "EMA20", "📊 Setup record", "Not financial advice"):
+    # owner, 2026-12-01: the compact card: signal, asset, timeframe, price, 24h, trend, entry / target / stop / R/R, one Kiwi Take
+    for part in ("🟢 <b>LONG SOL 1h</b>", "Entry", "Target", "Stop", "R/R", "Trend up", "confidence", "🥝 ", "Not financial advice"):
         assert part in text, part
-    assert f"rules {len(a.checks)}/{len(a.checks)}" in text  # every rule passed, counted from the analysis itself
-    assert labels(tg.buttons[-1]) == ["📈 Chart", "🔔 Alert Me", "🔄 Refresh", "⚡ Trade", "📋 Details"]
-    assert len(text) <= 1024 and "@botpricechat" not in text  # compact, no promotional footer
+    for gone in ("RSI", "MACD", "EMA20", "TP2", "Lev", "📊 Setup record", "Hyperliquid Perpetual"):  # now in Full analysis
+        assert gone not in text, gone
+    assert labels(tg.buttons[-1]) == ["📈 Chart", "🔔 Alert Me", "🔄 Refresh", "⚡ Trade", "📊 Full analysis"]
+    assert len(text) <= 260 and "@botpricechat" not in text  # compact, no promotional footer
     idea = db.get(TsSignalIdea, c.idea_id)
     assert idea.full and idea.stop == a.stop and idea.target == a.target  # graded on real candles like every plan
     assert db.scalar(select(TsSignal)) is None  # never a published signal
@@ -89,13 +90,15 @@ def test_a_wait_card_names_the_exact_conditions_each_side_still_needs(db: Sessio
     c = ask(db, tg, "/signal FLAT")
     text = tg.sent[-1][2]
     assert c.verdict == "WAIT" and c.plan is None and c.confidence == "" and c.idea_id is None
-    assert "⏸ <b>WAIT" in text and ("▲ <b>LONG when</b>" in text or "▼ <b>SHORT when</b>" in text)
-    for banned in ("Entry", "SL ", "TP1", "Confidence", "⚡"):  # no plan and no confidence on a WAIT
+    assert "⏸ <b>WAIT" in text and "no trade" in text and "🥝 No trade" in text  # a WAIT is unmistakably not a trade
+    for banned in ("Entry", "Target", "Stop", "R/R", "onfidence", "⚡"):  # no plan and no confidence on a WAIT
         assert banned not in text
     assert "⚡ Trade" not in labels(tg.buttons[-1]) and "🔔 Alert Me" in labels(tg.buttons[-1])
     met = c.data["met"]
-    assert f"LONG {met['LONG'][0]}/{met['LONG'][1]}" in text and met["LONG"][0] < met["LONG"][1] and met["SHORT"][0] < met["SHORT"][1]
-    assert "plan check: resistance at 100.50 within 0.5 ATR" in text  # all of a side's conditions met, but a level is in the way
+    assert met["LONG"][0] < met["LONG"][1] and met["SHORT"][0] < met["SHORT"][1]
+    assert "fails its plan check: resistance at 100.50 within 0.5 ATR" in text  # all of a side's conditions met, but a level is in the way
+    full = signalcard.details(c)
+    assert f"LONG {met['LONG'][0]}/{met['LONG'][1]}" in full and ("<b>LONG</b>" in full or "<b>SHORT</b>" in full)  # the counts: Full analysis
 
 
 def test_side_conditions_are_the_rules_with_their_values() -> None:
@@ -116,7 +119,7 @@ def test_market_blockers_stop_both_sides(db: Session, md: StudyMD) -> None:
     db.commit()
     tg = CardTG()
     c = ask(db, tg, "/signal SOL")
-    assert c.verdict == "WAIT" and "⛔ Blocked both ways: 24h volume" in tg.sent[-1][2]
+    assert c.verdict == "WAIT" and "🥝 No trade either way: 24h volume" in tg.sent[-1][2]
 
 
 # ---------------------------------------------------------------- buttons
@@ -125,11 +128,13 @@ def test_details_and_back_edit_the_card_in_place(db: Session, md: StudyMD) -> No
     c = ask(db, tg, "/signal SOL")
     press(db, tg, c, "d")
     kind, mid, text, btns = next(x for x in reversed(tg.sent) if x[0] == "edit")
-    assert mid == 77 and "the full read" in text and "Rules (all must pass)" in text and "◀ Card" in labels(btns)
+    assert mid == 77 and "full analysis" in text and "Rules (all must pass)" in text and "◀ Card" in labels(btns)
+    for part in ("RSI", "MACD", "EMA20", "TP2", "Lev", "Support", "📊 Setup record"):  # what left the card is all here
+        assert part in text, part
     assert text.count("✅") == len(c.data["checks"])
     press(db, tg, c, "s")
     kind, mid, text, btns = next(x for x in reversed(tg.sent) if x[0] == "edit")
-    assert "Entry" in text and "📋 Details" in labels(btns)
+    assert "Entry" in text and "📊 Full analysis" in labels(btns)
 
 
 def test_refresh_rereads_and_is_rate_limited(db: Session, md: StudyMD) -> None:
@@ -273,7 +278,7 @@ def test_the_record_shows_every_card_losses_and_unfilled_included(db: Session, m
     s = signalcard.setup_stats(db)
     assert (s["shown"], s["graded"], s["tp1"], s["sl"], s["unfilled"], s["open"]) == (4, 3, 1, 1, 1, 1) and s["avg_r"] == pytest.approx(0.5)
     text = signalcard.record_text(db)
-    assert "every card, nothing removed" in text and "SL        1" in text and "unfill    1" in text and "+0.50R" in text
+    assert "every card, nothing removed" in text and "SL 1" in text and "unfill 1" in text and "+0.50R" in text
     assert "<b>WAIT</b> · 1 shown · 1 graded" in text and "+3.0% up" in text
     assert "📊 Setup record: 3 graded · 1 TP1 · 1 SL · 1 never filled · avg +0.50R" in signalcard.record_line(db)
 
@@ -293,7 +298,7 @@ def test_signal_without_a_coin_names_the_closest_markets_when_nothing_is_valid(d
     tg = CardTG()
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/signal", group=True))
     text = tg.sent[-1][2]
-    assert "⏸ <b>WAIT</b> · none of the" in text and "Entry" not in text and db.scalar(select(TsSignalCard)) is None
+    assert "⏸ <b>WAIT</b> · no trade · none of the" in text and "Entry" not in text and db.scalar(select(TsSignalCard)) is None
 
 
 def test_card_text_and_timing_helpers() -> None:

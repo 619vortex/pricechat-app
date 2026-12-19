@@ -2,6 +2,8 @@
 --prefer-binary
 
 fastapi>=0.115
+# opentelemetry-api 1.46.0 (2026-12-04) changed get_logger(); FastAPI 0.165 telemetry crashes on it at the first request
+opentelemetry-api>=1.30,<1.46
 uvicorn[standard]>=0.32
 websockets>=12  # Lunch Bot live feed (PumpPortal); also pulled in by uvicorn[standard]
 sqlalchemy>=2.0.36
@@ -19,6 +21,8 @@ telethon>=1.45,<2
 # Pokémon Portfolio: photo uploads (multipart), image checks / thumbnails / metadata stripping, private S3-compatible bucket
 python-multipart>=0.0.20
 pillow>=11
+# Kiwi VPN setup page: the WireGuard config as a QR code (pure Python)
+segno>=1.6
 boto3>=1.35
 
 # testing

@@ -21,7 +21,8 @@ PLATFORMS = ("telegram", "x", "google")
 PLATFORM_LABEL = {"telegram": "Telegram", "x": "X", "google": "Google / YouTube"}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 RESERVED = {"admin", "administrator", "pricechat", "price_chat", "moderator", "mod", "support", "official", "staff", "system",
-            "root", "kiwi", "team", "help", "null", "undefined"}
+            "root", "kiwi", "team", "help", "null", "undefined",
+            "gummy", "gummy_official", "baked", "baked_official"}  # GUMMY and BAKED, the official characters (members/gummy_passport.py)
 
 
 class MemberError(ValueError):
@@ -103,6 +104,16 @@ def link_identity(db: Session, member: Member, platform: str, platform_user_id: 
         from app.members.combot import on_telegram_linked
 
         on_telegram_linked(db, member)
+        if uid.lstrip("-").isdigit():  # Price Chat Predictions: the Telegram account's calls (and pending XP) become the member's
+            from app.predictions.service import on_telegram_linked as predictions_linked
+
+            predictions_linked(db, member, int(uid))
+        from app.members import gummy_passport
+
+        gummy_passport.on_telegram_linked(db, member, uid)  # GUMMY Life: their caretaker record attaches now (never raises; off = nothing)
+        from app.growth_center import service as growth_center
+
+        growth_center.on_telegram_linked(db, member, uid)  # Growth Center: notes when a recorded joiner linked (never raises; off = nothing)
     return ident
 
 
@@ -128,10 +139,16 @@ def sign_in_with(db: Session, identity: dict[str, Any], purpose: str, current: M
         return member
     member = create_member(db)
     link_identity(db, member, platform, uid, identity.get("username"), identity.get("display_name"))
-    if referral_code:
-        from app.members.referrals import attribute
+    from app.members import gummy_welcome
 
-        attribute(db, member, referral_code, browser=browser, browser_member=current)
+    gummy_welcome.on_new_member(db, member, platform, uid)  # attributed to a GUMMY welcome invite, if there was one (never raises)
+    from app.members.referrals import attribute, attribute_from_crew
+
+    ref = attribute(db, member, referral_code, browser=browser, browser_member=current) if referral_code else None
+    if ref is None and platform == "telegram":
+        # no invite code in this browser: the friend may have come through a member's Telegram bot invite (crew_<code>),
+        # whose code the bot recorded against this Telegram account when they pressed Start
+        attribute_from_crew(db, member, uid, browser=browser, browser_member=current)
     db.commit()
     return member
 
@@ -274,6 +291,10 @@ def disconnect(db: Session, member: Member, platform: str) -> None:
     if len(idents) == 1 and not member.email:
         raise MemberError("This is your only sign-in method. Add your email first (you'll sign in with a code), or delete your Price Chat account.")
     db.delete(target)
+    if platform == "telegram":
+        from app.members import gummy_passport
+
+        gummy_passport.on_telegram_unlinked(db, member)  # the GUMMY Life caretaker record is no longer theirs
     if platform == "x":
         from app.models.members import MemberXToken
 
@@ -289,6 +310,28 @@ def disconnect(db: Session, member: Member, platform: str) -> None:
     db.commit()
 
 
+def detach_exchange_account(db: Session, member_id: int) -> None:
+    """Before a member is deleted: the retired paper exchange's history is kept. Their open orders are closed (holds given
+    back) and their paper account stays, anonymous, so the double-entry ledger (and every counterparty's) stays whole."""
+    from sqlalchemy import update
+
+    from app.models.exchange import ExAccount, ExBalance, ExMarket, ExOrder
+
+    a = db.scalar(select(ExAccount).where(ExAccount.member_id == member_id))
+    if a is None:
+        return
+    now = utcnow()
+    for o in db.scalars(select(ExOrder).where(ExOrder.account_id == a.id, ExOrder.status == "open")).all():
+        if o.held:
+            asset = "USDT" if o.side == "buy" else db.scalar(select(ExMarket.symbol).where(ExMarket.id == o.market_id))
+            db.execute(update(ExBalance).where(ExBalance.account_id == a.id, ExBalance.asset == asset)
+                       .values(available=ExBalance.available + o.held, held=ExBalance.held - o.held))
+            o.held = 0
+        o.status, o.reason, o.updated_at = "cancelled", "member account deleted", now
+    a.member_id, a.name = None, "former member"
+    db.commit()
+
+
 def delete_member(db: Session, member: Member, actor: str = "member") -> None:
     """Delete the member and everything tied to them (identities, sessions, XP history, badges). Only an audit line
     without identity and the one-time-reward hashes remain."""
@@ -296,9 +339,7 @@ def delete_member(db: Session, member: Member, actor: str = "member") -> None:
     from app.models.members import MemberXToken
 
     db.query(MemberXToken).filter(MemberXToken.member_id == member.id).delete()
-    from app.exchange.ledger import detach_member
-
-    detach_member(db, member.id)  # the paper exchange keeps its ledger whole (an anonymous account)
+    detach_exchange_account(db, member.id)  # the retired paper exchange keeps its ledger whole (an anonymous account)
     db.delete(member)
     db.commit()
 
@@ -345,11 +386,14 @@ def entitlements_of(db: Session, member: Member) -> list[dict[str, Any]]:
 
 
 def rules_out(db: Session) -> list[dict[str, Any]]:
+    from app.members import gummy_passport
+
+    hidden = set() if gummy_passport.any_live() else {gummy_passport.RULE}  # GUMMY game XP is listed once it's live
     return [{"event_type": r.event_type, "label": r.label, "description": r.description, "xp": r.xp, "daily_cap": r.daily_cap,
              "cooldown_seconds": r.cooldown_seconds, "max_per_member": r.max_per_member, "min_member_age_hours": r.min_member_age_hours,
              "enabled": r.enabled, "availability": r.availability, "availability_note": r.availability_note,
              "verification_source": r.verification_source, "category": r.category}
-            for r in db.scalars(select(XPRule).order_by(XPRule.id))]
+            for r in db.scalars(select(XPRule).order_by(XPRule.id)) if r.event_type not in hidden]
 
 
 def profile(db: Session, member: Member, recent: int = 30) -> dict[str, Any]:
@@ -393,8 +437,10 @@ def leaderboard(db: Session, period: str, limit: int = 50) -> list[dict[str, Any
     ensure_catalog(db)
     since = {"week": utcnow() - timedelta(days=7), "month": utcnow() - timedelta(days=30)}.get(period)
     xp_sum = func.coalesce(func.sum(ReputationEvent.xp), 0).label("xp")
+    from app.members.gummy_passport import human
+
     stmt = (select(Member, xp_sum).join(ReputationEvent, ReputationEvent.member_id == Member.id)
-            .where(Member.leaderboard_opt_out.is_(False), Member.status == "active", ReputationEvent.category == "reputation"))
+            .where(Member.leaderboard_opt_out.is_(False), Member.status == "active", human(db), ReputationEvent.category == "reputation"))
     if since is not None:
         stmt = stmt.where(ReputationEvent.occurred_at >= since)
     rows = db.execute(stmt.group_by(Member.id).having(xp_sum > 0).order_by(xp_sum.desc(), Member.created_at).limit(limit)).all()
@@ -408,7 +454,9 @@ def leaderboard_v2(db: Session, period: str, metric: str, limit: int = 50) -> di
     (all time). telegram: Telegram XP in the period. Usernames only; opted-out and banned members never appear."""
     ensure_catalog(db)
     since = {"week": utcnow() - timedelta(days=7), "month": utcnow() - timedelta(days=30)}.get(period)
-    base = select(Member).where(Member.leaderboard_opt_out.is_(False), Member.status == "active")
+    from app.members.gummy_passport import human  # official characters (GUMMY) are never on a competitive board
+
+    base = select(Member).where(Member.leaderboard_opt_out.is_(False), Member.status == "active", human(db))
     note = ""
     if metric in ("score", "legacy") and since is None:
         col = Member.rank_score if metric == "score" else Member.legacy_points
@@ -422,7 +470,7 @@ def leaderboard_v2(db: Session, period: str, metric: str, limit: int = 50) -> di
             note = "The rank score is all-time; this period ranks by Price Chat XP earned."
         xp_sum = func.coalesce(func.sum(ReputationEvent.xp), 0).label("v")
         stmt = (select(Member, xp_sum).join(ReputationEvent, ReputationEvent.member_id == Member.id)
-                .where(Member.leaderboard_opt_out.is_(False), Member.status == "active", ReputationEvent.category == "reputation"))
+                .where(Member.leaderboard_opt_out.is_(False), Member.status == "active", human(db), ReputationEvent.category == "reputation"))
         if metric == "telegram":
             stmt = stmt.where(ReputationEvent.event_type.like("telegram.%"))
         if since is not None:

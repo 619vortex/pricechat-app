@@ -15,7 +15,7 @@ interface ModeInfo { coins: string[]; models: string[]; max_open: number; confir
   cooldown_min: number; min_quality: number; research: { trades_per_day: number; avg_r: number; note: string } }
 type Mode = "standard" | "degen";
 interface KitchenModes { current: Mode; publishing: boolean; live: boolean; signals_24h: number; signals_7d: number; modes: Record<Mode, ModeInfo> }
-interface VortexCfg { on: boolean | null; enabled: boolean; token_set: boolean; daily_public: number; daily_ranked: number; min_rank: number;
+export interface VortexCfg { on: boolean | null; enabled: boolean; token_set: boolean; daily_public: number; daily_ranked: number; min_rank: number;
   last_seen: string | null; online: boolean; pending: number }
 interface Sig { id: number; number: number; coin: string; side: string; status: string; status_label: string; entry: number[]; stop: number; target: number; rr: number;
   leverage: number[]; reason: string; created_at: string; published_at: string | null; last_price: number | null; model_pnl_pct: number | null;
@@ -328,7 +328,7 @@ function SettingsForm({ s, onSaved }: { s: Settings; onSaved: () => void }) {
 
 /** Vortex trade checks (/help <trade> in the bot): on/off, daily limits, the boost rank, the worker token (write-only) and
  *  when Vortex last asked for work. */
-function VortexAssist({ v, onSaved }: { v: VortexCfg; onSaved: () => void }) {
+export function VortexAssist({ v, onSaved }: { v: VortexCfg; onSaved: () => void }) {
   const [f, setF] = useState({ vortex_on: v.enabled, vortex_daily_public: v.daily_public, vortex_daily_ranked: v.daily_ranked, vortex_min_rank: v.min_rank });
   const [tok, setTok] = useState("");
   const [err, setErr] = useState<unknown>(null);

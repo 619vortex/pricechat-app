@@ -65,6 +65,15 @@ export function SystemHub() {
             </ul>
           ) : <p className="muted small">{vpn.failure ? "Couldn't load Kiwi VPN." : "Loading…"}</p>}
         </HubCard>
+        <HubCard title="Finance" to="/finance">
+          <p className="muted small">Every running cost, the monthly run-rate, renewals and the project's wallets. Nothing here moves money.</p>
+        </HubCard>
+        <HubCard title="Vortex" to="/vortex">
+          <p className="muted small">Your home AI: whether it's connected, ask it something, what it answered, its settings and token.</p>
+        </HubCard>
+        <HubCard title="Intelligence (shadow)" to="/intelligence">
+          <p className="muted small">What the AI models would decide next to News Desk and Trending, possible missed stories, the PC worker and AI spend. Shadow only: nothing is published by AI.</p>
+        </HubCard>
         <HubCard title="Realm (test)" to="/realm" open="Play">
           <p className="muted small">Vortex Realm, the Warrior Kiwi game, to test it. Members play it in Passport.</p>
         </HubCard>

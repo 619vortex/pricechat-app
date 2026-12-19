@@ -9,7 +9,8 @@ import "./VpnAdmin.css";
 /* Kiwi VPN (OWNER ONLY): who can use it, whether it costs anything, devices made here, the WireGuard servers, customers and payments.
    An anonymous customer is only a number here. Each server runs vpn-node's agent; the backend talks to it over HTTPS with a pinned certificate and a bearer token. */
 
-export type VpnSettings = { enabled: boolean; payments_enabled: boolean; /** false: payments' test mode, only the owner (signed in to Admin) and testers can pay (VPN_PAYMENTS_PUBLIC on the server) */ payments_public?: boolean; trial_enabled?: boolean; max_devices: number; /** per member per month, 0 = unlimited */ monthly_cap_gb: number } & Partial<TrialGuards>;
+export type VpnSettings = { enabled: boolean; payments_enabled: boolean; /** false: payments' test mode, only the owner (signed in to Admin) and testers can pay (VPN_PAYMENTS_PUBLIC on the server) */ payments_public?: boolean; trial_enabled?: boolean; max_devices: number; /** per member per month, 0 = unlimited */ monthly_cap_gb: number;
+  /** who gets it free while payments and the trial are off (VPN_FREE_SCOPE on the server): community = Passports whose linked Telegram is in the group */ free_scope?: "community" | "everyone" } & Partial<TrialGuards>;
 /** Free-trial abuse guards and the opt-in sync rules (backend app/vpn/trial_guard.py, docs/hardening/TRIAL-AND-LIMITS.md). Numbers: 0 = that check off. */
 export type TrialGuards = {
   trial_guard_mode: "off" | "monitor" | "enforce";
@@ -53,6 +54,7 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
     catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   }
   const free = !s.payments_enabled;
+  const community = s.free_scope === "community";  // free goes to community members only (app/vpn/community.py)
   const testPay = s.payments_public === false;  // payments' test mode until VPN_PAYMENTS_PUBLIC is set on the server
   return (
     <div className="stack">
@@ -62,10 +64,10 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
           <span className="vpna-control-state">{s.enabled ? "Open to members" : "Closed"}</span>
           <label className="toggle" title={s.enabled ? "Open" : "Closed"}>
             <input type="checkbox" aria-label="VPN open" checked={s.enabled} disabled={busy} onChange={(e) => void flip({ enabled: e.target.checked }, e.target.checked
-              ? `Open Kiwi VPN? ${free ? (s.trial_enabled ? "Anyone with a Passport gets one 30-day free trial when they sign in to the app, or start it at /vpn" : "Anyone with a Passport can use it for free") : "Anyone can buy it, with real money"}, and their traffic leaves through your servers' IP addresses.`
+              ? `Open Kiwi VPN? ${free ? (s.trial_enabled ? "Anyone with a Passport gets one 30-day free trial when they sign in to the app, or start it at /vpn" : (community ? "Price Chat community members (a Passport linked to a Telegram account in the group) can use it for free" : "Anyone with a Passport can use it for free")) : "Anyone can buy it, with real money"}, and their traffic leaves through your servers' IP addresses.`
               : "Close Kiwi VPN? Nobody new can join and members can't add devices. Devices already connected keep working.")} /><span />
           </label>
-          <p>{s.enabled ? (free && !s.trial_enabled ? "Anyone with a Passport can sign in at /vpn and connect." : s.trial_enabled ? "Members can start one free trial at /vpn." : "Anyone can pay and connect at /vpn.")
+          <p>{s.enabled ? (free && !s.trial_enabled ? (community ? "Community members can sign in at /vpn and connect." : "Anyone with a Passport can sign in at /vpn and connect.") : s.trial_enabled ? "Members can start one free trial at /vpn." : "Anyone can pay and connect at /vpn.")
             : "The public sees “coming soon”. You can still make devices here, and test /vpn in this browser."}</p>
         </section>
         <section className={`vpna-control${s.trial_enabled ? " is-on" : ""}`}>
@@ -74,7 +76,7 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
           <label className="toggle" title={s.trial_enabled ? "On" : "Off"}>
             <input type="checkbox" aria-label="Free trial on" checked={!!s.trial_enabled} disabled={busy} onChange={(e) => void flip({ trial_enabled: e.target.checked }, e.target.checked
               ? "Turn the 30-day free trial on? While Kiwi VPN is open, any signed-in member who hasn't had one can start it, and devices connect through your server."
-              : "Turn the free trial off? Nobody new can start one, and trials already running carry on. If payments are also off, Kiwi VPN becomes free for every member while it's open.")} /><span />
+              : `Turn the free trial off? Nobody new can start one, and trials already running carry on. If payments are also off, Kiwi VPN becomes free for ${community ? "community members" : "every member"} while it's open.`)} /><span />
           </label>
           <p>{s.trial_enabled ? (s.enabled ? "Members can start a trial at /vpn." : "Waiting: it only appears while Kiwi VPN is open.") : "The trial isn't offered to anyone."}</p>
         </section>
@@ -650,7 +652,147 @@ function Support() {
   );
 }
 
-type Tab = "overview" | "servers" | "customers" | "payments" | "support";
+
+/** GET /api/vpn/admin/telegram (backend app/vpn/launch.py + readiness.py): Kiwi VPN's launch in the Telegram bot.
+    Genuine active users = accounts the sync saw really using the VPN (new bytes or a fresh handshake), never bot opens, and never the
+    owner, testers or review seats. The conversion funnel and retention are separate panels: opening /vpn is never usage. */
+export type ReadinessCheck = { key: string; label: string; status: "pass" | "warn" | "fail" | "info"; detail: string };
+export type FunnelStage = { stage: string; label: string; people: number; from_previous: number | null };
+export type RetentionTotal = { cohort: number; returned: number; rate: number | null };
+export type CohortRow = { day: string; registered: number; connected: number; d1: number | null; d7: number | null; d30: number | null };
+export type ServerMetric = { id: number; name: string; country_code: string; public: boolean; online: boolean; active_today: number; connected_now: number;
+  live_tunnels: number; devices: number; capacity: number; safe_devices: number; devices_left: number; safe_concurrent: number; concurrent_left: number;
+  bytes_today: number | null; bytes_month: number; allowance_gb: number; allowance_assumed: boolean; allowance_share: number };
+export type VpnTelegramReport = {
+  mode: "off" | "preview" | "live"; open: boolean; community_free: boolean;
+  cap: { monthly_cap_gb: number; cap_set: boolean; warning: string | null };
+  registered: { total: number; eligible: number; via_bot: number; per_day: { day: string; registrations: number; via_bot: number; active: number }[] };
+  active: { dau: number; wau: number; mau: number; connected_now: number };
+  internal?: { accounts: number; owner_telegram_known: boolean; active_today: number };
+  bandwidth: { month: string; total_bytes: number; genuine_bytes?: number; servers: { id: number; name: string; country_code: string; public: boolean; online: boolean; status: string | null;
+    devices: number | null; capacity: number; live: number | null; traffic_month_bytes: number; traffic_included_gb: number; traffic_share: number | null }[] };
+  fleet: { advice?: string[] } & Record<string, unknown>;
+  promo: { posts: number; last_day: string | null };
+  clicks: { total: number; by_src: Record<string, number> };
+  funnel: { clicked: number; registered: number; first_setup: number; first_connect: number; click_to_registered: number | null; registered_to_connected: number | null };
+  conversion?: { stages: FunnelStage[]; per_day: ({ day: string } & Record<string, number | string>)[] };
+  retention?: { d1: RetentionTotal; d7: RetentionTotal; d30: RetentionTotal; cohorts: CohortRow[] };
+  server_metrics?: ServerMetric[];
+  readiness?: { ready: boolean; checks: ReadinessCheck[] };
+};
+const pct = (x: number | null | undefined) => (x === null || x === undefined ? "–" : `${Math.round(x * 100)}%`);
+const MODE_TEXT = { off: "Off · the old /vpn text", preview: "Preview · you and testers only", live: "Live · everyone" } as const;
+const CHECK_TONE = { pass: "good", warn: "warn", fail: "bad", info: "neutral" } as const;
+const CHECK_WORD = { pass: "OK", warn: "Check", fail: "Fix", info: "Info" } as const;
+const gb = (b: number | null) => (b === null ? "–" : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`);
+
+export function Readiness({ r }: { r: NonNullable<VpnTelegramReport["readiness"]> }) {
+  return (
+    <Card title="Live readiness" actions={<Badge tone={r.ready ? "good" : "bad"}>{r.ready ? "Nothing blocks going live" : "Not ready"}</Badge>}>
+      <div className="table-wrap"><table className="table">
+        <tbody>{r.checks.map((c) => (
+          <tr key={c.key}><td><Badge tone={CHECK_TONE[c.status]}>{CHECK_WORD[c.status]}</Badge></td><td><b>{c.label}</b></td><td className="small">{c.detail}</td></tr>
+        ))}</tbody>
+      </table></div>
+    </Card>
+  );
+}
+
+export function TelegramLaunch() {
+  const r = useApi(() => request<VpnTelegramReport>("/vpn/admin/telegram"), 60_000);
+  const d = r.data;
+  if (r.failure) return <ApiErrorBanner error={r.failure} />;
+  if (!d) return <Loading />;
+  const most = Math.max(1, ...d.registered.per_day.map((x) => Math.max(x.registrations, x.active)));
+  const stages = d.conversion?.stages ?? [];
+  const ret = d.retention;
+  const cohorts = (ret?.cohorts ?? []).filter((c) => c.registered > 0).reverse();
+  return (
+    <div className="stack">
+      {d.readiness && <Readiness r={d.readiness} />}
+      <Card title="Genuine active users" actions={<Badge tone={d.mode === "live" ? "good" : d.mode === "preview" ? "warn" : "neutral"}>{MODE_TEXT[d.mode]}</Badge>}>
+        {d.cap.warning && <p className="vpna-warn" role="alert">{d.cap.warning}</p>}
+        {!d.open && <p className="vpna-warn">Kiwi VPN is closed: nobody but you and testers can connect.</p>}
+        <div className="stats">
+          <Stat label="Registered" value={d.registered.total} hint={`${d.registered.eligible} in the group · ${d.registered.via_bot} via the bot`} />
+          <Stat label="Used it today" value={d.active.dau} tone={d.active.dau > 0 ? "good" : "neutral"} />
+          <Stat label="7 days" value={d.active.wau} />
+          <Stat label="30 days" value={d.active.mau} />
+          <Stat label="Connected now" value={d.active.connected_now} tone={d.active.connected_now > 0 ? "good" : "neutral"} />
+          <Stat label="Members' data this month" value={trafficText(d.bandwidth.genuine_bytes ?? d.bandwidth.total_bytes)} hint={`all traffic ${trafficText(d.bandwidth.total_bytes)}`} />
+        </div>
+        <p className="muted small">Used = a WireGuard handshake or new bytes seen by the 5-minute sync on that UTC day. Opening the bot never counts.
+          {d.internal ? ` Not counted: ${d.internal.accounts} internal account${d.internal.accounts === 1 ? "" : "s"} (you, testers, review seats)${d.internal.active_today ? `, ${d.internal.active_today} used it today` : ""}.` : ""}
+          {d.internal && !d.internal.owner_telegram_known ? " Your Telegram isn't linked in Owner alerts, so your own phone would count as a member." : ""}</p>
+      </Card>
+      <Card title="Last 14 days">
+        <div className="vpna-days" aria-label="Registrations and active users per day">
+          {d.registered.per_day.map((x) => (
+            <div key={x.day} className="vpna-day" title={`${x.day}: ${x.registrations} registered (${x.via_bot} via the bot), ${x.active} active`}>
+              <span className="vpna-bar vpna-bar-reg" style={{ height: `${(x.registrations / most) * 100}%` }} />
+              <span className="vpna-bar vpna-bar-act" style={{ height: `${(x.active / most) * 100}%` }} />
+              <span className="vpna-day-label">{x.day.slice(8)}</span>
+            </div>
+          ))}
+        </div>
+        <p className="muted small">Green: new registrations. Lime: members who really used the VPN that day.</p>
+      </Card>
+      <Card title="Funnel">
+        {stages.length === 0 || stages[0].people === 0 ? <Empty>Nobody has opened /vpn yet{d.mode === "preview" ? " (in preview only you and testers can, and they aren't counted)" : ""}.</Empty> : (
+          <div className="stats">
+            {stages.map((s) => <Stat key={s.stage} label={s.label} value={s.people} hint={s.from_previous === null ? "people, all time" : `${pct(s.from_previous)} of the step before`} />)}
+          </div>
+        )}
+        <p className="muted small">Distinct people in the bot, all time. Sources: {Object.entries(d.clicks.by_src).map(([k, v]) => `${k} ${v}`).join(" · ") || "no clicks yet"} · promo posts {d.promo.posts}{d.promo.last_day ? ` (last ${d.promo.last_day})` : ""}.</p>
+      </Card>
+      <Card title="Retention">
+        {!ret || (ret.d1.cohort === 0 && cohorts.length === 0) ? <Empty>No registrations to measure yet.</Empty> : <>
+          <div className="stats">
+            {(["d1", "d7", "d30"] as const).map((k) => (
+              <Stat key={k} label={`Back on day ${k.slice(1)}`} value={pct(ret[k].rate)} hint={ret[k].cohort ? `${ret[k].returned} of ${ret[k].cohort} registered` : "too early to measure"} />
+            ))}
+          </div>
+          {cohorts.length > 0 && <div className="table-wrap"><table className="table">
+            <thead><tr><th>Registered on</th><th>Registered</th><th>Ever connected</th><th>Day 1</th><th>Day 7</th><th>Day 30</th></tr></thead>
+            <tbody>{cohorts.map((c) => (
+              <tr key={c.day}><td>{c.day}</td><td>{c.registered}</td><td>{c.connected}</td><td>{c.d1 ?? "–"}</td><td>{c.d7 ?? "–"}</td><td>{c.d30 ?? "–"}</td></tr>
+            ))}</tbody>
+          </table></div>}
+          <p className="muted small">Returned = really used the VPN on exactly that day after registering. “–” = not measurable yet.</p>
+        </>}
+      </Card>
+      <Card title="Servers">
+        {d.server_metrics ? <div className="table-wrap"><table className="table">
+          <thead><tr><th>Server</th><th>Members today</th><th>Connected now</th><th>Devices · left (safe)</th><th>Tunnels now · left (safe)</th><th>Today</th><th>This month</th></tr></thead>
+          <tbody>{d.server_metrics.map((x) => (
+            <tr key={x.id}>
+              <td>{x.name} <span className="muted small">{x.country_code}{x.public ? "" : " · not public"}{x.online ? "" : " · offline"}</span></td>
+              <td>{x.active_today}</td><td>{x.connected_now}</td>
+              <td>{x.devices} · {x.devices_left} of {x.safe_devices}</td>
+              <td>{x.live_tunnels} · {x.concurrent_left} of {x.safe_concurrent}</td>
+              <td>{gb(x.bytes_today)}</td>
+              <td>{gb(x.bytes_month)} of {x.allowance_gb.toLocaleString("en-US")} GB{x.allowance_assumed ? " (assumed)" : ""} · {pct(x.allowance_share)}</td>
+            </tr>))}</tbody>
+        </table></div> : null}
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Server</th><th>Health</th><th>Devices / capacity</th><th>Connected now</th><th>Data this month</th></tr></thead>
+          <tbody>{d.bandwidth.servers.map((x) => (
+            <tr key={x.id}>
+              <td>{x.name} <span className="muted small">{x.country_code}{x.public ? "" : " · not public"}</span></td>
+              <td><Badge tone={x.status === "healthy" ? "good" : x.status === "degraded" ? "warn" : "bad"}>{x.status ?? (x.online ? "online" : "offline")}</Badge></td>
+              <td>{x.devices ?? 0} / {x.capacity}</td>
+              <td>{x.live ?? 0}</td>
+              <td>{trafficText(x.traffic_month_bytes, x.traffic_included_gb)}</td>
+            </tr>))}</tbody>
+        </table></div>
+        {(d.fleet.advice ?? []).map((a) => <p key={a} className="vpna-warn small">{a}</p>)}
+        <p className="muted small">Safe = the launch estimate for a 1-vCPU server (150 devices, 60 tunnels in use at once). Members count once per server; tunnels include yours.</p>
+      </Card>
+    </div>
+  );
+}
+
+type Tab = "overview" | "telegram" | "servers" | "customers" | "payments" | "support";
 
 /** Server offline / full / bandwidth alerts and backup alerts reach the owner only through the owner-alert Telegram chat.
     When none is set they go nowhere (2026-10-22..11-12: 21 failed backups reached only the logs), so say it here, loudly. */
@@ -692,7 +834,7 @@ export function VpnAdminPage() {
           <Stat label="Servers online" value={`${d.servers.filter((x) => x.online).length} / ${d.servers.length}`}
                 tone={d.servers.some((x) => x.enabled && !x.online) ? "warn" : "good"} />
         </div>
-        <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ key: "overview", label: "Overview" }, { key: "servers", label: `Servers (${d.servers.length})` },
+        <Tabs<Tab> value={tab} onChange={setTab} tabs={[{ key: "overview", label: "Overview" }, { key: "telegram", label: "Telegram" }, { key: "servers", label: `Servers (${d.servers.length})` },
           { key: "customers", label: "People" }, { key: "payments", label: "Payments" }, { key: "support", label: "Support" }]} />
         {tab === "overview" && <>
           {!d.servers.some((x) => x.online) && (
@@ -720,6 +862,7 @@ export function VpnAdminPage() {
         </Card>
         <AddServer onAdded={r.reload} />
         </>}
+        {tab === "telegram" && <TelegramLaunch />}
         {tab === "support" && <Support />}
         {tab === "customers" && <Customers payments={d.settings.payments_enabled} onChanged={r.reload} />}
         {tab === "payments" && <>

@@ -70,7 +70,6 @@ def production_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.newsdesk import events
 
     monkeypatch.setattr(events, "X_FOLLOWS_TELEGRAM", True)
-    monkeypatch.setattr(engine, "X_FORMAT", "visual")
 
 
 @pytest.fixture(autouse=True)

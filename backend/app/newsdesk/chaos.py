@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.newsdesk import brief, checks, sources
+from app.newsdesk import brief, checks, sources, vehicles
 from app.newsdesk.brief import BREAKING, Brief
 
 CHAOS = {"hack", "scam", "failure", "liquidations", "move", "whale", "controversy", "macro"}
@@ -138,6 +138,7 @@ def rejected(story: Any) -> str | None:
 
 def claim_of(title: str) -> Claim | None:
     """The first asset the headline names that we hold prices for, and what it says that asset did."""
+    title = vehicles.mask(title)  # "Bitcoin fund loses 16.5%" says nothing about bitcoin's price (2026-12-02)
     found = sorted(((m.start(), key, symbol) for key, symbol, p in ASSETS for m in [p.search(title)] if m))
     if not found:
         return None

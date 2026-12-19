@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -45,10 +46,10 @@ def _report(live: dict[str, Any], at: Any, *, title: str = TITLE, extra: str = "
 async def _decide(db: Session, at: Any, quotes: dict[str, Any] | None = None, daily_data: dict[str, Any] | None = None) -> None:
     desk = engine.settings_row(db)
     await engine.collect(db, desk, None, at)
-    await events.decide(db, at, quotes=quotes or {}, watchlist=[], categories=desk.categories or {}, desk_state=desk.state, liquidations=False,
-                        daily=daily_data if daily_data is not None else {})
+    await events.decide(db, at, quotes=quotes or {}, categories=desk.categories or {}, desk_state=desk.state, daily=daily_data if daily_data is not None else {})
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about the hook
 async def test_a_story_goes_out_with_its_strongest_factual_hook_on_both_platforms(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     first = AT - timedelta(minutes=30)
     quotes = {"BZ=F": _quote("BZ=F", 80.0, 83.2, first, AT), "GC=F": _quote("GC=F", 4000.0, 4080.0, first, AT)}
@@ -67,44 +68,16 @@ async def test_a_story_goes_out_with_its_strongest_factual_hook_on_both_platform
     assert sent["sent"] and len(tg.sent) == 1
     cap = tg.sent[0]["caption"]
     chosen = v["copy"]
-    assert chosen["headline"] in cap and "Price Chat News · Verified across 2 outlets" in cap and f'href="{DW_URL}"' in cap
-    if chosen["stakes"]:
-        assert chosen["stakes"] in cap
+    # the clean style (owner, 2026-12-04): the chosen headline, the source linked and @thepricechat; no description
+    assert chosen["headline"] in cap and "@thepricechat" in cap and f'href="{DW_URL}"' in cap
+    assert not chosen["stakes"] or chosen["stakes"] not in cap
     assert await engine.follow_telegram(db, get_settings(), None, 0, AT + timedelta(minutes=1)) == "published"
     x = live["x"].posts[0]["text"]
-    assert x.startswith(chosen["headline"]) and network.x_length(x) <= 280
+    assert x.removeprefix("JUST IN: ").startswith(chosen["headline"]) and network.x_length(x) <= 280  # flow posts at once: fresh, so JUST IN
     db.expire_all()
     ev = db.get(NdEvent, ev.id)
     post = db.get(NdPost, ev.x_post_id)
     assert post.facts["viral"]["hook"] == v["hook"] and post.facts["viral"]["format"] == ev.facts["visual"]["kind"]  # learnable
-
-
-async def test_markets_gone_mad_takes_the_slot_after_the_close_once_a_day(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
-    from app.newsdesk import datapost
-
-    data = {"BTC-USD": daily(60000, [-9.0], AT - timedelta(hours=1)), "GC=F": daily(3000, [0.2], AT - timedelta(hours=1))}
-    btc = data["BTC-USD"]
-    # what Yahoo's metadata says about the last value (2026-11-19): crypto never closes, so the day so far, from 00:00 UTC
-    # (2026-11-20: a live price is re-read right before sending and must be under 20 minutes old then, so the price here is 5 minutes old)
-    datapost._last["BTC-USD"] = datapost.Last("utc_day", btc[-1][1], btc[-2][1], AT - timedelta(minutes=5), "CRYPTOCURRENCY")
-    await _decide(db, AT, daily_data=data)
-    ev = db.scalars(select(NdEvent).where(NdEvent.status == "released")).one()
-    assert ev.kind == "data" and ev.key.startswith("mgm:") and ev.facts["kicker"] == "MARKETS GONE MAD"
-    assert ev.headline == "Bitcoin's biggest one-day drop in at least two years, so far today: −9.0%" and ev.evidence == "price data"
-    assert "since the 00:00 UTC daily open" in ev.facts["told"] and "closed at" not in ev.facts["told"]
-    tg = live["tg"]
-    assert (await lane.tick(db, get_settings(), tg, AT + timedelta(minutes=1)))["sent"]
-    cap = tg.sent[0]["caption"]
-    assert cap.startswith("<b>🤯 MARKETS GONE MAD</b>") and "Bitcoin's biggest one-day drop" in cap and "Yahoo Finance" in cap
-    assert await engine.follow_telegram(db, get_settings(), None, 0, AT + timedelta(minutes=1)) == "published"
-    assert live["x"].posts[0]["text"].startswith("MARKETS GONE MAD\n\nBitcoin's biggest one-day drop")
-    db.expire_all()
-    ev = db.get(NdEvent, ev.id)
-    assert ev.facts["visual"]["design"] == "data" and ev.facts["visual"]["mad"] is True and live["x"].uploads[0] == tg.sent[0]["image"]
-    # the next slot, same US day: no second MARKETS GONE MAD
-    await _decide(db, AT + timedelta(hours=3), daily_data=data)
-    assert db.scalar(select(NdEvent.id).where(NdEvent.key.like("mgm:%"), NdEvent.id != ev.id)) is None
-    datapost._last.clear()
 
 
 async def test_the_emergency_pause_holds_data_posts_too(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
@@ -124,6 +97,7 @@ async def test_a_live_blog_is_never_posted(client: Any, db: Session, live: dict[
     assert live["tg"].sent == [] and live["x"].posts == []
 
 
+@pytest.mark.usefixtures("x_stand_in_picture", "stand_in_photo")  # owner, 2026-12-04: no image, no publication; this test is about follow-ups
 async def test_a_story_is_followed_for_days_and_only_new_facts_post(client: Any, db: Session, live: dict[str, Any]) -> None:  # noqa: F811
     _report(live, AT)
     await _decide(db, AT)
@@ -137,9 +111,9 @@ async def test_a_story_is_followed_for_days_and_only_new_facts_post(client: Any,
     up = db.scalars(select(NdEvent).where(NdEvent.kind == "update")).one()
     assert up.status == "released" and up.facts["development"].startswith("new: ") and up.facts["kicker"] == "UPDATE · first reported 10 Nov"
     assert (await lane.tick(db, get_settings(), live["tg"], later + timedelta(minutes=1)))["sent"]
-    assert live["tg"].sent[-1]["caption"].startswith("<b>🔄 UPDATE · first reported 10 Nov</b>")
+    assert live["tg"].sent[-1]["caption"].startswith("<b>UPDATE:</b> Saudi Aramco shuts down")  # the clean style's earned label
     assert await engine.follow_telegram(db, get_settings(), None, 0, later + timedelta(minutes=1)) == "published"
-    assert live["x"].posts[-1]["text"].startswith("UPDATE · first reported 10 Nov\n\nSaudi Aramco shuts down")
+    assert live["x"].posts[-1]["text"].startswith("UPDATE: Saudi Aramco shuts down")
     # the same development told again by another outlet: nothing new, no post
     live["feeds"]["items"] = {DW["url"]: [{"title": new + " again", "link": DW_URL + "-claim-2", "at": later + timedelta(hours=3), "summary": "Aramco shut the terminal."}]}
     await _decide(db, later + timedelta(hours=4))

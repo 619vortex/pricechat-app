@@ -184,14 +184,15 @@ class XIngestor:
                                              bookmarks=m.get("bookmarks"), profile_visits=m.get("profile_visits"), url_clicks=m.get("url_clicks")))
         self.db.flush()
 
-    async def run(self, client: XClient, only_own: bool = False) -> XIngestReport:
-        """only_own: just Price Chat's own new posts (+ the posts they reply to), the cheap read Read & Earn needs."""
+    async def run(self, client: XClient, only_own: bool = False, mentions_only: bool = False) -> XIngestReport:
+        """only_own: just Price Chat's own new posts (+ the posts they reply to), the cheap read Read & Earn needs.
+        mentions_only (2026-11-30, app/social/x_engagement): just the new replies and mentions, one incremental request."""
         account_id = self.state.account_external_id
         account = self.db.scalar(select(SocialAccount).where(SocialAccount.platform == Platform.X))
         extra = dict(account.extra or {}) if account else {}
         caps = {k: v.get("status") for k, v in (self.state.capabilities or {}).items()}
         try:
-            if account_id and caps.get("own_posts") == "available":
+            if account_id and caps.get("own_posts") == "available" and not mentions_only:
                 body = await self._call(lambda: client.user_posts(account_id, 10, extra.get("since_own"), own=True))
                 pg = to_page(body)
                 self._store_page(pg, "own", own=True)
@@ -207,6 +208,8 @@ class XIngestor:
                 self.report.mentions += len(pg.posts)
                 if pg.newest_id:
                     extra["since_mentions"] = pg.newest_id
+            if mentions_only:
+                raise _OwnOnly
 
             # Follower history (before the budget-heavy searches): only if no response carried our account
             # recently, one small lookup.
@@ -329,10 +332,10 @@ class _OwnOnly(Exception):
 
 
 async def ingest_x(db: Session, settings: Settings, runtime: XRuntime, embedder: EmbeddingProvider | None,
-                   only_own: bool = False) -> XIngestReport:
+                   only_own: bool = False, mentions_only: bool = False) -> XIngestReport:
     client = make_x_client(db, settings, runtime)
     try:
-        return await XIngestor(db, settings, runtime, embedder).run(client, only_own=only_own)
+        return await XIngestor(db, settings, runtime, embedder).run(client, only_own=only_own, mentions_only=mentions_only)
     finally:
         await client.aclose()
 

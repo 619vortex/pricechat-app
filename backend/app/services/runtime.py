@@ -52,7 +52,6 @@ class AppRuntime:
     telegram_account: "TelegramAccountRuntime" = field(default_factory=lambda: _account_runtime())
     youtube: "YouTubeRuntime" = field(default_factory=lambda: _youtube_runtime())
     members_transport: Any = None  # httpx transport for member sign-in calls (tests inject a fake; None = real network)
-    pokemon_transport: Any = None  # httpx transport for Pokémon data providers (tests inject a fake)
     bm_transport: Any = None  # httpx transport for TikTok / topic sources in the Brand Manager (tests inject a fake)
     _health: dict[str, tuple[float, ProviderHealth]] = field(default_factory=dict, repr=False)
 

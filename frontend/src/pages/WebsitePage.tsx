@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import { Advanced, ApiErrorBanner, Badge, Card, Field, Loading, PageHeader, relativeTime } from "../components/ui";
-import { ExchangeAutoCard } from "./ExchangeAutoCard";
+import { ApiErrorBanner, Badge, Card, Field, Loading, PageHeader, relativeTime } from "../components/ui";
 import { SECTION_KEYS, SECTION_LABEL, displayTitle, sectionStates, type SectionKey } from "../website/websiteLogic";
 
 const NETWORKS = ["telegram", "x", "youtube"] as const;
@@ -180,7 +179,6 @@ export function WebsitePage() {
                 </div>
               </form>
             </Card>
-            <Advanced label="Pokémon exchange: simulated auto-trader"><ExchangeAutoCard /></Advanced>
           </div>
 
           <Card

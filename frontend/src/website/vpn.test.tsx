@@ -797,7 +797,7 @@ describe("Kiwi VPN page", () => {
             "GET /api/members/vpn": [200, state({ devices: [DEVICE], usage: { ...USAGE, used_bytes: 15 * 1024 ** 3, cap_bytes: 50 * 1024 ** 3 } })] });
     const { container } = render(<VpnPage />);
     await settle();
-    expect(container.querySelector(".vpn-usage")!.textContent).toContain("15.0 GB of 50.0 GB this month");
+    expect(container.querySelector(".vpn-usage")!.textContent).toContain("15.0 GB of 50 GB used this month");
     expect(screen.getByRole("meter", { name: "Data used this month" }).getAttribute("aria-valuenow")).toBe("30");
     expect(container.querySelector(".vpn-paused")).toBeNull();
     expect(container.querySelector(".vpn-form")).toBeNull();  // the main page never has the device form
@@ -1146,7 +1146,7 @@ describe("The redesigned page", () => {
     await settle();
     expect(view.container.querySelector("#royal")!.textContent).toMatch(/Your rank doesn't include this yet/);
     view.unmount();
-    serve(member({ royal: false, anonymous: true }));
+    serve(member({ royal: false, anonymous: true, billing: BILL }));  // paid: while it is free the Royal card has nothing to add and is left out
     view = render(<VpnPage />);
     await settle();
     expect(view.container.querySelector("#royal")!.textContent).toMatch(/Ranks belong to a Kiwi Passport/);
@@ -1280,5 +1280,77 @@ describe("The FAQ's app answer follows what's really offered", () => {
     expect(appsAnswer(true)).toMatch(/and browser versions aren't available yet/);
     Object.assign(STORE_LINKS, { chrome: FAKE_CHROME, edge: FAKE_EDGE });
     expect(appsAnswer(true)).toMatch(/available for Chrome and Edge/);
+  });
+});
+
+describe("Free for Price Chat community members", () => {
+  const JOIN = "https://t.me/thepricechat";
+  const CAP = 50 * 1024 ** 3;
+  const gated = (status: "no_telegram" | "not_member" | "checking", reason: string) => state({
+    eligible: false, reason, billing: null, plan: { kind: "not_activated", until: null, days_left: null },
+    usage: { ...USAGE, cap_bytes: CAP }, community: { status, join_url: JOIN } });
+  const tg = { "POST /api/members/auth/telegram/start": [200, { request: 1, link: "https://t.me/bot?start=x" }] as Route };
+  const gets = () => calls.filter((c) => c === "GET /api/members/vpn").length;
+
+  it("tells a signed-out visitor it's free for the community, with one way in", async () => {
+    serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [401, { detail: "Sign in" }],
+            "GET /api/members/vpn/public": [200, { enabled: true, payments: false, trial: false, free: true, billing: null, community: { join_url: JOIN, cap_gb: 50 } }] });
+    const { container } = render(<VpnPage />);
+    await settle();
+    expect(screen.getByText("Free for community members")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Sign in to get it free" }).getAttribute("href")).toBe("/join?next=/vpn");
+    expect(screen.getByRole("heading", { name: "Free for Price Chat community members" })).toBeTruthy();
+    expect(container.querySelector(".vpn-hero-lead")!.textContent).toMatch(/Free for Price Chat community members, 50 GB a month\./);
+    expect(screen.queryByText("I have a key")).toBeNull();  // anonymous keys never get free access
+    expect(container.querySelector("#royal")).toBeNull();
+    expect(container.querySelector("#vpn-plans")).toBeNull();
+  });
+
+  it("asks a Passport without Telegram to link it, and names the group", async () => {
+    const reason = "Free Kiwi VPN is for Price Chat community members: link Telegram in your Passport and join t.me/thepricechat.";
+    serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, gated("no_telegram", reason)], ...tg });
+    const { container } = render(<VpnPage />);
+    await settle();
+    const my = container.querySelector("#my-vpn")!;
+    expect(my.querySelector(".vpn-big")!.textContent).toBe("Free for community members");
+    expect(my.textContent).toContain(reason);
+    expect(screen.getByRole("button", { name: "Link Telegram" })).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Join the community" })[0].getAttribute("href")).toBe(JOIN);
+    expect(my.textContent).not.toMatch(/Purchasing isn't open yet|My Devices/);
+    expect(screen.getByRole("button", { name: "Get it free" })).toBeTruthy();
+  });
+
+  it("asks a linked Passport outside the group to join, and checks again on request", async () => {
+    serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, gated("not_member", "join")] });
+    render(<VpnPage />);
+    await settle();
+    expect(screen.getByRole("link", { name: "Join the community" }).getAttribute("href")).toBe(JOIN);
+    const before = gets();
+    fireEvent.click(screen.getByRole("button", { name: "I've joined" }));
+    await settle();
+    expect(gets()).toBe(before + 1);
+  });
+
+  it("says it is checking, and looks again by itself", async () => {
+    serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, gated("checking", "Checking your community membership…")] });
+    render(<VpnPage />);
+    await settle();
+    expect(screen.getAllByText(/Checking your community membership…/).length).toBe(1);  // the step, not the reason twice
+    const before = gets();
+    await act(async () => { await new Promise((r) => setTimeout(r, 3100)); });
+    await settle();
+    expect(gets()).toBe(before + 1);
+  }, 10_000);
+
+  it("shows a member the free plan and the month's data against the cap", async () => {
+    serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, state({ billing: null, plan: { kind: "free", until: null, days_left: null },
+      usage: { ...USAGE, used_bytes: 5 * 1024 ** 3, cap_bytes: CAP }, community: { status: "member", join_url: JOIN } })] });
+    const { container } = render(<VpnPage />);
+    await settle();
+    const my = container.querySelector("#my-vpn")!;
+    expect(my.textContent).toContain("Free for Price Chat community members.");
+    expect(container.querySelector(".vpn-usage")!.textContent).toContain("5.0 GB of 50 GB used this month");
+    expect(screen.queryByRole("button", { name: "Link Telegram" })).toBeNull();
+    expect(my.textContent).toMatch(/My Devices/);
   });
 });

@@ -67,6 +67,14 @@ def _tuning(runtime: Runtime) -> CommunityTuning:
     return CommunityTuning.from_settings(runtime.settings)
 
 
+@router.get("/ai-consent")
+def ai_consent_status(db: DbSession, runtime: Runtime) -> dict[str, object]:
+    """Community AI consent (Telegram's terms, app/community/ai_consent.py): the settings, the current wording and per-chat counts."""
+    from app.community import ai_consent
+
+    return {"collecting": ai_consent.mode(runtime.settings) == "on", "reuse": ai_consent.reuse_on(runtime.settings), **ai_consent.stats(db)}
+
+
 @router.get("/overview", response_model=CommunityOverviewOut)
 def overview(db: DbSession, runtime: Runtime) -> CommunityOverviewOut:
     now = utcnow()

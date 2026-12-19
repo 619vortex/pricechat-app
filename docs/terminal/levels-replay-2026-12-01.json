@@ -1,0 +1,6530 @@
+{
+ "start": "2026-11-24T00:00:00+00:00",
+ "end": "2026-12-01T00:00:00+00:00",
+ "one_minute_from": "2026-11-27T12:41:00+00:00",
+ "runs": [
+  {
+   "summary": {
+    "name": "Default: crypto only (TERMINAL_LEVELS_PERPS=off)",
+    "markets": [
+     "BTC",
+     "ETH",
+     "SOL",
+     "XRP"
+    ],
+    "posts": 14,
+    "posts_per_day": 2.0,
+    "by_day": {
+     "2026-11-24": 4,
+     "2026-11-25": 3,
+     "2026-11-26": 2,
+     "2026-11-27": 1,
+     "2026-11-28": 1,
+     "2026-11-29": 2,
+     "2026-11-30": 1
+    },
+    "confirmed_crosses": 115,
+    "first_readings_not_held": 52,
+    "blocked": {
+     "same level within 12 h": 66,
+     "daily cap": 12,
+     "sideways (24-hour move too small)": 17
+    },
+    "cancelled_in_hold": 7,
+    "weak_rode_along": 4,
+    "bundles": 1,
+    "pairs": 3,
+    "wg_level_lines_on_these_markets": 5,
+    "wg_matched": 3,
+    "wg_exact": 3,
+    "wg_minutes": [
+     11.6,
+     11.6,
+     -10.0
+    ],
+    "noisy": []
+   },
+   "posts": [
+    {
+     "at": "2026-11-24T01:35:00+00:00",
+     "ts": 1795484100.0,
+     "text": "JUST IN: XRP reclaims $0.95\n\nUp 3.7% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: XRP reclaims $0.95",
+     "items": [
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": true,
+       "price": 0.95281,
+       "chg24": 3.686,
+       "phrase": "XRP reclaims $0.95",
+       "crossed_at": 1795483800.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T03:20:00+00:00",
+     "ts": 1795490400.0,
+     "text": "JUST IN: Bitcoin falls under $60,000 again as Ether falls under $1,700 again\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $60,000 again as Ether falls under $1,700 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59605.0,
+       "chg24": -2.498,
+       "phrase": "Bitcoin falls under $60,000 again",
+       "crossed_at": 1795490100.0
+      },
+      {
+       "key": "ETH",
+       "level": 1700,
+       "up": false,
+       "price": 1696.7,
+       "chg24": -0.487,
+       "phrase": "Ether falls under $1,700 again",
+       "crossed_at": 1795487400.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T13:40:00+00:00",
+     "ts": 1795527600.0,
+     "text": "JUST IN: Solana falls under $70 again\n\nDown 3.5% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Solana falls under $70 again",
+     "items": [
+      {
+       "key": "SOL",
+       "level": 70,
+       "up": false,
+       "price": 69.832,
+       "chg24": -3.514,
+       "phrase": "Solana falls under $70 again",
+       "crossed_at": 1795527300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T15:25:00+00:00",
+     "ts": 1795533900.0,
+     "text": "JUST IN: Bitcoin crashes under $60,000 again\n\nDown 5.6% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin crashes under $60,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59583.0,
+       "chg24": -5.631,
+       "phrase": "Bitcoin crashes under $60,000 again",
+       "crossed_at": 1795533600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T07:50:00+00:00",
+     "ts": 1795593000.0,
+     "text": "JUST IN: Bitcoin falls under $59,000 again\n\nDown 2.8% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $59,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 59000,
+       "up": false,
+       "price": 58762.0,
+       "chg24": -2.765,
+       "phrase": "Bitcoin falls under $59,000 again",
+       "crossed_at": 1795592700.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T13:55:00+00:00",
+     "ts": 1795614900.0,
+     "text": "JUST IN: XRP falls under $0.90 again\n\nDown 2.6% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: XRP falls under $0.90 again",
+     "items": [
+      {
+       "key": "XRP",
+       "level": 0.9,
+       "up": false,
+       "price": 0.89765,
+       "chg24": -2.63,
+       "phrase": "XRP falls under $0.90 again",
+       "crossed_at": 1795614600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T14:45:00+00:00",
+     "ts": 1795617900.0,
+     "text": "JUST IN: Bitcoin falls under $58,000 again\n\nDown 4.1% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $58,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 58000,
+       "up": false,
+       "price": 57793.0,
+       "chg24": -4.115,
+       "phrase": "Bitcoin falls under $58,000 again",
+       "crossed_at": 1795617600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-26T00:25:00+00:00",
+     "ts": 1795652700.0,
+     "text": "JUST IN: Ether reclaims $1,700\n\nUp 2.4% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Ether reclaims $1,700",
+     "items": [
+      {
+       "key": "ETH",
+       "level": 1700,
+       "up": true,
+       "price": 1710.6,
+       "chg24": 2.388,
+       "phrase": "Ether reclaims $1,700",
+       "crossed_at": 1795652400.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-26T02:05:00+00:00",
+     "ts": 1795658700.0,
+     "text": "JUST IN: XRP reclaims $0.95\n\nUp 4.2% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: XRP reclaims $0.95",
+     "items": [
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": true,
+       "price": 0.95203,
+       "chg24": 4.245,
+       "phrase": "XRP reclaims $0.95",
+       "crossed_at": 1795658400.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T15:00:00+00:00",
+     "ts": 1795791600.0,
+     "text": "JUST IN: Crypto markets are dumping\n\nBitcoin falls under $60,000 again\nEther falls under $1,700 again\nXRP falls under $0.95 again\n\n@thepricechat",
+     "headline": "JUST IN: Crypto markets are dumping",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59248.0,
+       "chg24": -2.45,
+       "phrase": "Bitcoin falls under $60,000 again",
+       "crossed_at": 1795791300.0
+      },
+      {
+       "key": "ETH",
+       "level": 1700,
+       "up": false,
+       "price": 1689.8,
+       "chg24": -0.547,
+       "phrase": "Ether falls under $1,700 again",
+       "crossed_at": 1795790700.0
+      },
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": false,
+       "price": 0.93804,
+       "chg24": -1.155,
+       "phrase": "XRP falls under $0.95 again",
+       "crossed_at": 1795791300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-28T03:35:00+00:00",
+     "ts": 1795836900.0,
+     "text": "JUST IN: Bitcoin falls under $60,000 again as XRP falls under $0.95 again\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $60,000 again as XRP falls under $0.95 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59874.0,
+       "chg24": -2.792,
+       "phrase": "Bitcoin falls under $60,000 again",
+       "crossed_at": 1795836600.0
+      },
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": false,
+       "price": 0.94747,
+       "chg24": -1.728,
+       "phrase": "XRP falls under $0.95 again",
+       "crossed_at": 1795836600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-29T08:29:00+00:00",
+     "ts": 1795940940.0,
+     "text": "JUST IN: Bitcoin falls under $59,000 again as Solana falls under $70 again\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $59,000 again as Solana falls under $70 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 59000,
+       "up": false,
+       "price": 58724.0,
+       "chg24": -1.511,
+       "phrase": "Bitcoin falls under $59,000 again",
+       "crossed_at": 1795940640.0
+      },
+      {
+       "key": "SOL",
+       "level": 70,
+       "up": false,
+       "price": 69.895,
+       "chg24": -1.785,
+       "phrase": "Solana falls under $70 again",
+       "crossed_at": 1795940640.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-29T14:48:00+00:00",
+     "ts": 1795963680.0,
+     "text": "JUST IN: Bitcoin reclaims $60,000\n\nUp 1.3% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin reclaims $60,000",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": true,
+       "price": 60090.0,
+       "chg24": 1.349,
+       "phrase": "Bitcoin reclaims $60,000",
+       "crossed_at": 1795963380.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T14:22:00+00:00",
+     "ts": 1796048520.0,
+     "text": "JUST IN: Bitcoin falls under $59,000 again\n\nDown 1.3% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $59,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 59000,
+       "up": false,
+       "price": 58844.0,
+       "chg24": -1.285,
+       "phrase": "Bitcoin falls under $59,000 again",
+       "crossed_at": 1796048220.0
+      }
+     ]
+    }
+   ],
+   "blocked": [
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94409,
+     "at": 1795485900.0,
+     "first_at": 1795485600.0,
+     "why": "posted this level (up) 30 min ago",
+     "at_iso": "2026-11-24T02:05:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60282.0,
+     "at": 1795491300.0,
+     "first_at": 1795491000.0,
+     "why": "posted this level (down) 15 min ago",
+     "at_iso": "2026-11-24T03:35:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.9513,
+     "at": 1795494300.0,
+     "first_at": 1795494000.0,
+     "why": "posted this level (up) 170 min ago",
+     "at_iso": "2026-11-24T04:25:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1702.7,
+     "at": 1795495500.0,
+     "first_at": 1795495200.0,
+     "why": "posted this level (down) 85 min ago",
+     "at_iso": "2026-11-24T04:45:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94801,
+     "at": 1795502700.0,
+     "first_at": 1795502400.0,
+     "why": "posted this level (up) 310 min ago",
+     "at_iso": "2026-11-24T06:45:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1693.0,
+     "at": 1795504800.0,
+     "first_at": 1795504500.0,
+     "why": "posted this level (down) 240 min ago",
+     "at_iso": "2026-11-24T07:20:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59841.0,
+     "at": 1795511700.0,
+     "first_at": 1795511400.0,
+     "why": "posted this level (down) 355 min ago",
+     "at_iso": "2026-11-24T09:15:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60150.0,
+     "at": 1795513500.0,
+     "first_at": 1795513200.0,
+     "why": "posted this level (down) 385 min ago",
+     "at_iso": "2026-11-24T09:45:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59858.0,
+     "at": 1795516200.0,
+     "first_at": 1795515900.0,
+     "why": "posted this level (down) 430 min ago",
+     "at_iso": "2026-11-24T10:30:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60363.0,
+     "at": 1795521300.0,
+     "first_at": 1795521000.0,
+     "why": "posted this level (down) 515 min ago",
+     "at_iso": "2026-11-24T11:55:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1703.9,
+     "at": 1795525500.0,
+     "first_at": 1795525200.0,
+     "why": "posted this level (down) 585 min ago",
+     "at_iso": "2026-11-24T13:05:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1686.4,
+     "at": 1795526100.0,
+     "first_at": 1795525800.0,
+     "why": "posted this level (down) 595 min ago",
+     "at_iso": "2026-11-24T13:15:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.152,
+     "at": 1795530600.0,
+     "first_at": 1795530300.0,
+     "why": "posted this level (down) 50 min ago",
+     "at_iso": "2026-11-24T14:30:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": false,
+     "price": 69.642,
+     "at": 1795531200.0,
+     "first_at": 1795530900.0,
+     "why": "posted this level (down) 60 min ago",
+     "at_iso": "2026-11-24T14:40:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60165.0,
+     "at": 1795543500.0,
+     "first_at": 1795543200.0,
+     "why": "posted this level (down) 160 min ago",
+     "at_iso": "2026-11-24T18:05:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59755.0,
+     "at": 1795547100.0,
+     "first_at": 1795546800.0,
+     "why": "posted this level (down) 220 min ago",
+     "at_iso": "2026-11-24T19:05:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59223.0,
+     "at": 1795596000.0,
+     "first_at": 1795595700.0,
+     "why": "posted this level (down) 50 min ago",
+     "at_iso": "2026-11-25T08:40:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58879.0,
+     "at": 1795599300.0,
+     "first_at": 1795599000.0,
+     "why": "posted this level (down) 105 min ago",
+     "at_iso": "2026-11-25T09:35:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 58000,
+     "up": true,
+     "price": 58583.0,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:05:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.9,
+     "up": true,
+     "price": 0.90783,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "posted this level (down) 70 min ago",
+     "at_iso": "2026-11-25T15:05:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.9,
+     "up": false,
+     "price": 0.89781,
+     "at": 1795619700.0,
+     "first_at": 1795619400.0,
+     "why": "posted this level (down) 80 min ago",
+     "at_iso": "2026-11-25T15:15:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 58000,
+     "up": false,
+     "price": 57875.0,
+     "at": 1795620300.0,
+     "first_at": 1795620000.0,
+     "why": "posted this level (down) 40 min ago",
+     "at_iso": "2026-11-25T15:25:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 58000,
+     "up": true,
+     "price": 58306.0,
+     "at": 1795621200.0,
+     "first_at": 1795620900.0,
+     "why": "posted this level (down) 55 min ago",
+     "at_iso": "2026-11-25T15:40:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.9,
+     "up": true,
+     "price": 0.9059,
+     "at": 1795622100.0,
+     "first_at": 1795621800.0,
+     "why": "posted this level (down) 120 min ago",
+     "at_iso": "2026-11-25T15:55:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59246.0,
+     "at": 1795626900.0,
+     "first_at": 1795626600.0,
+     "why": "posted this level (down) 565 min ago",
+     "at_iso": "2026-11-25T17:15:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59919.0,
+     "at": 1795637100.0,
+     "first_at": 1795636800.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-25T20:05:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60184.0,
+     "at": 1795640100.0,
+     "first_at": 1795639800.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-25T20:55:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1693.6,
+     "at": 1795654200.0,
+     "first_at": 1795653900.0,
+     "why": "posted this level (up) 25 min ago",
+     "at_iso": "2026-11-26T00:50:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1702.0,
+     "at": 1795656000.0,
+     "first_at": 1795655700.0,
+     "why": "posted this level (up) 55 min ago",
+     "at_iso": "2026-11-26T01:20:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1698.0,
+     "at": 1795662000.0,
+     "first_at": 1795661700.0,
+     "why": "posted this level (up) 155 min ago",
+     "at_iso": "2026-11-26T03:00:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1702.9,
+     "at": 1795667400.0,
+     "first_at": 1795667100.0,
+     "why": "posted this level (up) 245 min ago",
+     "at_iso": "2026-11-26T04:30:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1694.7,
+     "at": 1795672200.0,
+     "first_at": 1795671900.0,
+     "why": "posted this level (up) 325 min ago",
+     "at_iso": "2026-11-26T05:50:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1703.6,
+     "at": 1795686300.0,
+     "first_at": 1795686000.0,
+     "why": "posted this level (up) 560 min ago",
+     "at_iso": "2026-11-26T09:45:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1694.0,
+     "at": 1795689900.0,
+     "first_at": 1795689600.0,
+     "why": "posted this level (up) 620 min ago",
+     "at_iso": "2026-11-26T10:45:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.9485,
+     "at": 1795690200.0,
+     "first_at": 1795689900.0,
+     "why": "posted this level (up) 525 min ago",
+     "at_iso": "2026-11-26T10:50:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95288,
+     "at": 1795692300.0,
+     "first_at": 1795692000.0,
+     "why": "posted this level (up) 560 min ago",
+     "at_iso": "2026-11-26T11:25:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1705.0,
+     "at": 1795695000.0,
+     "first_at": 1795694700.0,
+     "why": "posted this level (up) 705 min ago",
+     "at_iso": "2026-11-26T12:10:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60139.0,
+     "at": 1795794300.0,
+     "first_at": 1795794000.0,
+     "why": "posted this level (down) 45 min ago",
+     "at_iso": "2026-11-27T15:45:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95106,
+     "at": 1795794300.0,
+     "first_at": 1795794000.0,
+     "why": "posted this level (down) 45 min ago",
+     "at_iso": "2026-11-27T15:45:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94708,
+     "at": 1795796400.0,
+     "first_at": 1795796100.0,
+     "why": "posted this level (down) 80 min ago",
+     "at_iso": "2026-11-27T16:20:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59823.0,
+     "at": 1795800300.0,
+     "first_at": 1795800000.0,
+     "why": "posted this level (down) 145 min ago",
+     "at_iso": "2026-11-27T17:25:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.9511,
+     "at": 1795807500.0,
+     "first_at": 1795807200.0,
+     "why": "posted this level (down) 265 min ago",
+     "at_iso": "2026-11-27T19:25:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94865,
+     "at": 1795810500.0,
+     "first_at": 1795810200.0,
+     "why": "posted this level (down) 315 min ago",
+     "at_iso": "2026-11-27T20:15:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95297,
+     "at": 1795828800.0,
+     "first_at": 1795828500.0,
+     "why": "posted this level (down) 620 min ago",
+     "at_iso": "2026-11-28T01:20:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60110.0,
+     "at": 1795829100.0,
+     "first_at": 1795828800.0,
+     "why": "posted this level (down) 625 min ago",
+     "at_iso": "2026-11-28T01:25:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95149,
+     "at": 1795839600.0,
+     "first_at": 1795839300.0,
+     "why": "posted this level (down) 45 min ago",
+     "at_iso": "2026-11-28T04:20:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94821,
+     "at": 1795841280.0,
+     "first_at": 1795841100.0,
+     "why": "posted this level (down) 73 min ago",
+     "at_iso": "2026-11-28T04:48:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.13,
+     "at": 1795941120.0,
+     "first_at": 1795941060.0,
+     "why": "posted this level (down) 3 min ago",
+     "at_iso": "2026-11-29T08:32:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": false,
+     "price": 69.923,
+     "at": 1795941840.0,
+     "first_at": 1795941780.0,
+     "why": "posted this level (down) 15 min ago",
+     "at_iso": "2026-11-29T08:44:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.164,
+     "at": 1795952220.0,
+     "first_at": 1795952160.0,
+     "why": "posted this level (down) 188 min ago",
+     "at_iso": "2026-11-29T11:37:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59125.0,
+     "at": 1795952400.0,
+     "first_at": 1795952340.0,
+     "why": "posted this level (down) 191 min ago",
+     "at_iso": "2026-11-29T11:40:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58908.0,
+     "at": 1795954920.0,
+     "first_at": 1795954860.0,
+     "why": "posted this level (down) 233 min ago",
+     "at_iso": "2026-11-29T12:22:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59742.0,
+     "at": 1795958640.0,
+     "first_at": 1795958580.0,
+     "why": "posted this level (down) 295 min ago",
+     "at_iso": "2026-11-29T13:24:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59904.0,
+     "at": 1795963860.0,
+     "first_at": 1795963800.0,
+     "why": "posted this level (up) 3 min ago",
+     "at_iso": "2026-11-29T14:51:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60065.0,
+     "at": 1795970040.0,
+     "first_at": 1795969980.0,
+     "why": "posted this level (up) 106 min ago",
+     "at_iso": "2026-11-29T16:34:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59883.0,
+     "at": 1795972920.0,
+     "first_at": 1795972860.0,
+     "why": "posted this level (up) 154 min ago",
+     "at_iso": "2026-11-29T17:22:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60062.0,
+     "at": 1795975020.0,
+     "first_at": 1795974960.0,
+     "why": "posted this level (up) 189 min ago",
+     "at_iso": "2026-11-29T17:57:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59876.0,
+     "at": 1795986180.0,
+     "first_at": 1795986120.0,
+     "why": "posted this level (up) 375 min ago",
+     "at_iso": "2026-11-29T21:03:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59125.0,
+     "at": 1795994280.0,
+     "first_at": 1795994220.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-29T23:18:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60099.0,
+     "at": 1795997580.0,
+     "first_at": 1795997520.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T00:13:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59888.0,
+     "at": 1795998180.0,
+     "first_at": 1795998120.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T00:23:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60089.0,
+     "at": 1795999080.0,
+     "first_at": 1795999020.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T00:38:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59940.0,
+     "at": 1796002440.0,
+     "first_at": 1796002380.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T01:34:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60111.0,
+     "at": 1796003460.0,
+     "first_at": 1796003400.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T01:51:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59852.0,
+     "at": 1796003940.0,
+     "first_at": 1796003880.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T01:59:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60099.0,
+     "at": 1796005860.0,
+     "first_at": 1796005800.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T02:31:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59872.0,
+     "at": 1796023260.0,
+     "first_at": 1796023200.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T07:21:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59394.0,
+     "at": 1796049060.0,
+     "first_at": 1796049000.0,
+     "why": "posted this level (down) 9 min ago",
+     "at_iso": "2026-11-30T14:31:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58724.0,
+     "at": 1796050440.0,
+     "first_at": 1796050380.0,
+     "why": "posted this level (down) 32 min ago",
+     "at_iso": "2026-11-30T14:54:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59082.0,
+     "at": 1796050800.0,
+     "first_at": 1796050740.0,
+     "why": "posted this level (down) 38 min ago",
+     "at_iso": "2026-11-30T15:00:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58826.0,
+     "at": 1796051400.0,
+     "first_at": 1796051340.0,
+     "why": "posted this level (down) 48 min ago",
+     "at_iso": "2026-11-30T15:10:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59147.0,
+     "at": 1796055300.0,
+     "first_at": 1796055240.0,
+     "why": "posted this level (down) 113 min ago",
+     "at_iso": "2026-11-30T16:15:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58806.0,
+     "at": 1796056200.0,
+     "first_at": 1796056140.0,
+     "why": "posted this level (down) 128 min ago",
+     "at_iso": "2026-11-30T16:30:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59300.0,
+     "at": 1796058960.0,
+     "first_at": 1796058900.0,
+     "why": "posted this level (down) 174 min ago",
+     "at_iso": "2026-11-30T17:16:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58879.0,
+     "at": 1796060940.0,
+     "first_at": 1796060880.0,
+     "why": "posted this level (down) 207 min ago",
+     "at_iso": "2026-11-30T17:49:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59095.0,
+     "at": 1796076300.0,
+     "first_at": 1796076240.0,
+     "why": "posted this level (down) 463 min ago",
+     "at_iso": "2026-11-30T22:05:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58903.0,
+     "at": 1796077620.0,
+     "first_at": 1796077560.0,
+     "why": "posted this level (down) 485 min ago",
+     "at_iso": "2026-11-30T22:27:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59135.0,
+     "at": 1796079120.0,
+     "first_at": 1796079060.0,
+     "why": "posted this level (down) 510 min ago",
+     "at_iso": "2026-11-30T22:52:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 61000,
+     "up": false,
+     "price": 60644.0,
+     "at": 1795487100.0,
+     "first_at": 1795486800.0,
+     "why": "weak: 24-hour move -0.10%: not down 1.25%",
+     "at_iso": "2026-11-24T02:25:00+00:00",
+     "chg24": -0.09719453733753047
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.113,
+     "at": 1795634100.0,
+     "first_at": 1795633800.0,
+     "why": "weak: 24-hour move +1.08%: not up 1.75%",
+     "at_iso": "2026-11-25T19:15:00+00:00",
+     "chg24": 1.0783536365602364
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60251.0,
+     "at": 1795634700.0,
+     "first_at": 1795634400.0,
+     "why": "weak: 24-hour move +0.61%: not up 1.25%",
+     "at_iso": "2026-11-25T19:25:00+00:00",
+     "chg24": 0.6128515129249834
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1697.3,
+     "at": 1795705200.0,
+     "first_at": 1795704900.0,
+     "why": "weak: 24-hour move +3.16%: not down 1.25%",
+     "at_iso": "2026-11-26T15:00:00+00:00",
+     "chg24": 3.160517838692023
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94899,
+     "at": 1795705200.0,
+     "first_at": 1795704900.0,
+     "why": "weak: 24-hour move +4.97%: not down 1.75%",
+     "at_iso": "2026-11-26T15:00:00+00:00",
+     "chg24": 4.965158721380369
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1703.5,
+     "at": 1795721100.0,
+     "first_at": 1795720800.0,
+     "why": "weak: 24-hour move +0.55%: not up 1.25%",
+     "at_iso": "2026-11-26T19:25:00+00:00",
+     "chg24": 0.5548668909745702
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1695.9,
+     "at": 1795731300.0,
+     "first_at": 1795731000.0,
+     "why": "weak: 24-hour move +0.80%: not down 1.25%",
+     "at_iso": "2026-11-26T22:15:00+00:00",
+     "chg24": 0.7964338781575098
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94791,
+     "at": 1795732800.0,
+     "first_at": 1795732500.0,
+     "why": "weak: 24-hour move +1.05%: not down 1.75%",
+     "at_iso": "2026-11-26T22:40:00+00:00",
+     "chg24": 1.0489622309635793
+    },
+    {
+     "key": "BTC",
+     "level": 61000,
+     "up": true,
+     "price": 61245.0,
+     "at": 1795745700.0,
+     "first_at": 1795745400.0,
+     "why": "weak: 24-hour move +0.68%: not up 1.25%",
+     "at_iso": "2026-11-27T02:15:00+00:00",
+     "chg24": 0.6789189900052506
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1715.3,
+     "at": 1795745700.0,
+     "first_at": 1795745400.0,
+     "why": "weak: 24-hour move +0.80%: not up 1.25%",
+     "at_iso": "2026-11-27T02:15:00+00:00",
+     "chg24": 0.7992007992007943
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95624,
+     "at": 1795745700.0,
+     "first_at": 1795745400.0,
+     "why": "weak: 24-hour move +0.16%: not up 1.75%",
+     "at_iso": "2026-11-27T02:15:00+00:00",
+     "chg24": 0.16445473304911307
+    },
+    {
+     "key": "BTC",
+     "level": 61000,
+     "up": false,
+     "price": 60122.0,
+     "at": 1795790400.0,
+     "first_at": 1795790100.0,
+     "why": "weak: 24-hour move -0.99%: not down 1.25%",
+     "at_iso": "2026-11-27T14:40:00+00:00",
+     "chg24": -0.9864791423066177
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95139,
+     "at": 1795977000.0,
+     "first_at": 1795976940.0,
+     "why": "weak: 24-hour move +1.57%: not up 1.75%",
+     "at_iso": "2026-11-29T18:30:00+00:00",
+     "chg24": 1.5704402784302074
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94771,
+     "at": 1795977480.0,
+     "first_at": 1795977420.0,
+     "why": "weak: 24-hour move +1.08%: not down 1.75%",
+     "at_iso": "2026-11-29T18:38:00+00:00",
+     "chg24": 1.0782849829351626
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58901.0,
+     "at": 1795994040.0,
+     "first_at": 1795993980.0,
+     "why": "weak: 24-hour move -0.85%: not down 1.25%",
+     "at_iso": "2026-11-29T23:14:00+00:00",
+     "chg24": -0.8517514770986612
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": false,
+     "price": 69.926,
+     "at": 1795994100.0,
+     "first_at": 1795994040.0,
+     "why": "weak: 24-hour move -1.02%: not down 1.75%",
+     "at_iso": "2026-11-29T23:15:00+00:00",
+     "chg24": -1.0177648807417339
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.11,
+     "at": 1795994280.0,
+     "first_at": 1795994220.0,
+     "why": "weak: 24-hour move -0.79%: not up 1.75%",
+     "at_iso": "2026-11-29T23:18:00+00:00",
+     "chg24": -0.7910116175409265
+    }
+   ]
+  },
+  {
+   "summary": {
+    "name": "With perps (TERMINAL_LEVELS_PERPS=on)",
+    "markets": [
+     "BTC",
+     "ETH",
+     "SOL",
+     "XRP",
+     "GOLD",
+     "SILVER",
+     "WTI",
+     "BRENT",
+     "SPX",
+     "NVDA",
+     "TSLA",
+     "AAPL",
+     "MSFT",
+     "META",
+     "GOOGL",
+     "AMZN",
+     "AMD",
+     "COIN",
+     "MSTR"
+    ],
+    "posts": 64,
+    "posts_per_day": 9.14,
+    "by_day": {
+     "2026-11-24": 15,
+     "2026-11-25": 12,
+     "2026-11-26": 5,
+     "2026-11-27": 17,
+     "2026-11-28": 1,
+     "2026-11-29": 3,
+     "2026-11-30": 11
+    },
+    "confirmed_crosses": 450,
+    "first_readings_not_held": 200,
+    "blocked": {
+     "same level within 12 h": 191,
+     "daily cap": 79,
+     "sideways (24-hour move too small)": 58
+    },
+    "cancelled_in_hold": 21,
+    "weak_rode_along": 23,
+    "bundles": 11,
+    "pairs": 10,
+    "wg_level_lines_on_these_markets": 9,
+    "wg_matched": 5,
+    "wg_exact": 3,
+    "wg_minutes": [
+     11.6,
+     -23.4,
+     -10.0,
+     -10.0,
+     -30.5
+    ],
+    "noisy": [
+     {
+      "first": "JUST IN: Markets are dumping",
+      "first_at": "2026-11-24T16:15:00+00:00",
+      "then": "JUST IN: Brent crude perp reclaims $88",
+      "then_at": "2026-11-24T17:40:00+00:00",
+      "hours": 1.4
+     },
+     {
+      "first": "JUST IN: Markets are dumping",
+      "first_at": "2026-11-25T14:45:00+00:00",
+      "then": "JUST IN: Markets are rallying",
+      "then_at": "2026-11-25T19:35:00+00:00",
+      "hours": 4.8
+     },
+     {
+      "first": "JUST IN: Markets are dumping",
+      "first_at": "2026-11-25T14:45:00+00:00",
+      "then": "JUST IN: Markets are rallying",
+      "then_at": "2026-11-25T19:35:00+00:00",
+      "hours": 4.8
+     },
+     {
+      "first": "JUST IN: Markets are dumping",
+      "first_at": "2026-11-25T14:45:00+00:00",
+      "then": "JUST IN: Markets are rallying",
+      "then_at": "2026-11-25T17:35:00+00:00",
+      "hours": 2.8
+     },
+     {
+      "first": "JUST IN: Markets are dumping",
+      "first_at": "2026-11-25T14:45:00+00:00",
+      "then": "JUST IN: Markets are rallying",
+      "then_at": "2026-11-25T17:35:00+00:00",
+      "hours": 2.8
+     },
+     {
+      "first": "JUST IN: Markets are dumping",
+      "first_at": "2026-11-25T14:45:00+00:00",
+      "then": "JUST IN: Markets are rallying",
+      "then_at": "2026-11-25T19:35:00+00:00",
+      "hours": 4.8
+     },
+     {
+      "first": "JUST IN: Markets are dumping",
+      "first_at": "2026-11-25T15:00:00+00:00",
+      "then": "JUST IN: Markets are rallying",
+      "then_at": "2026-11-25T19:35:00+00:00",
+      "hours": 4.6
+     },
+     {
+      "first": "JUST IN: Stocks are rallying",
+      "first_at": "2026-11-30T14:41:00+00:00",
+      "then": "JUST IN: Tesla perp falls under $410 again as Strategy (MSTR) perp falls under $80 again",
+      "then_at": "2026-11-30T15:21:00+00:00",
+      "hours": 0.7
+     }
+    ]
+   },
+   "posts": [
+    {
+     "at": "2026-11-24T00:35:00+00:00",
+     "ts": 1795480500.0,
+     "text": "JUST IN: Gold perp reclaims $3,640\n\nUp 2.0% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp reclaims $3,640",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3640,
+       "up": true,
+       "price": 3646.6,
+       "chg24": 2.006,
+       "phrase": "Gold perp reclaims $3,640",
+       "crossed_at": 1795480200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T01:35:00+00:00",
+     "ts": 1795484100.0,
+     "text": "JUST IN: XRP reclaims $0.95\n\nUp 3.7% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: XRP reclaims $0.95",
+     "items": [
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": true,
+       "price": 0.95281,
+       "chg24": 3.686,
+       "phrase": "XRP reclaims $0.95",
+       "crossed_at": 1795483800.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T01:35:00+00:00",
+     "ts": 1795484100.0,
+     "text": "JUST IN: Gold perp reclaims $3,660\n\nUp 1.4% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp reclaims $3,660",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3660,
+       "up": true,
+       "price": 3666.7,
+       "chg24": 1.357,
+       "phrase": "Gold perp reclaims $3,660",
+       "crossed_at": 1795483800.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T02:45:00+00:00",
+     "ts": 1795488300.0,
+     "text": "JUST IN: Markets are dumping\n\nBitcoin falls under $61,000 again\nEther falls under $1,700 again\nWTI crude perp crashes under $80\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are dumping",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 61000,
+       "up": false,
+       "price": 60644.0,
+       "chg24": -0.097,
+       "phrase": "Bitcoin falls under $61,000 again",
+       "crossed_at": 1795487100.0
+      },
+      {
+       "key": "ETH",
+       "level": 1700,
+       "up": false,
+       "price": 1696.7,
+       "chg24": -0.487,
+       "phrase": "Ether falls under $1,700 again",
+       "crossed_at": 1795487400.0
+      },
+      {
+       "key": "WTI",
+       "level": 80,
+       "up": false,
+       "price": 79.913,
+       "chg24": -3.777,
+       "phrase": "WTI crude perp crashes under $80",
+       "crossed_at": 1795488000.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T03:20:00+00:00",
+     "ts": 1795490400.0,
+     "text": "JUST IN: Bitcoin falls under $60,000 again\n\nDown 2.5% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $60,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59605.0,
+       "chg24": -2.498,
+       "phrase": "Bitcoin falls under $60,000 again",
+       "crossed_at": 1795490100.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T05:35:00+00:00",
+     "ts": 1795498500.0,
+     "text": "JUST IN: Brent crude perp crashes under $86 for the first time since August 27\n\nDown 4.8% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: Brent crude perp crashes under $86 for the first time since August 27",
+     "items": [
+      {
+       "key": "BRENT",
+       "level": 86,
+       "up": false,
+       "price": 85.858,
+       "chg24": -4.816,
+       "phrase": "Brent crude perp crashes under $86 for the first time since August 27",
+       "crossed_at": 1795498200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T08:40:00+00:00",
+     "ts": 1795509600.0,
+     "text": "JUST IN: Gold perp falls under $3,620 again as Silver perp falls under $42 again\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp falls under $3,620 again as Silver perp falls under $42 again",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3620,
+       "up": false,
+       "price": 3614.6,
+       "chg24": 0.025,
+       "phrase": "Gold perp falls under $3,620 again",
+       "crossed_at": 1795509300.0
+      },
+      {
+       "key": "SILVER",
+       "level": 42,
+       "up": false,
+       "price": 41.912,
+       "chg24": -1.27,
+       "phrase": "Silver perp falls under $42 again",
+       "crossed_at": 1795509300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T13:40:00+00:00",
+     "ts": 1795527600.0,
+     "text": "JUST IN: Solana falls under $70 again\n\nDown 3.5% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Solana falls under $70 again",
+     "items": [
+      {
+       "key": "SOL",
+       "level": 70,
+       "up": false,
+       "price": 69.832,
+       "chg24": -3.514,
+       "phrase": "Solana falls under $70 again",
+       "crossed_at": 1795527300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T14:50:00+00:00",
+     "ts": 1795531800.0,
+     "text": "JUST IN: Apple perp reclaims $350\n\nUp 1.5% in 24 hours.\nIt tracks Apple shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: Apple perp reclaims $350",
+     "items": [
+      {
+       "key": "AAPL",
+       "level": 350,
+       "up": true,
+       "price": 352.14,
+       "chg24": 1.505,
+       "phrase": "Apple perp reclaims $350",
+       "crossed_at": 1795531500.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T15:25:00+00:00",
+     "ts": 1795533900.0,
+     "text": "JUST IN: Bitcoin crashes under $60,000 again\n\nDown 5.6% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin crashes under $60,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59583.0,
+       "chg24": -5.631,
+       "phrase": "Bitcoin crashes under $60,000 again",
+       "crossed_at": 1795533600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T15:25:00+00:00",
+     "ts": 1795533900.0,
+     "text": "JUST IN: Coinbase perp falls under $105 again\n\nDown 5.4% in 24 hours.\nIt tracks Coinbase shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: Coinbase perp falls under $105 again",
+     "items": [
+      {
+       "key": "COIN",
+       "level": 105,
+       "up": false,
+       "price": 103.7,
+       "chg24": -5.409,
+       "phrase": "Coinbase perp falls under $105 again",
+       "crossed_at": 1795533600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T15:40:00+00:00",
+     "ts": 1795534800.0,
+     "text": "JUST IN: Markets are dumping\n\nWTI crude perp falls under $81 again\nNvidia perp crashes under $155 again\nTesla perp falls under $380 again\nAMD perp crashes under $410\nStrategy (MSTR) perp crashes under $80 again\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are dumping",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 81,
+       "up": false,
+       "price": 80.658,
+       "chg24": -0.041,
+       "phrase": "WTI crude perp falls under $81 again",
+       "crossed_at": 1795534200.0
+      },
+      {
+       "key": "NVDA",
+       "level": 155,
+       "up": false,
+       "price": 152.98,
+       "chg24": -10.207,
+       "phrase": "Nvidia perp crashes under $155 again",
+       "crossed_at": 1795533900.0
+      },
+      {
+       "key": "TSLA",
+       "level": 380,
+       "up": false,
+       "price": 377.17,
+       "chg24": -3.734,
+       "phrase": "Tesla perp falls under $380 again",
+       "crossed_at": 1795534200.0
+      },
+      {
+       "key": "AMD",
+       "level": 410,
+       "up": false,
+       "price": 406.56,
+       "chg24": -11.928,
+       "phrase": "AMD perp crashes under $410",
+       "crossed_at": 1795533900.0
+      },
+      {
+       "key": "MSTR",
+       "level": 80,
+       "up": false,
+       "price": 79.782,
+       "chg24": -9.685,
+       "phrase": "Strategy (MSTR) perp crashes under $80 again",
+       "crossed_at": 1795533900.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T16:15:00+00:00",
+     "ts": 1795536900.0,
+     "text": "JUST IN: Markets are dumping\n\nSilver perp crashes under $41 again\nWTI crude perp falls under $80 again\nBrent crude perp falls under $87 again\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are dumping",
+     "items": [
+      {
+       "key": "SILVER",
+       "level": 41,
+       "up": false,
+       "price": 40.823,
+       "chg24": -6.257,
+       "phrase": "Silver perp crashes under $41 again",
+       "crossed_at": 1795536600.0
+      },
+      {
+       "key": "WTI",
+       "level": 80,
+       "up": false,
+       "price": 79.644,
+       "chg24": -0.446,
+       "phrase": "WTI crude perp falls under $80 again",
+       "crossed_at": 1795535700.0
+      },
+      {
+       "key": "BRENT",
+       "level": 87,
+       "up": false,
+       "price": 86.377,
+       "chg24": 0.225,
+       "phrase": "Brent crude perp falls under $87 again",
+       "crossed_at": 1795535700.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T16:30:00+00:00",
+     "ts": 1795537800.0,
+     "text": "JUST IN: AMD perp crashes under $400\n\nDown 13.9% in 24 hours.\nIt tracks AMD shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: AMD perp crashes under $400",
+     "items": [
+      {
+       "key": "AMD",
+       "level": 400,
+       "up": false,
+       "price": 396.61,
+       "chg24": -13.882,
+       "phrase": "AMD perp crashes under $400",
+       "crossed_at": 1795537200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-24T17:40:00+00:00",
+     "ts": 1795542000.0,
+     "text": "JUST IN: Brent crude perp reclaims $88\n\nUp 1.0% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: Brent crude perp reclaims $88",
+     "items": [
+      {
+       "key": "BRENT",
+       "level": 88,
+       "up": true,
+       "price": 88.148,
+       "chg24": 1.007,
+       "phrase": "Brent crude perp reclaims $88",
+       "crossed_at": 1795541700.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T05:55:00+00:00",
+     "ts": 1795586100.0,
+     "text": "JUST IN: Gold perp crashes under $3,540 again\n\nDown 2.9% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp crashes under $3,540 again",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3540,
+       "up": false,
+       "price": 3526.8,
+       "chg24": -2.913,
+       "phrase": "Gold perp crashes under $3,540 again",
+       "crossed_at": 1795585800.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T06:15:00+00:00",
+     "ts": 1795587300.0,
+     "text": "JUST IN: WTI crude perp reclaims $81\n\nUp 1.8% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: WTI crude perp reclaims $81",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 81,
+       "up": true,
+       "price": 81.101,
+       "chg24": 1.797,
+       "phrase": "WTI crude perp reclaims $81",
+       "crossed_at": 1795587000.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T07:50:00+00:00",
+     "ts": 1795593000.0,
+     "text": "JUST IN: Bitcoin falls under $59,000 again\n\nDown 2.8% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $59,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 59000,
+       "up": false,
+       "price": 58762.0,
+       "chg24": -2.765,
+       "phrase": "Bitcoin falls under $59,000 again",
+       "crossed_at": 1795592700.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T09:05:00+00:00",
+     "ts": 1795597500.0,
+     "text": "JUST IN: Brent crude perp reclaims $88\n\nUp 2.5% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: Brent crude perp reclaims $88",
+     "items": [
+      {
+       "key": "BRENT",
+       "level": 88,
+       "up": true,
+       "price": 88.512,
+       "chg24": 2.509,
+       "phrase": "Brent crude perp reclaims $88",
+       "crossed_at": 1795597200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T11:50:00+00:00",
+     "ts": 1795607400.0,
+     "text": "JUST IN: Gold perp crashes under $3,520 as Silver perp crashes under $40\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp crashes under $3,520 as Silver perp crashes under $40",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3520,
+       "up": false,
+       "price": 3512.8,
+       "chg24": -3.383,
+       "phrase": "Gold perp crashes under $3,520",
+       "crossed_at": 1795607100.0
+      },
+      {
+       "key": "SILVER",
+       "level": 40,
+       "up": false,
+       "price": 39.834,
+       "chg24": -6.045,
+       "phrase": "Silver perp crashes under $40",
+       "crossed_at": 1795607100.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T13:50:00+00:00",
+     "ts": 1795614600.0,
+     "text": "JUST IN: Gold perp crashes under $3,500 again\n\nDown 3.9% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp crashes under $3,500 again",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3500,
+       "up": false,
+       "price": 3477.8,
+       "chg24": -3.864,
+       "phrase": "Gold perp crashes under $3,500 again",
+       "crossed_at": 1795614300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T14:05:00+00:00",
+     "ts": 1795615500.0,
+     "text": "JUST IN: XRP falls under $0.90 again\n\nDown 2.6% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: XRP falls under $0.90 again",
+     "items": [
+      {
+       "key": "XRP",
+       "level": 0.9,
+       "up": false,
+       "price": 0.89765,
+       "chg24": -2.63,
+       "phrase": "XRP falls under $0.90 again",
+       "crossed_at": 1795614600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T14:45:00+00:00",
+     "ts": 1795617900.0,
+     "text": "JUST IN: Markets are dumping\n\nBitcoin falls under $58,000 again\nS&P 500 perp crashes under 7,100 again\nNvidia perp crashes under $150 again\nTesla perp crashes under $370 again\nMicrosoft perp falls under $490 again\nMeta perp falls under $580 again\nAlphabet perp crashes under $270 again\nAmazon perp crashes under $250 again\nAMD perp crashes under $400\nCoinbase perp crashes under $100 again\nStrategy (MSTR) perp crashes under $75 again\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are dumping",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 58000,
+       "up": false,
+       "price": 57793.0,
+       "chg24": -4.115,
+       "phrase": "Bitcoin falls under $58,000 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "SPX",
+       "level": 7100,
+       "up": false,
+       "price": 7004.1,
+       "chg24": -2.213,
+       "phrase": "S&P 500 perp crashes under 7,100 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "NVDA",
+       "level": 150,
+       "up": false,
+       "price": 142.55,
+       "chg24": -7.878,
+       "phrase": "Nvidia perp crashes under $150 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "TSLA",
+       "level": 370,
+       "up": false,
+       "price": 362.39,
+       "chg24": -6.211,
+       "phrase": "Tesla perp crashes under $370 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "MSFT",
+       "level": 490,
+       "up": false,
+       "price": 480.66,
+       "chg24": -2.016,
+       "phrase": "Microsoft perp falls under $490 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "META",
+       "level": 580,
+       "up": false,
+       "price": 573.63,
+       "chg24": -3.155,
+       "phrase": "Meta perp falls under $580 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "GOOGL",
+       "level": 270,
+       "up": false,
+       "price": 264.32,
+       "chg24": -4.681,
+       "phrase": "Alphabet perp crashes under $270 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "AMZN",
+       "level": 250,
+       "up": false,
+       "price": 239.79,
+       "chg24": -4.789,
+       "phrase": "Amazon perp crashes under $250 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "AMD",
+       "level": 400,
+       "up": false,
+       "price": 376.28,
+       "chg24": -7.398,
+       "phrase": "AMD perp crashes under $400",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "COIN",
+       "level": 100,
+       "up": false,
+       "price": 96.934,
+       "chg24": -8.198,
+       "phrase": "Coinbase perp crashes under $100 again",
+       "crossed_at": 1795617600.0
+      },
+      {
+       "key": "MSTR",
+       "level": 75,
+       "up": false,
+       "price": 72.094,
+       "chg24": -11.958,
+       "phrase": "Strategy (MSTR) perp crashes under $75 again",
+       "crossed_at": 1795617600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T15:00:00+00:00",
+     "ts": 1795618800.0,
+     "text": "JUST IN: Markets are dumping\n\nSilver perp crashes under $39\nTesla perp crashes under $360 again\nApple perp falls under $350 again\nMicrosoft perp falls under $480 for the first time since August 22\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are dumping",
+     "items": [
+      {
+       "key": "SILVER",
+       "level": 39,
+       "up": false,
+       "price": 38.69,
+       "chg24": -8.66,
+       "phrase": "Silver perp crashes under $39",
+       "crossed_at": 1795617900.0
+      },
+      {
+       "key": "TSLA",
+       "level": 360,
+       "up": false,
+       "price": 359.58,
+       "chg24": -7.052,
+       "phrase": "Tesla perp crashes under $360 again",
+       "crossed_at": 1795618200.0
+      },
+      {
+       "key": "AAPL",
+       "level": 350,
+       "up": false,
+       "price": 347.8,
+       "chg24": -1.232,
+       "phrase": "Apple perp falls under $350 again",
+       "crossed_at": 1795617900.0
+      },
+      {
+       "key": "MSFT",
+       "level": 480,
+       "up": false,
+       "price": 478.42,
+       "chg24": -3.077,
+       "phrase": "Microsoft perp falls under $480 for the first time since August 22",
+       "crossed_at": 1795618200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T17:35:00+00:00",
+     "ts": 1795628100.0,
+     "text": "JUST IN: Markets are rallying\n\nBrent crude perp reclaims $90\nAmazon perp reclaims $240\nAMD perp reclaims $380\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are rallying",
+     "items": [
+      {
+       "key": "BRENT",
+       "level": 90,
+       "up": true,
+       "price": 90.211,
+       "chg24": 2.353,
+       "phrase": "Brent crude perp reclaims $90",
+       "crossed_at": 1795627800.0
+      },
+      {
+       "key": "AMZN",
+       "level": 240,
+       "up": true,
+       "price": 241.3,
+       "chg24": -4.014,
+       "phrase": "Amazon perp reclaims $240",
+       "crossed_at": 1795626300.0
+      },
+      {
+       "key": "AMD",
+       "level": 380,
+       "up": true,
+       "price": 385.34,
+       "chg24": -5.904,
+       "phrase": "AMD perp reclaims $380",
+       "crossed_at": 1795626600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T19:35:00+00:00",
+     "ts": 1795635300.0,
+     "text": "JUST IN: Markets are rallying\n\nBitcoin reclaims $60,000\nSolana reclaims $70\nTesla perp reclaims $380\nAmazon perp reclaims $245\nStrategy (MSTR) perp reclaims $80\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are rallying",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": true,
+       "price": 60251.0,
+       "chg24": 0.613,
+       "phrase": "Bitcoin reclaims $60,000",
+       "crossed_at": 1795634700.0
+      },
+      {
+       "key": "SOL",
+       "level": 70,
+       "up": true,
+       "price": 70.113,
+       "chg24": 1.078,
+       "phrase": "Solana reclaims $70",
+       "crossed_at": 1795634100.0
+      },
+      {
+       "key": "TSLA",
+       "level": 380,
+       "up": true,
+       "price": 382.25,
+       "chg24": -0.36,
+       "phrase": "Tesla perp reclaims $380",
+       "crossed_at": 1795633800.0
+      },
+      {
+       "key": "AMZN",
+       "level": 245,
+       "up": true,
+       "price": 245.87,
+       "chg24": -2.398,
+       "phrase": "Amazon perp reclaims $245",
+       "crossed_at": 1795632600.0
+      },
+      {
+       "key": "MSTR",
+       "level": 80,
+       "up": true,
+       "price": 80.806,
+       "chg24": 2.616,
+       "phrase": "Strategy (MSTR) perp reclaims $80",
+       "crossed_at": 1795635000.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-25T21:10:00+00:00",
+     "ts": 1795641000.0,
+     "text": "JUST IN: WTI crude perp breaks above $84\n\nUp 3.3% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: WTI crude perp breaks above $84",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 84,
+       "up": true,
+       "price": 84.087,
+       "chg24": 3.252,
+       "phrase": "WTI crude perp breaks above $84",
+       "crossed_at": 1795640700.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-26T00:25:00+00:00",
+     "ts": 1795652700.0,
+     "text": "JUST IN: Ether reclaims $1,700\n\nUp 2.4% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Ether reclaims $1,700",
+     "items": [
+      {
+       "key": "ETH",
+       "level": 1700,
+       "up": true,
+       "price": 1710.6,
+       "chg24": 2.388,
+       "phrase": "Ether reclaims $1,700",
+       "crossed_at": 1795652400.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-26T02:05:00+00:00",
+     "ts": 1795658700.0,
+     "text": "JUST IN: XRP reclaims $0.95\n\nUp 4.2% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: XRP reclaims $0.95",
+     "items": [
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": true,
+       "price": 0.95203,
+       "chg24": 4.245,
+       "phrase": "XRP reclaims $0.95",
+       "crossed_at": 1795658400.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-26T02:50:00+00:00",
+     "ts": 1795661400.0,
+     "text": "JUST IN: Silver perp reclaims $42\n\nUp 3.1% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Silver perp reclaims $42",
+     "items": [
+      {
+       "key": "SILVER",
+       "level": 42,
+       "up": true,
+       "price": 42.176,
+       "chg24": 3.079,
+       "phrase": "Silver perp reclaims $42",
+       "crossed_at": 1795661100.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-26T04:00:00+00:00",
+     "ts": 1795665600.0,
+     "text": "JUST IN: Brent crude perp breaks above $91\n\nUp 4.2% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: Brent crude perp breaks above $91",
+     "items": [
+      {
+       "key": "BRENT",
+       "level": 91,
+       "up": true,
+       "price": 91.134,
+       "chg24": 4.167,
+       "phrase": "Brent crude perp breaks above $91",
+       "crossed_at": 1795665300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-26T10:55:00+00:00",
+     "ts": 1795690500.0,
+     "text": "JUST IN: WTI crude perp reclaims $84\n\nUp 3.8% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: WTI crude perp reclaims $84",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 84,
+       "up": true,
+       "price": 84.17,
+       "chg24": 3.793,
+       "phrase": "WTI crude perp reclaims $84",
+       "crossed_at": 1795690200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T00:40:00+00:00",
+     "ts": 1795740000.0,
+     "text": "JUST IN: WTI crude perp breaks above $85\n\nUp 1.5% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: WTI crude perp breaks above $85",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 85,
+       "up": true,
+       "price": 85.293,
+       "chg24": 1.509,
+       "phrase": "WTI crude perp breaks above $85",
+       "crossed_at": 1795739700.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T01:15:00+00:00",
+     "ts": 1795742100.0,
+     "text": "JUST IN: Brent crude perp breaks above $92\n\nUp 1.3% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: Brent crude perp breaks above $92",
+     "items": [
+      {
+       "key": "BRENT",
+       "level": 92,
+       "up": true,
+       "price": 92.228,
+       "chg24": 1.304,
+       "phrase": "Brent crude perp breaks above $92",
+       "crossed_at": 1795741800.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T02:00:00+00:00",
+     "ts": 1795744800.0,
+     "text": "JUST IN: Silver perp reclaims $42\n\nUp 2.8% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Silver perp reclaims $42",
+     "items": [
+      {
+       "key": "SILVER",
+       "level": 42,
+       "up": true,
+       "price": 42.293,
+       "chg24": 2.828,
+       "phrase": "Silver perp reclaims $42",
+       "crossed_at": 1795744500.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T02:15:00+00:00",
+     "ts": 1795745700.0,
+     "text": "JUST IN: Gold perp reclaims $3,580\n\nUp 0.9% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp reclaims $3,580",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3580,
+       "up": true,
+       "price": 3603.9,
+       "chg24": 0.862,
+       "phrase": "Gold perp reclaims $3,580",
+       "crossed_at": 1795745100.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T02:40:00+00:00",
+     "ts": 1795747200.0,
+     "text": "JUST IN: Markets are rallying\n\nBitcoin reclaims $61,000\nEther reclaims $1,700\nXRP reclaims $0.95\nSilver perp reclaims $43\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Markets are rallying",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 61000,
+       "up": true,
+       "price": 61245.0,
+       "chg24": 0.679,
+       "phrase": "Bitcoin reclaims $61,000",
+       "crossed_at": 1795745700.0
+      },
+      {
+       "key": "ETH",
+       "level": 1700,
+       "up": true,
+       "price": 1715.3,
+       "chg24": 0.799,
+       "phrase": "Ether reclaims $1,700",
+       "crossed_at": 1795745700.0
+      },
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": true,
+       "price": 0.95624,
+       "chg24": 0.164,
+       "phrase": "XRP reclaims $0.95",
+       "crossed_at": 1795745700.0
+      },
+      {
+       "key": "SILVER",
+       "level": 43,
+       "up": true,
+       "price": 43.65,
+       "chg24": 4.057,
+       "phrase": "Silver perp reclaims $43",
+       "crossed_at": 1795746900.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T02:55:00+00:00",
+     "ts": 1795748100.0,
+     "text": "JUST IN: Gold perp reclaims $3,620\n\nUp 0.8% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp reclaims $3,620",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3620,
+       "up": true,
+       "price": 3630.0,
+       "chg24": 0.777,
+       "phrase": "Gold perp reclaims $3,620",
+       "crossed_at": 1795747200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T05:30:00+00:00",
+     "ts": 1795757400.0,
+     "text": "JUST IN: WTI crude perp breaks above $86\n\nUp 2.2% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: WTI crude perp breaks above $86",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 86,
+       "up": true,
+       "price": 86.262,
+       "chg24": 2.207,
+       "phrase": "WTI crude perp breaks above $86",
+       "crossed_at": 1795757100.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T05:45:00+00:00",
+     "ts": 1795758300.0,
+     "text": "JUST IN: Gold perp reclaims $3,640\n\nUp 1.6% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp reclaims $3,640",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3640,
+       "up": true,
+       "price": 3655.5,
+       "chg24": 1.556,
+       "phrase": "Gold perp reclaims $3,640",
+       "crossed_at": 1795757400.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T06:25:00+00:00",
+     "ts": 1795760700.0,
+     "text": "JUST IN: Silver perp breaks above $44\n\nUp 6.7% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Silver perp breaks above $44",
+     "items": [
+      {
+       "key": "SILVER",
+       "level": 44,
+       "up": true,
+       "price": 44.157,
+       "chg24": 6.726,
+       "phrase": "Silver perp breaks above $44",
+       "crossed_at": 1795760400.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T14:41:00+00:00",
+     "ts": 1795790460.0,
+     "text": "JUST IN: Stocks are rallying\n\nS&P 500 perp reclaims 7,200\nMicrosoft perp reclaims $490\nMeta perp breaks above $620\nCoinbase perp reclaims $105\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Stocks are rallying",
+     "items": [
+      {
+       "key": "SPX",
+       "level": 7200,
+       "up": true,
+       "price": 7230.1,
+       "chg24": 0.645,
+       "phrase": "S&P 500 perp reclaims 7,200",
+       "crossed_at": 1795790400.0
+      },
+      {
+       "key": "MSFT",
+       "level": 490,
+       "up": true,
+       "price": 496.13,
+       "chg24": 1.226,
+       "phrase": "Microsoft perp reclaims $490",
+       "crossed_at": 1795790160.0
+      },
+      {
+       "key": "META",
+       "level": 620,
+       "up": true,
+       "price": 621.85,
+       "chg24": 2.677,
+       "phrase": "Meta perp breaks above $620",
+       "crossed_at": 1795790160.0
+      },
+      {
+       "key": "COIN",
+       "level": 105,
+       "up": true,
+       "price": 105.94,
+       "chg24": 2.466,
+       "phrase": "Coinbase perp reclaims $105",
+       "crossed_at": 1795790160.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T14:56:00+00:00",
+     "ts": 1795791360.0,
+     "text": "JUST IN: Tesla perp reclaims $390\n\nUp 2.5% in 24 hours.\nIt tracks Tesla shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: Tesla perp reclaims $390",
+     "items": [
+      {
+       "key": "TSLA",
+       "level": 390,
+       "up": true,
+       "price": 391.11,
+       "chg24": 2.522,
+       "phrase": "Tesla perp reclaims $390",
+       "crossed_at": 1795791000.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T15:00:00+00:00",
+     "ts": 1795791600.0,
+     "text": "JUST IN: Crypto markets are dumping\n\nBitcoin falls under $60,000 again\nEther falls under $1,700 again\nXRP falls under $0.95 again\n\n@thepricechat",
+     "headline": "JUST IN: Crypto markets are dumping",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59248.0,
+       "chg24": -2.45,
+       "phrase": "Bitcoin falls under $60,000 again",
+       "crossed_at": 1795791300.0
+      },
+      {
+       "key": "ETH",
+       "level": 1700,
+       "up": false,
+       "price": 1689.8,
+       "chg24": -0.547,
+       "phrase": "Ether falls under $1,700 again",
+       "crossed_at": 1795790700.0
+      },
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": false,
+       "price": 0.93804,
+       "chg24": -1.155,
+       "phrase": "XRP falls under $0.95 again",
+       "crossed_at": 1795791300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T15:13:00+00:00",
+     "ts": 1795792380.0,
+     "text": "JUST IN: Amazon perp reclaims $250 as Strategy (MSTR) perp reclaims $80\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Amazon perp reclaims $250 as Strategy (MSTR) perp reclaims $80",
+     "items": [
+      {
+       "key": "AMZN",
+       "level": 250,
+       "up": true,
+       "price": 250.79,
+       "chg24": 2.359,
+       "phrase": "Amazon perp reclaims $250",
+       "crossed_at": 1795792080.0
+      },
+      {
+       "key": "MSTR",
+       "level": 80,
+       "up": true,
+       "price": 81.122,
+       "chg24": 2.031,
+       "phrase": "Strategy (MSTR) perp reclaims $80",
+       "crossed_at": 1795792320.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T15:15:00+00:00",
+     "ts": 1795792500.0,
+     "text": "JUST IN: WTI crude perp falls under $84 again as Brent crude perp falls under $91 again\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: WTI crude perp falls under $84 again as Brent crude perp falls under $91 again",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 84,
+       "up": false,
+       "price": 83.747,
+       "chg24": -1.131,
+       "phrase": "WTI crude perp falls under $84 again",
+       "crossed_at": 1795792200.0
+      },
+      {
+       "key": "BRENT",
+       "level": 91,
+       "up": false,
+       "price": 90.865,
+       "chg24": -0.513,
+       "phrase": "Brent crude perp falls under $91 again",
+       "crossed_at": 1795792200.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T15:50:00+00:00",
+     "ts": 1795794600.0,
+     "text": "JUST IN: AMD perp reclaims $410\n\nUp 3.1% in 24 hours.\nIt tracks AMD shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: AMD perp reclaims $410",
+     "items": [
+      {
+       "key": "AMD",
+       "level": 410,
+       "up": true,
+       "price": 415.76,
+       "chg24": 3.09,
+       "phrase": "AMD perp reclaims $410",
+       "crossed_at": 1795794300.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T18:03:00+00:00",
+     "ts": 1795802580.0,
+     "text": "JUST IN: AMD perp reclaims $420\n\nUp 4.5% in 24 hours.\nIt tracks AMD shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: AMD perp reclaims $420",
+     "items": [
+      {
+       "key": "AMD",
+       "level": 420,
+       "up": true,
+       "price": 421.52,
+       "chg24": 4.518,
+       "phrase": "AMD perp reclaims $420",
+       "crossed_at": 1795802280.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-27T20:45:00+00:00",
+     "ts": 1795812300.0,
+     "text": "JUST IN: S&P 500 perp reclaims 7,300\n\nUp 1.8% in 24 hours.\nIt tracks the S&P 500 but isn't the official index level.\n\n@thepricechat",
+     "headline": "JUST IN: S&P 500 perp reclaims 7,300",
+     "items": [
+      {
+       "key": "SPX",
+       "level": 7300,
+       "up": true,
+       "price": 7310.6,
+       "chg24": 1.765,
+       "phrase": "S&P 500 perp reclaims 7,300",
+       "crossed_at": 1795812000.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-28T03:35:00+00:00",
+     "ts": 1795836900.0,
+     "text": "JUST IN: Bitcoin falls under $60,000 again as XRP falls under $0.95 again\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $60,000 again as XRP falls under $0.95 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": false,
+       "price": 59874.0,
+       "chg24": -2.792,
+       "phrase": "Bitcoin falls under $60,000 again",
+       "crossed_at": 1795836600.0
+      },
+      {
+       "key": "XRP",
+       "level": 0.95,
+       "up": false,
+       "price": 0.94747,
+       "chg24": -1.728,
+       "phrase": "XRP falls under $0.95 again",
+       "crossed_at": 1795836600.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-29T08:29:00+00:00",
+     "ts": 1795940940.0,
+     "text": "JUST IN: Bitcoin falls under $59,000 again as Solana falls under $70 again\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $59,000 again as Solana falls under $70 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 59000,
+       "up": false,
+       "price": 58724.0,
+       "chg24": -1.511,
+       "phrase": "Bitcoin falls under $59,000 again",
+       "crossed_at": 1795940640.0
+      },
+      {
+       "key": "SOL",
+       "level": 70,
+       "up": false,
+       "price": 69.895,
+       "chg24": -1.785,
+       "phrase": "Solana falls under $70 again",
+       "crossed_at": 1795940640.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-29T14:48:00+00:00",
+     "ts": 1795963680.0,
+     "text": "JUST IN: Bitcoin reclaims $60,000\n\nUp 1.3% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin reclaims $60,000",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 60000,
+       "up": true,
+       "price": 60090.0,
+       "chg24": 1.349,
+       "phrase": "Bitcoin reclaims $60,000",
+       "crossed_at": 1795963380.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-29T23:31:00+00:00",
+     "ts": 1795995060.0,
+     "text": "JUST IN: Gold perp breaks above $3,680 as Silver perp reclaims $44\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp breaks above $3,680 as Silver perp reclaims $44",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3680,
+       "up": true,
+       "price": 3705.6,
+       "chg24": 1.298,
+       "phrase": "Gold perp breaks above $3,680",
+       "crossed_at": 1795994760.0
+      },
+      {
+       "key": "SILVER",
+       "level": 44,
+       "up": true,
+       "price": 44.132,
+       "chg24": 0.829,
+       "phrase": "Silver perp reclaims $44",
+       "crossed_at": 1795993800.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T03:49:00+00:00",
+     "ts": 1796010540.0,
+     "text": "JUST IN: WTI crude perp reclaims $84\n\nUp 1.0% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: WTI crude perp reclaims $84",
+     "items": [
+      {
+       "key": "WTI",
+       "level": 84,
+       "up": true,
+       "price": 84.111,
+       "chg24": 0.952,
+       "phrase": "WTI crude perp reclaims $84",
+       "crossed_at": 1796010240.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T06:30:00+00:00",
+     "ts": 1796020200.0,
+     "text": "JUST IN: Brent crude perp reclaims $92\n\nUp 1.6% in 24 hours.\nIt tracks the futures market but isn't the official settlement price.\n\n@thepricechat",
+     "headline": "JUST IN: Brent crude perp reclaims $92",
+     "items": [
+      {
+       "key": "BRENT",
+       "level": 92,
+       "up": true,
+       "price": 92.215,
+       "chg24": 1.63,
+       "phrase": "Brent crude perp reclaims $92",
+       "crossed_at": 1796019900.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T13:39:00+00:00",
+     "ts": 1796045940.0,
+     "text": "JUST IN: Gold perp falls under $3,640 again\n\nDown 0.7% in 24 hours.\nIt tracks the spot price but isn't an official benchmark price.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp falls under $3,640 again",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3640,
+       "up": false,
+       "price": 3632.3,
+       "chg24": -0.705,
+       "phrase": "Gold perp falls under $3,640 again",
+       "crossed_at": 1796045640.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T14:15:00+00:00",
+     "ts": 1796048100.0,
+     "text": "JUST IN: Gold perp falls under $3,620 again as Silver perp falls under $43 again\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Gold perp falls under $3,620 again as Silver perp falls under $43 again",
+     "items": [
+      {
+       "key": "GOLD",
+       "level": 3620,
+       "up": false,
+       "price": 3615.9,
+       "chg24": -1.154,
+       "phrase": "Gold perp falls under $3,620 again",
+       "crossed_at": 1796047860.0
+      },
+      {
+       "key": "SILVER",
+       "level": 43,
+       "up": false,
+       "price": 42.923,
+       "chg24": -1.933,
+       "phrase": "Silver perp falls under $43 again",
+       "crossed_at": 1796047800.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T14:30:00+00:00",
+     "ts": 1796049000.0,
+     "text": "JUST IN: Bitcoin falls under $59,000 again\n\nDown 1.3% in 24 hours.\n\n@thepricechat",
+     "headline": "JUST IN: Bitcoin falls under $59,000 again",
+     "items": [
+      {
+       "key": "BTC",
+       "level": 59000,
+       "up": false,
+       "price": 58844.0,
+       "chg24": -1.285,
+       "phrase": "Bitcoin falls under $59,000 again",
+       "crossed_at": 1796048220.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T14:41:00+00:00",
+     "ts": 1796049660.0,
+     "text": "JUST IN: Stocks are rallying\n\nTesla perp reclaims $400\nAlphabet perp reclaims $280\nAmazon perp reclaims $255\nAMD perp reclaims $430\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Stocks are rallying",
+     "items": [
+      {
+       "key": "TSLA",
+       "level": 400,
+       "up": true,
+       "price": 411.24,
+       "chg24": 3.135,
+       "phrase": "Tesla perp reclaims $400",
+       "crossed_at": 1796049360.0
+      },
+      {
+       "key": "GOOGL",
+       "level": 280,
+       "up": true,
+       "price": 283.19,
+       "chg24": 2.542,
+       "phrase": "Alphabet perp reclaims $280",
+       "crossed_at": 1796049360.0
+      },
+      {
+       "key": "AMZN",
+       "level": 255,
+       "up": true,
+       "price": 256.81,
+       "chg24": 0.777,
+       "phrase": "Amazon perp reclaims $255",
+       "crossed_at": 1796049360.0
+      },
+      {
+       "key": "AMD",
+       "level": 430,
+       "up": true,
+       "price": 436.62,
+       "chg24": 3.235,
+       "phrase": "AMD perp reclaims $430",
+       "crossed_at": 1796049360.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T15:21:00+00:00",
+     "ts": 1796052060.0,
+     "text": "JUST IN: Tesla perp falls under $410 again as Strategy (MSTR) perp falls under $80 again\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Tesla perp falls under $410 again as Strategy (MSTR) perp falls under $80 again",
+     "items": [
+      {
+       "key": "TSLA",
+       "level": 410,
+       "up": false,
+       "price": 409.09,
+       "chg24": 2.596,
+       "phrase": "Tesla perp falls under $410 again",
+       "crossed_at": 1796049780.0
+      },
+      {
+       "key": "MSTR",
+       "level": 80,
+       "up": false,
+       "price": 79.718,
+       "chg24": -2.496,
+       "phrase": "Strategy (MSTR) perp falls under $80 again",
+       "crossed_at": 1796051760.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T15:36:00+00:00",
+     "ts": 1796052960.0,
+     "text": "JUST IN: Coinbase perp falls under $105 again\n\nDown 2.9% in 24 hours.\nIt tracks Coinbase shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: Coinbase perp falls under $105 again",
+     "items": [
+      {
+       "key": "COIN",
+       "level": 105,
+       "up": false,
+       "price": 104.57,
+       "chg24": -2.852,
+       "phrase": "Coinbase perp falls under $105 again",
+       "crossed_at": 1796052360.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T16:27:00+00:00",
+     "ts": 1796056020.0,
+     "text": "JUST IN: Nvidia perp reclaims $150 as Alphabet perp breaks above $290\n\nPerp prices are Hyperliquid's: they track these markets but aren't official prices.\n\n@thepricechat",
+     "headline": "JUST IN: Nvidia perp reclaims $150 as Alphabet perp breaks above $290",
+     "items": [
+      {
+       "key": "NVDA",
+       "level": 150,
+       "up": true,
+       "price": 150.27,
+       "chg24": 0.22,
+       "phrase": "Nvidia perp reclaims $150",
+       "crossed_at": 1796054940.0
+      },
+      {
+       "key": "GOOGL",
+       "level": 290,
+       "up": true,
+       "price": 290.52,
+       "chg24": 5.196,
+       "phrase": "Alphabet perp breaks above $290",
+       "crossed_at": 1796055720.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T18:37:00+00:00",
+     "ts": 1796063820.0,
+     "text": "JUST IN: Microsoft perp falls under $490 again\n\nDown 1.5% in 24 hours.\nIt tracks Microsoft shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: Microsoft perp falls under $490 again",
+     "items": [
+      {
+       "key": "MSFT",
+       "level": 490,
+       "up": false,
+       "price": 488.17,
+       "chg24": -1.535,
+       "phrase": "Microsoft perp falls under $490 again",
+       "crossed_at": 1796063520.0
+      }
+     ]
+    },
+    {
+     "at": "2026-11-30T20:57:00+00:00",
+     "ts": 1796072220.0,
+     "text": "JUST IN: Amazon perp breaks above $260\n\nUp 2.5% in 24 hours.\nIt tracks Amazon shares but isn't the official stock price.\n\n@thepricechat",
+     "headline": "JUST IN: Amazon perp breaks above $260",
+     "items": [
+      {
+       "key": "AMZN",
+       "level": 260,
+       "up": true,
+       "price": 261.09,
+       "chg24": 2.457,
+       "phrase": "Amazon perp breaks above $260",
+       "crossed_at": 1796071920.0
+      }
+     ]
+    }
+   ],
+   "blocked": [
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94409,
+     "at": 1795485900.0,
+     "first_at": 1795485600.0,
+     "why": "posted this level (up) 30 min ago",
+     "at_iso": "2026-11-24T02:05:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": false,
+     "price": 3653.4,
+     "at": 1795486200.0,
+     "first_at": 1795485900.0,
+     "why": "posted this level (up) 35 min ago",
+     "at_iso": "2026-11-24T02:10:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": true,
+     "price": 80.158,
+     "at": 1795489200.0,
+     "first_at": 1795488900.0,
+     "why": "posted this level (down) 15 min ago",
+     "at_iso": "2026-11-24T03:00:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": false,
+     "price": 3633.5,
+     "at": 1795490100.0,
+     "first_at": 1795489800.0,
+     "why": "posted this level (up) 160 min ago",
+     "at_iso": "2026-11-24T03:15:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60282.0,
+     "at": 1795491300.0,
+     "first_at": 1795491000.0,
+     "why": "posted this level (down) 15 min ago",
+     "at_iso": "2026-11-24T03:35:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": false,
+     "price": 79.914,
+     "at": 1795492500.0,
+     "first_at": 1795492200.0,
+     "why": "posted this level (down) 70 min ago",
+     "at_iso": "2026-11-24T03:55:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.9513,
+     "at": 1795494300.0,
+     "first_at": 1795494000.0,
+     "why": "posted this level (up) 170 min ago",
+     "at_iso": "2026-11-24T04:25:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1702.7,
+     "at": 1795495500.0,
+     "first_at": 1795495200.0,
+     "why": "posted this level (down) 120 min ago",
+     "at_iso": "2026-11-24T04:45:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 86,
+     "up": true,
+     "price": 86.107,
+     "at": 1795498800.0,
+     "first_at": 1795498500.0,
+     "why": "posted this level (down) 5 min ago",
+     "at_iso": "2026-11-24T05:40:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94801,
+     "at": 1795502700.0,
+     "first_at": 1795502400.0,
+     "why": "posted this level (up) 310 min ago",
+     "at_iso": "2026-11-24T06:45:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1693.0,
+     "at": 1795504800.0,
+     "first_at": 1795504500.0,
+     "why": "posted this level (down) 275 min ago",
+     "at_iso": "2026-11-24T07:20:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": true,
+     "price": 80.219,
+     "at": 1795505100.0,
+     "first_at": 1795504800.0,
+     "why": "posted this level (down) 280 min ago",
+     "at_iso": "2026-11-24T07:25:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": false,
+     "price": 79.855,
+     "at": 1795508400.0,
+     "first_at": 1795508100.0,
+     "why": "posted this level (down) 335 min ago",
+     "at_iso": "2026-11-24T08:20:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3620,
+     "up": true,
+     "price": 3626.2,
+     "at": 1795509900.0,
+     "first_at": 1795509600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T08:45:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 42,
+     "up": true,
+     "price": 42.322,
+     "at": 1795509900.0,
+     "first_at": 1795509600.0,
+     "why": "posted this level (down) 5 min ago",
+     "at_iso": "2026-11-24T08:45:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59841.0,
+     "at": 1795511700.0,
+     "first_at": 1795511400.0,
+     "why": "posted this level (down) 355 min ago",
+     "at_iso": "2026-11-24T09:15:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 42,
+     "up": false,
+     "price": 41.867,
+     "at": 1795512600.0,
+     "first_at": 1795512300.0,
+     "why": "posted this level (down) 50 min ago",
+     "at_iso": "2026-11-24T09:30:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": true,
+     "price": 80.091,
+     "at": 1795513200.0,
+     "first_at": 1795512900.0,
+     "why": "posted this level (down) 415 min ago",
+     "at_iso": "2026-11-24T09:40:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60150.0,
+     "at": 1795513500.0,
+     "first_at": 1795513200.0,
+     "why": "posted this level (down) 385 min ago",
+     "at_iso": "2026-11-24T09:45:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": false,
+     "price": 79.85,
+     "at": 1795513800.0,
+     "first_at": 1795513500.0,
+     "why": "posted this level (down) 425 min ago",
+     "at_iso": "2026-11-24T09:50:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59858.0,
+     "at": 1795516200.0,
+     "first_at": 1795515900.0,
+     "why": "posted this level (down) 430 min ago",
+     "at_iso": "2026-11-24T10:30:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 42,
+     "up": true,
+     "price": 42.112,
+     "at": 1795516500.0,
+     "first_at": 1795516200.0,
+     "why": "posted this level (down) 115 min ago",
+     "at_iso": "2026-11-24T10:35:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": true,
+     "price": 80.288,
+     "at": 1795520100.0,
+     "first_at": 1795519800.0,
+     "why": "posted this level (down) 530 min ago",
+     "at_iso": "2026-11-24T11:35:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60363.0,
+     "at": 1795521300.0,
+     "first_at": 1795521000.0,
+     "why": "posted this level (down) 515 min ago",
+     "at_iso": "2026-11-24T11:55:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": true,
+     "price": 3645.6,
+     "at": 1795524600.0,
+     "first_at": 1795524300.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T12:50:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1703.9,
+     "at": 1795525500.0,
+     "first_at": 1795525200.0,
+     "why": "posted this level (down) 620 min ago",
+     "at_iso": "2026-11-24T13:05:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": false,
+     "price": 3630.8,
+     "at": 1795525800.0,
+     "first_at": 1795525500.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T13:10:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1686.4,
+     "at": 1795526100.0,
+     "first_at": 1795525800.0,
+     "why": "posted this level (down) 630 min ago",
+     "at_iso": "2026-11-24T13:15:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.152,
+     "at": 1795530600.0,
+     "first_at": 1795530300.0,
+     "why": "posted this level (down) 50 min ago",
+     "at_iso": "2026-11-24T14:30:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": false,
+     "price": 69.642,
+     "at": 1795531200.0,
+     "first_at": 1795530900.0,
+     "why": "posted this level (down) 60 min ago",
+     "at_iso": "2026-11-24T14:40:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3620,
+     "up": false,
+     "price": 3605.8,
+     "at": 1795533300.0,
+     "first_at": 1795533000.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T15:15:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 42,
+     "up": false,
+     "price": 41.715,
+     "at": 1795533300.0,
+     "first_at": 1795533000.0,
+     "why": "posted this level (down) 395 min ago",
+     "at_iso": "2026-11-24T15:15:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3600,
+     "up": false,
+     "price": 3590.8,
+     "at": 1795533900.0,
+     "first_at": 1795533600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T15:25:00+00:00"
+    },
+    {
+     "key": "TSLA",
+     "level": 380,
+     "up": true,
+     "price": 380.65,
+     "at": 1795534800.0,
+     "first_at": 1795534500.0,
+     "why": "posted this level (down) 0 min ago",
+     "at_iso": "2026-11-24T15:40:00+00:00"
+    },
+    {
+     "key": "TSLA",
+     "level": 380,
+     "up": false,
+     "price": 379.03,
+     "at": 1795535400.0,
+     "first_at": 1795535100.0,
+     "why": "posted this level (down) 10 min ago",
+     "at_iso": "2026-11-24T15:50:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3580,
+     "up": false,
+     "price": 3570.1,
+     "at": 1795536000.0,
+     "first_at": 1795535700.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T16:00:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 80,
+     "up": true,
+     "price": 80.273,
+     "at": 1795537200.0,
+     "first_at": 1795536900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T16:20:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": true,
+     "price": 41.058,
+     "at": 1795539000.0,
+     "first_at": 1795538700.0,
+     "why": "posted this level (down) 35 min ago",
+     "at_iso": "2026-11-24T16:50:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 87,
+     "up": true,
+     "price": 87.565,
+     "at": 1795539000.0,
+     "first_at": 1795538700.0,
+     "why": "posted this level (down) 35 min ago",
+     "at_iso": "2026-11-24T16:50:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 400,
+     "up": true,
+     "price": 406.02,
+     "at": 1795539000.0,
+     "first_at": 1795538700.0,
+     "why": "posted this level (down) 20 min ago",
+     "at_iso": "2026-11-24T16:50:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": false,
+     "price": 40.835,
+     "at": 1795539900.0,
+     "first_at": 1795539600.0,
+     "why": "posted this level (down) 50 min ago",
+     "at_iso": "2026-11-24T17:05:00+00:00"
+    },
+    {
+     "key": "TSLA",
+     "level": 380,
+     "up": true,
+     "price": 381.85,
+     "at": 1795540800.0,
+     "first_at": 1795540500.0,
+     "why": "posted this level (down) 100 min ago",
+     "at_iso": "2026-11-24T17:20:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 81,
+     "up": true,
+     "price": 81.261,
+     "at": 1795541100.0,
+     "first_at": 1795540800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T17:25:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 410,
+     "up": true,
+     "price": 414.01,
+     "at": 1795541700.0,
+     "first_at": 1795541400.0,
+     "why": "posted this level (down) 115 min ago",
+     "at_iso": "2026-11-24T17:35:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 88,
+     "up": false,
+     "price": 87.886,
+     "at": 1795543200.0,
+     "first_at": 1795542900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T18:00:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60165.0,
+     "at": 1795543500.0,
+     "first_at": 1795543200.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T18:05:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": true,
+     "price": 41.056,
+     "at": 1795543500.0,
+     "first_at": 1795543200.0,
+     "why": "posted this level (down) 110 min ago",
+     "at_iso": "2026-11-24T18:05:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 88,
+     "up": true,
+     "price": 88.395,
+     "at": 1795545300.0,
+     "first_at": 1795545000.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T18:35:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": false,
+     "price": 40.911,
+     "at": 1795546200.0,
+     "first_at": 1795545900.0,
+     "why": "posted this level (down) 155 min ago",
+     "at_iso": "2026-11-24T18:50:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59755.0,
+     "at": 1795547100.0,
+     "first_at": 1795546800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T19:05:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3560,
+     "up": false,
+     "price": 3552.9,
+     "at": 1795552200.0,
+     "first_at": 1795551900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T20:30:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": true,
+     "price": 41.067,
+     "at": 1795561800.0,
+     "first_at": 1795561500.0,
+     "why": "posted this level (down) 415 min ago",
+     "at_iso": "2026-11-24T23:10:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3560,
+     "up": true,
+     "price": 3565.8,
+     "at": 1795563300.0,
+     "first_at": 1795563000.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T23:35:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3560,
+     "up": false,
+     "price": 3550.5,
+     "at": 1795564500.0,
+     "first_at": 1795564200.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-24T23:55:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": false,
+     "price": 40.923,
+     "at": 1795564500.0,
+     "first_at": 1795564200.0,
+     "why": "posted this level (down) 460 min ago",
+     "at_iso": "2026-11-24T23:55:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": true,
+     "price": 41.221,
+     "at": 1795571700.0,
+     "first_at": 1795571400.0,
+     "why": "posted this level (down) 580 min ago",
+     "at_iso": "2026-11-25T01:55:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 88,
+     "up": false,
+     "price": 87.738,
+     "at": 1795572900.0,
+     "first_at": 1795572600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T02:15:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 81,
+     "up": false,
+     "price": 80.877,
+     "at": 1795573500.0,
+     "first_at": 1795573200.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T02:25:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": false,
+     "price": 40.84,
+     "at": 1795575000.0,
+     "first_at": 1795574700.0,
+     "why": "posted this level (down) 635 min ago",
+     "at_iso": "2026-11-25T02:50:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 81,
+     "up": false,
+     "price": 80.647,
+     "at": 1795588500.0,
+     "first_at": 1795588200.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T06:35:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59223.0,
+     "at": 1795596000.0,
+     "first_at": 1795595700.0,
+     "why": "posted this level (down) 50 min ago",
+     "at_iso": "2026-11-25T08:40:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 81,
+     "up": true,
+     "price": 81.705,
+     "at": 1795597200.0,
+     "first_at": 1795596900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T09:00:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58879.0,
+     "at": 1795599300.0,
+     "first_at": 1795599000.0,
+     "why": "posted this level (down) 105 min ago",
+     "at_iso": "2026-11-25T09:35:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 88,
+     "up": false,
+     "price": 87.804,
+     "at": 1795603800.0,
+     "first_at": 1795603500.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T10:50:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 88,
+     "up": true,
+     "price": 88.13,
+     "at": 1795606800.0,
+     "first_at": 1795606500.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T11:40:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 82,
+     "up": true,
+     "price": 82.111,
+     "at": 1795608900.0,
+     "first_at": 1795608600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T12:15:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3520,
+     "up": true,
+     "price": 3526.3,
+     "at": 1795610100.0,
+     "first_at": 1795609800.0,
+     "why": "posted this level (down) 45 min ago",
+     "at_iso": "2026-11-25T12:35:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 40,
+     "up": true,
+     "price": 40.119,
+     "at": 1795610400.0,
+     "first_at": 1795610100.0,
+     "why": "posted this level (down) 50 min ago",
+     "at_iso": "2026-11-25T12:40:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 89,
+     "up": true,
+     "price": 89.439,
+     "at": 1795612200.0,
+     "first_at": 1795611900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T13:10:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3520,
+     "up": false,
+     "price": 3513.7,
+     "at": 1795612500.0,
+     "first_at": 1795612200.0,
+     "why": "posted this level (down) 85 min ago",
+     "at_iso": "2026-11-25T13:15:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 40,
+     "up": false,
+     "price": 39.836,
+     "at": 1795612500.0,
+     "first_at": 1795612200.0,
+     "why": "posted this level (down) 85 min ago",
+     "at_iso": "2026-11-25T13:15:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3480,
+     "up": true,
+     "price": 3483.8,
+     "at": 1795616100.0,
+     "first_at": 1795615800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T14:15:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3480,
+     "up": false,
+     "price": 3467.1,
+     "at": 1795617300.0,
+     "first_at": 1795617000.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T14:35:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 83,
+     "up": true,
+     "price": 83.438,
+     "at": 1795618800.0,
+     "first_at": 1795618500.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:00:00+00:00"
+    },
+    {
+     "key": "TSLA",
+     "level": 360,
+     "up": true,
+     "price": 364.55,
+     "at": 1795618800.0,
+     "first_at": 1795618500.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:00:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 380,
+     "up": true,
+     "price": 387.87,
+     "at": 1795618800.0,
+     "first_at": 1795618500.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:00:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 58000,
+     "up": true,
+     "price": 58583.0,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:05:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.9,
+     "up": true,
+     "price": 0.90783,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "posted this level (down) 60 min ago",
+     "at_iso": "2026-11-25T15:05:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 39,
+     "up": true,
+     "price": 39.139,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:05:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 480,
+     "up": true,
+     "price": 484.66,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "posted this level (down) 5 min ago",
+     "at_iso": "2026-11-25T15:05:00+00:00"
+    },
+    {
+     "key": "META",
+     "level": 580,
+     "up": true,
+     "price": 582.64,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "posted this level (down) 20 min ago",
+     "at_iso": "2026-11-25T15:05:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.9,
+     "up": false,
+     "price": 0.89781,
+     "at": 1795619700.0,
+     "first_at": 1795619400.0,
+     "why": "posted this level (down) 70 min ago",
+     "at_iso": "2026-11-25T15:15:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 39,
+     "up": false,
+     "price": 38.842,
+     "at": 1795619700.0,
+     "first_at": 1795619400.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:15:00+00:00"
+    },
+    {
+     "key": "NVDA",
+     "level": 145,
+     "up": false,
+     "price": 144.59,
+     "at": 1795619700.0,
+     "first_at": 1795619400.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:15:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 58000,
+     "up": false,
+     "price": 57875.0,
+     "at": 1795620300.0,
+     "first_at": 1795620000.0,
+     "why": "posted this level (down) 40 min ago",
+     "at_iso": "2026-11-25T15:25:00+00:00"
+    },
+    {
+     "key": "META",
+     "level": 580,
+     "up": false,
+     "price": 574.66,
+     "at": 1795620300.0,
+     "first_at": 1795620000.0,
+     "why": "posted this level (down) 40 min ago",
+     "at_iso": "2026-11-25T15:25:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 380,
+     "up": false,
+     "price": 373.89,
+     "at": 1795620300.0,
+     "first_at": 1795620000.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:25:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3460,
+     "up": false,
+     "price": 3437.7,
+     "at": 1795620600.0,
+     "first_at": 1795620300.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:30:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 480,
+     "up": false,
+     "price": 479.14,
+     "at": 1795620600.0,
+     "first_at": 1795620300.0,
+     "why": "posted this level (down) 30 min ago",
+     "at_iso": "2026-11-25T15:30:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 58000,
+     "up": true,
+     "price": 58306.0,
+     "at": 1795621200.0,
+     "first_at": 1795620900.0,
+     "why": "posted this level (down) 55 min ago",
+     "at_iso": "2026-11-25T15:40:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3440,
+     "up": true,
+     "price": 3451.8,
+     "at": 1795621200.0,
+     "first_at": 1795620900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T15:40:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.9,
+     "up": true,
+     "price": 0.9059,
+     "at": 1795622100.0,
+     "first_at": 1795621800.0,
+     "why": "posted this level (down) 110 min ago",
+     "at_iso": "2026-11-25T15:55:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 480,
+     "up": true,
+     "price": 480.79,
+     "at": 1795624200.0,
+     "first_at": 1795623900.0,
+     "why": "posted this level (down) 90 min ago",
+     "at_iso": "2026-11-25T16:30:00+00:00"
+    },
+    {
+     "key": "META",
+     "level": 580,
+     "up": true,
+     "price": 585.78,
+     "at": 1795626000.0,
+     "first_at": 1795625700.0,
+     "why": "posted this level (down) 135 min ago",
+     "at_iso": "2026-11-25T17:00:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3460,
+     "up": true,
+     "price": 3476.9,
+     "at": 1795626300.0,
+     "first_at": 1795626000.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T17:05:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 39,
+     "up": true,
+     "price": 39.443,
+     "at": 1795626600.0,
+     "first_at": 1795626300.0,
+     "why": "posted this level (down) 130 min ago",
+     "at_iso": "2026-11-25T17:10:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59246.0,
+     "at": 1795626900.0,
+     "first_at": 1795626600.0,
+     "why": "posted this level (down) 565 min ago",
+     "at_iso": "2026-11-25T17:15:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3480,
+     "up": true,
+     "price": 3495.2,
+     "at": 1795626900.0,
+     "first_at": 1795626600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T17:15:00+00:00"
+    },
+    {
+     "key": "AAPL",
+     "level": 350,
+     "up": true,
+     "price": 350.57,
+     "at": 1795626900.0,
+     "first_at": 1795626600.0,
+     "why": "posted this level (down) 135 min ago",
+     "at_iso": "2026-11-25T17:15:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 75,
+     "up": true,
+     "price": 75.849,
+     "at": 1795628400.0,
+     "first_at": 1795628100.0,
+     "why": "posted this level (down) 175 min ago",
+     "at_iso": "2026-11-25T17:40:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3500,
+     "up": true,
+     "price": 3509.0,
+     "at": 1795628700.0,
+     "first_at": 1795628400.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T17:45:00+00:00"
+    },
+    {
+     "key": "SPX",
+     "level": 7100,
+     "up": true,
+     "price": 7124.9,
+     "at": 1795628700.0,
+     "first_at": 1795628400.0,
+     "why": "posted this level (down) 180 min ago",
+     "at_iso": "2026-11-25T17:45:00+00:00"
+    },
+    {
+     "key": "GOOGL",
+     "level": 270,
+     "up": true,
+     "price": 270.49,
+     "at": 1795628700.0,
+     "first_at": 1795628400.0,
+     "why": "posted this level (down) 180 min ago",
+     "at_iso": "2026-11-25T17:45:00+00:00"
+    },
+    {
+     "key": "COIN",
+     "level": 100,
+     "up": true,
+     "price": 100.76,
+     "at": 1795628700.0,
+     "first_at": 1795628400.0,
+     "why": "posted this level (down) 180 min ago",
+     "at_iso": "2026-11-25T17:45:00+00:00"
+    },
+    {
+     "key": "TSLA",
+     "level": 370,
+     "up": true,
+     "price": 372.23,
+     "at": 1795629900.0,
+     "first_at": 1795629600.0,
+     "why": "posted this level (down) 200 min ago",
+     "at_iso": "2026-11-25T18:05:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3520,
+     "up": true,
+     "price": 3531.3,
+     "at": 1795630200.0,
+     "first_at": 1795629900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T18:10:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 40,
+     "up": true,
+     "price": 40.157,
+     "at": 1795630200.0,
+     "first_at": 1795629900.0,
+     "why": "posted this level (down) 380 min ago",
+     "at_iso": "2026-11-25T18:10:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 490,
+     "up": true,
+     "price": 491.98,
+     "at": 1795632600.0,
+     "first_at": 1795632300.0,
+     "why": "posted this level (down) 245 min ago",
+     "at_iso": "2026-11-25T18:50:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3540,
+     "up": true,
+     "price": 3548.8,
+     "at": 1795632900.0,
+     "first_at": 1795632600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T18:55:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 400,
+     "up": true,
+     "price": 401.0,
+     "at": 1795632900.0,
+     "first_at": 1795632600.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-25T18:55:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": false,
+     "price": 79.606,
+     "at": 1795636200.0,
+     "first_at": 1795635900.0,
+     "why": "posted this level (up) 15 min ago",
+     "at_iso": "2026-11-25T19:50:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59919.0,
+     "at": 1795637100.0,
+     "first_at": 1795636800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T20:05:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3560,
+     "up": true,
+     "price": 3570.2,
+     "at": 1795637700.0,
+     "first_at": 1795637400.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T20:15:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 490,
+     "up": false,
+     "price": 488.65,
+     "at": 1795639200.0,
+     "first_at": 1795638900.0,
+     "why": "posted this level (down) 355 min ago",
+     "at_iso": "2026-11-25T20:40:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 400,
+     "up": false,
+     "price": 397.31,
+     "at": 1795639200.0,
+     "first_at": 1795638900.0,
+     "why": "posted this level (down) 355 min ago",
+     "at_iso": "2026-11-25T20:40:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60184.0,
+     "at": 1795640100.0,
+     "first_at": 1795639800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T20:55:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 400,
+     "up": true,
+     "price": 403.3,
+     "at": 1795640100.0,
+     "first_at": 1795639800.0,
+     "why": "posted this level (down) 370 min ago",
+     "at_iso": "2026-11-25T20:55:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3580,
+     "up": true,
+     "price": 3589.9,
+     "at": 1795647600.0,
+     "first_at": 1795643700.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T23:00:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.85,
+     "at": 1795648200.0,
+     "first_at": 1795647900.0,
+     "why": "posted this level (up) 120 min ago",
+     "at_iso": "2026-11-25T23:10:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3580,
+     "up": false,
+     "price": 3573.3,
+     "at": 1795648500.0,
+     "first_at": 1795648200.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-25T23:15:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1693.6,
+     "at": 1795654200.0,
+     "first_at": 1795653900.0,
+     "why": "posted this level (up) 25 min ago",
+     "at_iso": "2026-11-26T00:50:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.329,
+     "at": 1795655400.0,
+     "first_at": 1795655100.0,
+     "why": "posted this level (up) 240 min ago",
+     "at_iso": "2026-11-26T01:10:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1702.0,
+     "at": 1795656000.0,
+     "first_at": 1795655700.0,
+     "why": "posted this level (up) 55 min ago",
+     "at_iso": "2026-11-26T01:20:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3580,
+     "up": true,
+     "price": 3589.0,
+     "at": 1795659600.0,
+     "first_at": 1795659300.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-26T02:20:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.912,
+     "at": 1795660200.0,
+     "first_at": 1795659900.0,
+     "why": "posted this level (up) 320 min ago",
+     "at_iso": "2026-11-26T02:30:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1698.0,
+     "at": 1795662000.0,
+     "first_at": 1795661700.0,
+     "why": "posted this level (up) 155 min ago",
+     "at_iso": "2026-11-26T03:00:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 42,
+     "up": false,
+     "price": 41.784,
+     "at": 1795662600.0,
+     "first_at": 1795662300.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-26T03:10:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.256,
+     "at": 1795663500.0,
+     "first_at": 1795663200.0,
+     "why": "posted this level (up) 375 min ago",
+     "at_iso": "2026-11-26T03:25:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1702.9,
+     "at": 1795667400.0,
+     "first_at": 1795667100.0,
+     "why": "posted this level (up) 245 min ago",
+     "at_iso": "2026-11-26T04:30:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 42,
+     "up": true,
+     "price": 42.043,
+     "at": 1795671600.0,
+     "first_at": 1795671300.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-26T05:40:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1694.7,
+     "at": 1795672200.0,
+     "first_at": 1795671900.0,
+     "why": "posted this level (up) 325 min ago",
+     "at_iso": "2026-11-26T05:50:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 42,
+     "up": false,
+     "price": 41.671,
+     "at": 1795672200.0,
+     "first_at": 1795671900.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-26T05:50:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": false,
+     "price": 90.695,
+     "at": 1795674900.0,
+     "first_at": 1795674600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-26T06:35:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.7,
+     "at": 1795677900.0,
+     "first_at": 1795677600.0,
+     "why": "posted this level (up) 615 min ago",
+     "at_iso": "2026-11-26T07:25:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.187,
+     "at": 1795681200.0,
+     "first_at": 1795680900.0,
+     "why": "posted this level (up) 670 min ago",
+     "at_iso": "2026-11-26T08:20:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.817,
+     "at": 1795683000.0,
+     "first_at": 1795682700.0,
+     "why": "posted this level (up) 700 min ago",
+     "at_iso": "2026-11-26T08:50:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1703.6,
+     "at": 1795686300.0,
+     "first_at": 1795686000.0,
+     "why": "posted this level (up) 560 min ago",
+     "at_iso": "2026-11-26T09:45:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 90,
+     "up": true,
+     "price": 90.247,
+     "at": 1795687800.0,
+     "first_at": 1795687500.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-26T10:10:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1694.0,
+     "at": 1795689900.0,
+     "first_at": 1795689600.0,
+     "why": "posted this level (up) 620 min ago",
+     "at_iso": "2026-11-26T10:45:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.9485,
+     "at": 1795690200.0,
+     "first_at": 1795689900.0,
+     "why": "posted this level (up) 525 min ago",
+     "at_iso": "2026-11-26T10:50:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95288,
+     "at": 1795692300.0,
+     "first_at": 1795692000.0,
+     "why": "posted this level (up) 560 min ago",
+     "at_iso": "2026-11-26T11:25:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": true,
+     "price": 91.313,
+     "at": 1795693200.0,
+     "first_at": 1795692900.0,
+     "why": "posted this level (up) 460 min ago",
+     "at_iso": "2026-11-26T11:40:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": false,
+     "price": 90.781,
+     "at": 1795694700.0,
+     "first_at": 1795694400.0,
+     "why": "posted this level (up) 485 min ago",
+     "at_iso": "2026-11-26T12:05:00+00:00"
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1705.0,
+     "at": 1795695000.0,
+     "first_at": 1795694700.0,
+     "why": "posted this level (up) 705 min ago",
+     "at_iso": "2026-11-26T12:10:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": true,
+     "price": 91.119,
+     "at": 1795696800.0,
+     "first_at": 1795696500.0,
+     "why": "posted this level (up) 520 min ago",
+     "at_iso": "2026-11-26T12:40:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": true,
+     "price": 3665.2,
+     "at": 1795767000.0,
+     "first_at": 1795766700.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T08:10:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 86,
+     "up": false,
+     "price": 85.691,
+     "at": 1795769100.0,
+     "first_at": 1795768800.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T08:45:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3680,
+     "up": true,
+     "price": 3684.5,
+     "at": 1795770600.0,
+     "first_at": 1795770300.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T09:10:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3680,
+     "up": false,
+     "price": 3671.1,
+     "at": 1795773900.0,
+     "first_at": 1795773600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T10:05:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": false,
+     "price": 43.937,
+     "at": 1795782900.0,
+     "first_at": 1795782600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T12:35:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": false,
+     "price": 91.801,
+     "at": 1795783800.0,
+     "first_at": 1795783500.0,
+     "why": "posted this level (up) 695 min ago",
+     "at_iso": "2026-11-27T12:50:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": true,
+     "price": 44.128,
+     "at": 1795785000.0,
+     "first_at": 1795784700.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T13:10:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": false,
+     "price": 43.672,
+     "at": 1795785600.0,
+     "first_at": 1795785300.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T13:20:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": false,
+     "price": 3647.4,
+     "at": 1795785900.0,
+     "first_at": 1795785600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T13:25:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": false,
+     "price": 3626.5,
+     "at": 1795790400.0,
+     "first_at": 1795790100.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T14:40:00+00:00"
+    },
+    {
+     "key": "COIN",
+     "level": 105,
+     "up": false,
+     "price": 104.63,
+     "at": 1795791660.0,
+     "first_at": 1795791600.0,
+     "why": "posted this level (up) 20 min ago",
+     "at_iso": "2026-11-27T15:01:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 490,
+     "up": false,
+     "price": 489.2,
+     "at": 1795791840.0,
+     "first_at": 1795791780.0,
+     "why": "posted this level (up) 23 min ago",
+     "at_iso": "2026-11-27T15:04:00+00:00"
+    },
+    {
+     "key": "COIN",
+     "level": 105,
+     "up": true,
+     "price": 105.23,
+     "at": 1795791900.0,
+     "first_at": 1795791840.0,
+     "why": "posted this level (up) 24 min ago",
+     "at_iso": "2026-11-27T15:05:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 490,
+     "up": true,
+     "price": 490.69,
+     "at": 1795792140.0,
+     "first_at": 1795792080.0,
+     "why": "posted this level (up) 28 min ago",
+     "at_iso": "2026-11-27T15:09:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": true,
+     "price": 91.257,
+     "at": 1795793400.0,
+     "first_at": 1795793100.0,
+     "why": "posted this level (down) 15 min ago",
+     "at_iso": "2026-11-27T15:30:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60139.0,
+     "at": 1795794300.0,
+     "first_at": 1795794000.0,
+     "why": "posted this level (down) 45 min ago",
+     "at_iso": "2026-11-27T15:45:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95106,
+     "at": 1795794300.0,
+     "first_at": 1795794000.0,
+     "why": "posted this level (down) 45 min ago",
+     "at_iso": "2026-11-27T15:45:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": false,
+     "price": 90.87,
+     "at": 1795794600.0,
+     "first_at": 1795794300.0,
+     "why": "posted this level (down) 35 min ago",
+     "at_iso": "2026-11-27T15:50:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 490,
+     "up": false,
+     "price": 489.15,
+     "at": 1795796160.0,
+     "first_at": 1795796100.0,
+     "why": "posted this level (up) 95 min ago",
+     "at_iso": "2026-11-27T16:16:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94708,
+     "at": 1795796400.0,
+     "first_at": 1795796100.0,
+     "why": "posted this level (down) 80 min ago",
+     "at_iso": "2026-11-27T16:20:00+00:00"
+    },
+    {
+     "key": "MSFT",
+     "level": 490,
+     "up": true,
+     "price": 490.51,
+     "at": 1795797060.0,
+     "first_at": 1795797000.0,
+     "why": "posted this level (up) 110 min ago",
+     "at_iso": "2026-11-27T16:31:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 83,
+     "up": false,
+     "price": 82.891,
+     "at": 1795798800.0,
+     "first_at": 1795798500.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T17:00:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59823.0,
+     "at": 1795800300.0,
+     "first_at": 1795800000.0,
+     "why": "posted this level (down) 145 min ago",
+     "at_iso": "2026-11-27T17:25:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": true,
+     "price": 3656.2,
+     "at": 1795802700.0,
+     "first_at": 1795802400.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T18:05:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 83,
+     "up": true,
+     "price": 83.129,
+     "at": 1795806900.0,
+     "first_at": 1795806600.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-27T19:15:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.9511,
+     "at": 1795807500.0,
+     "first_at": 1795807200.0,
+     "why": "posted this level (down) 265 min ago",
+     "at_iso": "2026-11-27T19:25:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94865,
+     "at": 1795810500.0,
+     "first_at": 1795810200.0,
+     "why": "posted this level (down) 315 min ago",
+     "at_iso": "2026-11-27T20:15:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95297,
+     "at": 1795828800.0,
+     "first_at": 1795828500.0,
+     "why": "posted this level (down) 620 min ago",
+     "at_iso": "2026-11-28T01:20:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60110.0,
+     "at": 1795829100.0,
+     "first_at": 1795828800.0,
+     "why": "posted this level (down) 625 min ago",
+     "at_iso": "2026-11-28T01:25:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95149,
+     "at": 1795839600.0,
+     "first_at": 1795839300.0,
+     "why": "posted this level (down) 45 min ago",
+     "at_iso": "2026-11-28T04:20:00+00:00"
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94821,
+     "at": 1795841280.0,
+     "first_at": 1795841100.0,
+     "why": "posted this level (down) 73 min ago",
+     "at_iso": "2026-11-28T04:48:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.13,
+     "at": 1795941120.0,
+     "first_at": 1795941060.0,
+     "why": "posted this level (down) 3 min ago",
+     "at_iso": "2026-11-29T08:32:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": false,
+     "price": 69.923,
+     "at": 1795941840.0,
+     "first_at": 1795941780.0,
+     "why": "posted this level (down) 15 min ago",
+     "at_iso": "2026-11-29T08:44:00+00:00"
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.164,
+     "at": 1795952220.0,
+     "first_at": 1795952160.0,
+     "why": "posted this level (down) 188 min ago",
+     "at_iso": "2026-11-29T11:37:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59125.0,
+     "at": 1795952400.0,
+     "first_at": 1795952340.0,
+     "why": "posted this level (down) 191 min ago",
+     "at_iso": "2026-11-29T11:40:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58908.0,
+     "at": 1795954920.0,
+     "first_at": 1795954860.0,
+     "why": "posted this level (down) 233 min ago",
+     "at_iso": "2026-11-29T12:22:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59742.0,
+     "at": 1795958640.0,
+     "first_at": 1795958580.0,
+     "why": "posted this level (down) 295 min ago",
+     "at_iso": "2026-11-29T13:24:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59904.0,
+     "at": 1795963860.0,
+     "first_at": 1795963800.0,
+     "why": "posted this level (up) 3 min ago",
+     "at_iso": "2026-11-29T14:51:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60065.0,
+     "at": 1795970040.0,
+     "first_at": 1795969980.0,
+     "why": "posted this level (up) 106 min ago",
+     "at_iso": "2026-11-29T16:34:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59883.0,
+     "at": 1795972920.0,
+     "first_at": 1795972860.0,
+     "why": "posted this level (up) 154 min ago",
+     "at_iso": "2026-11-29T17:22:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60062.0,
+     "at": 1795975020.0,
+     "first_at": 1795974960.0,
+     "why": "posted this level (up) 189 min ago",
+     "at_iso": "2026-11-29T17:57:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59876.0,
+     "at": 1795986180.0,
+     "first_at": 1795986120.0,
+     "why": "posted this level (up) 375 min ago",
+     "at_iso": "2026-11-29T21:03:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59125.0,
+     "at": 1795994280.0,
+     "first_at": 1795994220.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-29T23:18:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60099.0,
+     "at": 1795997580.0,
+     "first_at": 1795997520.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T00:13:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59888.0,
+     "at": 1795998180.0,
+     "first_at": 1795998120.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T00:23:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60089.0,
+     "at": 1795999080.0,
+     "first_at": 1795999020.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T00:38:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3680,
+     "up": false,
+     "price": 3675.4,
+     "at": 1795999500.0,
+     "first_at": 1795999440.0,
+     "why": "posted this level (up) 74 min ago",
+     "at_iso": "2026-11-30T00:45:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3680,
+     "up": true,
+     "price": 3684.9,
+     "at": 1796000220.0,
+     "first_at": 1796000160.0,
+     "why": "posted this level (up) 86 min ago",
+     "at_iso": "2026-11-30T00:57:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59940.0,
+     "at": 1796002440.0,
+     "first_at": 1796002380.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T01:34:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3680,
+     "up": false,
+     "price": 3675.7,
+     "at": 1796002860.0,
+     "first_at": 1796002800.0,
+     "why": "posted this level (up) 130 min ago",
+     "at_iso": "2026-11-30T01:41:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60111.0,
+     "at": 1796003460.0,
+     "first_at": 1796003400.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T01:51:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59852.0,
+     "at": 1796003940.0,
+     "first_at": 1796003880.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T01:59:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": true,
+     "price": 60099.0,
+     "at": 1796005860.0,
+     "first_at": 1796005800.0,
+     "why": "2 level posts in 24 hours",
+     "at_iso": "2026-11-30T02:31:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": false,
+     "price": 43.921,
+     "at": 1796006040.0,
+     "first_at": 1796005980.0,
+     "why": "posted this level (up) 183 min ago",
+     "at_iso": "2026-11-30T02:34:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": true,
+     "price": 44.07,
+     "at": 1796006520.0,
+     "first_at": 1796006460.0,
+     "why": "posted this level (up) 191 min ago",
+     "at_iso": "2026-11-30T02:42:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": false,
+     "price": 43.953,
+     "at": 1796006820.0,
+     "first_at": 1796006760.0,
+     "why": "posted this level (up) 196 min ago",
+     "at_iso": "2026-11-30T02:47:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": true,
+     "price": 44.092,
+     "at": 1796007120.0,
+     "first_at": 1796007060.0,
+     "why": "posted this level (up) 201 min ago",
+     "at_iso": "2026-11-30T02:52:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": false,
+     "price": 43.928,
+     "at": 1796016720.0,
+     "first_at": 1796016660.0,
+     "why": "posted this level (up) 361 min ago",
+     "at_iso": "2026-11-30T05:32:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": true,
+     "price": 44.07,
+     "at": 1796016900.0,
+     "first_at": 1796016840.0,
+     "why": "posted this level (up) 364 min ago",
+     "at_iso": "2026-11-30T05:35:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": false,
+     "price": 91.907,
+     "at": 1796021940.0,
+     "first_at": 1796021880.0,
+     "why": "posted this level (up) 29 min ago",
+     "at_iso": "2026-11-30T06:59:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": true,
+     "price": 92.225,
+     "at": 1796022180.0,
+     "first_at": 1796022120.0,
+     "why": "posted this level (up) 33 min ago",
+     "at_iso": "2026-11-30T07:03:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": false,
+     "price": 91.877,
+     "at": 1796023140.0,
+     "first_at": 1796023080.0,
+     "why": "posted this level (up) 49 min ago",
+     "at_iso": "2026-11-30T07:19:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.864,
+     "at": 1796023740.0,
+     "first_at": 1796023680.0,
+     "why": "posted this level (up) 220 min ago",
+     "at_iso": "2026-11-30T07:29:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.142,
+     "at": 1796025360.0,
+     "first_at": 1796025300.0,
+     "why": "posted this level (up) 247 min ago",
+     "at_iso": "2026-11-30T07:56:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.859,
+     "at": 1796025720.0,
+     "first_at": 1796025660.0,
+     "why": "posted this level (up) 253 min ago",
+     "at_iso": "2026-11-30T08:02:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": false,
+     "price": 43.947,
+     "at": 1796028120.0,
+     "first_at": 1796028060.0,
+     "why": "posted this level (up) 551 min ago",
+     "at_iso": "2026-11-30T08:42:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.292,
+     "at": 1796031180.0,
+     "first_at": 1796031120.0,
+     "why": "posted this level (up) 344 min ago",
+     "at_iso": "2026-11-30T09:33:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": true,
+     "price": 92.221,
+     "at": 1796031240.0,
+     "first_at": 1796031180.0,
+     "why": "posted this level (up) 184 min ago",
+     "at_iso": "2026-11-30T09:34:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": false,
+     "price": 91.823,
+     "at": 1796033220.0,
+     "first_at": 1796033160.0,
+     "why": "posted this level (up) 217 min ago",
+     "at_iso": "2026-11-30T10:07:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.83,
+     "at": 1796034060.0,
+     "first_at": 1796034000.0,
+     "why": "posted this level (up) 392 min ago",
+     "at_iso": "2026-11-30T10:21:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.153,
+     "at": 1796034480.0,
+     "first_at": 1796034420.0,
+     "why": "posted this level (up) 399 min ago",
+     "at_iso": "2026-11-30T10:28:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.883,
+     "at": 1796034900.0,
+     "first_at": 1796034840.0,
+     "why": "posted this level (up) 406 min ago",
+     "at_iso": "2026-11-30T10:35:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": true,
+     "price": 44.1,
+     "at": 1796035680.0,
+     "first_at": 1796035620.0,
+     "why": "posted this level (up) 677 min ago",
+     "at_iso": "2026-11-30T10:48:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.168,
+     "at": 1796044680.0,
+     "first_at": 1796044620.0,
+     "why": "posted this level (up) 569 min ago",
+     "at_iso": "2026-11-30T13:18:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": true,
+     "price": 92.165,
+     "at": 1796048580.0,
+     "first_at": 1796048520.0,
+     "why": "posted this level (up) 473 min ago",
+     "at_iso": "2026-11-30T14:23:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59394.0,
+     "at": 1796049060.0,
+     "first_at": 1796049000.0,
+     "why": "posted this level (down) 1 min ago",
+     "at_iso": "2026-11-30T14:31:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3620,
+     "up": true,
+     "price": 3623.7,
+     "at": 1796049300.0,
+     "first_at": 1796049240.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-30T14:35:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 43,
+     "up": true,
+     "price": 43.057,
+     "at": 1796049300.0,
+     "first_at": 1796049240.0,
+     "why": "posted this level (down) 20 min ago",
+     "at_iso": "2026-11-30T14:35:00+00:00"
+    },
+    {
+     "key": "BRENT",
+     "level": 92,
+     "up": false,
+     "price": 91.739,
+     "at": 1796049420.0,
+     "first_at": 1796049360.0,
+     "why": "posted this level (up) 487 min ago",
+     "at_iso": "2026-11-30T14:37:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 43,
+     "up": false,
+     "price": 42.948,
+     "at": 1796049960.0,
+     "first_at": 1796049900.0,
+     "why": "posted this level (down) 31 min ago",
+     "at_iso": "2026-11-30T14:46:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58724.0,
+     "at": 1796050440.0,
+     "first_at": 1796050380.0,
+     "why": "posted this level (down) 24 min ago",
+     "at_iso": "2026-11-30T14:54:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.799,
+     "at": 1796050440.0,
+     "first_at": 1796050380.0,
+     "why": "posted this level (up) 665 min ago",
+     "at_iso": "2026-11-30T14:54:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 43,
+     "up": true,
+     "price": 43.06,
+     "at": 1796050560.0,
+     "first_at": 1796050500.0,
+     "why": "posted this level (down) 41 min ago",
+     "at_iso": "2026-11-30T14:56:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": true,
+     "price": 3651.3,
+     "at": 1796050680.0,
+     "first_at": 1796050620.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-30T14:58:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59082.0,
+     "at": 1796050800.0,
+     "first_at": 1796050740.0,
+     "why": "posted this level (down) 30 min ago",
+     "at_iso": "2026-11-30T15:00:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58826.0,
+     "at": 1796051400.0,
+     "first_at": 1796051340.0,
+     "why": "posted this level (down) 40 min ago",
+     "at_iso": "2026-11-30T15:10:00+00:00"
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": true,
+     "price": 84.17,
+     "at": 1796051760.0,
+     "first_at": 1796051700.0,
+     "why": "posted this level (up) 687 min ago",
+     "at_iso": "2026-11-30T15:16:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": true,
+     "price": 80.211,
+     "at": 1796052120.0,
+     "first_at": 1796052060.0,
+     "why": "posted this level (down) 1 min ago",
+     "at_iso": "2026-11-30T15:22:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": false,
+     "price": 79.721,
+     "at": 1796052420.0,
+     "first_at": 1796052360.0,
+     "why": "posted this level (down) 6 min ago",
+     "at_iso": "2026-11-30T15:27:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 430,
+     "up": false,
+     "price": 428.56,
+     "at": 1796052660.0,
+     "first_at": 1796052600.0,
+     "why": "posted this level (up) 50 min ago",
+     "at_iso": "2026-11-30T15:31:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": false,
+     "price": 3635.7,
+     "at": 1796053500.0,
+     "first_at": 1796053440.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-30T15:45:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 430,
+     "up": true,
+     "price": 430.72,
+     "at": 1796053920.0,
+     "first_at": 1796053860.0,
+     "why": "posted this level (up) 71 min ago",
+     "at_iso": "2026-11-30T15:52:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": true,
+     "price": 80.174,
+     "at": 1796053980.0,
+     "first_at": 1796053920.0,
+     "why": "posted this level (down) 32 min ago",
+     "at_iso": "2026-11-30T15:53:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": true,
+     "price": 3648.0,
+     "at": 1796054160.0,
+     "first_at": 1796054100.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-30T15:56:00+00:00"
+    },
+    {
+     "key": "COIN",
+     "level": 105,
+     "up": true,
+     "price": 105.58,
+     "at": 1796054160.0,
+     "first_at": 1796054100.0,
+     "why": "posted this level (down) 20 min ago",
+     "at_iso": "2026-11-30T15:56:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59147.0,
+     "at": 1796055300.0,
+     "first_at": 1796055240.0,
+     "why": "posted this level (down) 105 min ago",
+     "at_iso": "2026-11-30T16:15:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": false,
+     "price": 3636.0,
+     "at": 1796055840.0,
+     "first_at": 1796055780.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-30T16:24:00+00:00"
+    },
+    {
+     "key": "GOOGL",
+     "level": 290,
+     "up": false,
+     "price": 289.61,
+     "at": 1796056080.0,
+     "first_at": 1796056020.0,
+     "why": "posted this level (up) 1 min ago",
+     "at_iso": "2026-11-30T16:28:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58806.0,
+     "at": 1796056200.0,
+     "first_at": 1796056140.0,
+     "why": "posted this level (down) 120 min ago",
+     "at_iso": "2026-11-30T16:30:00+00:00"
+    },
+    {
+     "key": "NVDA",
+     "level": 150,
+     "up": false,
+     "price": 149.82,
+     "at": 1796056440.0,
+     "first_at": 1796056380.0,
+     "why": "posted this level (up) 7 min ago",
+     "at_iso": "2026-11-30T16:34:00+00:00"
+    },
+    {
+     "key": "GOOGL",
+     "level": 290,
+     "up": true,
+     "price": 290.45,
+     "at": 1796056620.0,
+     "first_at": 1796056560.0,
+     "why": "posted this level (up) 10 min ago",
+     "at_iso": "2026-11-30T16:37:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 43,
+     "up": false,
+     "price": 42.955,
+     "at": 1796057100.0,
+     "first_at": 1796057040.0,
+     "why": "posted this level (down) 150 min ago",
+     "at_iso": "2026-11-30T16:45:00+00:00"
+    },
+    {
+     "key": "NVDA",
+     "level": 150,
+     "up": true,
+     "price": 150.41,
+     "at": 1796057280.0,
+     "first_at": 1796057220.0,
+     "why": "posted this level (up) 21 min ago",
+     "at_iso": "2026-11-30T16:48:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 43,
+     "up": true,
+     "price": 43.107,
+     "at": 1796058360.0,
+     "first_at": 1796058300.0,
+     "why": "posted this level (down) 171 min ago",
+     "at_iso": "2026-11-30T17:06:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59300.0,
+     "at": 1796058960.0,
+     "first_at": 1796058900.0,
+     "why": "posted this level (down) 166 min ago",
+     "at_iso": "2026-11-30T17:16:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58879.0,
+     "at": 1796060940.0,
+     "first_at": 1796060880.0,
+     "why": "posted this level (down) 199 min ago",
+     "at_iso": "2026-11-30T17:49:00+00:00"
+    },
+    {
+     "key": "TSLA",
+     "level": 410,
+     "up": true,
+     "price": 411.36,
+     "at": 1796061060.0,
+     "first_at": 1796061000.0,
+     "why": "posted this level (down) 150 min ago",
+     "at_iso": "2026-11-30T17:51:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": true,
+     "price": 3643.8,
+     "at": 1796061540.0,
+     "first_at": 1796061480.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-30T17:59:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": false,
+     "price": 79.839,
+     "at": 1796063640.0,
+     "first_at": 1796063580.0,
+     "why": "posted this level (down) 193 min ago",
+     "at_iso": "2026-11-30T18:34:00+00:00"
+    },
+    {
+     "key": "GOLD",
+     "level": 3640,
+     "up": false,
+     "price": 3636.0,
+     "at": 1796063880.0,
+     "first_at": 1796063820.0,
+     "why": "3 level posts in 24 hours",
+     "at_iso": "2026-11-30T18:38:00+00:00"
+    },
+    {
+     "key": "COIN",
+     "level": 105,
+     "up": false,
+     "price": 104.89,
+     "at": 1796063880.0,
+     "first_at": 1796063820.0,
+     "why": "posted this level (down) 182 min ago",
+     "at_iso": "2026-11-30T18:38:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": true,
+     "price": 80.15,
+     "at": 1796064120.0,
+     "first_at": 1796064060.0,
+     "why": "posted this level (down) 201 min ago",
+     "at_iso": "2026-11-30T18:42:00+00:00"
+    },
+    {
+     "key": "COIN",
+     "level": 105,
+     "up": true,
+     "price": 105.19,
+     "at": 1796064180.0,
+     "first_at": 1796064120.0,
+     "why": "posted this level (down) 187 min ago",
+     "at_iso": "2026-11-30T18:43:00+00:00"
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": false,
+     "price": 79.758,
+     "at": 1796065080.0,
+     "first_at": 1796065020.0,
+     "why": "posted this level (down) 217 min ago",
+     "at_iso": "2026-11-30T18:58:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 430,
+     "up": false,
+     "price": 429.51,
+     "at": 1796066640.0,
+     "first_at": 1796066580.0,
+     "why": "posted this level (up) 283 min ago",
+     "at_iso": "2026-11-30T19:24:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 430,
+     "up": true,
+     "price": 431.05,
+     "at": 1796067120.0,
+     "first_at": 1796067060.0,
+     "why": "posted this level (up) 291 min ago",
+     "at_iso": "2026-11-30T19:32:00+00:00"
+    },
+    {
+     "key": "COIN",
+     "level": 105,
+     "up": false,
+     "price": 104.66,
+     "at": 1796067480.0,
+     "first_at": 1796067420.0,
+     "why": "posted this level (down) 242 min ago",
+     "at_iso": "2026-11-30T19:38:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 430,
+     "up": false,
+     "price": 429.04,
+     "at": 1796069520.0,
+     "first_at": 1796069400.0,
+     "why": "posted this level (up) 331 min ago",
+     "at_iso": "2026-11-30T20:12:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 430,
+     "up": true,
+     "price": 430.61,
+     "at": 1796070300.0,
+     "first_at": 1796070240.0,
+     "why": "posted this level (up) 344 min ago",
+     "at_iso": "2026-11-30T20:25:00+00:00"
+    },
+    {
+     "key": "AMZN",
+     "level": 260,
+     "up": false,
+     "price": 259.54,
+     "at": 1796072220.0,
+     "first_at": 1796072160.0,
+     "why": "posted this level (up) 0 min ago",
+     "at_iso": "2026-11-30T20:57:00+00:00"
+    },
+    {
+     "key": "AMD",
+     "level": 430,
+     "up": false,
+     "price": 427.41,
+     "at": 1796072340.0,
+     "first_at": 1796072280.0,
+     "why": "posted this level (up) 378 min ago",
+     "at_iso": "2026-11-30T20:59:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59095.0,
+     "at": 1796076300.0,
+     "first_at": 1796076240.0,
+     "why": "posted this level (down) 455 min ago",
+     "at_iso": "2026-11-30T22:05:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58903.0,
+     "at": 1796077620.0,
+     "first_at": 1796077560.0,
+     "why": "posted this level (down) 477 min ago",
+     "at_iso": "2026-11-30T22:27:00+00:00"
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": true,
+     "price": 59135.0,
+     "at": 1796079120.0,
+     "first_at": 1796079060.0,
+     "why": "posted this level (down) 502 min ago",
+     "at_iso": "2026-11-30T22:52:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 43,
+     "up": false,
+     "price": 42.948,
+     "at": 1796082900.0,
+     "first_at": 1796082840.0,
+     "why": "posted this level (down) 580 min ago",
+     "at_iso": "2026-11-30T23:55:00+00:00"
+    },
+    {
+     "key": "SILVER",
+     "level": 43,
+     "up": false,
+     "price": 42.747,
+     "at": 1795490100.0,
+     "first_at": 1795489800.0,
+     "why": "weak: 24-hour move +1.54%: not down 0.88%",
+     "at_iso": "2026-11-24T03:15:00+00:00",
+     "chg24": 1.544053020405256
+    },
+    {
+     "key": "BRENT",
+     "level": 87,
+     "up": true,
+     "price": 87.145,
+     "at": 1795521900.0,
+     "first_at": 1795521600.0,
+     "why": "weak: 24-hour move -1.88%: not up 0.88%",
+     "at_iso": "2026-11-24T12:05:00+00:00",
+     "chg24": -1.8769986037922792
+    },
+    {
+     "key": "BRENT",
+     "level": 87,
+     "up": true,
+     "price": 87.089,
+     "at": 1795526100.0,
+     "first_at": 1795525800.0,
+     "why": "weak: 24-hour move -1.64%: not up 0.88%",
+     "at_iso": "2026-11-24T13:15:00+00:00",
+     "chg24": -1.6354744344172611
+    },
+    {
+     "key": "WTI",
+     "level": 81,
+     "up": true,
+     "price": 81.263,
+     "at": 1795529700.0,
+     "first_at": 1795529400.0,
+     "why": "weak: 24-hour move -0.81%: not up 0.88%",
+     "at_iso": "2026-11-24T14:15:00+00:00",
+     "chg24": -0.8056345592812764
+    },
+    {
+     "key": "BRENT",
+     "level": 88,
+     "up": true,
+     "price": 88.265,
+     "at": 1795532400.0,
+     "first_at": 1795532100.0,
+     "why": "weak: 24-hour move +0.57%: not up 0.88%",
+     "at_iso": "2026-11-24T15:00:00+00:00",
+     "chg24": 0.57428698396782
+    },
+    {
+     "key": "SPX",
+     "level": 7200,
+     "up": true,
+     "price": 7221.1,
+     "at": 1795532700.0,
+     "first_at": 1795532400.0,
+     "why": "weak: 24-hour move -0.22%: not up 0.38%",
+     "at_iso": "2026-11-24T15:05:00+00:00",
+     "chg24": -0.22108303049563904
+    },
+    {
+     "key": "GOOGL",
+     "level": 280,
+     "up": true,
+     "price": 280.65,
+     "at": 1795532700.0,
+     "first_at": 1795532400.0,
+     "why": "weak: 24-hour move -0.18%: not up 1.12%",
+     "at_iso": "2026-11-24T15:05:00+00:00",
+     "chg24": -0.18494149446954822
+    },
+    {
+     "key": "BRENT",
+     "level": 88,
+     "up": false,
+     "price": 87.751,
+     "at": 1795533600.0,
+     "first_at": 1795533300.0,
+     "why": "weak: 24-hour move +1.28%: not down 0.88%",
+     "at_iso": "2026-11-24T15:20:00+00:00",
+     "chg24": 1.2776418447901783
+    },
+    {
+     "key": "MSFT",
+     "level": 500,
+     "up": true,
+     "price": 500.99,
+     "at": 1795541400.0,
+     "first_at": 1795541100.0,
+     "why": "weak: 24-hour move +0.60%: not up 1.00%",
+     "at_iso": "2026-11-24T17:30:00+00:00",
+     "chg24": 0.5983815586032337
+    },
+    {
+     "key": "SPX",
+     "level": 7200,
+     "up": true,
+     "price": 7207.5,
+     "at": 1795542000.0,
+     "first_at": 1795541700.0,
+     "why": "weak: 24-hour move -0.59%: not up 0.38%",
+     "at_iso": "2026-11-24T17:40:00+00:00",
+     "chg24": -0.5889492703649579
+    },
+    {
+     "key": "MSFT",
+     "level": 500,
+     "up": false,
+     "price": 498.36,
+     "at": 1795542900.0,
+     "first_at": 1795542600.0,
+     "why": "weak: 24-hour move +0.32%: not down 1.00%",
+     "at_iso": "2026-11-24T17:55:00+00:00",
+     "chg24": 0.3180482306051058
+    },
+    {
+     "key": "GOLD",
+     "level": 3560,
+     "up": true,
+     "price": 3566.2,
+     "at": 1795573800.0,
+     "first_at": 1795573500.0,
+     "why": "weak: 24-hour move -2.35%: not up 0.45%",
+     "at_iso": "2026-11-25T02:30:00+00:00",
+     "chg24": -2.349397590361446
+    },
+    {
+     "key": "NVDA",
+     "level": 145,
+     "up": true,
+     "price": 145.55,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "weak: 24-hour move -6.21%: not up 1.25%",
+     "at_iso": "2026-11-25T15:05:00+00:00",
+     "chg24": -6.211740447193758
+    },
+    {
+     "key": "AMZN",
+     "level": 240,
+     "up": true,
+     "price": 241.4,
+     "at": 1795619100.0,
+     "first_at": 1795618800.0,
+     "why": "weak: 24-hour move -5.41%: not up 1.12%",
+     "at_iso": "2026-11-25T15:05:00+00:00",
+     "chg24": -5.407523510971779
+    },
+    {
+     "key": "NVDA",
+     "level": 145,
+     "up": true,
+     "price": 145.76,
+     "at": 1795629600.0,
+     "first_at": 1795629300.0,
+     "why": "weak: 24-hour move -5.07%: not up 1.25%",
+     "at_iso": "2026-11-25T18:00:00+00:00",
+     "chg24": -5.073266037121471
+    },
+    {
+     "key": "META",
+     "level": 600,
+     "up": true,
+     "price": 602.53,
+     "at": 1795629600.0,
+     "first_at": 1795629300.0,
+     "why": "weak: 24-hour move +1.16%: not up 1.25%",
+     "at_iso": "2026-11-25T18:00:00+00:00",
+     "chg24": 1.163532572196102
+    },
+    {
+     "key": "AMD",
+     "level": 390,
+     "up": true,
+     "price": 391.1,
+     "at": 1795630500.0,
+     "first_at": 1795630200.0,
+     "why": "weak: 24-hour move -4.56%: not up 1.50%",
+     "at_iso": "2026-11-25T18:15:00+00:00",
+     "chg24": -4.558543608765664
+    },
+    {
+     "key": "SILVER",
+     "level": 41,
+     "up": true,
+     "price": 41.129,
+     "at": 1795640100.0,
+     "first_at": 1795639800.0,
+     "why": "weak: 24-hour move +0.64%: not up 0.88%",
+     "at_iso": "2026-11-25T20:55:00+00:00",
+     "chg24": 0.6411040692979597
+    },
+    {
+     "key": "GOLD",
+     "level": 3580,
+     "up": false,
+     "price": 3572.7,
+     "at": 1795673700.0,
+     "first_at": 1795673400.0,
+     "why": "weak: 24-hour move +1.24%: not down 0.45%",
+     "at_iso": "2026-11-26T06:15:00+00:00",
+     "chg24": 1.2440489684878653
+    },
+    {
+     "key": "BRENT",
+     "level": 90,
+     "up": false,
+     "price": 89.825,
+     "at": 1795684800.0,
+     "first_at": 1795684500.0,
+     "why": "weak: 24-hour move +1.85%: not down 0.88%",
+     "at_iso": "2026-11-26T09:20:00+00:00",
+     "chg24": 1.8539516952035484
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1697.3,
+     "at": 1795705200.0,
+     "first_at": 1795704900.0,
+     "why": "weak: 24-hour move +3.16%: not down 1.25%",
+     "at_iso": "2026-11-26T15:00:00+00:00",
+     "chg24": 3.160517838692023
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94899,
+     "at": 1795705200.0,
+     "first_at": 1795704900.0,
+     "why": "weak: 24-hour move +4.97%: not down 1.75%",
+     "at_iso": "2026-11-26T15:00:00+00:00",
+     "chg24": 4.965158721380369
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": true,
+     "price": 1703.5,
+     "at": 1795721100.0,
+     "first_at": 1795720800.0,
+     "why": "weak: 24-hour move +0.55%: not up 1.25%",
+     "at_iso": "2026-11-26T19:25:00+00:00",
+     "chg24": 0.5548668909745702
+    },
+    {
+     "key": "ETH",
+     "level": 1700,
+     "up": false,
+     "price": 1695.9,
+     "at": 1795731300.0,
+     "first_at": 1795731000.0,
+     "why": "weak: 24-hour move +0.80%: not down 1.25%",
+     "at_iso": "2026-11-26T22:15:00+00:00",
+     "chg24": 0.7964338781575098
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94791,
+     "at": 1795732800.0,
+     "first_at": 1795732500.0,
+     "why": "weak: 24-hour move +1.05%: not down 1.75%",
+     "at_iso": "2026-11-26T22:40:00+00:00",
+     "chg24": 1.0489622309635793
+    },
+    {
+     "key": "WTI",
+     "level": 85,
+     "up": false,
+     "price": 84.842,
+     "at": 1795785900.0,
+     "first_at": 1795785600.0,
+     "why": "weak: 24-hour move +0.51%: not down 0.88%",
+     "at_iso": "2026-11-27T13:25:00+00:00",
+     "chg24": 0.5129784738594045
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": true,
+     "price": 80.62,
+     "at": 1795790160.0,
+     "first_at": 1795790100.0,
+     "why": "weak: 24-hour move +1.40%: not up 2.00%",
+     "at_iso": "2026-11-27T14:36:00+00:00",
+     "chg24": 1.3998767404127976
+    },
+    {
+     "key": "BTC",
+     "level": 61000,
+     "up": false,
+     "price": 60122.0,
+     "at": 1795790400.0,
+     "first_at": 1795790100.0,
+     "why": "weak: 24-hour move -0.99%: not down 1.25%",
+     "at_iso": "2026-11-27T14:40:00+00:00",
+     "chg24": -0.9864791423066177
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": false,
+     "price": 78.859,
+     "at": 1795790400.0,
+     "first_at": 1795790340.0,
+     "why": "weak: 24-hour move -0.82%: not down 2.00%",
+     "at_iso": "2026-11-27T14:40:00+00:00",
+     "chg24": -0.815022576628488
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": true,
+     "price": 80.854,
+     "at": 1795790760.0,
+     "first_at": 1795790700.0,
+     "why": "weak: 24-hour move +1.69%: not up 2.00%",
+     "at_iso": "2026-11-27T14:46:00+00:00",
+     "chg24": 1.694190448639743
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": false,
+     "price": 79.264,
+     "at": 1795790940.0,
+     "first_at": 1795790880.0,
+     "why": "weak: 24-hour move -0.31%: not down 2.00%",
+     "at_iso": "2026-11-27T14:49:00+00:00",
+     "chg24": -0.30563346623568854
+    },
+    {
+     "key": "AMZN",
+     "level": 250,
+     "up": false,
+     "price": 249.34,
+     "at": 1795791300.0,
+     "first_at": 1795791240.0,
+     "why": "weak: 24-hour move +1.77%: not down 1.12%",
+     "at_iso": "2026-11-27T14:55:00+00:00",
+     "chg24": 1.7672748051100085
+    },
+    {
+     "key": "AMD",
+     "level": 420,
+     "up": false,
+     "price": 418.87,
+     "at": 1795798620.0,
+     "first_at": 1795798560.0,
+     "why": "weak: 24-hour move +3.86%: not down 1.50%",
+     "at_iso": "2026-11-27T16:57:00+00:00",
+     "chg24": 3.8606496404661517
+    },
+    {
+     "key": "NVDA",
+     "level": 150,
+     "up": true,
+     "price": 150.15,
+     "at": 1795807500.0,
+     "first_at": 1795807200.0,
+     "why": "weak: 24-hour move +0.68%: not up 1.25%",
+     "at_iso": "2026-11-27T19:25:00+00:00",
+     "chg24": 0.6772160386214532
+    },
+    {
+     "key": "NVDA",
+     "level": 150,
+     "up": false,
+     "price": 149.83,
+     "at": 1795808700.0,
+     "first_at": 1795808400.0,
+     "why": "weak: 24-hour move +0.46%: not down 1.25%",
+     "at_iso": "2026-11-27T19:45:00+00:00",
+     "chg24": 0.4626525412364302
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": true,
+     "price": 0.95139,
+     "at": 1795977000.0,
+     "first_at": 1795976940.0,
+     "why": "weak: 24-hour move +1.57%: not up 1.75%",
+     "at_iso": "2026-11-29T18:30:00+00:00",
+     "chg24": 1.5704402784302074
+    },
+    {
+     "key": "XRP",
+     "level": 0.95,
+     "up": false,
+     "price": 0.94771,
+     "at": 1795977480.0,
+     "first_at": 1795977420.0,
+     "why": "weak: 24-hour move +1.08%: not down 1.75%",
+     "at_iso": "2026-11-29T18:38:00+00:00",
+     "chg24": 1.0782849829351626
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": true,
+     "price": 3663.7,
+     "at": 1795993620.0,
+     "first_at": 1795993560.0,
+     "why": "weak: 24-hour move +0.15%: not up 0.45%",
+     "at_iso": "2026-11-29T23:07:00+00:00",
+     "chg24": 0.15308493480221674
+    },
+    {
+     "key": "BTC",
+     "level": 59000,
+     "up": false,
+     "price": 58901.0,
+     "at": 1795994040.0,
+     "first_at": 1795993980.0,
+     "why": "weak: 24-hour move -0.85%: not down 1.25%",
+     "at_iso": "2026-11-29T23:14:00+00:00",
+     "chg24": -0.8517514770986612
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": false,
+     "price": 69.926,
+     "at": 1795994100.0,
+     "first_at": 1795994040.0,
+     "why": "weak: 24-hour move -1.02%: not down 1.75%",
+     "at_iso": "2026-11-29T23:15:00+00:00",
+     "chg24": -1.0177648807417339
+    },
+    {
+     "key": "SOL",
+     "level": 70,
+     "up": true,
+     "price": 70.11,
+     "at": 1795994280.0,
+     "first_at": 1795994220.0,
+     "why": "weak: 24-hour move -0.79%: not up 1.75%",
+     "at_iso": "2026-11-29T23:18:00+00:00",
+     "chg24": -0.7910116175409265
+    },
+    {
+     "key": "GOLD",
+     "level": 3700,
+     "up": false,
+     "price": 3694.8,
+     "at": 1795995780.0,
+     "first_at": 1795995720.0,
+     "why": "weak: 24-hour move +1.00%: not down 0.45%",
+     "at_iso": "2026-11-29T23:43:00+00:00",
+     "chg24": 1.0032530548645502
+    },
+    {
+     "key": "WTI",
+     "level": 83,
+     "up": false,
+     "price": 82.744,
+     "at": 1796000820.0,
+     "first_at": 1796000760.0,
+     "why": "weak: 24-hour move -0.69%: not down 0.88%",
+     "at_iso": "2026-11-30T01:07:00+00:00",
+     "chg24": -0.6889267625243001
+    },
+    {
+     "key": "WTI",
+     "level": 83,
+     "up": true,
+     "price": 83.244,
+     "at": 1796002560.0,
+     "first_at": 1796002500.0,
+     "why": "weak: 24-hour move -0.09%: not up 0.88%",
+     "at_iso": "2026-11-30T01:36:00+00:00",
+     "chg24": -0.08881634220696544
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": true,
+     "price": 91.19,
+     "at": 1796004060.0,
+     "first_at": 1796004000.0,
+     "why": "weak: 24-hour move +0.50%: not up 0.88%",
+     "at_iso": "2026-11-30T02:01:00+00:00",
+     "chg24": 0.5003526714864925
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": false,
+     "price": 3655.2,
+     "at": 1796016720.0,
+     "first_at": 1796016660.0,
+     "why": "weak: 24-hour move -0.08%: not down 0.45%",
+     "at_iso": "2026-11-30T05:32:00+00:00",
+     "chg24": -0.07927612695115549
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": true,
+     "price": 3665.7,
+     "at": 1796018460.0,
+     "first_at": 1796018400.0,
+     "why": "weak: 24-hour move +0.21%: not up 0.45%",
+     "at_iso": "2026-11-30T06:01:00+00:00",
+     "chg24": 0.20775812580300368
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": false,
+     "price": 3656.2,
+     "at": 1796020560.0,
+     "first_at": 1796020500.0,
+     "why": "weak: 24-hour move -0.05%: not down 0.45%",
+     "at_iso": "2026-11-30T06:36:00+00:00",
+     "chg24": -0.05193953145075092
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": true,
+     "price": 3666.0,
+     "at": 1796023020.0,
+     "first_at": 1796022960.0,
+     "why": "weak: 24-hour move +0.22%: not up 0.45%",
+     "at_iso": "2026-11-30T07:17:00+00:00",
+     "chg24": 0.21595910445313393
+    },
+    {
+     "key": "BTC",
+     "level": 60000,
+     "up": false,
+     "price": 59872.0,
+     "at": 1796023260.0,
+     "first_at": 1796023200.0,
+     "why": "weak: 24-hour move +0.66%: not down 1.25%",
+     "at_iso": "2026-11-30T07:21:00+00:00",
+     "chg24": 0.6607374031170732
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": false,
+     "price": 3655.7,
+     "at": 1796025420.0,
+     "first_at": 1796025360.0,
+     "why": "weak: 24-hour move -0.07%: not down 0.45%",
+     "at_iso": "2026-11-30T07:57:00+00:00",
+     "chg24": -0.0656078292009532
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": true,
+     "price": 3664.1,
+     "at": 1796036160.0,
+     "first_at": 1796036100.0,
+     "why": "weak: 24-hour move +0.16%: not up 0.45%",
+     "at_iso": "2026-11-30T10:56:00+00:00",
+     "chg24": 0.164019573002383
+    },
+    {
+     "key": "SILVER",
+     "level": 44,
+     "up": false,
+     "price": 43.928,
+     "at": 1796039040.0,
+     "first_at": 1796038980.0,
+     "why": "weak: 24-hour move +0.36%: not down 0.88%",
+     "at_iso": "2026-11-30T11:44:00+00:00",
+     "chg24": 0.3632708081061864
+    },
+    {
+     "key": "GOLD",
+     "level": 3660,
+     "up": false,
+     "price": 3655.9,
+     "at": 1796039160.0,
+     "first_at": 1796039100.0,
+     "why": "weak: 24-hour move -0.06%: not down 0.45%",
+     "at_iso": "2026-11-30T11:46:00+00:00",
+     "chg24": -0.06014051010087007
+    },
+    {
+     "key": "MSTR",
+     "level": 80,
+     "up": true,
+     "price": 80.396,
+     "at": 1796049720.0,
+     "first_at": 1796049660.0,
+     "why": "weak: 24-hour move -1.67%: not up 2.00%",
+     "at_iso": "2026-11-30T14:42:00+00:00",
+     "chg24": -1.6670947540943448
+    },
+    {
+     "key": "WTI",
+     "level": 84,
+     "up": false,
+     "price": 83.894,
+     "at": 1796055480.0,
+     "first_at": 1796055420.0,
+     "why": "weak: 24-hour move +0.69%: not down 0.88%",
+     "at_iso": "2026-11-30T16:18:00+00:00",
+     "chg24": 0.691327204205594
+    },
+    {
+     "key": "WTI",
+     "level": 83,
+     "up": false,
+     "price": 82.851,
+     "at": 1796064420.0,
+     "first_at": 1796064360.0,
+     "why": "weak: 24-hour move -0.56%: not down 0.88%",
+     "at_iso": "2026-11-30T18:47:00+00:00",
+     "chg24": -0.5605031325763954
+    },
+    {
+     "key": "BRENT",
+     "level": 91,
+     "up": false,
+     "price": 90.897,
+     "at": 1796064420.0,
+     "first_at": 1796064360.0,
+     "why": "weak: 24-hour move +0.18%: not down 0.88%",
+     "at_iso": "2026-11-30T18:47:00+00:00",
+     "chg24": 0.17743784165049625
+    }
+   ]
+  }
+ ],
+ "wg_posts": [
+  {
+   "id": 16299,
+   "at": "2026-11-24T03:08:22+00:00",
+   "text": "JUST IN: Bitcoin crashes under $60,000 again as ETH falls below $1,700\n\n\ud83d\udcf0 https://watcherguru.com\n\n@WatcherGuru",
+   "items": [
+    {
+     "name": "Bitcoin",
+     "key": "BTC",
+     "level": 60000.0,
+     "up": false,
+     "line": "JUST IN: Bitcoin crashes under $60,000 again as ETH falls below $1,700"
+    },
+    {
+     "name": "ETH",
+     "key": "ETH",
+     "level": 1700.0,
+     "up": false,
+     "line": "JUST IN: Bitcoin crashes under $60,000 again as ETH falls below $1,700"
+    }
+   ],
+   "headline": "JUST IN: Bitcoin crashes under $60,000 again as ETH falls below $1,700"
+  },
+  {
+   "id": 16327,
+   "at": "2026-11-25T14:55:01+00:00",
+   "text": "JUST IN: Financial markets are crashing again.\n\nGold falls under $3,470\nS&P 500 falls under 7,000\nNasdaq falls under 22,800\nBitcoin falls under $58,000\n\nTrillions of dollars in combined market value have been wiped out today.\n\n\ud83d\udcf0 https://watcherguru.com\n\n@WatcherGuru",
+   "items": [
+    {
+     "name": "Gold",
+     "key": "GOLD",
+     "level": 3470.0,
+     "up": false,
+     "line": "Gold falls under $3,470"
+    },
+    {
+     "name": "S&P 500",
+     "key": "SPX",
+     "level": 7000.0,
+     "up": false,
+     "line": "S&P 500 falls under 7,000"
+    },
+    {
+     "name": "Nasdaq",
+     "key": null,
+     "level": 22800.0,
+     "up": false,
+     "line": "Nasdaq falls under 22,800"
+    },
+    {
+     "name": "Bitcoin",
+     "key": "BTC",
+     "level": 58000.0,
+     "up": false,
+     "line": "Bitcoin falls under $58,000"
+    }
+   ],
+   "headline": "JUST IN: Financial markets are crashing again."
+  },
+  {
+   "id": 16332,
+   "at": "2026-11-25T15:30:28+00:00",
+   "text": "JUST IN: Gold and Silver are dumping\n\nGold falls under $3,440\nSilver falls under $40\n\n\ud83d\udcf0 https://watcherguru.com\n\n@WatcherGuru",
+   "items": [
+    {
+     "name": "Gold",
+     "key": "GOLD",
+     "level": 3440.0,
+     "up": false,
+     "line": "Gold falls under $3,440"
+    },
+    {
+     "name": "Silver",
+     "key": "SILVER",
+     "level": 40.0,
+     "up": false,
+     "line": "Silver falls under $40"
+    }
+   ],
+   "headline": "JUST IN: Gold and Silver are dumping"
+  },
+  {
+   "id": 16351,
+   "at": "2026-11-26T00:18:55+00:00",
+   "text": "JUST IN: Bitcoin reclaims $61,000\n\n@WatcherGuru",
+   "items": [
+    {
+     "name": "Bitcoin",
+     "key": "BTC",
+     "level": 61000.0,
+     "up": true,
+     "line": "JUST IN: Bitcoin reclaims $61,000"
+    }
+   ],
+   "headline": "JUST IN: Bitcoin reclaims $61,000"
+  },
+  {
+   "id": 16360,
+   "at": "2026-11-27T08:19:51+00:00",
+   "text": "JUST IN: Bitcoin reclaims $62,000\n\n@WatcherGuru",
+   "items": [
+    {
+     "name": "Bitcoin",
+     "key": "BTC",
+     "level": 62000.0,
+     "up": true,
+     "line": "JUST IN: Bitcoin reclaims $62,000"
+    }
+   ],
+   "headline": "JUST IN: Bitcoin reclaims $62,000"
+  },
+  {
+   "id": 16373,
+   "at": "2026-11-28T05:27:45+00:00",
+   "text": "JUST IN: Trump family's World Liberty Financial $WLFI cryptocurrency crashes over 35% in 15 minutes.\n\n\ud83d\udcf0 https://watcherguru.com/\n\n@WatcherGuru",
+   "items": [],
+   "headline": "JUST IN: Trump family's World Liberty Financial $WLFI cryptocurrency crashes over 35% in 15 minutes."
+  }
+ ],
+ "wg_rows": [
+  {
+   "wg_id": 16299,
+   "wg_at": "2026-11-24T03:08:22+00:00",
+   "wg_line": "JUST IN: Bitcoin crashes under $60,000 again as ETH falls below $1,700",
+   "key": "BTC",
+   "level": 60000.0,
+   "up": false,
+   "hl_crossed_at": "2026-11-24T03:10:00+00:00",
+   "result": "exact level",
+   "ours_at": "2026-11-24T03:20:00+00:00",
+   "ours": "JUST IN: Bitcoin falls under $60,000 again as Ether falls under $1,700 again",
+   "ours_line": "Bitcoin falls under $60,000 again",
+   "minutes": 11.6
+  },
+  {
+   "wg_id": 16299,
+   "wg_at": "2026-11-24T03:08:22+00:00",
+   "wg_line": "JUST IN: Bitcoin crashes under $60,000 again as ETH falls below $1,700",
+   "key": "ETH",
+   "level": 1700.0,
+   "up": false,
+   "hl_crossed_at": "2026-11-24T02:20:00+00:00",
+   "result": "exact level",
+   "ours_at": "2026-11-24T03:20:00+00:00",
+   "ours": "JUST IN: Bitcoin falls under $60,000 again as Ether falls under $1,700 again",
+   "ours_line": "Ether falls under $1,700 again",
+   "minutes": 11.6
+  },
+  {
+   "wg_id": 16327,
+   "wg_at": "2026-11-25T14:55:01+00:00",
+   "wg_line": "Gold falls under $3,470",
+   "key": "GOLD",
+   "level": 3470.0,
+   "up": false,
+   "hl_crossed_at": "2026-11-25T15:10:00+00:00",
+   "result": "missed"
+  },
+  {
+   "wg_id": 16327,
+   "wg_at": "2026-11-25T14:55:01+00:00",
+   "wg_line": "S&P 500 falls under 7,000",
+   "key": "SPX",
+   "level": 7000.0,
+   "up": false,
+   "hl_crossed_at": "2026-11-25T14:45:00+00:00",
+   "result": "adjacent level",
+   "ours_at": "2026-11-25T14:45:00+00:00",
+   "ours": "JUST IN: Markets are dumping",
+   "ours_line": "S&P 500 perp crashes under 7,100 again",
+   "minutes": -10.0
+  },
+  {
+   "wg_id": 16327,
+   "wg_at": "2026-11-25T14:55:01+00:00",
+   "wg_line": "Nasdaq falls under 22,800",
+   "key": null,
+   "level": 22800.0,
+   "up": false,
+   "result": "not tracked"
+  },
+  {
+   "wg_id": 16327,
+   "wg_at": "2026-11-25T14:55:01+00:00",
+   "wg_line": "Bitcoin falls under $58,000",
+   "key": "BTC",
+   "level": 58000.0,
+   "up": false,
+   "hl_crossed_at": "2026-11-25T15:10:00+00:00",
+   "result": "exact level",
+   "ours_at": "2026-11-25T14:45:00+00:00",
+   "ours": "JUST IN: Bitcoin falls under $58,000 again",
+   "ours_line": "Bitcoin falls under $58,000 again",
+   "minutes": -10.0
+  },
+  {
+   "wg_id": 16332,
+   "wg_at": "2026-11-25T15:30:28+00:00",
+   "wg_line": "Gold falls under $3,440",
+   "key": "GOLD",
+   "level": 3440.0,
+   "up": false,
+   "hl_crossed_at": "2026-11-25T15:20:00+00:00",
+   "result": "missed"
+  },
+  {
+   "wg_id": 16332,
+   "wg_at": "2026-11-25T15:30:28+00:00",
+   "wg_line": "Silver falls under $40",
+   "key": "SILVER",
+   "level": 40.0,
+   "up": false,
+   "hl_crossed_at": "2026-11-25T13:35:00+00:00",
+   "result": "adjacent level",
+   "ours_at": "2026-11-25T15:00:00+00:00",
+   "ours": "JUST IN: Markets are dumping",
+   "ours_line": "Silver perp crashes under $39",
+   "minutes": -30.5
+  },
+  {
+   "wg_id": 16351,
+   "wg_at": "2026-11-26T00:18:55+00:00",
+   "wg_line": "JUST IN: Bitcoin reclaims $61,000",
+   "key": "BTC",
+   "level": 61000.0,
+   "up": true,
+   "hl_crossed_at": "2026-11-26T00:20:00+00:00",
+   "result": "missed"
+  },
+  {
+   "wg_id": 16360,
+   "wg_at": "2026-11-27T08:19:51+00:00",
+   "wg_line": "JUST IN: Bitcoin reclaims $62,000",
+   "key": "BTC",
+   "level": 62000.0,
+   "up": true,
+   "hl_crossed_at": "2026-11-27T08:20:00+00:00",
+   "result": "missed"
+  },
+  {
+   "wg_id": 16373,
+   "wg_at": "2026-11-28T05:27:45+00:00",
+   "wg_line": "JUST IN: Trump family's World Liberty Financial $WLFI cryptocurrency crashes over 35% in 15 minutes.",
+   "key": null,
+   "level": null,
+   "up": null,
+   "result": "not tracked"
+  }
+ ]
+}

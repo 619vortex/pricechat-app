@@ -8,11 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session
-
-from app.models.pokemon import PokemonCard
-from app.pokemon import catalog
 
 
 @pytest.fixture
@@ -27,50 +23,40 @@ def owner_login(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_only_viewer_independent_answers_are_kept_at_the_edge(client: TestClient, db: Session, owner_login: None) -> None:
-    catalog.ensure_catalog(db)
     home = client.get("/api/website/home")
     assert home.status_code == 200 and "s-maxage=60" in home.headers["cache-control"] and "max-age=0" in home.headers["cache-control"]
     assert "s-maxage" in client.get("/api/members/ranks").headers["cache-control"]
     # a leaderboard includes the signed-in member's own place: never shared
     assert "s-maxage" not in client.get("/api/members/leaderboard").headers.get("cache-control", "")
-    # the public website's market reads (?pub=1) may be cached; the same address without the mark (the dashboard) may not
-    assert "s-maxage=60" in client.get("/api/pokemon/market?era=all&limit=5&pub=1").headers["cache-control"]
-    assert client.get("/api/pokemon/market?era=all&limit=5").headers["cache-control"] == "public, max-age=60"
-    client.post("/api/admin/login", json={"username": "admin", "password": "pw"})
-    owner = client.get("/api/pokemon/market?era=all&limit=5&pub=1")
-    assert owner.status_code == 200 and "s-maxage" not in owner.headers.get("cache-control", "")  # the owner's view is never cached
+    # the retired Pokémon market's address answers 410 and is never kept at the edge
+    gone = client.get("/api/pokemon/market?era=all&limit=5&pub=1")
+    assert gone.status_code == 410 and "s-maxage" not in gone.headers.get("cache-control", "")
 
 
-def test_sitemaps_list_pages_cards_and_only_public_profiles(client: TestClient, db: Session) -> None:
+def test_sitemaps_list_pages_and_only_public_profiles(client: TestClient, db: Session) -> None:
     from app.members import service as members
 
-    catalog.ensure_catalog(db)
     shown, hidden = members.create_member(db), members.create_member(db)
     shown.username, shown.username_key, shown.public_profile = "kiwi_fan", "kiwi_fan", True
     hidden.username, hidden.username_key, hidden.public_profile = "quiet_one", "quiet_one", False
     db.commit()
     index = client.get("/api/website/seo/sitemap.xml")
     assert index.status_code == 200 and index.headers["content-type"].startswith("application/xml")
-    assert "/sitemaps/pages-1.xml" in index.text and "/sitemaps/cards-1.xml" in index.text
+    assert "/sitemaps/pages-1.xml" in index.text and "/sitemaps/cards-1.xml" not in index.text
     assert "s-maxage=3600" in index.headers["cache-control"]
     pages = client.get("/api/website/seo/sitemaps/pages.xml").text
-    assert "/pokemon</loc>" in pages and "/earn</loc>" in pages and "passport" not in pages
-    card = db.scalar(select(PokemonCard).order_by(PokemonCard.id))
-    assert f"/pokemon/cards/{card.id}</loc>" in client.get("/api/website/seo/sitemaps/cards-1.xml").text
+    assert "/pokemon" not in pages and "/earn</loc>" in pages and "passport" not in pages
     profiles = client.get("/api/website/seo/sitemaps/profiles.xml").text
     assert "/u/kiwi_fan" in profiles and "quiet_one" not in profiles
-    assert client.get("/api/website/seo/sitemaps/cards-99.xml").status_code == 404
+    assert client.get("/api/website/seo/sitemaps/cards-1.xml").status_code == 404
     assert client.get("/api/website/seo/sitemaps/secrets.xml").status_code == 404
 
 
 def test_link_previews_show_what_the_page_shows(client: TestClient, db: Session) -> None:
     from app.members import service as members
 
-    catalog.ensure_catalog(db)
-    card = db.scalar(select(PokemonCard).where(PokemonCard.name == "Charizard", PokemonCard.edition == "1st Edition"))
-    html = client.get(f"/api/website/seo/og/pokemon/cards/{card.id}").text
-    assert "<title>Charizard 1st Edition · 1999 Base Set" in html and 'property="og:image"' in html and f"/pokemon/cards/{card.id}" in html
-    assert "1st Edition" in html
+    html = client.get("/api/website/seo/og/vpn").text
+    assert "<title>Kiwi VPN · Price Chat" in html and 'property="og:image"' in html and "/vpn" in html
     private = members.create_member(db)
     private.username, private.username_key, private.public_profile = "secret_kiwi", "secret_kiwi", False
     db.commit()
