@@ -4,7 +4,7 @@ unresolvable no longer blinds detection, and a move is news only when a second v
     hyperliquid  crypto, stocks, commodities, currencies   the desk's own source, cleared to publish
     gmx          crypto, metals, oil, gas, SPY, QQQ        oracle prices, no volume
     coinbase     crypto spot, and US-listed perpetuals on crypto, single stocks and stock indexes
-    bitstamp     EUR/USD and GBP/USD traded on an exchange
+    bitstamp     EUR/USD and GBP/USD traded on an exchange, and four coins with the longest daily history
 
 Markets keep the engine's own names ("BTC", "xyz:GOLD"), so app.intel.watch's detectors read a Router like the context they always had. Every
 row and candle set says which venue it came from, and nothing here calls one venue's price another's.
@@ -39,7 +39,7 @@ GMX = {"xyz:GOLD": "GOLD", "xyz:SILVER": "SILVER", "xyz:COPPER": "COPPER", "xyz:
        "xyz:BRENTOIL": "BRENTOIL", "xyz:NATGAS": "NATGAS", "xyz:SP500": "SPY", "xyz:XYZ100": "QQQ"}
 GMX_CRYPTO = ("BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "LTC", "LINK", "AVAX", "ADA", "SUI", "NEAR", "UNI", "AAVE", "XLM", "BCH", "DOT", "HBAR", "ZEC", "HYPE", "XMR",
               "TAO", "ICP", "ALGO", "ATOM", "TRX")
-BITSTAMP_PAIRS = {"xyz:EUR": "eurusd", "xyz:GBP": "gbpusd"}
+BITSTAMP_PAIRS = {"xyz:EUR": "eurusd", "xyz:GBP": "gbpusd", "BTC": "btcusd", "ETH": "ethusd", "XRP": "xrpusd", "LTC": "ltcusd"}
 # Coinbase's US perpetuals on indexes and gold, by contract code; single stocks are matched by their own ticker
 CB_CODES = {"US5": "xyz:SP500", "TEK": "xyz:XYZ100"}
 # dated futures: the most traded contract, good for a day's second opinion, never for a history (each contract is weeks old)
@@ -166,7 +166,7 @@ class Router:
 
     def _bitstamp_candles(self, coin: str, interval: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
         step, a, out = MIN[interval] * 60, int(start.timestamp()), []
-        while a < int(end.timestamp()) and len(out) < 4000:
+        while a < int(end.timestamp()) and len(out) < 8000:
             raw = self._json("bitstamp", f"{BITSTAMP}/{BITSTAMP_PAIRS[coin]}/?step={step}&limit=1000&start={a}&end={int(end.timestamp())}")["data"]["ohlc"]
             out += [_row(int(k["timestamp"]), step, k["open"], k["high"], k["low"], k["close"], k["volume"]) for k in raw if float(k["volume"]) > 0]
             if len(raw) < 1000:

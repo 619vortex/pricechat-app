@@ -1478,6 +1478,20 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              "evidence) -> evidence -> catalyst rule -> every number recomputed from a fresh read -> a draft with its chart and "
                              "licence verdict for Admin review. Planner: the intel.think worker when one answers, else deterministic. Never publishes",
                              300, intel_investigate, initial_delay_seconds=600, timeout_seconds=600))
+    if s.intel_wire != "off":  # the fast wire (app/intel/wirejobs): OFF by default, then not even registered
+        from app.intel import wirejobs
+
+        specs += wirejobs.specs(s)
+    if s.growth_history_enabled:  # long history (app/growth/longhistory): OFF by default, then not even registered
+        async def growth_history(ctx: JobContext) -> dict[str, Any]:
+            import asyncio
+
+            from app.growth import longhistory
+
+            return await asyncio.to_thread(longhistory.collect, ctx.db, settings=s)
+
+        specs.append(JobSpec("growth.history", "Market Memory: long history", "Once a day: official exchange rates, yields, commodity prices, positioning and company results, 10 to 60 "
+                             "years back, from their own publishers", 86400, growth_history, initial_delay_seconds=900, timeout_seconds=3600, retry_failed_seconds=3600, own_lane=True))
     if s.originals_discovery != "off":  # X originals discovery (app/growth/discovery): OFF by default, then not even registered
         async def growth_discovery(ctx: JobContext) -> dict[str, Any]:
             import asyncio

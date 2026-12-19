@@ -1,0 +1,50 @@
+"""The shadow newsroom's one read (2026-12-19): proposed posts, what was read and left out, open investigations, the watch's health and its
+latency. Reads only. Used by the local page (scripts/intel_newsroom.py) and by Admin (GET /intel/investigations/newsroom)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.intel import wirejobs as WJ
+from app.models.exchange import ExSetting
+from app.models.investigations import InvCase, InvDraft, InvStep
+
+
+def _iso(t: datetime | None) -> str | None:
+    return None if t is None else (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).isoformat()
+
+
+def snapshot(db: Session, settings: Any = None, now: datetime | None = None, *, posts: int = 60) -> dict[str, Any]:
+    now = now or datetime.now(timezone.utc)
+    state = {k: dict(r.value or {}) if (r := db.get(ExSetting, WJ.KEY[k])) is not None else {} for k in WJ.KEY}
+    out: list[dict[str, Any]] = []
+    cols = (InvDraft.id, InvDraft.body, InvDraft.headline, InvDraft.licence, InvDraft.blocked_by, InvDraft.chart_meta, InvDraft.review, InvDraft.created_at, InvDraft.verified, InvDraft.writer,
+            InvDraft.chart_png.isnot(None).label("pic"), InvCase.id.label("case_id"), InvCase.origin, InvCase.question)
+    for r in db.execute(select(*cols).join(InvCase, InvCase.id == InvDraft.case_id).where(InvDraft.verified.is_(True)).order_by(InvDraft.id.desc()).limit(posts)):
+        m = r.chart_meta or {}
+        out.append({"id": r.id, "case": r.case_id, "from": "wire" if r.origin == "wire" else "investigation", "text": r.body or r.headline, "label": m.get("label") or "", "picture": bool(r.pic),
+                    "picture_kind": m.get("kind") or "", "why": m.get("why") or "", "url": m.get("url") or "", "event_at": m.get("event_at"), "found_at": m.get("found_at"),
+                    "drafted_at": m.get("drafted_at") or _iso(r.created_at), "live": bool(m.get("live")), "publishable": r.licence == "publishable", "blocked_by": r.blocked_by or [],
+                    "review": r.review, "writer": r.writer})
+    cases = []
+    for c in db.scalars(select(InvCase).where(InvCase.origin != "wire").order_by(InvCase.opened_at.desc()).limit(30)):
+        steps = list(db.scalars(select(InvStep).where(InvStep.case_id == c.id).order_by(InvStep.n)))
+        cases.append({"id": c.id, "question": c.question, "status": c.status, "verdict": c.verdict, "confidence": c.confidence, "opened_at": _iso(c.opened_at), "concluded_at": _iso(c.concluded_at),
+                      "planner": c.planner, "cause": str((c.catalyst or {}).get("name") or (c.catalyst or {}).get("title") or ""), "error": c.error or "",
+                      "steps": [{"kind": s.kind, "tool": s.tool, "ok": s.ok, "summary": s.summary} for s in steps][-8:]})
+    counts = {k: n for k, n in db.execute(select(InvCase.status, func.count()).where(InvCase.origin != "wire").group_by(InvCase.status))}
+    docs = state["docs"]
+    lanes = [{"lane": lane, "every": LANE[lane], **{k: h.get(k) for k in ("ok_at", "fails", "error", "seconds")}} for s in state.values() for lane, h in (s.get("lanes") or {}).items()]
+    return {"now": now.isoformat(), "posts": out, "left": list(reversed(docs.get("left") or []))[:80],
+            "waiting": [{"title": x["title"], "feed": x["feed"], "at": x["at"], "found": x["found"]} for x in (docs.get("queue") or {}).values()][:40],
+            "investigations": cases, "case_counts": counts, "lanes": lanes, "venues": (state["fast"].get("venues") or {}), "feed_errors": docs.get("errors") or {}, "feeds": len(docs.get("feeds") or {}),
+            "watch": {k: s.get("passes") or {} for k, s in state.items()}, "latency": WJ.latency(db, now, 24),
+            "drafts_today": db.scalar(select(func.count()).select_from(InvDraft).where(InvDraft.created_at >= now - timedelta(hours=24))) or 0}
+
+
+LANE = {lane: every for lanes in WJ.LANES.values() for lane, every in lanes.items()}
+__all__ = ["snapshot"]

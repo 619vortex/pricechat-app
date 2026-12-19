@@ -12,11 +12,13 @@ its own registered contact."""
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 import shutil
 import subprocess
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -34,6 +36,12 @@ class Feed:
     flag: str
     photo: str = ""  # photography.LIBRARY subject
     skip: str = ""  # titles that are never news for this channel
+    keep: str = ""  # when set, only titles matching this are read (an institution that publishes mostly about other things)
+    every: int = 300  # seconds between reads: 60 for those whose decisions move markets within minutes
+
+
+class Waiting(Exception):
+    """The caption model has been asked and hasn't answered yet, or isn't available now: the item is tried again on the next pass."""
 
 
 ROUTINE = (r"\b(meeting (calendar|agenda)|sunshine act|speech|remarks|testif\w*|testimony|interview|transcript|readout|summit|conference|webinar|podcast|advisory committee|appoint\w*|names?|"
@@ -42,20 +50,41 @@ ROUTINE = (r"\b(meeting (calendar|agenda)|sunshine act|speech|remarks|testif\w*|
            r"wins|declaration|no-action|accepting applications|guidance note|mortgage performance|sight deposits?|daily news|whistleblower|order(s|ed) .* to pay)\b")
 ALWAYS = re.compile(r"\bbank rate\b|\bmonetary policy (decisions?|assessment)\b|\bFOMC statement\b|^(\(Reference\) )?change in the guideline for money market|^statement on monetary policy", re.I)
 FEEDS: tuple[Feed, ...] = (
-    Feed("fed", "Federal Reserve", "https://www.federalreserve.gov/feeds/press_all.xml", "rss:federal-reserve", "🇺🇸", "fed"),
-    Feed("ecb", "European Central Bank", "https://www.ecb.europa.eu/rss/press.html", "rss:ecb", "🇪🇺", "ecb"),
-    Feed("boe", "Bank of England", "https://www.bankofengland.co.uk/rss/news", "rss:bank-of-england", "🇬🇧", "boe"),
-    Feed("boj", "Bank of Japan", "https://www.boj.or.jp/en/rss/whatsnew.xml", "rss:bank-of-japan", "🇯🇵", "boj"),
-    Feed("snb", "Swiss National Bank", "https://www.snb.ch/public/en/rss/pressrel", "snb", "🇨🇭"),
-    Feed("sec", "SEC", "https://www.sec.gov/news/pressreleases.rss", "rss:sec", "🇺🇸", "sec", r"\bcharges?\b|\bawards?\b"),
+    Feed("fed", "Federal Reserve", "https://www.federalreserve.gov/feeds/press_all.xml", "rss:federal-reserve", "🇺🇸", "fed", every=60),
+    Feed("ecb", "European Central Bank", "https://www.ecb.europa.eu/rss/press.html", "rss:ecb", "🇪🇺", "ecb", every=60),
+    Feed("boe", "Bank of England", "https://www.bankofengland.co.uk/rss/news", "rss:bank-of-england", "🇬🇧", "boe", every=60),
+    Feed("boj", "Bank of Japan", "https://www.boj.or.jp/en/rss/whatsnew.xml", "rss:bank-of-japan", "🇯🇵", "boj", every=60),
+    Feed("snb", "Swiss National Bank", "https://www.snb.ch/public/en/rss/pressrel", "snb", "🇨🇭", every=60),
+    Feed("sec", "SEC", "https://www.sec.gov/news/pressreleases.rss", "rss:sec", "🇺🇸", "sec", r"\bcharges?\b|\bawards?\b", every=60),
     Feed("cftc", "CFTC", "https://www.cftc.gov/RSS/RSSGP/rssgp.xml", "rss:cftc", "🇺🇸"),
     Feed("occ", "Office of the Comptroller of the Currency", "https://www.occ.gov/rss/occ_news.xml", "occ", "🇺🇸"),
-    Feed("bea", "Bureau of Economic Analysis", "https://apps.bea.gov/rss/rss.xml", "bea", "🇺🇸", "", r"\bby (state|county)\b"),
-    Feed("census", "Census Bureau", "https://www.census.gov/economic-indicators/indicator.xml", "census", "🇺🇸"),
-    Feed("whitehouse", "The White House", "https://www.whitehouse.gov/news/feed/", "rss:white-house", "🇺🇸"),
+    Feed("bea", "Bureau of Economic Analysis", "https://apps.bea.gov/rss/rss.xml", "bea", "🇺🇸", "", r"\bby (state|county)\b", every=60),
+    Feed("census", "Census Bureau", "https://www.census.gov/economic-indicators/indicator.xml", "census", "🇺🇸", every=60),
+    Feed("whitehouse", "The White House", "https://www.whitehouse.gov/news/feed/", "rss:white-house", "🇺🇸", every=60),
     Feed("ustr", "US Trade Representative", "https://ustr.gov/rss.xml", "ustr", "🇺🇸", "shipping"),
     Feed("ec", "European Commission", "https://ec.europa.eu/commission/presscorner/api/rss?language=en", "ec", "🇪🇺"),
+    # 2026-12-19: more central banks, regulators and statistics offices
+    Feed("boc", "Bank of Canada", "https://www.bankofcanada.ca/content_type/press-releases/feed/", "rss:bank-of-canada", "🇨🇦", every=60),
+    Feed("rba", "Reserve Bank of Australia", "https://www.rba.gov.au/rss/rss-cb-media-releases.xml", "rss:rba", "🇦🇺", every=60),
+    Feed("rbnz", "Reserve Bank of New Zealand", "https://www.rbnz.govt.nz/feeds/news", "rbnz", "🇳🇿", every=60),
+    Feed("riksbank", "Sveriges Riksbank", "https://www.riksbank.se/en-gb/rss/press-releases/", "riksbank", "🇸🇪", every=60),
+    Feed("rbi", "Reserve Bank of India", "https://www.rbi.org.in/pressreleases_rss.xml", "rbi", "🇮🇳", keep=r"\bpolicy (repo )?rate\b|monetary policy statement|\bcash reserve ratio\b"),
+    Feed("hkma", "Hong Kong Monetary Authority", "https://api.hkma.gov.hk/public/press-releases?lang=en", "hkma", "🇭🇰", skip=r"\btender\b|fraudulent|phishing|suspicious|\bscam|payment cards"),
+    Feed("fdic", "FDIC", "https://public.govdelivery.com/topics/USFDIC_26/feed.rss", "fdic", "🇺🇸"),
+    Feed("ftc", "FTC", "https://www.ftc.gov/feeds/press-release.xml", "ftc", "🇺🇸", keep=r"\b(merger|acquisition|acquire|antitrust|monopol\w*|takeover|divest\w*)\b"),
+    Feed("doj", "US Justice Department", "https://www.justice.gov/news/rss?type=press_release&m=1", "doj", "🇺🇸", keep=r"\b(merger|antitrust|monopol\w*|divest\w*)\b"),
+    Feed("bls", "Bureau of Labor Statistics", "https://www.bls.gov/feed/bls_latest.rss", "bls", "🇺🇸", every=60),
+    Feed("ons", "Office for National Statistics", "https://www.ons.gov.uk/releasecalendar?rss", "ons", "🇬🇧", keep=r"\b(GDP|inflation|retail sales|labour market|unemployment|trade|public sector finances)\b", every=60),
+    Feed("cma", "UK Competition and Markets Authority", "https://www.gov.uk/government/organisations/competition-and-markets-authority.atom", "cma", "🇬🇧", keep=r"\bmerger\b|\bacquisition\b"),
+    Feed("fca", "FCA", "https://www.fca.org.uk/news/rss.xml", "fca", "🇬🇧"),
+    Feed("esma", "ESMA", "https://www.esma.europa.eu/rss.xml", "esma", "🇪🇺"),
+    Feed("fda", "FDA", "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml", "fda", "🇺🇸", keep=r"\bapprov\w*\b"),
+    Feed("nvidia", "NVIDIA", "https://nvidianews.nvidia.com/releases.xml", "company_news", ""),
+    Feed("amd", "AMD", "https://ir.amd.com/news-events/press-releases/rss", "company_news", ""),
+    Feed("apple", "Apple", "https://www.apple.com/newsroom/rss-feed.rss", "company_news", "", skip=r"\bApple (TV|Music|Arcade|Fitness|Podcasts)\b|\bwatch\b"),
+    Feed("lilly", "Eli Lilly", "https://investor.lilly.com/rss/news-releases.xml", "company_news", ""),
 )
+COMPANIES = {"nvidia": ("NVDA", "NVIDIA"), "amd": ("AMD", "AMD"), "apple": ("AAPL", "Apple"), "lilly": ("LLY", "Eli Lilly")}
 TZ = {"EST": "-0500", "EDT": "-0400", "Z": "+0000"}
 
 
@@ -66,6 +95,11 @@ def _when(s: str) -> datetime | None:
     tail = s.rsplit(" ", 1)[-1]
     if tail in TZ and ":" not in tail:
         s = s[: -len(tail)] + TZ[tail]
+    for zone in ("Europe/London", "Europe/Paris"):  # the FCA and ESMA write "Friday, December 18, 2026 - 16:19", local time
+        try:
+            return datetime.strptime(s, "%A, %B %d, %Y - %H:%M").replace(tzinfo=ZoneInfo(zone)).astimezone(timezone.utc)
+        except ValueError:
+            continue
     for read in (parsedate_to_datetime, lambda x: datetime.fromisoformat(x.replace("Z", "+00:00"))):
         try:
             d = read(s)
@@ -81,13 +115,20 @@ def parse_feed(xml: str, f: Feed) -> list[dict[str, Any]]:
         return " ".join(html.unescape(html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", m.group(1)))).split()) if m else ""
 
     out = []
+    if xml.lstrip().startswith("{"):  # the HKMA's JSON: dates without a time
+        for r in ((json.loads(xml).get("result") or {}).get("records") or []):
+            d = datetime.fromisoformat(r["date"]).replace(tzinfo=ZoneInfo("Asia/Hong_Kong"))
+            out.append({"at": d.astimezone(timezone.utc), "title": " ".join(r["title"].split()), "url": r["link"], "feed": f, "summary": "", "timed": False})
+        return out
     for x in re.findall(r"(?s)<(?:item|entry)[ >].*?</(?:item|entry)>", xml):
-        at = _when(tag(x, "pubDate") or tag(x, "dc:date") or tag(x, "updated") or tag(x, "published"))
+        raw = tag(x, "pubDate") or tag(x, "dc:date") or tag(x, "published") or tag(x, "updated")
+        at = _when(raw)
         link = tag(x, "link") or (re.search(r'<link[^>]*href="([^"]+)"', x) or ["", ""])[1]
         title = re.sub(r"<[^>]+>", "", tag(x, "title")).strip()
         title = re.sub(r"^\d{4}-\d\d-\d\d\s*-\s*", "", title)
         if at and title and link.startswith("http"):
-            out.append({"at": at, "title": title, "url": link, "feed": f, "summary": re.sub(r"<[^>]+>", " ", tag(x, "description"))[:2000]})
+            out.append({"at": at, "title": title, "url": link, "feed": f, "summary": re.sub(r"<[^>]+>", " ", tag(x, "description"))[:2000],
+                        "timed": bool(re.search(r"\d:\d\d", raw)) and not re.search(r"(?<![\d:])(00:00(:00)?|12:00 AM)\b", raw)})  # midnight = a date, not a time
     return out
 
 
@@ -95,17 +136,27 @@ def worth_reading(it: dict[str, Any]) -> bool:
     f: Feed = it["feed"]
     if ALWAYS.search(it["title"]):  # a decision on rates is the news whatever else its title mentions ("Monetary Policy Summary and Minutes")
         return True
+    if f.keep:
+        return bool(re.search(f.keep, it["title"], re.I)) and not re.search(r"\bspeech\b|\bremarks\b", it["title"], re.I)
     return not re.search(ROUTINE, it["title"], re.I) and not (f.skip and re.search(f.skip, it["title"], re.I))
 
 
 def poll(fetch: Any, now: datetime, *, back: timedelta, seen: set[str] | None = None, feeds: tuple[Feed, ...] = FEEDS) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """(new items worth reading, newest first; {feed: why it could not be read})."""
-    items, errors = [], {}
-    for f in feeds:
+    items: list[dict[str, Any]] = []
+    errors: dict[str, str] = {}
+
+    def read(f: Feed) -> tuple[Feed, Any]:
         try:
-            got = parse_feed(fetch.text(f.url), f)
+            return f, parse_feed(fetch.text(f.url), f)
         except Exception as e:  # noqa: BLE001 - one feed down never hides the others
-            errors[f.key] = f"{type(e).__name__}: {e}"[:140]
+            return f, f"{type(e).__name__}: {e}"[:140]
+
+    with ThreadPoolExecutor(max_workers=8) as pool:  # different hosts: one slow institution never delays the rest
+        read_all = list(pool.map(read, feeds))
+    for f, got in read_all:
+        if isinstance(got, str):
+            errors[f.key] = got
             continue
         items += [i for i in got if now - back <= i["at"] <= now + timedelta(minutes=5) and i["url"] not in (seen or ()) and worth_reading(i)]
     return sorted(items, key=lambda i: i["at"], reverse=True), errors
@@ -120,7 +171,10 @@ def read_document(fetch: Any, it: dict[str, Any]) -> str:
         res = d.get("docuLanguageResource") or {}
         return page_text(f"{res.get('title') or ''}. {res.get('subtitle') or ''} {res.get('htmlContent') or ''}")
     if not url.lower().split("?")[0].endswith(".pdf"):
-        return page_text(fetch.text(url))
+        raw = fetch.text(url)
+        if str(it["feed"].key).startswith("8k:") and (m := re.search(r'href="([^"]*?(?:ex|exhibit)[-_]?99[^"]*\.htm)"', raw, re.I)):  # the press release the filing attaches
+            raw = fetch.text(url.rsplit("/", 1)[0] + "/" + m[1].rsplit("/", 1)[-1])
+        return page_text(raw)
     tool = shutil.which("pdftotext")
     if not tool:
         return ""
@@ -201,6 +255,8 @@ def caption(it: dict[str, Any], text: str, ask: Callable[[str, str, dict[str, An
                 a = ask(SYSTEM, f"Institution: {it['feed'].name}\nPublished: {it['at']:%d %B %Y}\nTitle: {it['title']}\n\nDOCUMENT\n{text[:9000]}\n{note}", SCHEMA) or {}
                 cap = " ".join(str(a.get("caption") or "").split()).strip('"')
                 imp = int(a.get("importance") or 0)
+            except Waiting:
+                raise
             except Exception as e:  # noqa: BLE001
                 tried.append(f"model: {type(e).__name__}")
                 break
@@ -208,6 +264,8 @@ def caption(it: dict[str, Any], text: str, ask: Callable[[str, str, dict[str, An
             if not bad:
                 try:
                     v = ask(CHECK_SYSTEM, f"SENTENCE\n{cap}\n\nDOCUMENT\n{src[:9500]}", CHECK_SCHEMA) or {}
+                except Waiting:
+                    raise
                 except Exception as e:  # noqa: BLE001
                     v = {"supported": False, "why": type(e).__name__}
                 if v.get("supported") is True:
@@ -252,12 +310,52 @@ def period_pair(facts: dict[str, Any], tags: tuple[str, ...], accn: str, form: s
     return None
 
 
-def filings(fetch: Any, now: datetime, *, back: timedelta, watch: dict[str, int] | None = None) -> list[dict[str, Any]]:
+def company_name(sec_name: str) -> str:
+    return SHORT.get(sec_name) or re.sub(r"(?i)[,.]?\s+(inc|corp|corporation|plc|co|company|ltd)\b\.?.*$", "", sec_name).title()
+
+
+def submissions(fetch: Any, watch: dict[str, int] | None = None) -> dict[str, dict[str, Any]]:
+    """Each watched company's filing list (one request each, four at a time; the client keeps its own pace per host)."""
+    def read(kv: tuple[str, int]) -> tuple[str, Any]:
+        try:
+            return kv[0], fetch.json(f"https://data.sec.gov/submissions/CIK{kv[1]:010d}.json")
+        except Exception as e:  # noqa: BLE001
+            log.info("official: filings of %s: %s", kv[0], type(e).__name__)
+            return kv[0], None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return {t: s for t, s in pool.map(read, (watch or WATCH).items()) if s}
+
+
+# what an 8-K's item numbers mean; the rest (votes, exhibits, amendments) is not news by itself
+ITEMS_8K = {"1.01": "material agreement", "1.03": "bankruptcy", "2.01": "completed acquisition or sale", "2.02": "results", "2.05": "restructuring costs", "2.06": "impairment",
+            "4.02": "past accounts can't be relied on", "5.02": "change of directors or officers", "8.01": "other event"}
+
+
+def eightk_items(subs: dict[str, dict[str, Any]], now: datetime, *, back: timedelta, seen: set[str] | None = None) -> list[dict[str, Any]]:
+    """New 8-Ks of the watched companies as items for official_finds. The time is the SEC's acceptance time, to the second."""
+    out = []
+    for tick, s in subs.items():
+        r = s["filings"]["recent"]
+        for i in range(min(40, len(r["form"]))):
+            at = datetime.fromisoformat(r["acceptanceDateTime"][i].replace("Z", "+00:00"))
+            what = [ITEMS_8K[x] for x in str(r["items"][i]).split(",") if x in ITEMS_8K]
+            accn = r["accessionNumber"][i]
+            url = f"https://www.sec.gov/Archives/edgar/data/{int(s['cik'])}/{accn.replace('-', '')}/{r['primaryDocument'][i]}"
+            if r["form"][i] != "8-K" or not what or not now - back <= at <= now or url in (seen or ()):
+                continue
+            name = company_name(s["name"])
+            out.append({"at": at, "title": f"{name} 8-K: {', '.join(what)}", "url": url, "summary": "", "timed": True, "ticker": tick, "name": name,
+                        "feed": Feed(f"8k:{tick}", f"{name} 8-K, SEC", url, "sec_edgar", "")})
+    return out
+
+
+def filings(fetch: Any, now: datetime, *, back: timedelta, watch: dict[str, int] | None = None, subs: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """New 10-Q and 10-K figures of the watched companies, by template from their XBRL facts."""
     out = []
-    for tick, cik in (watch or WATCH).items():
+    for tick, s in (subs if subs is not None else submissions(fetch, watch)).items():
+        cik = int(s.get("cik") or (watch or WATCH)[tick])
         try:
-            s = fetch.json(f"https://data.sec.gov/submissions/CIK{cik:010d}.json")
             if tick not in (s.get("tickers") or []):
                 log.warning("official: CIK %s is not %s", cik, tick)
                 continue
@@ -274,7 +372,7 @@ def filings(fetch: Any, now: datetime, *, back: timedelta, watch: dict[str, int]
         rev, net = period_pair(facts, REVENUE, accn, form), period_pair(facts, ("NetIncomeLoss", "ProfitLoss"), accn, form)
         if not rev or rev[1] <= 0:
             continue
-        name = SHORT.get(s["name"]) or re.sub(r"(?i)[,.]?\s+(inc|corp|corporation|plc|co|company|ltd)\b\.?.*$", "", s["name"]).title()
+        name = company_name(s["name"])
         pct = (rev[0] / rev[1] - 1) * 100
         what = "quarterly" if form == "10-Q" else "annual"
         text = f"{name} {what} revenue {'rises' if pct > 0 else 'falls'} {abs(pct):.0f}% to {_money(rev[0])}" if abs(pct) < 200 and abs(pct) >= 0.5 else \
@@ -287,4 +385,4 @@ def filings(fetch: Any, now: datetime, *, back: timedelta, watch: dict[str, int]
     return out
 
 
-__all__ = ["FEEDS", "Feed", "caption", "caption_problems", "filings", "page_text", "read_document", "parse_feed", "period_pair", "poll", "title_caption", "worth_reading"]
+__all__ = ["COMPANIES", "FEEDS", "Feed", "Waiting", "eightk_items", "submissions", "caption", "caption_problems", "filings", "page_text", "read_document", "parse_feed", "period_pair", "poll", "title_caption", "worth_reading"]

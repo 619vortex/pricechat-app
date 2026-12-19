@@ -240,6 +240,9 @@ class Settings(BaseSettings):
     # nothing; shadow = cases open from detections, the loop investigates, verifies and drafts for Admin review. NOTHING publishes in any
     # mode. Production needs the owner's OK to switch it on.
     intel_investigate: str = Field("off", pattern="^(off|shadow)$")
+    # The fast wire (app/intel/wirejobs.py): off = neither job is registered. shadow = it stores drafts for review; it has no way to publish
+    intel_wire: str = Field("off", pattern="^(off|shadow)$")
+    growth_history_enabled: bool = False  # growth.history (app/growth/longhistory.py): once a day, 10 to 60 years of official series
     # which investigations a model may plan (owner, 2026-12-18): "events" = releases and market moves, where "why did it move?" is the
     # question (the 2026-12-18 shadow run: on the 63 statistics findings the model changed no post); "all" = every case; "off" = none.
     # Detection, the figures, the writing and the verification stay deterministic whatever this says.

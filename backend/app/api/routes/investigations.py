@@ -21,6 +21,14 @@ def dashboard(db: DbSession, limit: int = Query(60, ge=1, le=300)) -> dict[str, 
     return INV.dashboard(db, get_settings(), limit=limit)
 
 
+@router.get("/newsroom")
+def newsroom(db: DbSession) -> dict[str, Any]:
+    """The shadow newsroom in one read: proposed posts, what was left out and why, open investigations, the watch's health, latency."""
+    from app.intel import newsroom as NR
+
+    return NR.snapshot(db, get_settings())
+
+
 @router.get("/cases")
 def cases(db: DbSession, status: str | None = Query(None, max_length=14), limit: int = Query(100, ge=1, le=500)) -> dict[str, Any]:
     q = select(InvCase).order_by(InvCase.opened_at.desc()).limit(limit)

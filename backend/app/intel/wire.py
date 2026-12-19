@@ -41,6 +41,7 @@ SIGN = "@thepricechat"
 SHOCK = {"crypto": 10.0, "metals": 5.0, "stocks": 4.0, "energy": 8.0, "fx": 2.0}  # percent in a day (half of it in an hour): BREAKING
 REPEAT = timedelta(hours=12)  # one post per market and direction, unless the move has grown by GROWN
 GROWN = 1.5
+NEW = 0.8  # half an hour ago the move was still under this share of its line: hovering around the line is not news that just came in
 BOARD_MIN, BOARD_SHARE, BOARD_MEDIAN = 15, 0.8, 4.0  # coins read, share moving one way, median percent
 MIN_IMPORTANCE = 6
 POLITICAL = ("whitehouse", "ustr", "ec")  # institutions that speak about everything: only what touches a market
@@ -102,6 +103,18 @@ def move_text(inst: Any, m: dict[str, float], hours: int, rows: list[dict[str, A
     return f"{name} {'rises' if up else 'falls'} {n:.1f}% in {span} to {money(m['price'], inst)}."
 
 
+def passed_at(rows: list[dict[str, Any]], hours: int, line: float, up: bool, now: datetime) -> datetime:
+    """When the move went past its line: the close of the first bar of the unbroken run beyond it (5-minute bars, so it can be up to five minutes
+    late, never early). As far back as the bars reach."""
+    bars, at = [(r["T"], r["c"]) for r in rows], now
+    for t, c in reversed(bars):
+        ref = next((p for u, p in reversed(bars) if u <= t - hours * 3_600_000), None)
+        if ref is None or ((c / ref - 1) * 100 if up else (1 - c / ref) * 100) < line:
+            break
+        at = datetime.fromtimestamp((t + 1) / 1000, tz=timezone.utc)
+    return min(at, now)
+
+
 # --- finds ----------------------------------------------------------------------------------------------------------------------------
 # A find: {key, kind, at, text, sources (shown), licences (registry keys), major, fresh, url, trigger (for the picture), evidence}
 
@@ -127,7 +140,7 @@ def market_finds(router: MK.Router, now: datetime, keys: list[str] | None = None
             continue
         tracker = MK.TRACKER.get((venue, inst.coin), "")
         big = SHOCK[inst.cls] * (0.5 if h <= 4 else 1)
-        out.append({"key": f"move:{key}:{'up' if m['pct'] > 0 else 'down'}", "size": abs(m["pct"]), "kind": "move", "at": now, "fresh": abs(m["before"]) < lines[h],
+        out.append({"key": f"move:{key}:{'up' if m['pct'] > 0 else 'down'}", "size": abs(m["pct"]), "kind": "move", "at": passed_at(rows, h, lines[h], m["pct"] > 0, now), "found": now, "fresh": abs(m["before"]) < NEW * lines[h],
                     "major": abs(m["pct"]) >= big, "text": move_text(inst, m, h, rows, now, tracker), "sources": [VENUE[venue]], "licences": [venue], "url": "",
                     "trigger": {"kind": "move", "subject": key, "name": f"{inst.name} ({tracker})" if tracker else inst.name, "coin": inst.coin, "cls": inst.cls, "venue": venue,
                                 "start": (now - timedelta(hours=h)).isoformat(), "t_move": now.isoformat(), "pct": round(m["pct"], 3), "hours": h},
@@ -151,7 +164,7 @@ def board_finds(router: MK.Router, rows: list[dict[str, Any]], now: datetime) ->
     names = {"BTC": "Bitcoin", "ETH": "Ether", "SOL": "Solana", "XRP": "XRP"}
     lead = ", ".join(f"{names[c]} {'+' if pct[c] > 0 else '−'}{abs(pct[c]):.1f}%" for c in ("BTC", "ETH", "SOL") if c in pct)
     side = sum((p > 0) == (med > 0) for p in pct.values())
-    return [{"key": f"board:crypto:{'up' if med > 0 else 'down'}", "size": abs(med), "kind": "board", "at": now, "fresh": False, "major": abs(med) >= 10,
+    return [{"key": f"board:crypto:{'up' if med > 0 else 'down'}", "size": abs(med), "kind": "board", "at": now, "timed": False, "fresh": False, "major": abs(med) >= 10,
              "text": f"Crypto {'rises' if med > 0 else 'falls'} across the board: {side} of the {len(pct)} most traded coins {'up' if med > 0 else 'down'} in 24 hours. {lead}.",
              "sources": [VENUE[venue]], "licences": [venue], "url": "",
              "trigger": {"kind": "board", "subject": "crypto", "cls": "crypto", "title": "Crypto, 24 hours", "note": f"{VENUE[venue]}. Bigger tile, more trading",
@@ -200,7 +213,7 @@ def us_close_find(router: MK.Router, now: datetime) -> list[dict[str, Any]]:
     rose = sum(t[2] > 0 for t in tiles)  # how many, never one stock's own figure: thin contracts differ by a point or more between venues
     if side in ("higher", "lower") and (rose * 2 > len(tiles)) != up:
         return []  # the index and the stocks disagree: one of the two reads is wrong
-    return [{"key": f"close:{day:%Y-%m-%d}", "size": abs(spy["pct"]), "kind": "board", "at": end, "fresh": True, "major": False,
+    return [{"key": f"close:{day:%Y-%m-%d}", "size": abs(spy["pct"]), "kind": "board", "at": end, "timed": False, "fresh": True, "major": False,
              "text": f"US stocks end {day:%A} {side}. S&P 500 tracker SPY {sg(spy['pct'])}, Nasdaq-100 tracker QQQ {sg(qqq['pct'])}. {rose} of {len(tiles)} large stocks rise.",
              "sources": ["perpetual futures on GMX and Coinbase, close to close"], "licences": sorted({spy["venue"], qqq["venue"], "coinbase"}), "url": "",
              "trigger": {"kind": "board", "subject": "us_stocks", "cls": "stock", "title": f"US large stocks, {day.day} {day:%B}", "note": "Coinbase perpetuals, close to close. Bigger tile, more trading",
@@ -208,17 +221,25 @@ def us_close_find(router: MK.Router, now: datetime) -> list[dict[str, Any]]:
 
 
 def liquidation_finds(tape: LQ.Tape, now: datetime) -> list[dict[str, Any]]:
-    out, names = [], {"BTC": "Bitcoin", "ETH": "Ether", "SOL": "Solana"}
+    out: list[dict[str, Any]] = []
+    names = {"BTC": "Bitcoin", "ETH": "Ether", "SOL": "Solana"}
     for coin in LQ.COINS:
         h = tape.hour(coin, now)
         total = h["long"] + h["short"]
         if total < LQ.LINE[coin]:
             continue
+        run = 0.0
+        at = now
+        for b in h["bars"]:  # the minute in which the hour's total passed the line
+            run += b[1] + b[2]
+            if run >= LQ.LINE[coin]:
+                at = min(now, b[0] + timedelta(minutes=1))
+                break
         lead = "longs" if h["long"] >= h["short"] else "shorts"
         share = max(h["long"], h["short"]) / total
         seen = [LQ.NAMES[v] for v in h["venues"] if h["per"].get(v)]
         where = " and ".join([", ".join(seen[:-1]), seen[-1]] if len(seen) > 1 else seen)
-        out.append({"key": f"liq:{coin}", "size": total, "kind": "liquidation", "at": now, "fresh": True, "major": total >= LQ.MAJOR,
+        out.append({"key": f"liq:{coin}", "size": total, "kind": "liquidation", "at": at, "found": now, "fresh": True, "major": total >= LQ.MAJOR,
                     "text": f"{usd(total)} in {names[coin]} positions liquidated in one hour on {where}" + (f", {share * 100:.0f}% of it {lead}." if share >= 0.6 else "."),
                     "sources": [where], "licences": [v for v in h["venues"] if h["per"].get(v)], "url": "",
                     "trigger": {"kind": "liquidation", "subject": coin, "name": names[coin], "cls": "crypto", "at": now.isoformat(), "start": (now - timedelta(hours=1)).isoformat(),
@@ -243,7 +264,7 @@ def record_finds(router: MK.Router, now: datetime, keys: tuple[str, ...] = ("BTC
         name = f"{inst.name} tracker {tracker}" if tracker else inst.name
         old = [x["h"] if r["high"] else x["l"] for x in rows if x["T"] <= (now - timedelta(minutes=30)).timestamp() * 1000 and x["t"] >= now.replace(hour=0, minute=0, second=0).timestamp() * 1000]
         fresh = bool(old) and (mv[1]["price"] > max(old) if r["high"] else mv[1]["price"] < min(old))
-        out.append({"key": f"record:{key}:{'high' if r['high'] else 'low'}", "size": r["back"], "kind": "record", "at": now, "fresh": fresh, "major": False,
+        out.append({"key": f"record:{key}:{'high' if r['high'] else 'low'}", "size": r["back"], "kind": "record", "at": now, "timed": False, "fresh": fresh, "major": False,
                     "text": f"{name} {'rises' if r['high'] else 'falls'} to {money(mv[1]['price'], inst)}, its {RC.words(r)}.", "sources": [VENUE[venue]], "licences": sorted({venue, r["venue"]}), "url": "",
                     "trigger": {"kind": "move", "subject": key, "name": name, "coin": inst.coin, "cls": inst.cls, "venue": r["venue"],
                                 "start": (now - timedelta(days=min(80, r["back"]))).isoformat(), "t_move": now.isoformat()},
@@ -263,7 +284,7 @@ def official_record_finds(fetch: Any, now: datetime) -> list[dict[str, Any]]:
         ecb = r["source"] == "ecb"
         hh = ZoneInfo("Europe/Berlin") if ecb else NY
         at = datetime(r["day"].year, r["day"].month, r["day"].day, 16, 0, tzinfo=hh).astimezone(timezone.utc)  # both are published around 16:00 local time
-        out.append({"key": f"fix:{r['series']}:{r['day']}", "size": r["record"]["back"], "kind": "record", "at": at, "fresh": True, "major": False, "text": r["text"] + ".",
+        out.append({"key": f"fix:{r['series']}:{r['day']}", "size": r["record"]["back"], "kind": "record", "at": at, "timed": False, "fresh": True, "major": False, "text": r["text"] + ".",
                     "sources": ["European Central Bank reference rates" if ecb else "US Treasury"], "licences": [r["source"]],
                     "url": "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/" if ecb else
                            "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve",
@@ -272,23 +293,39 @@ def official_record_finds(fetch: Any, now: datetime) -> list[dict[str, Any]]:
     return out
 
 
-def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *, back: timedelta, seen: set[str], limit: int = 25) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
-    """(finds, items read and left out with the reason, feed errors)."""
-    items, errors = OF.poll(fetch, now, back=back, seen=seen)
+def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *, seen: set[str], back: timedelta = timedelta(hours=12), limit: int = 25,
+                   items: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
+    """(finds, items read and left out with the reason, feed errors). `items` = already polled (the scheduled job keeps its own queue). An item
+    whose caption isn't answered yet is left out of `seen`, so it comes back on the next pass."""
+    errors: dict[str, str] = {}
+    if items is None:
+        items, errors = OF.poll(fetch, now, back=back, seen=seen)
     out, left = [], []
     for it in reversed(items[:limit]):  # as they were published: of two papers on one decision, the first tells it
         f: OF.Feed = it["feed"]
-        seen.add(it["url"])
         try:
             text = OF.read_document(fetch, it)
         except Exception as e:  # noqa: BLE001
             text = ""
             log.info("wire: %s unreadable: %s", it["url"], type(e).__name__)
-        c = OF.caption(it, text, ask)
+        if f.key.startswith("8k:") and not text:  # its title is ours, not the company's: nothing to say without the filing itself
+            seen.add(it["url"])
+            left.append({"feed": f.key, "title": it["title"], "url": it["url"], "caption": "", "importance": None, "why": ["the filing's text could not be read from here"]})
+            continue
+        try:
+            c = OF.caption(it, text, ask)
+        except OF.Waiting:
+            continue
+        seen.add(it["url"])
+        ticker, company = it.get("ticker"), it.get("name")
+        if f.key in OF.COMPANIES:
+            ticker, company = OF.COMPANIES[f.key]
         if not c["text"] or (c["importance"] is not None and c["importance"] < MIN_IMPORTANCE) or (c["importance"] is None and ask is not None):
             why = c["problems"] or ["not important enough"]
         elif f.key in POLITICAL and not _market_words(c["text"]):
             why = ["no link to a market"]
+        elif (f.key.startswith("8k:") and "results" in it["title"]) and not re.search(r"\$ ?\d|\d%", c["text"]):
+            why = ["results without a figure"]
         elif any(_same_news(x, f.key, c["text"], it["at"]) for x in out):
             why = ["the same decision, told already"]
         else:
@@ -297,8 +334,10 @@ def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *,
             left.append({"feed": f.key, "title": it["title"], "url": it["url"], "caption": c["text"], "importance": c["importance"], "why": why})
             continue
         out.append({"key": f"official:{hashlib.sha1(it['url'].encode()).hexdigest()[:20]}", "size": float(c["importance"] or 0), "kind": "official", "at": it["at"], "fresh": True,
-                    "major": f.key in ("fed", "ecb", "boe", "boj", "snb") and bool(RATES.search(c["text"])), "text": c["text"].rstrip(".") + ".", "flag": f.flag, "sources": [f.name],
-                    "licences": [f.licence], "url": it["url"], "trigger": {"kind": "official", "subject": f.key, "cls": "macro", "photo": f.photo, "at": it["at"].isoformat()},
+                    "major": f.key in ("fed", "ecb", "boe", "boj", "snb", "boc", "rba", "rbnz", "riksbank", "rbi") and bool(RATES.search(c["text"])), "text": c["text"].rstrip(".") + ".", "flag": f.flag, "sources": [f.name],
+                    "licences": [f.licence], "url": it["url"], "timed": it.get("timed", True), "found": it.get("found") or now,
+                    "trigger": {"kind": "filing", "subject": f.key, "ticker": ticker, "name": company, "cls": "stock", "at": it["at"].isoformat()} if ticker else
+                               {"kind": "official", "subject": f.key, "cls": "macro", "photo": f.photo, "at": it["at"].isoformat()},
                     "evidence": {"title": it["title"], "written_by": c["by"], "refused_drafts": c["problems"]}})
     return out, left, errors
 
@@ -320,11 +359,11 @@ def _same_news(x: dict[str, Any], feed: str, text: str, at: datetime) -> bool:
     return bool(RATES.search(x["text"]) and RATES.search(text)) or len(a & b) >= 0.5 * len(a | b)
 
 
-def filing_finds(fetch: Any, now: datetime, *, back: timedelta) -> list[dict[str, Any]]:
-    return [{"key": f"filing:{x['accession']}", "size": x["numbers"]["revenue"], "kind": "filing", "at": x["at"], "fresh": False, "major": False, "text": x["text"],
+def filing_finds(fetch: Any, now: datetime, *, back: timedelta, subs: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    return [{"key": f"filing:{x['accession']}", "size": x["numbers"]["revenue"], "kind": "filing", "at": x["at"], "found": now, "fresh": False, "major": False, "text": x["text"],
              "sources": [f"{x['name']} {x['form']}, SEC"], "licences": ["sec_edgar"], "url": x["url"],
              "trigger": {"kind": "filing", "subject": x["ticker"], "ticker": x["ticker"], "name": x["name"], "cls": "stock", "at": x["at"].isoformat()},
-             "evidence": {**x["numbers"], "period_end": x["period_end"]}} for x in OF.filings(fetch, now, back=back)]  # never JUST IN: the company told it first
+             "evidence": {**x["numbers"], "period_end": x["period_end"]}} for x in OF.filings(fetch, now, back=back, subs=subs)]  # never JUST IN: the company told it first
 
 
 # --- storing --------------------------------------------------------------------------------------------------------------------------
@@ -342,8 +381,9 @@ def already(db: Session, f: dict[str, Any], now: datetime) -> bool:
     return False
 
 
-def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any = None) -> InvDraft | None:
-    """A find as a verified case with one draft, its label, caption and picture. None when it was told already."""
+def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any = None, *, since: datetime | None = None) -> InvDraft | None:
+    """A find as a verified case with one draft, its label, caption and picture. None when it was told already. `since` = the watch has run without
+    a break from then on: an event after it was found live, so its delay is a real one (wirejobs.latency)."""
     from app.datasources import licence
     from app.intel import wirepic
 
@@ -360,17 +400,18 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
                 asset_class=str(f["trigger"].get("cls") or "macro")[:16], question=f["text"][:300], status="verified", stage="publish",
                 stages={"observe": {"at": now.isoformat(), "note": ", ".join(f["licences"])[:280]}, "publish": {"at": now.isoformat(), "note": "preview only"}},
                 hypotheses=[], catalyst={}, budget={}, finding={"evidence": f["evidence"], "url": f["url"]}, pending={}, opened_at=now, concluded_at=now)
+    png, meta = wirepic.picture(db, c, f["text"], ctx, now)  # reads candles and photographs: before anything is written, so no lock is held meanwhile
     db.add(c)
     db.flush()
-    png, meta = wirepic.picture(db, c, f["text"], ctx, now)
     missing = [x for x in dict.fromkeys(f["licences"]) if not licence.allowed(x, "publish", settings)]
     d = InvDraft(case_id=c.id, headline=text[:300], body=caption(lab, text, f["sources"]), x_text="", writer="wire", numbers=[], verified=True, problems=[], originality=0, band="",
                  licence="blocked" if missing else "publishable", blocked_by=missing, chart_png=png,
-                 chart_meta={**meta, "label": lab, "sources": f["sources"], "url": f["url"], "event_at": f["at"].isoformat(), "found_at": now.isoformat(), "kind_of_news": f["kind"]}, review="pending")
+                 chart_meta={**meta, "label": lab, "sources": f["sources"], "url": f["url"], "event_at": f["at"].isoformat(), "found_at": (f.get("found") or now).isoformat(),
+                             "drafted_at": datetime.now(timezone.utc).isoformat(), "live": bool(since and f.get("timed", True) and f["at"] >= since), "kind_of_news": f["kind"]}, review="pending")
     db.add(d)
     db.commit()
     return d
 
 
-__all__ = ["already", "board_finds", "caption", "crossed", "filing_finds", "label", "level_step", "liquidation_finds", "market_finds", "official_finds", "official_record_finds", "record_finds",
+__all__ = ["already", "board_finds", "caption", "crossed", "filing_finds", "label", "level_step", "liquidation_finds", "market_finds", "official_finds", "official_record_finds", "passed_at", "record_finds",
            "store", "us_close_find"]

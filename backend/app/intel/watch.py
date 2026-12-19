@@ -288,6 +288,7 @@ def watch(db: Session, ctx: Any, settings: Any, now: datetime, *, discover: Any 
     from app.terminal.signals import _setting
 
     st_row, state = _setting(db, STATE_KEY, now)
+    db.commit()  # the network reads below take a while: hold no write lock over them
     counts = {"sweep": 0, "signals": 0, "releases": 0, "batch": 0, "errors": 0}
     trigs: list[tuple[str, dict[str, Any], Any]] = []
     try:

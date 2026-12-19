@@ -1658,25 +1658,26 @@ def channel_writer(db: Session, settings: Any) -> Callable[[dict[str, Any]], Any
     return write
 
 
-def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: int = 6) -> dict[str, Any]:
+def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: int = 6, fetch: Any = None, thinker: Thinker | None = None,
+         writer: Callable[[dict[str, Any]], Any] | None = None, model: str = "worker") -> dict[str, Any]:
     """intel.investigate (OFF by default: registered only when settings.intel_investigate != off; production needs the owner's OK). Every
     pass (2026-12-18, the continuous loop): DETECT with intel.watch (the live Hyperliquid sweep, the Terminal's real-time signals, releases
     the same day, discovery's families whenever Market Memory has new data), then advance the max_cases most NEWSWORTHY open cases
-    (trigger score, then age). Never publishes."""
+    (trigger score, then age). Never publishes. The local shadow newsroom passes its own fetch, thinker and writer; production passes none."""
     from app.growth import primary
     from app.intel import watch as W
 
     now = now or datetime.now(timezone.utc)
     if str(getattr(settings, "intel_investigate", "off") or "off") == "off":
         return {"skipped": "intel_investigate off"}
-    ctx = TA.Ctx(primary.Fetch(), now=now, settings=settings)
+    ctx = TA.Ctx(fetch or primary.Fetch(), now=now, settings=settings)
     detected = W.watch(db, ctx, settings, now, discover=lambda t: batch_findings(db, ctx, settings, t))
-    fresh = FC.Memo(primary.Fetch())
+    fresh = FC.Memo(fetch or primary.Fetch())
     advanced = []
     for c in next_cases(db, max_cases):
         holder = {"case": c}
         try:
-            run_case(db, c, ctx=ctx, thinker=channel_thinker(db, holder, settings), model="worker", fresh=fresh, settings=settings, now=now)
+            run_case(db, c, ctx=ctx, thinker=thinker or channel_thinker(db, holder, settings), model=model, fresh=fresh, settings=settings, now=now)
         except Exception as e:  # noqa: BLE001 - one case failing never stops the rest
             db.rollback()
             c.error = f"{type(e).__name__}: {e}"[:500]
@@ -1684,7 +1685,7 @@ def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: 
             db.commit()
         advanced.append({"id": c.id, "status": c.status})
     try:
-        written = write_pass(db, channel_writer(db, settings), ctx=ctx, fresh=fresh, settings=settings, now=now, model="worker")
+        written = write_pass(db, writer or channel_writer(db, settings), ctx=ctx, fresh=fresh, settings=settings, now=now, model=model)
     except Exception as e:  # noqa: BLE001 - the writer never stops the loop
         db.rollback()
         written = []
