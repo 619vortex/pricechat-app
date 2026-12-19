@@ -438,8 +438,11 @@ const TEST_SAMPLE: Record<string, string> = {
   ai: "Explain what a bond yield curve inversion is, in a few short paragraphs.",
   sec: "NVDA",
   docs: "Meeting notes, 12 March. Attendees: Ana, Ben. Decision: launch the newsletter in April. Action: Ben drafts the first issue by 1 April. Risk: the designer is away until 25 March.",
+  stocks: "AAPL",
+  audio: "Good morning! Here's a quick reminder: the team call starts at ten.",
+  images: "A kiwi bird surfing at sunset, watercolor",
 };
-const TEST_NAME: Record<string, string> = { ai: "AI Assistant", sec: "Company Research", docs: "Documents" };
+const TEST_NAME: Record<string, string> = { ai: "AI Assistant", sec: "Company Research", docs: "Documents", stocks: "Stock Analysis", audio: "Audio", images: "Images" };
 
 export function TestRequestCard({ statuses, onSent }: { statuses: Record<string, string>; onSent: () => void }) {
   const [svc, setSvc] = useState("ai");
@@ -466,8 +469,8 @@ export function TestRequestCard({ statuses, onSent }: { statuses: Record<string,
             {Object.keys(TEST_NAME).map((k) => <option key={k} value={k}>{TEST_NAME[k]}{statuses[k] === "preview" || statuses[k] === "available" ? "" : " (closed)"}</option>)}
           </select>
         </label>
-        <label>{svc === "sec" ? "Ticker or company" : svc === "docs" ? "Document text (sent as a .txt file)" : "Question"}
-          <textarea rows={svc === "sec" ? 1 : 4} value={text} onChange={(e) => setText(e.target.value)} maxLength={20000} />
+        <label>{svc === "sec" || svc === "stocks" ? "Ticker or company" : svc === "docs" ? "Document text (sent as a .txt file)" : svc === "audio" ? "Text to read aloud" : svc === "images" ? "Picture description" : "Question"}
+          <textarea rows={svc === "sec" || svc === "stocks" ? 1 : 4} value={text} onChange={(e) => setText(e.target.value)} maxLength={20000} />
         </label>
         <div>
           <button type="button" disabled={busy || !open || !text.trim()} onClick={send} title={open ? undefined : "Set it to Preview first"}>

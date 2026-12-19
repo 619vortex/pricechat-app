@@ -18,6 +18,10 @@ Response 200: { "ok": true, "accept_kinds": [...] }   // kinds Price Chat curren
 Price Chat stores the last heartbeat. A kind counts as ONLINE only if a heartbeat < 90 s old lists it
 AND security.passed is true. No jobs are handed out to a worker whose last security report failed.
 
+Added 2026-12-19, kind "stock.analyze" (Stock Analysis): input {"ticker":"AAPL","company":"optional name, <= 60 chars"}, resolved like
+sec.research. Text: "📊 <b>Name</b> · TICKER", then points from the filings, each with its figure; no share price, no valuation, no buy or
+sell call. Optional file: the PNG revenue chart. Limits 180 s / 400 tokens. A worker offers it only together with sec.research.
+
 ## POST /claim  (long poll, server holds up to 25 s)
 Request JSON: { "worker_id": "...", "kinds": ["ai.chat", ...] }
 Response 204: nothing to do.

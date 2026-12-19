@@ -44,6 +44,7 @@ LIMITS: dict[str, dict[str, int]] = {
     "sec.research": {"timeout_s": 180, "max_tokens": 1200},
     "image.generate": {"timeout_s": 150},
     "audio.tts": {"timeout_s": 120},
+    "stock.analyze": {"timeout_s": 180, "max_tokens": 400},
     # doc.analyze: 420 s for the worker's map-reduce (parts of ~6000 characters in the shared model's default context: a
     # 60,000-character document is ~10 note calls + a reduce + the summary). To be measured on the Spark.
     "doc.analyze": {"timeout_s": 420, "max_tokens": 900, "max_pages": 40, "max_chars": 60000},
@@ -220,7 +221,7 @@ def create(db: Session, service: str, member_id: int | None, tg_user_id: int, ch
 
 # The most requests that may wait per kind: what the Spark can answer before they would expire (QUEUE_MAX). Past it a new request is told
 # "busy" at once, instead of waiting five minutes for nothing.
-MAX_WAITING = {"ai.chat": 25, "sec.research": 20, "image.generate": 5, "audio.tts": 15, "doc.analyze": 5}
+MAX_WAITING = {"ai.chat": 25, "sec.research": 20, "image.generate": 5, "audio.tts": 15, "doc.analyze": 5, "stock.analyze": 15}
 
 
 def full(db: Session, kind: str) -> bool:

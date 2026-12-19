@@ -307,7 +307,7 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
         from app.kiwi import flows
 
         screen = await flows.sec_button(db, client, chat_id, uid, parts[1:])
-    elif parts[0] == "new" and key in ("ai", "docs") and usable(db, key, uid):
+    elif parts[0] == "new" and key in ("ai", "docs", "stocks") and usable(db, key, uid):
         from app.kiwi import flows
 
         screen = flows.new_screen(db, uid, key)

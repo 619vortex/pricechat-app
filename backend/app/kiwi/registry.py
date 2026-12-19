@@ -38,7 +38,7 @@ class Service:
 SERVICES: tuple[Service, ...] = (
     Service("vpn", "🛡️", "KiwiVPN", "Private browsing on your phone and PC, set up in a minute.", "GB"),
     Service("ai", "🧠", "AI Assistant", "Ask anything in plain words and get a clear answer in seconds, right here in Telegram.", "AI messages"),
-    Service("stocks", "📊", "Stock Analysis", "Plain-words analysis of US stocks.", "stock analyses"),
+    Service("stocks", "📊", "Stock Analysis", "A US company's sales, profit, cash and debt in plain words, from its own SEC filings.", "stock analyses"),
     Service("sec", "📑", "Company Research", "Type a ticker and get the latest 8-K, 10-Q and insider filings in plain words, straight from the SEC.",
             "company reports", next=True),
     Service("images", "🎨", "Images", "Describe a picture in one line and it arrives in the chat.", "pictures"),
@@ -57,12 +57,14 @@ HANDLERS: dict[str, str] = {
     "account": "app.kiwi.tg.account_screen",
     "ai": "app.kiwi.flows.submit",  # ai.chat on the Spark's customer worker
     "sec": "app.kiwi.flows.submit",  # sec.research
+    "stocks": "app.kiwi.flows.submit",  # stock.analyze
     "images": "app.kiwi.flows.submit",  # image.generate
     "audio": "app.kiwi.flows.submit",  # audio.tts
     "docs": "app.kiwi.flows.handle_document",  # doc.analyze (an uploaded PDF / DOCX / TXT)
 }
 # The services that run as jobs on the customer worker, and the job kind of each (docs/kiwi/WORKER_CONTRACT.md).
-KINDS: dict[str, str] = {"ai": "ai.chat", "sec": "sec.research", "images": "image.generate", "audio": "audio.tts", "docs": "doc.analyze"}
+KINDS: dict[str, str] = {"ai": "ai.chat", "sec": "sec.research", "images": "image.generate", "audio": "audio.tts", "docs": "doc.analyze",
+                         "stocks": "stock.analyze"}
 SERVICE_OF_KIND = {v: k for k, v in KINDS.items()}
 DEFAULT_STATUS = {k: ("available" if k in ("vpn", "account") else "soon") for k in BY_KEY}
 

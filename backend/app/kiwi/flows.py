@@ -53,14 +53,15 @@ ACTION_EVERY = 4.5  # Telegram shows a chat action for about 5 s; the status mes
 TICK = 10.0  # the status message's clock is refreshed at most this often
 TRACK_FOR = 34 * 60.0  # the longest a status message is kept up to date (queue 5 min + paused for the owner 20 min + the longest lease,
 #                       doc.analyze 480 s)
-ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice", "docs": "typing"}
-UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document"}
+ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "record_voice", "docs": "typing", "stocks": "typing"}
+UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document", "stocks": "analysis"}
 MENU_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
 RESULT_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:m"}]  # under a result: a new menu card, the result stays
 NEW_CHAT = {"text": "🆕 New chat", "callback_data": "svc:new:ai"}
 NEW_DOC = {"text": "📄 New document", "callback_data": "svc:new:docs"}
+NEW_STOCK = {"text": "🔎 Another company", "callback_data": "svc:new:stocks"}
 WORKING = {"ai": "Thinking…", "sec": "Reading the SEC filings…", "images": "Painting your picture…",
-           "audio": "Recording your clip…", "docs": "Reading your document…"}
+           "audio": "Recording your clip…", "docs": "Reading your document…", "stocks": "Going through the filings…"}
 UNAVAILABLE = "⏳ {name} is temporarily offline. Please try again in a few minutes. Nothing was used from your allowance."
 NOTHING_USED = "Nothing was used from your allowance."
 SORRY = {
@@ -83,6 +84,9 @@ INTRO = {
     "sec": "📑 <b>Company Research</b>\nSend a US company's ticker or name:\n<code>AAPL</code> · <code>NVDA</code> · "
            "<code>Coca-Cola</code>\nOr ask about it: <code>$TSLA how much cash do they have?</code>\n\nYou get revenue and growth, "
            "profits, cash and debt, then Insiders, Holders and Filings in one tap. Straight from SEC filings.",
+    "stocks": "📊 <b>Stock Analysis</b>\nSend a US company's ticker or name:\n<code>AAPL</code> · <code>NVDA</code> · <code>Coca-Cola</code>\n\n"
+              "You get what is going well and what to watch: sales, profit, cash, debt and share count, in plain words. From the company's own "
+              "SEC filings. Share price and valuation are not included, and it is not financial advice.",
     "images": "🎨 <b>Images</b>\nDescribe a picture in one line and I'll paint it.\nNo real people, nothing adult, violent or hateful.",
     "audio": "🎙️ <b>Audio</b>\nSend some text (up to 600 characters) and get it back as a natural voice message.",
     "docs": "📄 <b>Documents</b>\nSend a PDF, Word (.docx) or .txt file, up to 10 MB and 40 pages.\nYou'll get a short summary and "
@@ -215,6 +219,12 @@ def sec_input(text: str) -> dict[str, str] | None:
     return {"ticker": got[0], "question": got[1]} if got else None
 
 
+def stock_input(text: str) -> dict[str, str] | None:
+    """A message in Stock Analysis -> the company only: the analysis is the same whatever else the message asks."""
+    got = sec_input(text)
+    return None if got is None else {k: v for k, v in got.items() if k in ("ticker", "company")}
+
+
 # --- Company Research follow-ups --------------------------------------------------------------------------------------------
 # Under a report: Insiders / Holders / Filings / Overview for the same company (svc:sec:<i|h|f|o>:<TICKER>) and Another company
 # (svc:sec:n). The ticker comes from the report's first line, "<emoji> <b>Name</b> · TICKER", which the worker always writes
@@ -285,7 +295,10 @@ async def _send_sec(db: Session, client: Any, job: KiwiJob, text: str, foot: str
     follow-up buttons under the last message."""
     data = job.input or {}
     body = clean_html(text)
-    kb = sec_buttons(sec_ticker(body, data), sec_section(data))
+    await _send_report(client, job, body, foot, sec_buttons(sec_ticker(body, data), sec_section(data)))
+
+
+async def _send_report(client: Any, job: KiwiJob, body: str, foot: str, kb: list[list[dict[str, str]]]) -> None:
     chart = job.file if job.file and _mime_ok("image.generate", job.file) else None
     if chart is None:
         await _send_text(client, job.chat_id, body, foot, kb)
@@ -383,7 +396,7 @@ def buttons(service: str, result: bool = False) -> list[list[dict[str, str]]]:
     back = RESULT_BACK if result else MENU_BACK
     if not result:
         return [back]
-    extra = {"ai": NEW_CHAT, "docs": NEW_DOC, "images": {"text": "🔁 Another one", "callback_data": "svc:r:images"}}.get(service)
+    extra = {"ai": NEW_CHAT, "docs": NEW_DOC, "stocks": NEW_STOCK, "images": {"text": "🔁 Another one", "callback_data": "svc:r:images"}}.get(service)
     return [[extra], back] if extra else [back]
 
 
@@ -514,6 +527,12 @@ async def handle_text(db: Session, client: Any, chat_id: int, uid: int, text: st
             return True
         data = got
         units = sec_units(data)
+    elif key == "stocks":
+        got = stock_input(text)
+        if got is None:
+            await client.send_message(chat_id, "📊 Send a ticker or a company name, e.g. <code>AAPL</code> or <code>Coca-Cola</code>.", html=True)
+            return True
+        data = got
     elif key == "images":
         if len(text) > MAX_IMAGE:
             await client.send_message(chat_id, f"✂️ Please keep the description under {MAX_IMAGE} characters.")
@@ -606,7 +625,7 @@ async def submit(db: Session, client: Any, chat_id: int, uid: int, member_id: in
     return job
 
 
-TEST_SERVICES = ("ai", "sec", "docs")
+TEST_SERVICES = ("ai", "sec", "docs", "stocks", "audio", "images")
 
 
 async def owner_test(db: Session, client: Any, key: str, text: str) -> dict[str, Any]:
@@ -621,7 +640,7 @@ async def owner_test(db: Session, client: Any, key: str, text: str) -> dict[str,
     from app.vpn import tg as vpn_tg
 
     if key not in TEST_SERVICES:
-        raise ValueError("Test requests are for AI Assistant, Company Research and Documents.")
+        raise ValueError("Test requests are for " + ", ".join(registry.BY_KEY[k].name for k in TEST_SERVICES) + ".")
     raw = (owner_chat(db) or "").strip()
     if not raw.isdigit():
         raise ValueError("Your Telegram isn't linked: Admin › Settings › Owner alerts › Link my Telegram (a private chat, not a group).")
@@ -645,6 +664,19 @@ async def owner_test(db: Session, client: Any, key: str, text: str) -> dict[str,
         if got is None:
             raise ValueError("Write a ticker or a company name, e.g. AAPL or Coca-Cola.")
         data, units = got, sec_units(got)
+    elif key == "stocks":
+        stock = stock_input(text)
+        if stock is None:
+            raise ValueError("Write a ticker or a company name, e.g. AAPL or Coca-Cola.")
+        data = stock
+    elif key == "audio":
+        if not text or len(text) > MAX_AUDIO:
+            raise ValueError(f"Write a text of 1 to {MAX_AUDIO} characters.")
+        data = {"text": text, "voice": "default"}
+    elif key == "images":
+        if not text or len(text) > MAX_IMAGE or unsafe_image(text):
+            raise ValueError(f"Describe a picture in 1 to {MAX_IMAGE} characters: no real people, nothing adult, violent or hateful, no children.")
+        data = {"prompt": text, "size": "1024x1024"}
     else:  # docs: the text is the document (a .txt file), as if it had been sent as a file
         file = text.encode("utf-8")
         if not text or len(file) > jobs.MAX_DOC or not doc_bytes_ok("txt", file):
@@ -927,7 +959,7 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
     mime = _mime_ok(job.kind, blob) if job.kind in ("image.generate", "audio.tts") else None
     if ok and job.kind in ("image.generate", "audio.tts") and mime is None:
         ok, job.status, job.error = False, "failed", "bad_file"
-    if ok and job.kind in ("ai.chat", "sec.research", "doc.analyze") and not text.strip():
+    if ok and job.kind in ("ai.chat", "sec.research", "doc.analyze", "stock.analyze") and not text.strip():
         ok, job.status, job.error = False, "failed", "empty"
     ask = job.kind == "doc.analyze" and (job.input or {}).get("mode") == "ask"
     units = 0 if ask else sec_units(job.input) if job.kind == "sec.research" else 1  # SEC follow-up sections are free
@@ -952,6 +984,8 @@ async def deliver(db: Session, client: Any, job: KiwiJob, now: datetime | None =
             await _send_text(client, chat, clean_html(text), foot, kb)
         elif job.kind == "sec.research":  # the report, its chart (if any) and the follow-up buttons
             await _send_sec(db, client, job, text, foot)
+        elif job.kind == "stock.analyze":
+            await _send_report(client, job, clean_html(text), foot, kb)
         elif job.kind == "doc.analyze":
             fname = htmlmod.escape(str((job.input or {}).get("filename") or "your document"))
             if ask:

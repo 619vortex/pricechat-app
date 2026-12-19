@@ -163,7 +163,7 @@ def test_available_needs_the_stored_status_and_the_worker_online(db: Session, se
     with pytest.raises(registry.StatusError):
         registry.set_status(db, "sec", "available", confirm_public=True)  # its worker kind isn't online
     with pytest.raises(registry.StatusError):
-        registry.set_status(db, "stocks", "available", confirm_public=True)  # not built at all
+        registry.set_status(db, "video", "available", confirm_public=True)  # not built at all
     registry.set_status(db, "ai", "available", confirm_public=True)
     db.commit()
     assert registry.status(db, "ai") == "available" and registry.available(db, "ai") and promo.ai_public(db) == ["ai"]

@@ -89,7 +89,7 @@ def test_mode_default_off_and_services_in_the_menu_order(db: Session, live: None
 
 
 def test_only_a_service_with_a_handler_can_be_available(db: Session, live: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("video", "stocks"):  # ai, sec, images, audio and docs are built since step 2 (test_kiwi_ai_20261217.py)
+    for key in ("video",):  # the others are built (test_kiwi_ai_20261217.py, test_kiwi_more_services_20261219.py)
         with pytest.raises(registry.StatusError, match="isn't built"):
             registry.set_status(db, key, "available")
     with pytest.raises(registry.StatusError):
@@ -251,8 +251,8 @@ def test_allowance_check_and_consume(db: Session) -> None:
     assert db.scalar(select(func.count()).select_from(KiwiActiveDay)) == 1  # one genuine-use day, however many jobs
     v = ledger.check(db, m, "video", 1, now)
     assert v["limit"] == 1 and v["period"] == "week" and v["reset_at"] == "2026-12-21T00:00:00+00:00"  # next Monday
-    assert {k: v["limit"] for k, v in ledger.DEFAULT_ALLOWANCES["member"].items()} == {"ai": 10, "sec": 3, "images": 3, "audio": 3, "video": 1, "docs": 2}
-    assert ledger.check(db, m, "stocks", 1, now)["ok"] is False  # no allowance set: not usable
+    assert {k: v["limit"] for k, v in ledger.DEFAULT_ALLOWANCES["member"].items()} == {"ai": 10, "sec": 3, "images": 3, "audio": 3, "video": 1, "docs": 2, "stocks": 3}
+    assert ledger.check(db, m, "stocks", 4, now)["ok"] is False
     assert ledger.tier_of(db, m) == "member" and not ledger.TIERS["plus"]["active"] and not ledger.TIERS["pro"]["active"]
 
 
@@ -428,7 +428,7 @@ def test_admin_report_and_settings(client: TestClient, db: Session, svc_live: No
     assert {"settings", "registered", "active", "services", "vpn", "cost", "limits", "promo", "notify", "health", "vortex"} <= set(d)
     assert len(d["registered"]["per_day"]) == 14 and d["active"] == {"dau": 0, "wau": 0, "mau": 0}
     assert d["cost"]["has_data"] is False and [f["slot"] for f in d["promo"]["funnel"]] == ["vpn", "services", "ai"]
-    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == ["account", "ai", "audio", "docs", "images", "sec", "vpn"]
+    assert d["settings"]["statuses"]["ai"] == "soon" and d["settings"]["handlers"] == ["account", "ai", "audio", "docs", "images", "sec", "stocks", "vpn"]
     r = client.put("/api/kiwi/admin/settings", json={"status": {"video": "available"}})
     assert r.status_code == 400 and "isn't built" in r.json()["detail"]
     r = client.put("/api/kiwi/admin/settings", json={"allowances": {"member": {"ai": {"limit": 5, "period": "day"}}},

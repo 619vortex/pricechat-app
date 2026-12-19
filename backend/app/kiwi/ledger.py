@@ -38,7 +38,8 @@ TIERS: dict[str, dict[str, Any]] = {
 # Conservative starting allowances (owner 2026-12-17); Admin can change them. Kiwi VPN's is its own monthly cap.
 DEFAULT_ALLOWANCES: dict[str, dict[str, dict[str, Any]]] = {
     "member": {"ai": {"limit": 10, "period": "day"}, "sec": {"limit": 3, "period": "day"}, "images": {"limit": 3, "period": "day"},
-               "audio": {"limit": 3, "period": "day"}, "video": {"limit": 1, "period": "week"}, "docs": {"limit": 2, "period": "day"}},
+               "audio": {"limit": 3, "period": "day"}, "video": {"limit": 1, "period": "week"}, "docs": {"limit": 2, "period": "day"},
+               "stocks": {"limit": 3, "period": "day"}},
     "plus": {},  # inactive: set when (and if) Kiwi Plus is launched
     "pro": {},
 }
