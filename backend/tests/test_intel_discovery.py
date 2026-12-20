@@ -271,3 +271,17 @@ def test_the_data_set_gives_each_companys_first_form_bought_or_not() -> None:
         z.writestr("NONDERIV_TRANS.tsv", "ACCESSION_NUMBER\tTRANS_CODE\tTRANS_DATE\tTRANS_SHARES\tTRANS_PRICEPERSHARE\na\tP\t08-AUG-2026\t100\t50\nb\tS\t01-JUL-2026\t100\t50\nc\tA\t01-JUL-2026\t100\t0\n")
     rows, filed = E.past_purchases(SimpleNamespace(bytes=lambda u: raw.getvalue()), "2026q3")
     assert rows == [("ins:100", date(2026, 8, 8), 5000.0)] and filed == {100: date(2026, 7, 3), 200: date(2026, 7, 5)}
+
+
+def test_a_comma_after_a_figure_is_not_part_of_it() -> None:
+    from app.intel import official as OF
+    assert OF.caption_problems("Old National Bancorp approves a $700 million share repurchase program through February 29, 2028.", "Old National Bancorp approves, through February 29, 2028, the repurchase of $700 million of share capital under a program.") == []
+    assert "figures not in the document: 2029" in OF.caption_problems("Old National Bancorp approves a $700 million share repurchase program through February 29, 2029.", "Old National Bancorp approves, through February 29, 2028, the repurchase of $700 million of share capital under a program.")
+
+
+def test_the_context_line_spells_the_company_as_the_story_does(monkeypatch: Any) -> None:
+    from app.intel import wirejobs as J
+    monkeypatch.setattr(J, "_universe", lambda t: {})
+    monkeypatch.setattr(J.ED, "background", lambda *a: {"line": "Blackberry had revenue of $636 million.", "chart": {}})
+    f = J._with_background({"fetch": None}, {"text": "BlackBerry reports revenue of $163.7 million.", "trigger": {"kind": "filing", "name": "Blackberry", "chart": {}}, "evidence": {}}, 1)
+    assert f["context"] == "BlackBerry had revenue of $636 million."

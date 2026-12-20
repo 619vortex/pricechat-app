@@ -238,7 +238,7 @@ DOWN = re.compile(r"\b(falls?|fell|cuts?|lowers?|lowered|decreases?|decreased|do
 
 
 def _numbers(s: str) -> set[str]:
-    return {re.sub(r"(?<=\d)[, ](?=\d{3})", "", n).rstrip(".").lstrip("0") or "0" for n in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
+    return {re.sub(r"(?<=\d)[, ](?=\d{3})", "", n).rstrip(".,").lstrip("0") or "0" for n in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
 
 
 def caption_problems(cap: str, source: str) -> list[str]:

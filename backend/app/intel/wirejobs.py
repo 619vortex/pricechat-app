@@ -19,6 +19,7 @@ that happened while the job was running without a break count (`live`): the firs
 
 from __future__ import annotations
 
+import re
 import hashlib
 import logging
 import threading
@@ -213,7 +214,9 @@ def _with_background(t: dict[str, Any], f: dict[str, Any], cik: int | None) -> d
         place = _universe(t).get(cik, (None,))[0]
         f["evidence"] = {**f["evidence"], "place": place}
         if b:
-            f["context"] = b["line"]
+            name = f["trigger"].get("name") or ""
+            said = re.search(rf"(?i)\b{re.escape(name)}\b", f.get("text") or "") if name else None  # BlackBerry, as it writes itself
+            f["context"] = b["line"].replace(name, said[0], 1) if said else b["line"]
             if not f["trigger"].get("chart"):
                 f["trigger"] = {**f["trigger"], "chart": {**b["chart"], "spare": not any(w in f["evidence"].get("title", "") for w in ("results", "acquisition"))}}
     return f
