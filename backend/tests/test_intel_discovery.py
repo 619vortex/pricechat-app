@@ -292,3 +292,10 @@ def test_a_short_title_stands_on_the_long_one_in_the_document() -> None:
     doc = "Affiliated Managers Group names Jeffrey W. Parker as Chief Financial Officer, effective January 4, 2027."
     assert OF.caption_problems("Affiliated Managers Group names Jeffrey Parker as CFO, effective January 4, 2027.", doc) == []
     assert OF.caption_problems("Affiliated Managers Group names Jeffrey Parker as CEO, effective January 4, 2027.", doc) == ["names not in the document: CEO"]
+
+
+def test_a_firm_is_not_turned_into_a_person() -> None:
+    from app.intel import edgar as ED
+    assert ED._person("SLTA V (GP), L.L.C.") == "SLTA V" and ED._person("BERKSHIRE HATHAWAY INC") == "Berkshire Hathaway Inc"
+    assert ED._person("HUANG JEN HSUN") == "Jen Huang" and ED._person("Abell Alexander I.") == "Alexander Abell" and ED._person("Hawk Ridge Capital Management LP") == "Hawk Ridge Capital Management"
+    assert ED._person("BLACKSTONE HOLDINGS III L.P.") == "Blackstone Holdings III" and ED._person("TCV XI, L.P.") == "TCV XI" and ED._person("KKR GROUP CO") == "KKR Group Co"

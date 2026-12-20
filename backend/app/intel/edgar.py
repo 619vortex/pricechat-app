@@ -202,8 +202,9 @@ def _title(t: str) -> str:
 
 def _person(n: str) -> str:
     """"HUANG JEN HSUN" and "Abell Alexander I." come surname first; a firm stays as it is."""
-    if re.search(r"(?i)\b(l\.?p\.?|llc|inc|corp|trust|fund|partners|capital|holdings?|ltd|group|management|co)\b", n):
-        return n.strip().title() if n.isupper() else n.strip()
+    if re.search(r"(?i)\b(l\.?l?\.?p|l\.?l\.?c|inc|corp|trust|fund|partners|capital|holdings?|ltd|group|management|co|gp)\b", n):
+        n = re.sub(r"(?i)[\s,]*(\(gp\)|\bl\.?l?\.?p\.?|\bl\.?l\.?c\.?)(?=[\s,]|$)", "", n).strip()  # "SLTA V (GP), L.L.C."
+        return re.sub(r"\b(?!(?!S[CPT][HLR]|[CPST]HR)[^AEIOUY\W]{3}|[IVX]+\b)[A-Z]{2,}|\b(?:LTD|CORP)\b", lambda m: m[0].capitalize(), n) if n.isupper() else n
     p = [w for w in n.replace(",", " ").split() if not re.fullmatch(r"(?i)[a-z]\.?|jr\.?|sr\.?|i{2,3}|iv|dr\.?|mr\.?", w)]
     p = p[1:2] + p[:1] if len(p) > 1 else p
     return " ".join(w if not (w.isupper() or w.islower()) else w.capitalize() for w in p)
