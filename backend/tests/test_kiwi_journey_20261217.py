@@ -159,7 +159,7 @@ def test_first_use_then_every_service_through_telegram_and_the_simulated_worker(
     api.tap(UID, "svc:act")
     sync(db, api)
     assert db.scalar(select(KiwiEvent.kind).where(KiwiEvent.kind == "registered", KiwiEvent.tg_user_id == UID)) == "registered"
-    assert "✅ Your Kiwi account is ready" in api.toasts
+    assert "✅ Your account is ready" in api.toasts
 
     # AI Assistant: the card has examples and the allowance; an example button sends it
     api.tap(UID, "svc:o:ai")

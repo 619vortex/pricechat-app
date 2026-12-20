@@ -596,7 +596,7 @@ def test_a_trial_gets_reminders_and_says_so(db: Session, fake: Any, keys: None) 
     m = member_at(db, "egg", "trying", paid=False)
     vpn.start_trial(db, m)
     vpn.due_reminders(db, later(days=27, hours=1))
-    assert reminders(db, m.id) == ["Your Kiwi VPN free trial ends in 3 days"]
+    assert reminders(db, m.id) == ["Your Vortex VPN free trial ends in 3 days"]
     body = db.scalars(select(MemberNotification).where(MemberNotification.kind == "vpn_expiry")).one().body
     assert "aren't open yet" in body and "$9.99" not in body  # payments are off: it doesn't offer what can't be bought
 

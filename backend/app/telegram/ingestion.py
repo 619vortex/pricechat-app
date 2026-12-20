@@ -459,7 +459,7 @@ class TelegramIngestor:
                     await flows.handle_text(self.db, self.client, chat_id, user_id, text)
             except Exception as exc:  # noqa: BLE001
                 self.db.rollback()
-                logger.warning("Kiwi service input not handled (%s)", type(exc).__name__)
+                logger.warning("Vortex AI service input not handled (%s)", type(exc).__name__)
 
     def _pulse_awaiting(self, user_id: int) -> bool:
         try:
@@ -587,7 +587,7 @@ class TelegramIngestor:
         for chat_id, q in pending:
             device = q.get("device") or "a browser"
             if q.get("purpose") == "link":
-                text = (f"Connect this Telegram account to the Kiwi Passport “{q.get('passport') or '?'}” on Price Chat?\n\nRequested from: {device}\n\n"
+                text = (f"Connect this Telegram account to the Price Chat Passport “{q.get('passport') or '?'}” on Price Chat?\n\nRequested from: {device}\n\n"
                         "Only tap Yes if that is your own Passport and you started this yourself just now. "
                         "If someone sent you this link, tap No.")
                 yes = "✅ Yes, connect it"
@@ -609,7 +609,7 @@ class TelegramIngestor:
         from app.members.auth import TELEGRAM_CONFIRM_PREFIX, telegram_confirm
 
         done = {"login": "✅ Done! You're signed in to Price Chat.\n\nGo back to the Price Chat page in your browser: it continues by itself.",
-                "link": "✅ Telegram is now connected to your Kiwi Passport.\n\nGo back to the Price Chat page in your browser."}
+                "link": "✅ Telegram is now connected to your Price Chat Passport.\n\nGo back to the Price Chat page in your browser."}
         for cq in callbacks:
             try:
                 data = str(cq.get("data") or "")[len(TELEGRAM_CONFIRM_PREFIX):]
@@ -1054,7 +1054,7 @@ class TelegramIngestor:
                     await vpn_tg.handle_callback(self.db, self.client, cq)
                 except Exception as exc:  # noqa: BLE001
                     self.db.rollback()
-                    logger.warning("Kiwi VPN button not handled (%s)", type(exc).__name__)
+                    logger.warning("Vortex VPN button not handled (%s)", type(exc).__name__)
                 continue
             from app.kiwi import tg as kiwi_tg
 
@@ -1063,7 +1063,7 @@ class TelegramIngestor:
                     await kiwi_tg.handle_callback(self.db, self.client, cq)
                 except Exception as exc:  # noqa: BLE001
                     self.db.rollback()
-                    logger.warning("Kiwi Services button not handled (%s)", type(exc).__name__)
+                    logger.warning("Vortex AI Services button not handled (%s)", type(exc).__name__)
                 continue
             if str(cq.get("data") or "").startswith(predictions.PREFIX):  # Price Chat Predictions buttons
                 try:

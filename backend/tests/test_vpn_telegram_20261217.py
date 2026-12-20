@@ -145,7 +145,7 @@ def test_modes(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     assert tg.open_for(db, OWNER_UID) and tg.open_for(db, OTHER) and not tg.open_for(db, UID)
     monkeypatch.setattr(get_settings(), "vpn_telegram_mode", "live", raising=False)
     assert tg.open_for(db, UID)
-    assert [c for c, _ in bot.private_menu()][-3:] == ["services", "vpn", "help"] and "KiwiVPN" in dict(bot.private_menu())["vpn"]
+    assert [c for c, _ in bot.private_menu()][-3:] == ["services", "vpn", "help"] and "Vortex VPN" in dict(bot.private_menu())["vpn"]
     monkeypatch.setattr(get_settings(), "vpn_telegram_mode", "off", raising=False)
     assert bot.private_menu() == bot.MENU_PRIVATE
 
@@ -169,9 +169,9 @@ def test_preview_only_for_owner_and_testers(db: Session, monkeypatch: pytest.Mon
     owner_chat(db)
     t = TG({OWNER_UID: "member"})
     run(bot.handle_command(db, t, UID, UID, "/vpn"))  # an ordinary member: the old text
-    assert "Link your Kiwi Passport" in t.last[2]
+    assert "Link your Price Chat Passport" in t.last[2]
     run(bot.handle_command(db, t, OWNER_UID, OWNER_UID, "/vpn"))
-    assert "KiwiVPN for Price Chat members" in t.last[2] and buttons(t.last)[0]["callback_data"] == "vpn:activate"
+    assert "Vortex VPN for Price Chat members" in t.last[2] and buttons(t.last)[0]["callback_data"] == "vpn:activate"
     run(bot.handle_command(db, t, -100, UID, "/vpn", group=True, reply_to=3))  # the group in preview: no public button yet
     assert "privately" in t.last[2]
 
@@ -190,7 +190,7 @@ def test_start_payload_records_the_click_and_a_non_member_is_asked_to_join(db: S
     open_community(db, fake)
     t = TG()
     run(bot.handle_command(db, t, UID, UID, "/start vpn_promo"))
-    assert t.last[2].startswith("🥝 <b>KiwiVPN</b> is for Price Chat members") and url_of(t.last, "Join") == "https://t.me/thepricechat"
+    assert t.last[2].startswith("🛡️ <b>Vortex VPN</b> is for Price Chat members") and url_of(t.last, "Join") == "https://t.me/thepricechat"
     assert [b.get("callback_data") for b in buttons(t.last)][-1] == "vpn:check"
     ev = {(e.kind, e.src) for e in db.scalars(select(VpnTgEvent))}
     assert ev == {("click", "promo"), ("view", "promo")}
@@ -198,8 +198,8 @@ def test_start_payload_records_the_click_and_a_non_member_is_asked_to_join(db: S
     assert t.toasts[-1] == "Not in the group yet."
     t.members[UID] = "member"  # joined
     screen = tap(db, t, UID, "vpn:check")
-    assert screen[0] == "edit" and "KiwiVPN for Price Chat members" in screen[2] and "50 GB every month · 🇩🇪 Germany · 🇫🇮 Finland" in screen[2]
-    assert "Your Telegram account becomes your Kiwi Passport." in screen[2] and "/vpn/terms" in screen[2] and "/vpn/privacy" in screen[2]
+    assert screen[0] == "edit" and "Vortex VPN for Price Chat members" in screen[2] and "50 GB every month · 🇩🇪 Germany · 🇫🇮 Finland" in screen[2]
+    assert "Your Telegram account becomes your Price Chat Passport." in screen[2] and "/vpn/terms" in screen[2] and "/vpn/privacy" in screen[2]
     assert db.scalar(select(PredTgUser.in_group).where(PredTgUser.tg_user_id == UID)) is True
 
 
@@ -218,7 +218,7 @@ def test_one_tap_registration_is_idempotent_and_makes_one_passport(db: Session, 
     open_community(db, fake)
     t = TG({UID: "member"})
     screen = tap(db, t, UID, "vpn:activate")
-    assert screen[2].startswith("🥝 <b>KiwiVPN</b> · ✅ Active") and t.toasts[-1] == "✅ KiwiVPN is ready"
+    assert screen[2].startswith("🛡️ <b>Vortex VPN</b> · ✅ Active") and t.toasts[-1] == "✅ Vortex VPN is ready"
     assert "📊 This month: 0.0 of 50 GB" in screen[2] and "▱▱▱▱▱▱▱▱▱▱ · resets 1 " in screen[2] and "📱 Devices: 0 of 3" in screen[2]
     assert [b["text"] for b in buttons(screen)] == ["📲 Set up a device", "📍 Location", "📱 My devices", "❓ Help"]
     for _ in range(3):
@@ -304,7 +304,7 @@ def test_screens_never_say_free_and_never_hold_a_key(db: Session, live: None, fa
     android = screens[3]
     assert "Install <a href=\"https://play.google.com/store/apps/details?id=com.wireguard.android\">WireGuard</a>" in android[2]
     assert "/api/members/vpn/setup/" in url_of(android, "Get my config")
-    assert "App Store" in screens[4][2] and url_of(screens[5], "KiwiVPN for Windows") == "https://pricechat.live/downloads/KiwiVPN-Setup.exe"
+    assert "App Store" in screens[4][2] and url_of(screens[5], "Vortex VPN for Windows") == "https://pricechat.live/downloads/KiwiVPN-Setup.exe"
 
 
 def test_no_private_key_ever_goes_through_telegram(client: TestClient, db: Session, live: None, fake: FakeNode, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
@@ -349,7 +349,7 @@ def test_setup_link_get_never_spends_post_spends_once_with_safe_headers(client: 
         assert r.status_code == 200 and "Get my config" in r.text and "<form method=\"post\">" in r.text and "PrivateKey" not in r.text
     assert db.scalar(select(func.count()).select_from(VpnDevice)) == 0
     r = client.post(path(link))
-    assert r.status_code == 201 and "data:image/png;base64," in r.text and "download=\"kiwi-vpn-" in r.text and "Shown once" in r.text
+    assert r.status_code == 201 and "data:image/png;base64," in r.text and "download=\"vortex-vpn-" in r.text and "Shown once" in r.text
     h = r.headers
     assert h["cache-control"].startswith("no-store") and h["referrer-policy"] == "no-referrer" and "noindex" in h["x-robots-tag"]
     csp = h["content-security-policy"]
@@ -527,9 +527,9 @@ def test_promo_once_a_day_in_the_group_with_real_numbers(db: Session, live: None
     assert run(promo.run(db, post, _at(14))) == "posted vpn (live) with numbers"
     kind, chat, caption, kb, png = post.last
     assert kind == "photo" and chat == "@thepricechat" and png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert url_of(post.last, "Get VPN") == "https://t.me/cryptopricechatbot?start=vpn_promo" and kb[0][0]["text"] == "🥝 Get VPN"
-    assert "free" not in caption.lower() and "KiwiVPN" in caption and "50 GB every month" in caption
-    assert promo.vpn_numbers(db, _at(14)) == [("2", "members registered"), ("1", "used KiwiVPN today")]
+    assert url_of(post.last, "Get VPN") == "https://t.me/cryptopricechatbot?start=vpn_promo" and kb[0][0]["text"] == "🛡️ Get VPN"
+    assert "free" not in caption.lower() and "Vortex VPN" in caption and "50 GB every month" in caption
+    assert promo.vpn_numbers(db, _at(14)) == [("2", "members registered"), ("1", "used Vortex VPN today")]
     assert run(promo.run(db, post, _at(15))) == "already posted today" and len(post.out) == 1
     assert db.scalar(select(func.count()).select_from(VpnTgEvent).where(VpnTgEvent.kind == "promo_post")) == 1
 

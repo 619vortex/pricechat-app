@@ -24,7 +24,7 @@ from app.tradingos.signals import OPEN, TAKER_FEE
 CLOSED = ("TARGET_HIT", "STOP_HIT", "CLOSED")
 MIN_SAMPLE = 30  # fewer closed signals than this can't tell skill from luck
 STALE = timedelta(minutes=10)  # an open signal not re-checked for this long has a data problem
-BACKTEST_NOTE = ("2-year Binance backtest (docs/KIWI_BRAIN.md): every kitchen mode is about 0.00R before costs and about "
+BACKTEST_NOTE = ("2-year Binance backtest (docs/KIWI_BRAIN.md): every 15-minute mode is about 0.00R before costs and about "
                  "-0.12R per trade after them; no tested variant held up out of sample.")
 
 

@@ -841,9 +841,9 @@ def _features_in_use(db: Session | None) -> list[tuple[str, bool, str]]:
         except Exception:  # noqa: BLE001 - a self-check never stops the start
             db.rollback()
     return [
-        ("vpn.sync", vpn, "Kiwi VPN servers are enabled"),
-        ("vpn.reconcile", paying, "Kiwi VPN payments are on (a lost webhook would lose a customer's payment)"),
-        ("vpn.reminders", open_, "Kiwi VPN is open (trial and paid time end without a reminder)"),
+        ("vpn.sync", vpn, "Vortex VPN servers are enabled"),
+        ("vpn.reconcile", paying, "Vortex VPN payments are on (a lost webhook would lose a customer's payment)"),
+        ("vpn.reminders", open_, "Vortex VPN is open (trial and paid time end without a reminder)"),
         ("tradingbot.affiliate", True, "the Hyperliquid affiliate snapshot"),
         ("system.alerts", owner, "owner alerts are switched on"),
     ]

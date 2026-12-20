@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.db.base import utcnow
 from app.kiwi import registry
 from app.models.kiwi import KiwiActiveDay, KiwiEvent, KiwiUsage
@@ -32,8 +33,8 @@ OUTCOMES = ("ok", "limited", "blocked", "failed")
 PERIODS = ("day", "week", "month")
 TIERS: dict[str, dict[str, Any]] = {
     "member": {"name": "Member", "active": True, "entitlement": None},
-    "plus": {"name": "Kiwi Plus", "active": False, "entitlement": "kiwi_plus"},  # prepared, not sold: payments are off
-    "pro": {"name": "Kiwi Pro", "active": False, "entitlement": "kiwi_pro"},
+    "plus": {"name": brand.AI_PLUS, "active": False, "entitlement": "kiwi_plus"},  # prepared, not sold: payments are off
+    "pro": {"name": brand.AI_PRO, "active": False, "entitlement": "kiwi_pro"},
 }
 # Conservative starting allowances (owner 2026-12-17); Admin can change them. Kiwi VPN's is its own monthly cap.
 DEFAULT_ALLOWANCES: dict[str, dict[str, dict[str, Any]]] = {
@@ -119,7 +120,7 @@ def set_allowance(db: Session, tier: str, service: str, limit: int, period: str)
     if tier not in TIERS:
         raise ValueError(f"Unknown tier: {tier}.")
     if service == "vpn":
-        raise ValueError("Kiwi VPN's allowance is its monthly cap: Admin › Kiwi VPN.")
+        raise ValueError("Vortex VPN's allowance is its monthly cap: Admin › Vortex VPN.")
     if service not in registry.TOOLS:
         raise ValueError(f"Unknown service: {service}.")
     if period not in PERIODS or not 0 <= int(limit) <= 100_000:

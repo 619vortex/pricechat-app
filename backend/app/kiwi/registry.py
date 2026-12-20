@@ -18,6 +18,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.config.settings import get_settings
 from app.db.base import utcnow
 
@@ -38,8 +39,8 @@ class Service:
 
 
 SERVICES: tuple[Service, ...] = (
-    Service("vpn", "🛡️", "KiwiVPN", "Private browsing on your phone and PC, set up in a minute.", "GB",
-            short="private browsing", example="Tap KiwiVPN and pick your device"),
+    Service("vpn", brand.VPN_MARK, brand.VPN, "Private browsing on your phone and PC, set up in a minute.", "GB",
+            short="private browsing", example=f"Tap {brand.VPN} and pick your device"),
     Service("ai", "🧠", "AI Assistant", "Ask anything in plain words and get a clear answer in seconds, right here in Telegram.", "AI messages",
             short="ask anything", example="Explain the Bitcoin halving in simple words"),
     Service("research", "🔎", "Deep Research", "Ask a question: it searches, reads several pages and answers with its sources.", "research answers",
@@ -49,7 +50,7 @@ SERVICES: tuple[Service, ...] = (
     Service("sec", "📑", "Company Research", "Type a ticker and get the latest 8-K, 10-Q and insider filings in plain words, straight from the SEC.",
             "company reports", next=True, short="SEC filings and insiders", example="$TSLA how much cash do they have?"),
     Service("images", "🎨", "Images", "Describe a picture in one line and it arrives in the chat.", "pictures",
-            short="text to picture", example="A kiwi bird surfing at sunset, watercolor"),
+            short="text to picture", example="A lighthouse at dawn, watercolour"),
     Service("video", "🎬", "Video", "Short silent video clips from a one-line description.", "videos",
             short="text to a short clip", example="A red fox walking through fresh snow"),
     Service("audio", "🎙️", "Audio", "Turn a few lines of text into a natural voice clip.", "audio clips",
@@ -58,7 +59,7 @@ SERVICES: tuple[Service, ...] = (
             short="voice to text", example="Forward any voice message"),
     Service("docs", "📄", "Documents", "Send a PDF, Word or text file and get a short summary and the key points, then ask about it.",
             "documents", short="summary and questions", example="Send a PDF, then ask about it"),
-    Service("account", "👤", "My Account", "Your Kiwi Passport, plan, usage and alerts."),
+    Service("account", "👤", "My Account", f"Your {brand.PASSPORT}, plan, usage and alerts."),
 )
 BY_KEY = {s.key: s for s in SERVICES}
 TOOLS = tuple(s.key for s in SERVICES if s.key != "account")  # the services proper (My Account is not one)

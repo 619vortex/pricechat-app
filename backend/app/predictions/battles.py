@@ -701,7 +701,7 @@ RULES = {
     "void": "A market without a verified price is void: its pickers keep their play XP and their streak. Three or more void markets "
             "cancel the battle (no XP). A price that fails the checks is held and checked by hand.",
     "xp": "Play 2 XP, right 20 XP, +4 when right and under 15% of players picked it. Special battles: play 2, right 8. Predictor XP "
-          "only: never the Kiwi rank, never money.",
+          "only: never the Price Chat rank, never money.",
     "money": "Free to play. No stakes, no prizes, no wagering. Not financial advice.",
 }
 TG_RULES = ("Pick the best % return, NYSE close to next close (Fri→Mon). Change until voting closes. Ties: all win. "

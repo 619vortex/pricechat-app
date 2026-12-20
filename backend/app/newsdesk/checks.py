@@ -785,7 +785,9 @@ def same_event(a: str, b: str, hours_apart: float | None = None) -> bool:
 
 
 # what a caption carries besides the story: the sources line, the photo credit, the signature (their names and numbers aren't claims)
-NOT_STORY = re.compile(r"^(?:🔗|🥝|Price Chat News|Source:|Sources:|Via |Photo|Image|Illustration|AI illustration|Credit|Chart:|Data:|@thepricechat)", re.I)
+# 🥝 opened the signature until 2026-12-20; since then it is "Price Chat" alone, or followed by its source: only those exact forms, so a
+# story that merely starts with "Price Chat ..." is still checked
+NOT_STORY = re.compile(r"^(?:🔗|🥝|Price Chat News|Price Chat(?:\s*$| · (?:via|Data:) |\s+https?://)|Source:|Sources:|Via |Photo|Image|Illustration|AI illustration|Credit|Chart:|Data:|@thepricechat)", re.I)
 # accusations and legal actions: the caption may use one only when the sources do (same stem)
 ACCUSE = {
     "steal": r"\b(?:stole|stolen|steal\w*|theft|thie(?:f|ves))\b", "hack": r"\bhack(?:s|ed|er|ers|ing)?\b", "launder": r"\blaunder\w*\b",

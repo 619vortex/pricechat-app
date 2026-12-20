@@ -21,7 +21,7 @@ PLATFORMS = ("telegram", "x", "google")
 PLATFORM_LABEL = {"telegram": "Telegram", "x": "X", "google": "Google / YouTube"}
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
 RESERVED = {"admin", "administrator", "pricechat", "price_chat", "moderator", "mod", "support", "official", "staff", "system",
-            "root", "kiwi", "team", "help", "null", "undefined",
+            "root", "kiwi", "vortex", "vortexai", "vortex_ai", "vortexvpn", "vortex_vpn", "team", "help", "null", "undefined",
             "gummy", "gummy_official", "baked", "baked_official"}  # GUMMY and BAKED, the official characters (members/gummy_passport.py)
 
 
@@ -47,7 +47,7 @@ def _neutral_username(db: Session) -> str:
     """New members get a neutral name and choose their own. Never a platform name or handle: the public
     leaderboard must not reveal anyone's real name or tie them to another account they didn't choose to show."""
     for _ in range(50):
-        name = f"Kiwi{secrets.randbelow(900000) + 100000}"
+        name = f"Member{secrets.randbelow(900000) + 100000}"
         if username_problem(db, name) is None:
             return name
     raise RuntimeError("could not find a free username")

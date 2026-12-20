@@ -133,10 +133,10 @@ async def wait(public_id: str, timeout: float, poll: float = 0.5) -> dict[str, A
                 return {"text": job.answer or "", "model": job.model or "vortex", "tokens_in": job.tokens_in or 0,
                         "tokens_out": job.tokens_out or 0}
             if job.status in ("failed", "expired"):
-                raise RemoteError(f"Vortex {job.status} the call")
+                raise RemoteError(f"Vortex AI {job.status} the call")
             if loop.time() >= deadline:
                 _take(db, job, "expired", utcnow())
-                raise RemoteError("Vortex timed out")
+                raise RemoteError("Vortex AI timed out")
         finally:
             db.close()
         await asyncio.sleep(poll)

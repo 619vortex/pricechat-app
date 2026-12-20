@@ -12,6 +12,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from app import brand
+
 ASSETS = Path(__file__).resolve().parents[1] / "newsdesk" / "assets"
 FONT = ASSETS / "Inter-Variable.ttf"
 MASCOT = ASSETS / "kiwi.webp"
@@ -85,7 +87,7 @@ def screen_card(title: str, subtitle: str) -> bytes:
     tf = _fit(d, title, 76, "ExtraBold", width)
     d.text((x, 200), title, font=tf, fill=TEXT)
     d.text((x, 300), subtitle, font=_fit(d, subtitle, 38, "SemiBold", width), fill=GREEN)
-    d.text((x, H - 70), "Kiwi Services · Price Chat", font=_font(24, "Medium"), fill=MUTED)
+    d.text((x, H - 70), f"{brand.AI_SERVICES} · {brand.COMMUNITY}", font=_font(24, "Medium"), fill=MUTED)
     return _png(img)
 
 

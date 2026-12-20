@@ -92,7 +92,7 @@ def test_no_telegram_link_means_no_free_access_and_no_device(client: TestClient,
     view = c.get("/api/members/vpn").json()
     assert view["eligible"] is False and view["plan"]["kind"] == "not_activated"
     assert view["community"] == {"status": "no_telegram", "join_url": "https://t.me/thepricechat"}
-    assert view["reason"] == "Kiwi VPN is for Price Chat community members: link Telegram in your Passport and join t.me/thepricechat."
+    assert view["reason"] == "Vortex VPN is for Price Chat community members: link Telegram in your Passport and join t.me/thepricechat."
     r = c.post("/api/members/vpn/devices", json={"name": "phone", "server_id": server.id})
     assert r.status_code == 403 and "link Telegram" in r.json()["detail"]
     assert fake.peers == {} and db.scalars(select(VpnDevice)).all() == []
@@ -129,7 +129,7 @@ def test_a_non_member_is_told_to_join_and_cannot_add_a_device(client: TestClient
     c = signed_in(client, db, m)
     view = c.get("/api/members/vpn").json()
     assert view["eligible"] is False and view["community"]["status"] == "not_member"
-    assert view["reason"] == "Kiwi VPN is for Price Chat community members: join t.me/thepricechat with the Telegram account linked to your Passport."
+    assert view["reason"] == "Vortex VPN is for Price Chat community members: join t.me/thepricechat with the Telegram account linked to your Passport."
     assert c.post("/api/members/vpn/devices", json={"name": "phone", "server_id": server.id}).status_code == 403
     assert c.post("/api/members/vpn/browser", json={"server_id": server.id}).status_code == 403
 

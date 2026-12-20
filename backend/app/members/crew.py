@@ -31,7 +31,7 @@ START_PREFIX = "crew_"
 REWARD_RULE = "referral.telegram"
 BONUS_RULE = "referral.crew_bonus"
 MEMBER_STATUSES = {"member", "administrator", "creator"}
-INVITE_TEXT = "Come join me on Price Chat 🥝\n\nEarn XP, level up your Kiwi, and join our community."
+INVITE_TEXT = "Come join me on Price Chat\n\nEarn XP, level up, and join our community."
 
 
 def invite_link(db: Session, member: Member, bot_username: str) -> str:
@@ -72,7 +72,7 @@ async def on_start(db: Session, bot: Any, code: str, tg_user_id: int, is_bot: bo
         # the Passport link carries the inviter's code (it used to be a bare pricechat.live, so the Passport a crew friend
         # created was never attributed to the friend who invited them)
         return (f"👋 Welcome to Price Chat!\n\nA friend invited you. Join the community here:\n{join}\n\n"
-                f"Then create your free Kiwi Passport to earn XP and level up your Kiwi 🥝\n{passport_link(inviter_code)}")
+                f"Then create your free Price Chat Passport to earn XP and level up\n{passport_link(inviter_code)}")
 
     if referrer is None or not prog.referrals_enabled:
         return f"👋 Welcome to Price Chat! Join the community here:\n{join}"
@@ -189,7 +189,7 @@ def stats(db: Session, member: Member, bot_username: str) -> dict[str, Any]:
     bonus_paid = db.scalar(select(func.coalesce(func.sum(ReputationEvent.xp), 0)).where(
         ReputationEvent.member_id == member.id, ReputationEvent.event_type == BONUS_RULE)) or 0
     link = invite_link(db, member, bot_username)
-    milestones = [("First Friend", 1), ("Kiwi Recruiter", 3), ("Community Builder", 5), ("Kiwi Ambassador", 10)]
+    milestones = [("First Friend", 1), ("Recruiter", 3), ("Community Builder", 5), ("Ambassador", 10)]
     return {"enabled": prog.referrals_enabled, "link": link, "share_url": share_url(link), "community": community_url(db),
             "reward_xp": rule.xp if rule.enabled else 0, "bonus_xp": bonus.xp if bonus.enabled else 0, "bonus_at": prog.crew_bonus_at,
             "hold_hours": prog.crew_hold_hours,

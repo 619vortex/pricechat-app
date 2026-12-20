@@ -152,7 +152,7 @@ def test_promo_shows_nothing_below_its_floors(db: Session, live: None, fake: Fak
     assert promo.vpn_numbers(db, now) == [("10", "members registered")]  # 4 is below the floor of 5
     launch.mark_active(db, {accts[4].id}, now)
     db.commit()
-    assert promo.vpn_numbers(db, now) == [("10", "members registered"), ("5", "used KiwiVPN today")]
+    assert promo.vpn_numbers(db, now) == [("10", "members registered"), ("5", "used Vortex VPN today")]
     vpn.account_of(db, db.get(Member, accts[9].member_id)).status = "blocked"
     db.commit()
     assert promo.vpn_numbers(db, now) == []  # 9 genuine: below 10, nothing at all
@@ -351,7 +351,7 @@ def test_windows_and_phone_onboarding_paths(client: TestClient, db: Session, liv
     t = TG()
     registered(db, t, UID)
     win = tap(db, t, UID, "vpn:setup:windows")
-    assert url_of(win, "KiwiVPN for Windows") == "https://pricechat.live/downloads/KiwiVPN-Setup.exe" and "signed installer" in win[2]
+    assert url_of(win, "Vortex VPN for Windows") == "https://pricechat.live/downloads/KiwiVPN-Setup.exe" and "signed installer" in win[2]
     wg = tap(db, t, UID, "vpn:setup:wgwin")
     assert "Windows PC" in wg[2] and "Import tunnel(s) from file" in wg[2]
     link = path(url_of(wg, "Get my config"))

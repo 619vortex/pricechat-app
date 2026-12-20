@@ -141,7 +141,7 @@ def test_full_analysis_holds_the_reasoning_as_a_reply(db: Session, md: StudyMD, 
     text = msg[2]
     assert text.startswith("📊 <b>$BTCUSD · 1H · full analysis</b>")
     for want in ("<b>Signal</b> LONG: passes every rule (signal rules)", "RSI(14)", "MACD", "EMA 20/50", "Support ", "Resistance ",
-                 "🥝 ", "R/R is measured from the reference entry", "Not financial advice"):
+                 "💡 ", "R/R is measured from the reference entry", "Not financial advice"):
         assert want in text, want
     assert not URL.search(text) and len(text) <= 4096
     n = len(tg.sent)

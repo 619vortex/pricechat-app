@@ -63,7 +63,7 @@ def parse(doc: str) -> Tags:
 def test_report_renders_every_section_for_real_runs(sym: str) -> None:
     run = load(sym)
     doc = report.render(run, {}, None)
-    for heading in ("Analysts", "Bull vs bear", "Trader proposal", "Risk committee", "Kiwi risk engine", "Scenarios", "What changes the view",
+    for heading in ("Analysts", "Bull vs bear", "Trader proposal", "Risk committee", "Risk engine", "Scenarios", "What changes the view",
                     "Subsequent performance", "Sources", "How this report was made"):
         assert f">{heading}<" in doc, heading
     assert "Research only — nothing was traded." in doc and "not financial advice" in doc

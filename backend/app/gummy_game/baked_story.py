@@ -71,7 +71,7 @@ TEMPLATES = {
 TEXT = {"ambition_done": "🌟 Ambition achieved! BAKED said 'nice'. That's a speech.",
         "favourites": "💖 BAKED's favourites today: {names}. He'd hug them, but they'd have to come here.",
         "forgot": "Done. BAKED has forgotten you. He forgets most things, so don't take it personally.",
-        "need_passport": "🤝 BAKED only makes friends with Kiwi Passport members. It's free, and one Passport covers GUMMY too.",
+        "need_passport": "🤝 BAKED only makes friends with Price Chat Passport members. It's free, and one Passport covers GUMMY too.",
         "offer": "🤝 Be BAKED's friend? He'll remember you, mention you by name in his diary and his favourites, and expect snacks. You can stop any time "
                  "with /start bkforget.",
         "no": "Fair enough. BAKED respects not doing things.", "yes": "You're BAKED's friend now. He'd stand up, but let's not get carried away."}

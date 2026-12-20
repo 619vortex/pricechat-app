@@ -56,7 +56,7 @@ def test_a_trade_card_has_only_the_essentials() -> None:
 
 def test_wait_is_unmistakably_not_a_trade() -> None:
     t = sc.text(None, WAIT)
-    assert t.startswith("⏸ <b>WAIT BTC 1h</b> · no trade".replace("BTC", "ETH")) and "🥝 No trade." in t
+    assert t.startswith("⏸ <b>WAIT BTC 1h</b> · no trade".replace("BTC", "ETH")) and "💡 No trade." in t
     for banned in ("Entry", "Target", "Stop", "R/R", "🟢", "🔴", "onfidence"):
         assert banned not in t, banned
     assert "60,143–60,814" in t and "ATR" not in t  # the condition in plain numbers; the technical bracket is in Full analysis

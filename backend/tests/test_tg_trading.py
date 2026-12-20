@@ -129,7 +129,7 @@ def test_no_banter_group_wording_and_long_short_run_the_real_open_flow(db: Sessi
     tg = TG()
     kiwi(db, 4, "851")  # no wallet yet: told how to connect, in Price Chat's words
     out = say(db, tg, 851, "/open btc long 20x")
-    assert "made with our sign-up link" in out and "has no wallet connected" in out and "Kiwi Passport" in out and "anter" not in out.lower().replace("banter.", "")
+    assert "made with our sign-up link" in out and "has no wallet connected" in out and "Price Chat Passport" in out and "anter" not in out.lower().replace("banter.", "")
     banter(db, "852")
     say(db, tg, 852, "/long btc 3x")  # = /open btc long 3x: a real preview with Confirm, not a pitch
     it = db.scalars(select(TrIntent).order_by(TrIntent.id.desc())).first()
@@ -513,7 +513,7 @@ def test_TR4_live_manual_opens_go_through_the_same_live_checks_as_every_entry(db
 
     def revoked(db_: Any, m_: Any, a_: Any) -> None:
         asked.append(a_.id)
-        raise execution.TradeError("Kiwi's trading permission isn't active on Hyperliquid anymore")
+        raise execution.TradeError("The Price Chat bot's trading permission isn't active on Hyperliquid anymore")
 
     monkeypatch.setattr(execution, "check_live_permission", revoked)
     monkeypatch.setattr(execution, "executor", lambda *a, **k: ex)

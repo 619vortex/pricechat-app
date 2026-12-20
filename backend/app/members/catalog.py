@@ -10,28 +10,29 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.models.members import Badge, Entitlement, Rank, XPRule
 
 RANKS: list[dict[str, Any]] = [
-    {"level": 1, "key": "egg", "name": "The Egg", "min_xp": 0, "description": "Every Kiwi starts here.",
+    {"level": 1, "key": "egg", "name": "The Egg", "min_xp": 0, "description": "Everyone starts here.",
      "art": {"treatment": "egg", "overlay": None, "placeholder": "🥚", "slot": "frame"}},
-    {"level": 2, "key": "chick", "name": "Kiwi Chick", "min_xp": 50, "description": "Hatched and finding your feet.",
+    {"level": 2, "key": "chick", "name": "Newcomer", "min_xp": 50, "description": "Just joined and finding your feet.",
      "art": {"treatment": "chick", "overlay": None, "placeholder": "🐣", "slot": None}},
-    {"level": 3, "key": "kiwi", "name": "Kiwi", "min_xp": 150, "description": "A regular in the chat.",
+    {"level": 3, "key": "kiwi", "name": "Member", "min_xp": 150, "description": "A regular in the chat.",
      "art": {"treatment": "none", "overlay": None, "placeholder": None, "slot": None}},
-    {"level": 4, "key": "scout", "name": "Scout Kiwi", "min_xp": 400, "description": "Out exploring the markets.",
+    {"level": 4, "key": "scout", "name": "Scout", "min_xp": 400, "description": "Out exploring the markets.",
      "art": {"treatment": "none", "overlay": None, "placeholder": "🎒", "slot": "back"}},
-    {"level": 5, "key": "warrior", "name": "Warrior Kiwi", "min_xp": 900, "description": "Shows up when it counts.",
+    {"level": 5, "key": "warrior", "name": "Warrior", "min_xp": 900, "description": "Shows up when it counts.",
      "art": {"treatment": "none", "overlay": None, "placeholder": "⚔️", "slot": "hand"}},
-    {"level": 6, "key": "knight", "name": "Knight Kiwi", "min_xp": 1800, "description": "Trusted by the community.",
+    {"level": 6, "key": "knight", "name": "Knight", "min_xp": 1800, "description": "Trusted by the community.",
      "art": {"treatment": "none", "overlay": None, "placeholder": "🛡️", "slot": "body"}},
-    {"level": 7, "key": "royal", "name": "Royal Kiwi", "min_xp": 3500, "description": "Part of the inner circle.",
+    {"level": 7, "key": "royal", "name": "Royal", "min_xp": 3500, "description": "Part of the inner circle.",
      "art": {"treatment": "none", "overlay": None, "placeholder": "👑", "slot": "head"}},
-    {"level": 8, "key": "golden", "name": "Golden Kiwi", "min_xp": 6000, "description": "Rare, and earned.",
+    {"level": 8, "key": "golden", "name": "Golden", "min_xp": 6000, "description": "Rare, and earned.",
      "art": {"treatment": "gold", "overlay": None, "placeholder": None, "slot": None}},
-    {"level": 9, "key": "legend", "name": "Kiwi Legend", "min_xp": 10000, "description": "Part of Price Chat history.",
+    {"level": 9, "key": "legend", "name": "Legend", "min_xp": 10000, "description": "Part of Price Chat history.",
      "art": {"treatment": "aura", "overlay": None, "placeholder": None, "slot": None}},
-    {"level": 10, "key": "mythic", "name": "Mythic Kiwi", "min_xp": 16000, "description": "The rarest Kiwi of all.",
+    {"level": 10, "key": "mythic", "name": "Mythic", "min_xp": 16000, "description": "The rarest rank of all.",
      "art": {"treatment": "mythic", "overlay": None, "placeholder": None, "slot": None}},
 ]
 
@@ -75,7 +76,7 @@ RULES: list[dict[str, Any]] = [
          verification_source="website",
          description="Once per video, at most 5 a day. Counts opening it from the website; YouTube does not tell us who watched."),
     dict(event_type="website.x_post_read", label="Read a Price Chat post", xp=1, daily_cap=10, verification_source="website",
-         description="Reading one of Price Chat's X posts in your Kiwi Passport (on screen for a few seconds). Once per post, "
+         description="Reading one of Price Chat's X posts in your Price Chat Passport (on screen for a few seconds). Once per post, "
                      "at most 10 a day. Likes, reposts and replies on X never earn XP: X doesn't allow rewards for them."),
     dict(event_type="website.streak", label="7-day streak", xp=10, cooldown_seconds=6 * 86400, verification_source="website",
          description="Visited on 7 days in a row. At most once a week."),
@@ -126,7 +127,7 @@ RULES: list[dict[str, Any]] = [
          availability="unavailable", availability_note="YouTube never tells a channel who watched. This will not be built."),
     # --- invites (members/referrals.py): paid once the invited member has done something real ---------------
     dict(event_type="referral.qualified", label="Invited a friend", xp=25, verification_source="referral",
-         description="When someone you invited creates their Kiwi Passport and then completes a first verified action (by default: "
+         description="When someone you invited creates their Price Chat Passport and then completes a first verified action (by default: "
                      "connecting X or Telegram, or taking part in the Price Chat Telegram). Opening your link earns nothing; "
                      "inviting yourself never counts; each person counts once."),
     dict(event_type="referral.welcome", label="Welcome bonus", xp=10, max_per_member=1, verification_source="referral",
@@ -158,13 +159,13 @@ BADGES: list[dict[str, Any]] = [
     # Invite your crew milestones (verified Telegram friends, counted from the ledger)
     dict(key="first_friend", name="First Friend", description="A friend you invited joined the Price Chat Telegram.", kind="auto",
          criteria={"event_type": "referral.telegram", "count": 1}),
-    dict(key="kiwi_recruiter", name="Kiwi Recruiter", description="3 friends you invited joined the Price Chat Telegram.", kind="auto",
+    dict(key="kiwi_recruiter", name="Recruiter", description="3 friends you invited joined the Price Chat Telegram.", kind="auto",
          criteria={"event_type": "referral.telegram", "count": 3}),
     dict(key="community_builder", name="Community Builder", description="5 friends you invited joined the Price Chat Telegram.", kind="auto",
          criteria={"event_type": "referral.telegram", "count": 5}),
-    dict(key="kiwi_ambassador", name="Kiwi Ambassador", description="10 friends you invited joined the Price Chat Telegram.", kind="auto",
+    dict(key="kiwi_ambassador", name="Ambassador", description="10 friends you invited joined the Price Chat Telegram.", kind="auto",
          criteria={"event_type": "referral.telegram", "count": 10}),
-    dict(key="early_kiwi", name="Early Kiwi", description="Founding community member.", kind="auto",
+    dict(key="early_kiwi", name="Early Member", description="Founding community member.", kind="auto",
          criteria={"joined_before": "2027-01-01T00:00:00+00:00"}),
     dict(key="first_100", name="First 100", description="One of the first 100 Price Chat members.", kind="auto",
          criteria={"member_number_max": 100}),
@@ -183,15 +184,15 @@ BADGES: list[dict[str, Any]] = [
 
 ENTITLEMENTS: list[dict[str, Any]] = [
     dict(key="profile_cosmetic", name="Profile cosmetic", required_rank=3,
-         description="A special finish on your Kiwi Passport."),
+         description="A special finish on your Price Chat Passport."),
     dict(key="community_badge", name="Community badge", required_rank=5,
          description="A community badge shown next to your name."),
     dict(key="special_content", name="Special content", required_rank=7,
          description="Access to special Price Chat content (coming later)."),
     dict(key="vip_access", name="VIP access", required_rank=8,
-         description="Golden Kiwi perks: VIP Telegram, early content, events. Not active yet; nothing is created automatically."),
-    dict(key="kiwi_vpn", name="Kiwi VPN", required_rank=None,
-         description="A private WireGuard VPN (up to 3 devices). Free for Royal Kiwis and above."),
+         description="Golden perks: VIP Telegram, early content, events. Not active yet; nothing is created automatically."),
+    dict(key="kiwi_vpn", name=brand.VPN, required_rank=None,
+         description="A private WireGuard VPN (up to 3 devices). Free for Royal members and above."),
 ]
 
 

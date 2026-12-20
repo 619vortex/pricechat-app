@@ -78,7 +78,7 @@ def test_each_place_gets_its_own_menu() -> None:
     assert [c for c, _ in bot.MENU_GAME["gummy"]] == ["gummy", "league", "rules", "help"]
     assert [c for c, _ in bot.MENU_GAME["baked"]] == ["baked", "league", "rules", "help"]
     private = {c for c, _ in bot.MENU_PRIVATE}
-    assert {"price", "chart", "predict", "stats", "kiwi", "aiwithdraw", "help"} <= private
+    assert {"price", "chart", "predict", "stats", "passport", "aiwithdraw", "help"} <= private
 
 
 class MenuClient:
@@ -174,7 +174,7 @@ def test_private_start_has_no_trading_pitch(db: Session, md: FakeMD) -> None:
     for gone in ("4% off", "Hyperliquid", "tap ENTER", "How it works", "trading bot"):
         assert gone not in unlinked, gone
     assert "/price" in unlinked and "/predict" in unlinked and "link this Telegram" in unlinked and "private key" in unlinked
-    assert tg.buttons[-1] == [[{"text": "Link my Kiwi Passport", "url": f"{bot.SITE}/passport"}]]
+    assert tg.buttons[-1] == [[{"text": "Link my Price Chat Passport", "url": f"{bot.SITE}/passport"}]]
     kiwi(db, 4, "3012")
     member = say(db, tg, 3012, "/start")
     assert "Hi " in member and "Your trades" not in member and "ENTER" not in member and "4% off" not in member

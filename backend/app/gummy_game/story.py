@@ -425,8 +425,8 @@ async def friend_start(db: Session, client: Any, chat_id: int, uid: int, forget:
     if gummy_welcome.member_of_tg(db, uid) is None:
         gummy_welcome.event(db, "card", tg_user_id=uid, source="friend")
         db.commit()
-        await client.send_message(chat_id, _line("need_passport", "🤝 GUMMY only makes friends with Kiwi Passport members. It's free and takes a minute."),
-                                  [[{"text": "Create my free Kiwi Passport", "url": gummy_welcome.join_url("friend")}]])
+        await client.send_message(chat_id, _line("need_passport", "🤝 GUMMY only makes friends with Price Chat Passport members. It's free and takes a minute."),
+                                  [[{"text": "Create my free Price Chat Passport", "url": gummy_welcome.join_url("friend")}]])
         return
     await client.send_message(chat_id, _line("offer", "🤝 Be GUMMY's friend? He'll remember you, mention you by name in his "
                                                         "diary and his favourites, and blame you for things. You can stop any time with /start ggforget."),
@@ -445,7 +445,7 @@ async def friend_answer(db: Session, client: Any, cq: dict[str, Any], yes: bool)
         await client.answer_callback(cq.get("id"), _line("no", "No problem. GUMMY will cry quietly."))
         return
     if member_of_tg(db, uid) is None:
-        await client.answer_callback(cq.get("id"), "You need a Kiwi Passport first (free).", alert=True)
+        await client.answer_callback(cq.get("id"), "You need a Price Chat Passport first (free).", alert=True)
         return
     row = db.scalar(select(GgPlayer).where(GgPlayer.tg_user_id == uid))
     name = (frm.get("first_name") or frm.get("username") or "friend")[:24]

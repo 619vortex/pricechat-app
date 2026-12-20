@@ -300,7 +300,7 @@ def create_app(
             if path.startswith(RETIRED_API_PREFIXES):
                 return JSONResponse(status_code=410, content={"detail": "This feature has been retired.", "code": "retired"})
             if request.cookies.get("pc_session", "").startswith(DESKTOP_TOKEN_PREFIX) and not desktop_token_may(path):
-                return JSONResponse(status_code=403, content={"detail": "The Kiwi VPN app can't do that.", "code": "desktop_scope"})
+                return JSONResponse(status_code=403, content={"detail": "The Vortex VPN app can't do that.", "code": "desktop_scope"})
             if request.cookies.get("pc_session", "").startswith(REVIEW_TOKEN_PREFIX) and not review_token_may(path, method):
                 return JSONResponse(status_code=403, content={"detail": "The store-review account can't do that.", "code": "review_scope"})
             if app_settings.is_production and method in ("POST", "PUT", "PATCH", "DELETE"):

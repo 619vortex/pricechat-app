@@ -61,7 +61,7 @@ def test_fc_is_the_chart_only_with_both_links(db: Session, md: StudyMD, links: N
     asyncio.run(bot.handle_command(db, tg, -5, 9, bot.fc_command(typed) or "", group=True, reply_to=1))
     assert len(tg.sent) == 1 and tg.sent[0][0] == "photo", tg.sent  # one message: the chart
     text = _sent_text(tg, 0)
-    for word in ("Price:", "Trend:", "RSI", "MACD", "EMA", "Support:", "Resistance:", "Kiwi Take:", "/signal", "Signals"):
+    for word in ("Price:", "Trend:", "RSI", "MACD", "EMA", "Support:", "Resistance:", "Quick take:", "/signal", "Signals"):
         assert word not in text, word
     for pat in FORBIDDEN:
         assert not re.search(pat, text, re.I), f"FC sent {pat!r}:\n{text}"
@@ -112,14 +112,14 @@ def test_signal_is_the_card_without_the_promotional_footer(db: Session, md: Stud
     assert re.search(r"\b(LONG|SHORT)\b|WAIT", text)
     assert not _has_links(text) and "@botpricechat" not in text and "4% off" not in text  # owner 2026-11-12: no promotional clutter
     if re.search(r"<b>(LONG|SHORT) ", text):  # a setup that passes every rule: the whole plan
-        assert all(w in text for w in ("Entry", "Target", "Stop", "R/R", "🥝 ", "Not financial advice"))  # the compact card (2026-12-01)
+        assert all(w in text for w in ("Entry", "Target", "Stop", "R/R", "💡 ", "Not financial advice"))  # the compact card (2026-12-01)
 
 
 def test_signal_without_a_setup_says_what_each_side_needs(db: Session, md: StudyMD, links: None) -> None:
     tg = FakeTG()
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/signal FLAT", group=True, reply_to=1))
     text = _sent_text(tg, 0)
-    assert "WAIT" in text and "🥝 No trade" in text and not _has_links(text)  # what the closest side needs: in the Kiwi Take
+    assert "WAIT" in text and "💡 No trade" in text and not _has_links(text)  # what the closest side needs: in the Kiwi Take
     for pat in (r"\bEntry\b", r"\bSL\b", r"\bTP1\b", r"R/R", r"WATCH", "🎯", "🛑", "✅"):  # no invented prices on a WAIT
         assert not re.search(pat, text), f"NO TRADE sent {pat!r}:\n{text}"
     assert not [x for x in tg.sent if x[0] == "photo"]  # no plan drawn either
@@ -169,7 +169,7 @@ def test_fc_timeframe_buttons_redraw_the_chart_without_signals(db: Session, md: 
         caption, new_btns = edits[0][2], edits[0][3]
         from app.tradingos.readout import tf_label
         assert caption.startswith(f"📊 <b>${coin}") and f" | {tf_label(tf)} | " in caption and _has_links(caption)
-        for word in ("Price:", "Trend:", "RSI", "Kiwi Take:", "/signal"):
+        for word in ("Price:", "Trend:", "RSI", "Quick take:", "/signal"):
             assert word not in caption
         assert not any(re.search(p, caption, re.I) for p in FORBIDDEN)
         assert _marked(new_btns) == [tf]

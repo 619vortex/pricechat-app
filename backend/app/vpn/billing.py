@@ -198,7 +198,7 @@ def start_usdt(db: Session, acct: VpnAccount, amount_usd: float, network: str, s
     if not (key and ipn):
         raise BillingError("USDT payments aren't open yet.", 503)
     if acct.status != "active":
-        raise BillingError("This account can't use Kiwi VPN, so it can't be charged.", 403)
+        raise BillingError("This account can't use Vortex VPN, so it can't be charged.", 403)
     if network not in NETWORKS:
         raise BillingError("Pick Ethereum, Tron or Solana.", 400)
     if not MIN_USD <= amount_usd <= MAX_USD:
@@ -214,7 +214,7 @@ def start_usdt(db: Session, acct: VpnAccount, amount_usd: float, network: str, s
         record_start_now(db, acct, pay)
     db.commit()  # no database transaction waits on the provider
     body = {"price_amount": amount_usd, "price_currency": "usd", "pay_currency": NETWORKS[network][0], "order_id": pay.order_ref,
-            "order_description": "Kiwi VPN time", "ipn_callback_url": f"{get_settings().members_public_url}/api/members/vpn/webhooks/nowpayments"}
+            "order_description": "Vortex VPN time", "ipn_callback_url": f"{get_settings().members_public_url}/api/members/vpn/webhooks/nowpayments"}
     try:
         with _http() as c:
             r = c.post(f"{NOWPAYMENTS}/payment", json=body, headers={"x-api-key": key})
@@ -233,7 +233,7 @@ def start_usdt(db: Session, acct: VpnAccount, amount_usd: float, network: str, s
 
 # The checkout box's wording, by version: what the customer agreed to is the text in the website's AddTime form (vpn.tsx START_NOW)
 # on the date named here. Change the version whenever that wording changes.
-START_NOW_CONSENT = "start-now/2026-11-17"
+START_NOW_CONSENT = "start-now/2026-12-20"  # the product is now named Vortex VPN; payments recorded with 2026-11-17 keep that version
 CONSENT_ACTION = "vpn_payment_consent"
 
 
@@ -622,7 +622,7 @@ def history(db: Session, acct: VpnAccount, limit: int = 50) -> list[dict[str, An
 def start_card(db: Session, acct: VpnAccount) -> str:
     """A hosted Stripe checkout for the monthly subscription: the card never reaches Price Chat. Passport accounts only. Off unless the owner's no-automatic-billing rule changes."""
     if not CARD_SUBSCRIPTIONS:
-        raise BillingError("Card payments aren't available. Kiwi VPN is paid in USDT and renewed by hand.", 403)
+        raise BillingError("Card payments aren't available. Vortex VPN is paid in USDT and renewed by hand.", 403)
     key = _secret("stripe_secret_key")
     if not (key and _secret("stripe_webhook_secret")):
         raise BillingError("Card payments aren't open yet.", 503)
@@ -631,7 +631,7 @@ def start_card(db: Session, acct: VpnAccount) -> str:
     back = f"{get_settings().members_public_url}/vpn"
     form = {"mode": "subscription", "success_url": f"{back}?paid=1", "cancel_url": back, "client_reference_id": str(acct.id),
             "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "usd", "line_items[0][price_data][unit_amount]": str(round(PRICE_USD * 100)),
-            "line_items[0][price_data][recurring][interval]": "month", "line_items[0][price_data][product_data][name]": "Kiwi VPN",
+            "line_items[0][price_data][recurring][interval]": "month", "line_items[0][price_data][product_data][name]": "Vortex VPN",
             "subscription_data[metadata][vpn_account]": str(acct.id)}
     if acct.stripe_customer:
         form["customer"] = acct.stripe_customer

@@ -41,7 +41,7 @@ FOOD_LINES: dict[str, dict[str, str]] = {
               "banana": "He peeled it like a magic trick and waited for applause.", "cheese": "He called it 'aged, like me' and cried a bit.",
               "broccoli": "He ate it bravely. He'd like a medal for it.", "noodles": "He slurped so loudly the nurse filed a report.",
               "pickle": "He crunched it and gasped at the plot twist.", "cake": "He blew out candles that weren't there and made a wish.",
-              "egg": "He tried to hatch it first. Breakfast won.", "kiwi": "He ate it and swore loyalty to every Kiwi alive."},
+              "egg": "He tried to hatch it first. Breakfast won.", "kiwi": "He ate it and swore loyalty to every fruit alive."},
     "baked": {"pizza": "He let it come to him. It took a while. Worth it.", "taco": "He ate the filling and wore the shell as a hat.",
               "sushi": "He ate it lying down. Rice everywhere. No regrets.", "donut": "He looked through the hole and said 'deep'.",
               "banana": "He asked someone else to peel it. Then he ate it very slowly.", "cheese": "He says it smells like the couch. A compliment.",

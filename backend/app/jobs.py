@@ -497,7 +497,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 affiliate_snapshot, initial_delay_seconds=120, timeout_seconds=300),
         JobSpec("tradingos.scan", "Trading OS: market scan", "Scan Hyperliquid markets for signals (deterministic rules)", 900, tradingos_scan,
                 initial_delay_seconds=90, timeout_seconds=600),
-        JobSpec("tradingos.kitchen", "Trading OS: Kiwi Kitchen (15m / 30m)", "Evaluate the 15m strategy with 30m confirmation and stream its state",
+        JobSpec("tradingos.kitchen", "Trading OS: 15-minute Signals (15m / 30m)", "Evaluate the 15m strategy with 30m confirmation and stream its state",
                 45, tradingos_kitchen, initial_delay_seconds=75, timeout_seconds=120),
         JobSpec("tradingos.oi", "Trading OS: open-interest history", "Record open interest and funding of the top markets (for charts and /markets weekly)",
                 900, tradingos_oi, initial_delay_seconds=45, timeout_seconds=120),
@@ -962,7 +962,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
     specs += [
         JobSpec("combot.sync", "Combot reputation sync", "Refresh historical Telegram reputation from Combot's official API (if connected)",
                 s.job_combot_sync_seconds, combot_sync, initial_delay_seconds=300, timeout_seconds=600),
-        JobSpec("members.verify", "Kiwi XP: missions & verified activity",
+        JobSpec("members.verify", "Price Chat XP: missions & verified activity",
                 "Create missions from new Price Chat content; award XP for linked members' verified activity (authorised Telegram chats, ingested X posts)",
                 s.job_members_verify_seconds, members_verify, initial_delay_seconds=120, timeout_seconds=300),
         JobSpec("x.ingest", "X reading", "Read own posts, mentions, monitoring rules and watched accounts (read-only, budgeted)", s.job_x_ingest_seconds, x_ingest, initial_delay_seconds=60, timeout_seconds=300),
@@ -1225,7 +1225,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         from app import alerts
 
         if not ctx.db.scalar(select(func.count()).select_from(VpnServer).where(VpnServer.enabled.is_(True))):
-            raise JobSkipped("No Kiwi VPN servers yet (Admin › Kiwi VPN)")
+            raise JobSkipped("No Vortex VPN servers yet (Admin › Vortex VPN)")
         out = await asyncio.to_thread(vpn.sync_all, ctx.db, ctx.now)
         # the owner hears once when a server goes offline / comes back / passes 90% of its capacity
         return {**out, **await alerts.check_vpn_servers(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)}
@@ -1239,7 +1239,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         if not vpn.community_only():
             raise JobSkipped("VPN_FREE_SCOPE is everyone: no membership to check")
         if not vpn.settings(ctx.db).enabled:
-            raise JobSkipped("Kiwi VPN is closed (Admin › Kiwi VPN)")
+            raise JobSkipped("Vortex VPN is closed (Admin › Vortex VPN)")
         if not s.telegram_configured:
             raise JobSkipped("Telegram is not configured")
         pairs = community.due(ctx.db, ctx.now)
@@ -1303,7 +1303,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
 
         if ctx.db.scalar(select(KiwiJob.id).where(KiwiJob.wiped_at.is_(None)).limit(1)) is None:
             flows.sweep_sessions()
-            raise JobSkipped("no open Kiwi job")
+            raise JobSkipped("no open Vortex AI job")
         if not s.telegram_configured:
             raise JobSkipped("Telegram is not configured")
         client = make_client(s, runtime.telegram.transport)
@@ -1341,21 +1341,21 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         return {"reminders": len(emails), "emailed": sent}
 
     specs += [
-        JobSpec("vpn.reconcile", "Kiwi VPN: unfinished payments", "Every 5 min: asks NOWPayments about payments still waiting, so a lost webhook can't cost a customer their time. Often at first, then rarely, and it gives up after 14 days. Applying an answer twice adds nothing",
+        JobSpec("vpn.reconcile", "Vortex VPN: unfinished payments", "Every 5 min: asks NOWPayments about payments still waiting, so a lost webhook can't cost a customer their time. Often at first, then rarely, and it gives up after 14 days. Applying an answer twice adds nothing",
                 300, vpn_reconcile, initial_delay_seconds=160, timeout_seconds=240),
-        JobSpec("vpn.reminders", "Kiwi VPN: expiry reminders", "Hourly: tells members with paid time or a free trial when 3 days and 1 day are left, and when it has ended, each once. In notifications, and by email where there's an address",
+        JobSpec("vpn.reminders", "Vortex VPN: expiry reminders", "Hourly: tells members with paid time or a free trial when 3 days and 1 day are left, and when it has ended, each once. In notifications, and by email where there's an address",
                 3600, vpn_reminders, initial_delay_seconds=400, timeout_seconds=240),
-        JobSpec("vpn.sync", "Kiwi VPN: server sync", "Every 5 min: reads each VPN server's agent (online, handshakes, this month's bytes), re-adds members' missing peers, removes peers nobody owns and revokes devices of members who no longer qualify (rank dropped, banned). No traffic logs",
+        JobSpec("vpn.sync", "Vortex VPN: server sync", "Every 5 min: reads each VPN server's agent (online, handshakes, this month's bytes), re-adds members' missing peers, removes peers nobody owns and revokes devices of members who no longer qualify (rank dropped, banned). No traffic logs",
                 300, vpn_sync, initial_delay_seconds=100, timeout_seconds=240),
-        JobSpec("vpn.promo", "Kiwi VPN: daily promo", "Every 10 min, posts at most once per UTC day from VPN_PROMO_UTC_HOUR (default 14:00): one branded card with real numbers (registered members, members who used Kiwi VPN today) and a Get VPN button. VPN_TELEGRAM_MODE live: the community group; preview: the owner's private chat; off: nothing",
+        JobSpec("vpn.promo", "Vortex VPN: daily promo", "Every 10 min, posts at most once per UTC day from VPN_PROMO_UTC_HOUR (default 14:00): one branded card with real numbers (registered members, members who used Vortex VPN today) and a Get VPN button. VPN_TELEGRAM_MODE live: the community group; preview: the owner's private chat; off: nothing",
                 600, vpn_promo, initial_delay_seconds=420, timeout_seconds=120),
-        JobSpec("kiwi.notify", "Kiwi Services: Notify me", "Every 2 min: when a Kiwi service opens, exactly one message to each member who tapped Notify me (25 a run). KIWI_SERVICES_MODE preview: the owner only; off: nothing",
+        JobSpec("kiwi.notify", "Vortex AI Services: Notify me", "Every 2 min: when a Vortex AI service opens, exactly one message to each member who tapped Notify me (25 a run). KIWI_SERVICES_MODE preview: the owner only; off: nothing",
                 120, kiwi_notify, initial_delay_seconds=450, timeout_seconds=90),
-        JobSpec("kiwi.launch", "Kiwi Services: open verified services", "Every minute: each AI service in KIWI_LAUNCH (approved by the owner) is tested with one real request to the owner's private chat, and opened to everyone when the answer arrives. Three failed tests and it stays Upcoming for someone to look at",
+        JobSpec("kiwi.launch", "Vortex AI Services: open verified services", "Every minute: each AI service in KIWI_LAUNCH (approved by the owner) is tested with one real request to the owner's private chat, and opened to everyone when the answer arrives. Three failed tests and it stays Upcoming for someone to look at",
                 60, kiwi_launch, initial_delay_seconds=90, timeout_seconds=60),
-        JobSpec("kiwi.jobs", "Kiwi Services: customer jobs", "Every 30 s: Kiwi AI jobs on the Spark's customer worker. A lost lease goes back to the queue once, then fails; a job nobody takes in 5 min expires (the person is told; nothing is used); finished results that didn't reach Telegram are retried; every job's text and file is wiped within 10 min of finishing (numbers stay); idle AI chats are forgotten after 30 min",
+        JobSpec("kiwi.jobs", "Vortex AI Services: customer jobs", "Every 30 s: Vortex AI jobs on the Spark's customer worker. A lost lease goes back to the queue once, then fails; a job nobody takes in 5 min expires (the person is told; nothing is used); finished results that didn't reach Telegram are retried; every job's text and file is wiped within 10 min of finishing (numbers stay); idle AI chats are forgotten after 30 min",
                 30, kiwi_jobs, initial_delay_seconds=40, timeout_seconds=60),
-        JobSpec("vpn.community", "Kiwi VPN: community check", "Every 10 min, while free access is for community members (VPN_FREE_SCOPE=community): asks Telegram whether each member with Kiwi VPN devices is still in the community group, once every 6 hours each (getChatMember on their own linked Telegram id only; no member list is read or kept). The sync uses the stored answer. Telegram down: the last answer stays",
+        JobSpec("vpn.community", "Vortex VPN: community check", "Every 10 min, while free access is for community members (VPN_FREE_SCOPE=community): asks Telegram whether each member with Vortex VPN devices is still in the community group, once every 6 hours each (getChatMember on their own linked Telegram id only; no member list is read or kept). The sync uses the stored answer. Telegram down: the last answer stays",
                 600, vpn_community, initial_delay_seconds=80, timeout_seconds=240),
         JobSpec("system.alerts", "Owner alerts", "Every 10 min: tells the owner on Telegram (Settings › Background jobs › Owner alerts) when a Brand Manager TikTok account is expired or disconnected while AUTO is on, or Brand Manager stops publishing by itself (AUTO blocked or failing, videos past their posting time, failed sends); failing jobs are reported as they happen",
                 600, system_alerts, initial_delay_seconds=240, timeout_seconds=60),
@@ -1363,7 +1363,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 86400, system_backup, initial_delay_seconds=900, timeout_seconds=1800, retry_failed_seconds=3600),
         JobSpec("system.backup_check", "Backup freshness check", "Hourly: checks the newest database backup in the bucket is younger than 26 h and tells the owner on Telegram when it isn't, or when the bucket can't be read (and again when it's fixed). Lists the bucket only",
                 3600, system_backup_check, initial_delay_seconds=1200, timeout_seconds=120),
-        JobSpec("system.restore_test", "Weekly backup restore test", "Weekly: downloads the newest database backup into a temporary folder, gunzips it, runs SQLite's full integrity check, reads its migration version and counts members and Kiwi VPN rows; the owner hears on Telegram if it fails. Never opens the live database",
+        JobSpec("system.restore_test", "Weekly backup restore test", "Weekly: downloads the newest database backup into a temporary folder, gunzips it, runs SQLite's full integrity check, reads its migration version and counts members and Vortex VPN rows; the owner hears on Telegram if it fails. Never opens the live database",
                 7 * 86400, system_restore_test, initial_delay_seconds=5400, timeout_seconds=1800, retry_failed_seconds=86400),
         JobSpec("system.retention", "Data retention", "Daily: deletes old rows from tables that only grow (Brand Manager log and metrics, referral clicks, skipped /signal ideas, finished price alerts, activity log, expired member sessions, read notifications, usage tallies), at most 5,000 per table a run; anything still in use or counted in all-time stats, and the retired Pokémon features' history, is kept (app/retention.py)",
                 86400, system_retention, initial_delay_seconds=1500, timeout_seconds=600),
@@ -1374,13 +1374,13 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 own_lane=True),  # its own loop: its DB work runs in a thread, and behind the one-at-a-time lane it starved
         JobSpec("tradingos.autodelete", "Trading OS: main-chat tidy-up", "Every minute: deletes the bot's own messages in the main chat a few minutes after they were sent (Admin › Trading OS; 0 = off). Bot Chat and private chats are never touched",
                 60, autodelete, initial_delay_seconds=50, timeout_seconds=50),
-        JobSpec("tradingos.vortex_expire", "Trading OS: Vortex trade-check expiry", "Every 20 s: a /help <trade> check Vortex hasn't answered within 60 s gets the bot's own assessment instead (a late answer from Vortex is then ignored)",
+        JobSpec("tradingos.vortex_expire", "Trading OS: Vortex AI trade-check expiry", "Every 20 s: a /help <trade> check the private Vortex hasn't answered within 60 s gets the bot's own assessment instead (a late answer is then ignored)",
                 20, vortex_expire, initial_delay_seconds=30, timeout_seconds=18),
-        JobSpec("committee.outcomes", "Kiwi AI Investment Committee: outcomes", "Every 15 min: what the market did 1 h / 4 h / 24 h / 7 d after each committee verdict, measured from the first Hyperliquid candle close after it (the public track record). Read-only, never trades",
+        JobSpec("committee.outcomes", "Vortex AI Investment Committee: outcomes", "Every 15 min: what the market did 1 h / 4 h / 24 h / 7 d after each committee verdict, measured from the first Hyperliquid candle close after it (the public track record). Read-only, never trades",
                 900, committee_outcomes, initial_delay_seconds=420, timeout_seconds=300),
-        JobSpec("committee.llm_expire", "Kiwi AI Investment Committee: Vortex call expiry", "Every 30 s: committee LLM calls Vortex hasn't answered within 90 s are expired; those roles use the committee's own rules text",
+        JobSpec("committee.llm_expire", "Vortex AI Investment Committee: model call expiry", "Every 30 s: committee LLM calls the private Vortex hasn't answered within 90 s are expired; those roles use the committee's own rules text",
                 30, committee_llm_expire, initial_delay_seconds=45, timeout_seconds=25),
-        JobSpec("committee.paper", "Kiwi AI Investment Committee: paper book", "Every 5 min: books each finished LONG / SHORT committee run in the committee's PAPER book (risk-gate approved: a paper trade; rejected: kept with a hypothetical result) and replays the trades on real Hyperliquid candles (entry zone, stop first, TP1 half / TP2 rest, fees, slippage, real funding). Simulated only, never trades",
+        JobSpec("committee.paper", "Vortex AI Investment Committee: paper book", "Every 5 min: books each finished LONG / SHORT committee run in the committee's PAPER book (risk-gate approved: a paper trade; rejected: kept with a hypothetical result) and replays the trades on real Hyperliquid candles (entry zone, stop first, TP1 half / TP2 rest, fees, slippage, real funding). Simulated only, never trades",
                 300, committee_paper, initial_delay_seconds=480, timeout_seconds=240),
         JobSpec("tradingos.funding_alerts", "Earn › Funding Arb alerts", "Every 10 min: when a coin's best cross-venue funding spread, net of estimated taker fees on both legs, clears the threshold (Admin › Trading OS), posts the widest one to the publish chat; 24 h cooldown per coin unless the spread doubles, at most 4 a day, off unless turned on. Read-only, never trades",
                 600, funding_alerts, initial_delay_seconds=240, timeout_seconds=120),
@@ -1475,7 +1475,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 if client is not None:
                     await client.aclose()
 
-        specs.append(JobSpec("community.reconnect", "Kiwi Reconnect", "Every 5 minutes: at two random times a day inside the owner's windows, "
+        specs.append(JobSpec("community.reconnect", "Member Reconnect", "Every 5 minutes: at two random times a day inside the owner's windows, "
                              "picks one member of the community group who took part before but has been quiet for 14+ days and tags them once with "
                              "a friendly question (shadow: drafts only). Never the same person within 60 days; never a DM or a follow-up; opt-out "
                              "by button or /reconnect_off. Tracks replies and returns for 7 days",

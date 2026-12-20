@@ -32,6 +32,7 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.db.singleton import get_or_create
 from app.db.base import utcnow
 from app.models.tradingos import TsAssistConvo, TsAssistJob, TsAssistState
@@ -51,9 +52,9 @@ MAX_QUESTION = 500
 MAX_ANSWER = 1800
 DEFAULTS = {"daily_public": 3, "daily_ranked": 10, "min_rank": 2}
 OPEN = ("pending", "claimed")
-PLACEHOLDER = "🌀 Vortex is checking your trade…"
-THINKING = "🌀 Vortex is thinking…"
-FOOTER = "Not financial advice · Vortex 🌀"
+PLACEHOLDER = f"{brand.AI_MARK} {brand.AI} is checking your trade…"
+THINKING = f"{brand.AI_MARK} {brand.AI} is thinking…"
+FOOTER = f"Not financial advice · {brand.AI} {brand.AI_MARK}"
 USAGE = ("🌀 <b>Trade check</b>: tell me your trade and I'll size up the risk.\n"
          "/help long BTC at 81k 10x sl 78k tp 90k\n/help short ETH 3200 sl 3350\n/help im in SOL long from 140 with $500 5x\n"
          "(/help alone lists the commands)")
@@ -515,7 +516,7 @@ def sanitize(text: str) -> str:
 
 
 def answer_html(text: str, f: dict[str, Any]) -> str:
-    return f"🌀 <b>Vortex · ${_esc(f['coin'])} {_esc(f['side'])}</b>\n\n{_esc(text)}\n\n<i>{FOOTER}</i>"
+    return f"{brand.AI_MARK} <b>{brand.AI} · ${_esc(f['coin'])} {_esc(f['side'])}</b>\n\n{_esc(text)}\n\n<i>{FOOTER}</i>"
 
 
 # ---------------------------------------------------------------- limits
@@ -580,7 +581,7 @@ async def start(db: Session, client: Any, chat_id: int, user_id: int, text: str,
         if not boosted and cfg["daily_ranked"] > limit:
             from app.tradingos.bot import SITE
 
-            msg += f" Kiwi Passport members at Rank {cfg['min_rank']}+ get {cfg['daily_ranked']} a day: {SITE}/passport"
+            msg += f" Price Chat Passport members at Rank {cfg['min_rank']}+ get {cfg['daily_ranked']} a day: {SITE}/passport"
         return msg
     facts = await asyncio.to_thread(build_facts, md, tr, _rules(db), now)
     fallback = render_fallback(facts)
@@ -622,7 +623,7 @@ async def followup(db: Session, client: Any, chat_id: int, user_id: int, text: s
                                   reply_to=msg_id)
         return "cap"
     if not online(db, now):
-        await client.send_message(chat_id, "🌀 Vortex is offline right now, so it can't take follow-ups. /help with your trade gives the "
+        await client.send_message(chat_id, "🌀 Vortex AI is offline right now, so it can't take follow-ups. /help with your trade gives the "
                                            "numbers again.", reply_to=msg_id)
         return "offline"
     try:
@@ -630,7 +631,7 @@ async def followup(db: Session, client: Any, chat_id: int, user_id: int, text: s
     except Exception:  # noqa: BLE001 - the market can't be read: the check's own numbers
         logger.info("assist: follow-up facts not refreshed", exc_info=True)
         facts = convo.facts
-    note = "Vortex didn't answer in time, so here are the numbers again."
+    note = "Vortex AI didn't answer in time, so here are the numbers again."
     sent = await client.send_message(chat_id, THINKING, html=True, reply_to=msg_id)
     db.add(_new_job(convo, "followup", text.strip(), facts, "pending", user_id, chat_id, _msg_id(sent), msg_id, render_fallback(facts, note), now))
     convo.followups += 1

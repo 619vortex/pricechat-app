@@ -255,7 +255,7 @@ async def interpret(payload: TeachIn, db: DbSession, runtime: Runtime, pc_sessio
 
     m = _require(db, pc_session)
     if not brainx.ask_allowed(m.id):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Kiwi needs a break: try again in a few minutes.")
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Vortex AI needs a break: try again in a few minutes.")
     cur = brainx.current_config(db, m)["config"]
     try:
         async with runtime.gate.interactive():
@@ -277,7 +277,7 @@ async def interpret(payload: TeachIn, db: DbSession, runtime: Runtime, pc_sessio
 
 # ---------------------------------------------------------------- Ask Kiwi
 class _Proposal(BaseModel):
-    kind: Literal["none", "config", "limits"] = Field(description="config = Kiwi config filters; limits = risk limits; none = no change asked")
+    kind: Literal["none", "config", "limits"] = Field(description="config = Bot config filters; limits = risk limits; none = no change asked")
     changes: dict[str, Any] = Field(default_factory=dict, description="The exact fields to change")
     summary: str = Field("", description="What would change, one sentence")
 
@@ -290,7 +290,8 @@ class _Ask(BaseModel):
 
 
 ASK_SYSTEM = (
-    "You are Kiwi, a crypto trading bot, explaining YOUR OWN records to the member who owns this account. Use ONLY the evidence "
+    "You are Vortex AI, the public assistant of the Price Chat trading bot, explaining the bot's own records to the member who owns this "
+    "account. You are a public service: you have no access to any private system or to other people's data. Use ONLY the evidence "
     "lines provided (ids in brackets). Rules:\n"
     "- Cite ids for every factual claim, like [E123] or [P4] or [MBTC].\n"
     "- Never invent trades, prices, indicator values, reasons or results. If something isn't in the evidence, say it isn't recorded and set sufficient=false.\n"
@@ -298,7 +299,7 @@ ASK_SYSTEM = (
     "- You cannot place, close or change trades. If the member asks for a change, put it in `proposal` (kind config: fields strategies, "
     "sides, coins, timeframes, min_rr, funding, max_volatility_pct, schedule; kind limits: max_leverage (1-5), max_loss_per_trade_usd, "
     "max_positions (1-3), daily_loss_limit_usd, allowed_coins, paused) and tell them to review and confirm it.\n"
-    "- Short, direct, a little playful (you're a kiwi), no financial advice. Return JSON only."
+    "- Short, direct and friendly, no financial advice. Return JSON only."
 )
 LIMIT_FIELDS = {"max_leverage", "max_loss_per_trade_usd", "max_positions", "daily_loss_limit_usd", "allowed_coins", "paused"}
 
@@ -328,7 +329,7 @@ async def ask(payload: AskIn, db: DbSession, runtime: Runtime, pc_session: Sessi
 
     m = _require(db, pc_session)
     if not brainx.ask_allowed(m.id):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Kiwi needs a break: try again in a few minutes.")
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Vortex AI needs a break: try again in a few minutes.")
     sig = None
     if payload.signal_id is not None:
         sig = db.get(TsSignal, payload.signal_id)
@@ -339,19 +340,19 @@ async def ask(payload: AskIn, db: DbSession, runtime: Runtime, pc_session: Sessi
     if facts:
         text = "\n".join(f"[{k}] {v}" for k, v in facts.items()) + "\n" + text
         ids |= set(facts)
-    earlier = "".join(f"{'Member' if t.who == 'me' else 'Kiwi'}: {t.text}\n" for t in payload.history)
+    earlier = "".join(f"{'Member' if t.who == 'me' else 'Vortex AI'}: {t.text}\n" for t in payload.history)
     prompt = (f"Earlier in this discussion (not evidence):\n{earlier}\n" if earlier else "") + f"Question: {payload.question}\n\nEvidence:\n{text}"
     try:
         async with runtime.gate.interactive():
             out, result, route = await complete_structured(runtime.router(db, background=False), "kiwi.ask", ASK_SYSTEM + (SIGNAL_SYSTEM if sig else ""), prompt, _Ask)
     except Exception as e:  # noqa: BLE001 - no AI model: the common questions are answered straight from the records
         if sig:  # this signal's own records, labelled as what they are: a question can't be reasoned about without a model
-            return {"answer": "Kiwi's AI is offline, so this is what's on record for this signal:\n" + "\n".join(facts.values()),
+            return {"answer": "Vortex AI is offline, so this is what's on record for this signal:\n" + "\n".join(facts.values()),
                     "cited": list(facts), "sufficient": True, "proposal": None, "events": [], "model": "direct (records only, no AI model)"}
         direct = await asyncio.to_thread(brainx.direct_answer, db, m, market.data(), payload.question)
         if direct is None:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, (
-                f"Kiwi's AI model isn't available right now ({type(e).__name__}). Without it Kiwi can answer: why not long/short a coin, "
+                f"Vortex AI isn't available right now ({type(e).__name__}). Without it the bot can answer: why not long/short a coin, "
                 "your risk exposure, funding paid, recent rejections, strategy performance, and why your last trade closed.")) from e
         evs = {int(c[1:]) for c in direct["cited"] if c.startswith("E") and c[1:].isdigit()}
         return direct | {"events": [brain.event_out(x) for x in db.scalars(select(KbEvent).where(

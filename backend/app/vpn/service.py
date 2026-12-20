@@ -55,18 +55,18 @@ GUARD_MODES = ("off", "monitor", "enforce")  # off: guards not evaluated; monito
 TRIAL_GUARDS = {"trial_min_account_age_hours": (0, 24 * 90), "trial_min_xp": (0, 1_000_000), "trial_per_ip_day": (0, 1000), "trial_per_network_day": (0, 10_000)}
 SWITCHES = ("enabled", "trial_enabled", "payments_enabled", "trial_one_per_identity", "sync_enforce_limits", "count_pc_once")
 OWNER_MAX_DEVICES = 50  # devices made in Admin; the server's capacity still applies
-NOT_SUBSCRIBED = "Kiwi VPN is $9.99 for 30 days. Add time to start."
-START_TRIAL = "Start your free 30-day trial on the Kiwi VPN page."
+NOT_SUBSCRIBED = "Vortex VPN is $9.99 for 30 days. Add time to start."
+START_TRIAL = "Start your free 30-day trial on the Vortex VPN page."
 PAID_UNAVAILABLE = "Your free trial has ended. The $9.99 plan isn't available yet."
 # the apps show `reason` as it is and can't take a payment, so once paying is possible the end of a trial or paid time says where to pay
-TRIAL_ENDED = "Your free trial has ended. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
-TIME_ENDED = "Your Kiwi VPN time has run out. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
+TRIAL_ENDED = "Your free trial has ended. Add time on the Vortex VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
+TIME_ENDED = "Your Vortex VPN time has run out. Add time on the Vortex VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
 # free for the community (app/vpn/community.py): what a Passport outside it is told, by where it stands
 # (no "free" in what members read: owner, 2026-12-17)
-COMMUNITY_LINK = "Kiwi VPN is for Price Chat community members: link Telegram in your Passport and join {group}."
-COMMUNITY_JOIN = "Kiwi VPN is for Price Chat community members: join {group} with the Telegram account linked to your Passport."
+COMMUNITY_LINK = "Vortex VPN is for Price Chat community members: link Telegram in your Passport and join {group}."
+COMMUNITY_JOIN = "Vortex VPN is for Price Chat community members: join {group} with the Telegram account linked to your Passport."
 COMMUNITY_CHECKING = "Checking your community membership…"
-COMMUNITY_PASSPORT = "Kiwi VPN is for Price Chat community members. Sign in with a Kiwi Passport linked to Telegram."
+COMMUNITY_PASSPORT = "Vortex VPN is for Price Chat community members. Sign in with a Price Chat Passport linked to Telegram."
 KEEP_LAPSED = timedelta(days=30)
 Who = Member | VpnAccount
 
@@ -319,12 +319,12 @@ def _trial_guards(db: Session, member: Member, s: VpnSettings, now: datetime | N
         ready = made + timedelta(hours=s.trial_min_account_age_hours)
         if ready > now:
             hours = max(1, -((now - ready) // timedelta(hours=1)))
-            out.append(("account_too_new", (f"Free trials open once a Kiwi Passport is {s.trial_min_account_age_hours} hours old. "
+            out.append(("account_too_new", (f"Free trials open once a Price Chat Passport is {s.trial_min_account_age_hours} hours old. "
                                             f"Yours can start one in about {hours} hour{'s' if hours != 1 else ''}.")))
     if s.trial_min_xp > 0:
         xp = 0 if member.xp_suspended else int(member.xp_total or 0)
         if xp < s.trial_min_xp:
-            out.append(("needs_xp", f"Free trials need {s.trial_min_xp} XP on your Kiwi Passport. You have {xp}."))
+            out.append(("needs_xp", f"Free trials need {s.trial_min_xp} XP on your Price Chat Passport. You have {xp}."))
     return out
 
 
@@ -334,14 +334,14 @@ def trial_unavailable(db: Session, acct: VpnAccount, s: VpnSettings, preview: bo
         return "off", TRIAL_OFF, 403
     member = _member_of(db, acct)
     if member is None:
-        return "no_passport", "The free trial needs a Kiwi Passport.", 403
+        return "no_passport", "The free trial needs a Price Chat Passport.", 403
     if acct.trial_started_at is not None:
         return "used", TRIAL_USED, 409
     state = access(db, acct, now=now)
     if state == "active":
-        return "has_access", "You already have Kiwi VPN.", 409
+        return "has_access", "You already have Vortex VPN.", 409
     if state != "lapsed":
-        return "blocked", "Your account can't use Kiwi VPN.", 403
+        return "blocked", "Your account can't use Vortex VPN.", 403
     if s.trial_guard_mode != "enforce":
         return None  # off or monitor: the abuse guards never refuse
     why = _trial_guards(db, member, s, now)
@@ -405,7 +405,7 @@ def qualifies(db: Session, who: Who, r: Rules | None = None) -> tuple[bool, str 
     state = access(db, account_of(db, who), r)
     if state == "active":
         return True, None
-    return False, "Your account can't use Kiwi VPN." if state == "blocked" else no_access_reason(db, account_of(db, who))
+    return False, "Your account can't use Vortex VPN." if state == "blocked" else no_access_reason(db, account_of(db, who))
 
 
 def sees(acct: VpnAccount | None, server: VpnServer) -> bool:
@@ -452,7 +452,7 @@ def _reviewing(db: Session, who: Who) -> bool:
     return reviewer.is_reviewer(db, member) and reviewer.in_time()
 
 
-CLOSED = "Kiwi VPN is unavailable right now. Please try again later."
+CLOSED = "Vortex VPN is unavailable right now. Please try again later."
 
 
 def eligibility(db: Session, member: Who, preview: bool = False) -> tuple[bool, str | None]:
@@ -745,7 +745,7 @@ def device_peer(db: Session, who: Who, device_id: int) -> dict[str, Any]:
         raise VpnError("Device not found.", 404)
     ok, reason = eligibility(db, acct, False)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     server = db.get(VpnServer, dev.server_id)
     if server is None or not server.enabled:
         raise VpnError("Server not found.", 404)
@@ -754,7 +754,7 @@ def device_peer(db: Session, who: Who, device_id: int) -> dict[str, Any]:
     return peer_out(dev, server)
 
 
-REVIEW_APP_ONLY = "This review account adds devices from the Kiwi VPN app only."
+REVIEW_APP_ONLY = "This review account adds devices from the Vortex VPN app only."
 REVIEW_SERVER_ONLY = "That server isn't available for the review account."
 
 
@@ -777,7 +777,7 @@ def device_precheck(db: Session, who: Who, name: str, server_id: int, preview: b
     db.commit()
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     if _reviewing(db, acct):
         _review_device_check(db, server_id, via, own_public_key)
         _over_cap(db, acct, settings(db))
@@ -801,7 +801,7 @@ def _over_cap(db: Session, acct: VpnAccount, s: VpnSettings) -> None:
     if s.monthly_cap_gb > 0 and not acct.is_owner:
         use = usage_out(db, acct, s)
         if use["paused_until"] or use["used_bytes"] >= use["cap_bytes"]:
-            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Kiwi VPN. It resumes on the 1st of next month.", 403)
+            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Vortex VPN. It resumes on the 1st of next month.", 403)
 
 
 def browser_precheck(db: Session, who: Who, server_id: int, preview: bool = False) -> None:
@@ -810,7 +810,7 @@ def browser_precheck(db: Session, who: Who, server_id: int, preview: bool = Fals
     db.commit()
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     _over_cap(db, acct, settings(db))
     server = db.get(VpnServer, server_id)
     if server is None or not server.enabled or not server.proxy_host or not sees(acct, server) or (_reviewing(db, acct) and server.name != reviewer.SERVER):
@@ -835,7 +835,7 @@ def create_device(db: Session, who: Who, name: str, server_id: int, preview: boo
     acct_id = acct.id
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     s = settings(db)
     max_devices = OWNER_MAX_DEVICES if acct.is_owner else s.max_devices
     if _reviewing(db, acct):
@@ -847,7 +847,7 @@ def create_device(db: Session, who: Who, name: str, server_id: int, preview: boo
     if s.monthly_cap_gb > 0 and not acct.is_owner:
         use = usage_out(db, acct, s)
         if use["paused_until"] or use["used_bytes"] >= use["cap_bytes"]:
-            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Kiwi VPN. It resumes on the 1st of next month.", 403)
+            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Vortex VPN. It resumes on the 1st of next month.", 403)
     if own_public_key is not None:
         private_key, public_key = "", clean_public_key(own_public_key)
         if db.scalar(select(VpnDevice.id).where(VpnDevice.public_key == public_key)) is not None:
@@ -904,12 +904,12 @@ def create_browser(db: Session, who: Who, server_id: int, replace: str | None = 
     db.commit()
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     s = settings(db)
     if s.monthly_cap_gb > 0 and not acct.is_owner:
         use = usage_out(db, acct, s)
         if use["paused_until"] or use["used_bytes"] >= use["cap_bytes"]:
-            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Kiwi VPN. It resumes on the 1st of next month.", 403)
+            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Vortex VPN. It resumes on the 1st of next month.", 403)
     server = db.get(VpnServer, server_id)
     review = _reviewing(db, acct)
     if server is None or not server.enabled or not server.proxy_host or not sees(acct, server) or (review and server.name != reviewer.SERVER):
@@ -1345,11 +1345,11 @@ STOP_REMINDING_AFTER = timedelta(days=7)  # someone long gone doesn't hear about
 def _reminder_text(end_kind: str, stage: int, until: datetime, can_pay: bool) -> tuple[str, str]:
     what = "free trial" if end_kind == "trial" else "paid time"
     when = f"{until.day} {until.strftime('%b %Y')}"
-    renew = " Add time on the Kiwi VPN page: $9.99 for 30 days, and nothing renews by itself." if can_pay else " Paid plans aren't open yet."
+    renew = " Add time on the Vortex VPN page: $9.99 for 30 days, and nothing renews by itself." if can_pay else " Paid plans aren't open yet."
     if stage == 0:
-        return f"Your Kiwi VPN {what} has ended", f"Your devices are switched off and kept for 30 days.{renew}"
+        return f"Your Vortex VPN {what} has ended", f"Your devices are switched off and kept for 30 days.{renew}"
     days = "1 day" if stage == 1 else f"{stage} days"
-    return f"Your Kiwi VPN {what} ends in {days}", f"It ends on {when}. After that your devices switch off.{renew}"
+    return f"Your Vortex VPN {what} ends in {days}", f"It ends on {when}. After that your devices switch off.{renew}"
 
 
 def due_reminders(db: Session, now: datetime | None = None) -> list[dict[str, Any]]:

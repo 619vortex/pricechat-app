@@ -248,7 +248,7 @@ def caption(listing: Any, tf: str, r: Readout, brief: bool = False) -> str:
     elif r.rsi is not None:
         lines.append(f"RSI {r.rsi:.0f}")
     lines += [f"Support {px(r.support) if r.support else 'n/a'} · Resistance {px(r.resistance) if r.resistance else 'n/a'}",
-              f"🥝 {esc(r.take)}", " · ".join([*r.market, f"{r.updated:%H:%M} UTC"])]
+              f"💡 {esc(r.take)}", " · ".join([*r.market, f"{r.updated:%H:%M} UTC"])]
     if brief:  # "fc": the chart read only. No signal, side, entry, stop, target or R/R ever (that's /signal)
         lines.append(f"Trade analysis: /signal {esc(listing.symbol if listing.venue == 'hyperliquid' else listing.tag.lstrip('$'))}")
     return "\n".join(lines)
@@ -331,7 +331,7 @@ def full_analysis(listing: Any, tf: str, r: Readout) -> str:
                f"Resistance {fmt_price(r.resistance) if r.resistance else 'n/a'} (48-candle swing)")
     out.append(f"<b>Market</b> funding {_funding(r)} · OI {usd_short(r.oi_usd) if r.oi_usd else 'n/a'} · "
                f"24h vol {usd_short(r.volume_24h) if r.volume_24h else 'n/a'}")
-    out += [f"🥝 {esc(r.take)}", f"Read {r.updated:%H:%M} UTC on closed {tf_label(tf)} candles", "<i>Not financial advice.</i>"]
+    out += [f"💡 {esc(r.take)}", f"Read {r.updated:%H:%M} UTC on closed {tf_label(tf)} candles", "<i>Not financial advice.</i>"]
     return "\n".join(out)
 
 

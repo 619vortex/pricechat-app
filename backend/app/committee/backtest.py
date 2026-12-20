@@ -121,7 +121,7 @@ LIMITATIONS = [
     "Coins are chosen today (survivorship); HYPE trades only since late 2024.",
     "Hyperliquid's lot size (szDecimals) in backtest evidence is today's (a static instrument spec from the market list); "
     "max leverage has no history, so the gate uses the reference account's 3x cap.",
-    "The risk gate sees the backtest's own paper book at each decision (point-in-time) but no kitchen signals (the Risk Team's "
+    "The risk gate sees the backtest's own paper book at each decision (point-in-time) but no 15-minute signals (the Risk Team's "
     "exposure / streak desks see none). Current owner risk settings apply to the whole history; the global pause is ignored. "
     "backtest.portfolio is still applied afterwards, as for every strategy.",
     "Liquidity in backtest evidence: 24h volume is computed from the closed candles before the decision (not the exchange "
@@ -1137,7 +1137,7 @@ async def run_backtest(cfg: Config, ds: Dataset, *, real_db: Any = None, backend
         u_tr, _ = committee_trades(rules, book, "committee_rules_ungated", gated=False)
         decisions = {"committee_rules": _summary(rules, c_skip)}
         strategies["committee_rules"] = evaluate(bt.portfolio(c_tr), p, 0.0, "deterministic committee, rules backend; trades only when the "
-                                                 "Kiwi risk gate APPROVED" + (" (llm mode: the same sample as the LLM)" if cfg.mode == "llm" else ""))
+                                                 "risk gate APPROVED" + (" (llm mode: the same sample as the LLM)" if cfg.mode == "llm" else ""))
         strategies["committee_rules_ungated"] = evaluate(bt.portfolio(u_tr), p, 0.0, "pre-declared variant, information only: every "
                                                          "committee LONG / SHORT with a plan, risk gate ignored")
         if cfg.mode == "llm":
@@ -1208,7 +1208,7 @@ def _f(v: Any, nd: int = 2) -> str:
 def markdown(r: dict[str, Any]) -> str:
     L: list[str] = []
     cfg, per = r["config"], r["period"]
-    L.append(f"# Kiwi AI Investment Committee backtest ({cfg['mode']} mode)\n")
+    L.append(f"# Vortex AI Investment Committee backtest ({cfg['mode']} mode)\n")
     L.append(f"Coins {', '.join(cfg['coins'])} · {cfg['timeframe']} · decision every {cfg['every']} candles · period {per['start']} -> "
              f"{per['end']} · selection until {per['selection_until']} (60/40) · {FOLDS} walk-forward folds · run time {r.get('duration_s')} s\n")
     L.append("Never read as a claim of profitability. Verdicts are only: " + " / ".join(f"'{v}'" for v in VERDICTS) + ".\n")
@@ -1357,7 +1357,7 @@ async def wait(row_id: int) -> None:
 
 # ---------------------------------------------------------------- CLI
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m app.committee.backtest", description="Kiwi AI Investment Committee backtest (research only)")
+    ap = argparse.ArgumentParser(prog="python -m app.committee.backtest", description="Vortex AI Investment Committee backtest (research only)")
     ap.add_argument("--coins", default=",".join(DEFAULT_COINS))
     ap.add_argument("--timeframe", default="4h", choices=TIMEFRAMES)
     ap.add_argument("--every", type=int, default=6)

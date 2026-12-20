@@ -36,6 +36,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.config.settings import get_settings
 from app.db.base import utcnow
 
@@ -79,7 +80,7 @@ def vpn_numbers(db: Session, now: datetime | None = None) -> list[tuple[str, str
     out = [(f"{reg:,}", "members registered")]
     dau = launch.active_users(db, 1, now)
     if dau >= min_active():
-        out.append((f"{dau:,}", "used KiwiVPN today"))
+        out.append((f"{dau:,}", "used Vortex VPN today"))
     return out
 
 
@@ -95,7 +96,7 @@ def _vpn_caption(db: Session) -> str:
     from app.vpn import tg
 
     where = tg.countries_line(db)
-    return ("🥝 <b>KiwiVPN</b> for Price Chat members\n"
+    return ("🛡️ <b>Vortex VPN</b> for Price Chat members\n"
             + " · ".join(x for x in (f"{tg.cap_gb(db)} GB every month", where) if x) + " · Windows, Android and iPhone\n"
             "Tap Get VPN: your Telegram account is your sign-in.")
 
@@ -111,7 +112,7 @@ def kiwi_numbers(db: Session, now: datetime | None = None) -> list[tuple[str, st
     out = [(f"{reg:,}", "members registered")]
     dau = ledger.active_members(db, 1, now)
     if dau >= min_active():
-        out.append((f"{dau:,}", "used Kiwi today"))
+        out.append((f"{dau:,}", "used Vortex AI today"))
     return out
 
 
@@ -196,10 +197,10 @@ def _next_line(db: Session) -> str:
 
 
 SLOTS: dict[str, Slot] = {
-    "vpn": Slot("vpn", "KiwiVPN", "for Price Chat members", _vpn_lines, vpn_numbers, _vpn_caption, "🥝 Get VPN", "vpn_promo"),
-    "services": Slot("services", "Explore Kiwi Services", "Your Price Chat toolkit", _services_lines, kiwi_numbers, _services_caption,
-                     "🥝 Explore Services", "services_promo"),
-    "ai": Slot("ai", "Kiwi AI", "Now in the bot for members", _ai_lines, kiwi_numbers, _ai_caption, "🥝 Explore Services", "services_ai"),
+    "vpn": Slot("vpn", brand.VPN, "for Price Chat members", _vpn_lines, vpn_numbers, _vpn_caption, "🛡️ Get VPN", "vpn_promo"),
+    "services": Slot("services", f"Explore {brand.AI_SERVICES}", "Your Price Chat toolkit", _services_lines, kiwi_numbers, _services_caption,
+                     "🌀 Explore Services", "services_promo"),
+    "ai": Slot("ai", brand.AI, "Now in the bot for members", _ai_lines, kiwi_numbers, _ai_caption, "🌀 Explore Services", "services_ai"),
 }
 GROUPS = (("vpn",), ("ai", "services"))  # the days alternate: KiwiVPN, then the AI day (Kiwi AI once public, else Explore Services)
 
@@ -214,50 +215,50 @@ def _where(db: Session) -> str:
 # slot names only services that are public right now (ai_public), so it can never call an unavailable one working.
 CAPTIONS: dict[str, list[Callable[[Session], str]]] = {
     "vpn": [
-        lambda db: ("🛡️ <b>KiwiVPN</b> · Private browsing in 2 taps\n"
+        lambda db: ("🛡️ <b>Vortex VPN</b> · Private browsing in 2 taps\n"
                     f"Set up on your phone in under a minute: {_where(db)}, {_cap(db)} GB every month for Price Chat members."),
-        lambda db: ("🛡️ <b>KiwiVPN</b> · Hotel Wi-Fi? Covered.\n"
-                    "Switch on Kiwi before you log in anywhere public. Windows, Android and iPhone."),
-        lambda db: ("🛡️ <b>KiwiVPN</b> · Your Telegram is your sign-in\n"
+        lambda db: ("🛡️ <b>Vortex VPN</b> · Hotel Wi-Fi? Covered.\n"
+                    "Switch it on before you log in anywhere public. Windows, Android and iPhone."),
+        lambda db: ("🛡️ <b>Vortex VPN</b> · Your Telegram is your sign-in\n"
                     f"No new password, no app account. {_cap(db)} GB a month · {_where(db)}."),
-        lambda db: ("🛡️ <b>KiwiVPN</b> · Public Wi-Fi, private you\n"
-                    f"Cafés, airports, hotels: switch Kiwi on and browse in private. {_cap(db)} GB every month for Price Chat members."),
-        lambda db: ("🛡️ <b>KiwiVPN</b> · Set up in a minute\n"
+        lambda db: ("🛡️ <b>Vortex VPN</b> · Public Wi-Fi, private you\n"
+                    f"Cafés, airports, hotels: switch it on and browse in private. {_cap(db)} GB every month for Price Chat members."),
+        lambda db: ("🛡️ <b>Vortex VPN</b> · Set up in a minute\n"
                     f"Tap Get VPN, pick your device and you're done. Servers in {_where(db)}."),
-        lambda db: ("🛡️ <b>KiwiVPN</b> · One account for phone and PC\n"
+        lambda db: ("🛡️ <b>Vortex VPN</b> · One account for phone and PC\n"
                     f"Windows, Android and iPhone with the same Telegram sign-in. {_cap(db)} GB a month included."),
-        lambda db: ("🛡️ <b>KiwiVPN</b> · Made for Price Chat members\n"
+        lambda db: ("🛡️ <b>Vortex VPN</b> · Made for Price Chat members\n"
                     f"No new password to remember: your Telegram account signs you in. Servers in {_where(db)}."),
-        lambda db: ("🛡️ <b>KiwiVPN</b> · Browse privately wherever you are\n"
+        lambda db: ("🛡️ <b>Vortex VPN</b> · Browse privately wherever you are\n"
                     f"Servers in {_where(db)} and {_cap(db)} GB every month. Tap Get VPN to start."),
     ],
     "services": [
-        lambda db: ("🥝 <b>Explore Kiwi Services</b> · Your Price Chat toolkit\n"
+        lambda db: ("🌀 <b>Explore Vortex AI Services</b> · Your Price Chat toolkit\n"
                     f"{_open_names(db)}{_next_line(db)}. One account: your Telegram."),
-        lambda db: ("🥝 <b>Kiwi Services</b> · One account, every tool\n"
+        lambda db: ("🌀 <b>Vortex AI Services</b> · One account, every tool\n"
                     f"{_open_names(db)}. More tools are on the way: tap Notify me on the ones you want."),
-        lambda db: ("🥝 <b>Kiwi Services</b> · Built for Price Chat members\n"
+        lambda db: ("🌀 <b>Vortex AI Services</b> · Built for Price Chat members\n"
                     f"{_open_names(db)}. Open the menu to try it, see your account and choose which new tools you hear about first."),
-        lambda db: ("🥝 <b>Kiwi Services</b> · Your toolkit in Telegram\n"
+        lambda db: ("🌀 <b>Vortex AI Services</b> · Your toolkit in Telegram\n"
                     f"{_open_names(db)}. Tap Explore Services to see what's ready and what's coming."),
-        lambda db: ("🥝 <b>Kiwi Services</b> · No new app to install\n"
+        lambda db: ("🌀 <b>Vortex AI Services</b> · No new app to install\n"
                     f"Everything runs right here in the bot. {_open_names(db)}."),
-        lambda db: ("🥝 <b>Kiwi Services</b> · Pick what you hear about\n"
+        lambda db: ("🌀 <b>Vortex AI Services</b> · Pick what you hear about\n"
                     "Tap Notify me on a tool that's coming and get one message when it opens. Nothing else."),
-        lambda db: ("🥝 <b>Kiwi Services</b> · One sign-in for everything\n"
-                    f"Your Telegram account is your Kiwi account. {_open_names(db)}."),
-        lambda db: ("🥝 <b>Kiwi Services</b> · Built step by step\n"
+        lambda db: ("🌀 <b>Vortex AI Services</b> · One sign-in for everything\n"
+                    f"Your Telegram account is your Vortex AI account. {_open_names(db)}."),
+        lambda db: ("🌀 <b>Vortex AI Services</b> · Built step by step\n"
                     f"Each tool opens only when it really works. {_open_names(db)}; more are on the way."),
     ],
     "ai": [
-        lambda db: f"🧠 <b>Kiwi AI</b> · Now in the bot\n{_ai_open(db)} for Price Chat members. Tap Explore Services to try it.",
-        lambda db: f"🧠 <b>Kiwi AI</b> · Right inside Telegram\nNo new app, no new account: {_ai_names(db)} work in a private chat with the bot.",
-        lambda db: f"🧠 <b>Kiwi AI</b> · Running on our own hardware\n{_ai_names(db)}, processed on Kiwi's own GPU.",
-        lambda db: f"🧠 <b>Kiwi AI</b> · A daily allowance for every member\n{_ai_names(db)}: see what's left any time under My Account.",
-        lambda db: f"🧠 <b>Kiwi AI</b> · Try it in a minute\nOpen Explore Services, pick {_ai_first(db)} and send your first request.",
-        lambda db: f"🧠 <b>Kiwi AI</b> · Your Telegram is your sign-in\n{_ai_names(db)} with the same Kiwi account you use across the bot.",
-        lambda db: (f"🧠 <b>Kiwi AI</b> · Private by design\nWhat you ask is deleted minutes after the answer arrives. {_ai_open(db)}."),
-        lambda db: f"🧠 <b>Kiwi AI</b> · New in Kiwi Services\n{_ai_open(db)}. More tools open only when they really work.",
+        lambda db: f"🌀 <b>Vortex AI</b> · Now in the bot\n{_ai_open(db)} for Price Chat members. Tap Explore Services to try it.",
+        lambda db: f"🌀 <b>Vortex AI</b> · Right inside Telegram\nNo new app, no new account: {_ai_names(db)} work in a private chat with the bot.",
+        lambda db: f"🌀 <b>Vortex AI</b> · Running on our own hardware\n{_ai_names(db)}, processed on Price Chat's own GPU.",
+        lambda db: f"🌀 <b>Vortex AI</b> · A daily allowance for every member\n{_ai_names(db)}: see what's left any time under My Account.",
+        lambda db: f"🌀 <b>Vortex AI</b> · Try it in a minute\nOpen Explore Services, pick {_ai_first(db)} and send your first request.",
+        lambda db: f"🌀 <b>Vortex AI</b> · Your Telegram is your sign-in\n{_ai_names(db)} with the same account you use across the bot.",
+        lambda db: (f"🌀 <b>Vortex AI</b> · Private by design\nWhat you ask is deleted minutes after the answer arrives. {_ai_open(db)}."),
+        lambda db: f"🌀 <b>Vortex AI</b> · New in Vortex AI Services\n{_ai_open(db)}. More tools open only when they really work.",
     ],
 }
 REPEAT_DAYS = 14
@@ -382,7 +383,7 @@ def build(db: Session, slot: Slot | None = None, caption: str | None = None,
     elif slot.key == "ai":
         png = cards.promo_card(slot.title, slot.subtitle, numbers, _ai_rows(db), "Tap “Explore Services” below")
     else:
-        png = cards.promo_card("KiwiVPN", slot.subtitle, numbers, [(x, "") for x in slot.lines(db)],
+        png = cards.promo_card("Vortex VPN", slot.subtitle, numbers, [(x, "") for x in slot.lines(db)],
                                f"Tap “{slot.button.split(' ', 1)[-1]}” below")
     return png, caption if caption is not None else slot.caption(db), buttons, slot, numbers
 

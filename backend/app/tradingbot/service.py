@@ -106,7 +106,7 @@ def update_settings(db: Session, actor: str, values: dict[str, Any]) -> TbSettin
             continue
         v = SETTING_FIELDS[k](v.strip() if isinstance(v, str) else v)
         if k == "min_rank_level" and ranks and v not in ranks:
-            raise AccessError(f"There is no Kiwi rank {v}.")
+            raise AccessError(f"There is no Price Chat rank {v}.")
         if k == "min_deposit_usd" and not 0 <= v <= 1_000_000:
             raise AccessError("The minimum deposit must be between $0 and $1,000,000.")
         if k == "referral_code":
@@ -299,7 +299,7 @@ def state(db: Session, member: Member | None, admin: bool = False) -> dict[str, 
 def can_apply(db: Session, member: Member, s: TbSettings, rk: dict[str, Any], w: TbWallet | None, tg: LinkedIdentity | None,
               app: TbApplication | None) -> tuple[bool, str | None]:
     if not rk["ok"]:
-        return False, f"Reach Kiwi Rank {s.min_rank_level} first."
+        return False, f"Reach Price Chat Rank {s.min_rank_level} first."
     if w is None:
         return False, "Verify your wallet first."
     if w.referral_status == "not_referred":
@@ -323,7 +323,7 @@ def can_apply(db: Session, member: Member, s: TbSettings, rk: dict[str, Any], w:
 def message_for(member: Member, address: str, nonce: str, issued: datetime, domain: str) -> str:
     return (f"{domain} asks you to prove you own this wallet.\n\n"
             "Signing this message is free. It does not send a transaction, move funds or give any permission.\n\n"
-            f"Wallet: {evm.checksum(address)}\nKiwi Passport: {member.public_id}\nNonce: {nonce}\n"
+            f"Wallet: {evm.checksum(address)}\nPrice Chat Passport: {member.public_id}\nNonce: {nonce}\n"
             f"Issued: {issued.strftime('%Y-%m-%dT%H:%M:%SZ')}\nValid for 10 minutes, once.")
 
 
@@ -363,7 +363,7 @@ def verify_wallet(db: Session, member: Member, nonce: str, signature: str, clien
         raise AccessError("That signature came from a different wallet than the one you connected.")
     other = db.scalar(select(TbWallet).where(TbWallet.address == signer, TbWallet.member_id != member.id))
     if other is not None:
-        raise AccessError("This wallet is already verified on another Kiwi Passport.")
+        raise AccessError("This wallet is already verified on another Price Chat Passport.")
     w = wallet_of(db, member)
     if w is None:
         w = TbWallet(member_id=member.id, address=signer, verified_at=now)
@@ -786,7 +786,7 @@ def access_ready(db: Session, member: Member) -> tuple[bool, str | None]:
     """Steps 1-3 done: the rank, a verified wallet, the referral and the deposit."""
     s = settings(db)
     if not rank_info(db, member, s)["ok"]:
-        return False, f"Reach Kiwi Rank {s.min_rank_level} first."
+        return False, f"Reach Price Chat Rank {s.min_rank_level} first."
     if not _paid(db, member, "earn.joined_hyperliquid"):
         return False, "Join Hyperliquid first."
     return True, None

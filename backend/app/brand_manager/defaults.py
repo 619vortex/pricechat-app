@@ -92,7 +92,7 @@ CREATIVE_OPTIONS: dict[str, dict[str, str]] = {
                    "collectibles": "Collectibles", "tech_demo": "Tech demo", "meme": "Funny / meme"},
     "narration": {"ai": "AI narrator", "upload": "Uploaded human narration", "none": "No narration (on-screen text)"},
     # the hook writer: "old" = script v4 alone; "new" = Kiwi hook layer (worker/pricechat_worker/kiwi.py) with code-checked rules
-    "writer": {"old": "Standard writer", "new": "Kiwi hook writer (A/B)"},
+    "writer": {"old": "Standard writer", "new": "Price Chat hook writer (A/B)"},
     "style": {"auto": "Auto (from the story)", "crypto": "Crypto news", "trading": "Trading / price move",
               "viral": "Viral money story", "community": "Community highlight"},
     "tone": {"auto": "Auto", "breaking": "Breaking news", "funny": "Funny / sarcastic", "dramatic": "Dramatic", "educational": "Educational",

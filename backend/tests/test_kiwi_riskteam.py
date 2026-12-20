@@ -59,7 +59,7 @@ def test_daily_loss_desk_and_volatility_desk() -> None:
     c = ctx(closed=[(0.5, -1.6), (0.2, -1.5)])
     c.closed = [(c.now - timedelta(minutes=20), -1.6), (c.now - timedelta(minutes=10), -1.5)]  # both today
     rv = riskteam.review(c, CFG, "BTC", "LONG", 1.0, 1.0)
-    assert rv["verdict"] == "VETO" and rv["reason"].startswith("Daily-loss desk: today's kitchen signals -3.10R")
+    assert rv["verdict"] == "VETO" and rv["reason"].startswith("Daily-loss desk: today's 15-minute signals -3.10R")
     rv = riskteam.review(ctx(), CFG, "BTC", "LONG", 3.5, 1.0)
     assert rv["verdict"] == "VETO" and "3.5 ATR" in rv["reason"] and rv["reason"].startswith("Volatility desk")
 

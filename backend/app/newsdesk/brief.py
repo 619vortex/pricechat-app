@@ -22,9 +22,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from app import brand
 from app.newsdesk import checks
 
-BRAND = "🥝 Price Chat"  # was "PRICE ALERT": posts are news, not alerts (owner, 2026-11-09)
+BRAND = brand.COMMUNITY  # was "PRICE ALERT": posts are news, not alerts (owner, 2026-11-09)
 BREAKING, ALERT, JUST_IN, UPDATE = "🚨 BREAKING", "🔴 ALERT", "⚡ JUST IN", "🔄 UPDATE"
 X_LEN = 280
 ALLEGED = "⚖️ Allegations, not proven"

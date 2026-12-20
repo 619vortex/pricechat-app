@@ -60,14 +60,14 @@ def checks(db: Session, now: datetime | None = None, report: dict[str, Any] | No
     m = tg.mode()
     out.append(_c("mode", "Telegram mode", "pass" if m == "live" else "warn" if m == "preview" else "fail",
                   {"live": "VPN_TELEGRAM_MODE=live: every member can use /vpn.", "preview": "VPN_TELEGRAM_MODE=preview: only you and testers see /vpn.",
-                   "off": "VPN_TELEGRAM_MODE=off: the bot has no KiwiVPN."}[m]))
+                   "off": "VPN_TELEGRAM_MODE=off: the bot has no Vortex VPN."}[m]))
     km = registry.mode()
     if km != "off":
         ok = registry.stored_status(db, "vpn") == "available"  # Admin's switch; the bot's mode is the check above
-        out.append(_c("services_vpn", "KiwiVPN in Kiwi Services", "pass" if ok else "fail",
-                      "Public (available)." if ok else "Not public in Admin › Kiwi Services: the promo never posts a KiwiVPN day."))
+        out.append(_c("services_vpn", "Vortex VPN in Vortex AI Services", "pass" if ok else "fail",
+                      "Public (available)." if ok else "Not public in Admin › Vortex AI Services: the promo never posts a Vortex VPN day."))
     out.append(_c("open", "Access open", "pass" if s.enabled else "fail",
-                  "Kiwi VPN is open." if s.enabled else "Closed in Admin › Kiwi VPN: members' devices stay off."))
+                  "Vortex VPN is open." if s.enabled else "Closed in Admin › Vortex VPN: members' devices stay off."))
     scope = vpn.community_only()
     mfree = vpn.members_free(s)
     out.append(_c("community_free", "Members get access", "pass" if mfree else "fail",
@@ -80,7 +80,7 @@ def checks(db: Session, now: datetime | None = None, report: dict[str, Any] | No
     cap = s.monthly_cap_gb
     out.append(_c("cap", "Monthly data cap", "pass" if cap == CAP_GB else "warn" if cap > 0 else "fail",
                   f"{cap} GB per member." + ("" if cap in (0, CAP_GB) else f" The bot and the promo say {cap} GB; the plan was {CAP_GB} GB.")
-                  if cap > 0 else f"Not set (0 = unlimited) although the bot promises {CAP_GB} GB: set {CAP_GB} in Admin › Kiwi VPN › Limits."))
+                  if cap > 0 else f"Not set (0 = unlimited) although the bot promises {CAP_GB} GB: set {CAP_GB} in Admin › Vortex VPN › Limits."))
     out.append(_c("devices", "Devices per member", "pass" if 0 < s.max_devices <= MAX_DEVICES else "warn",
                   f"Up to {s.max_devices}." + ("" if s.max_devices <= MAX_DEVICES else f" More than {MAX_DEVICES} uses capacity fast.")))
 

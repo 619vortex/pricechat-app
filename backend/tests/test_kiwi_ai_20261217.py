@@ -190,7 +190,7 @@ def test_ai_assistant_end_to_end_through_telegram_and_the_fake_worker(client: Te
     edit = api.sent("sendMessage")[-1][1]
     assert "<b>stablecoin</b>" in edit["text"] and "&lt;always&gt;" in edit["text"] and "<script" not in edit["text"]  # the subset only
     assert "<i>9 of 10 AI messages left today</i>" in edit["text"]
-    assert [b["text"] for row in edit["reply_markup"]["inline_keyboard"] for b in row] == ["🆕 New chat", "‹ Kiwi Services"]
+    assert [b["text"] for row in edit["reply_markup"]["inline_keyboard"] for b in row] == ["🆕 New chat", "‹ Vortex AI Services"]
 
     db.expire_all()
     job = db.get(KiwiJob, got["id"])
@@ -287,7 +287,7 @@ def test_a_failed_job_apologises_and_uses_nothing(client: TestClient, db: Sessio
     assert result(client, got["id"], {"ok": False, "error": "model_error", "timings": {"run_ms": 50}}).status_code == 200
     failed = api.sent("sendMessage")[-1][1]
     assert failed["text"].startswith("😓 Sorry") and "Nothing was used" in failed["text"]
-    assert [b["text"] for row in failed["reply_markup"]["inline_keyboard"] for b in row] == ["🔁 Try again", "‹ Kiwi Services"]
+    assert [b["text"] for row in failed["reply_markup"]["inline_keyboard"] for b in row] == ["🔁 Try again", "‹ Vortex AI Services"]
     assert ledger.check(db, m, "ai", 1)["remaining"] == 10
     assert db.scalar(select(KiwiUsage.outcome)) == "failed"
 
@@ -440,7 +440,7 @@ def test_one_job_in_flight_limits_and_the_input_filter(client: TestClient, db: S
     client.put("/api/kiwi/admin/settings", json={"allowances": {"member": {"audio": {"limit": 0, "period": "day"}}}})
     flows.start(OWNER_UID, "audio")
     run(flows.handle_text(db, t, OWNER_UID, OWNER_UID, "read this"))
-    assert "Kiwi Plus" in api.sent("sendMessage")[-1][1]["text"]
+    assert "Vortex AI Plus" in api.sent("sendMessage")[-1][1]["text"]
     assert db.scalar(select(KiwiEvent.service).where(KiwiEvent.kind == "limit")) == "audio"
     assert not jobs.in_flight(db, OWNER_UID, "audio.tts") and m is not None
     flows.start(OWNER_UID, "audio")
@@ -498,7 +498,7 @@ def test_admin_preview_needs_a_handler_and_public_needs_confirmation_and_a_secur
 def test_menu_has_services_and_vpn_and_dropped_commands_still_work(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(get_settings(), "kiwi_services_mode", "preview", raising=False)
     cmds = [c for c, _ in bot.private_menu()]
-    assert cmds == ["price", "chart", "signal", "alert", "markets", "predict", "stats", "kiwi", "aiwithdraw", "services", "vpn", "help"]
+    assert cmds == ["price", "chart", "signal", "alert", "markets", "predict", "stats", "passport", "aiwithdraw", "services", "vpn", "help"]
     from app.predictions import telegram as predictions
 
     assert "/leaderboard" in predictions.COMMANDS and "leaderboard" in [c for c, _ in bot.MENU_GROUP]

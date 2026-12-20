@@ -92,7 +92,7 @@ def entry_gate(db: Session, member: Member) -> str | None:
     rule = f"Trading here is for Hyperliquid accounts made with our sign-up link: {link} (4% off fees)."
     if w is None:  # Telegram is linked (this member was found by it); their Passport just has no wallet yet
         who = f" @{member.username}" if getattr(member, "username", None) else ""
-        return (f"Your Telegram is linked to Kiwi Passport{who}, and that Passport has no wallet connected yet. "
+        return (f"Your Telegram is linked to Price Chat Passport{who}, and that Passport has no wallet connected yet. "
                 f"Open {SITE}/passport#account-wallet signed in as{who or ' that Passport'} → Ethereum wallet → Connect "
                 f"(the wallet you use on Hyperliquid; it signs a free message, no keys are shared), then try again. {rule}")
     from app.tradingbot import affiliate

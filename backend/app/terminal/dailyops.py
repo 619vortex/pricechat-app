@@ -114,7 +114,7 @@ def _reconnect(db: Session, now: datetime) -> list[str]:
     st = reconnect.stats(db, now)
     mode = "live" if any(t.mode == "live" for t in tags) else "shadow"
     blk = st.get(mode) or {}
-    L = [f"🤝 Kiwi Reconnect ({mode}: {len(tags)} today; replies {blk.get('reply_rate') if blk.get('reply_rate') is not None else '—'}%, "
+    L = [f"🤝 Member Reconnect ({mode}: {len(tags)} today; replies {blk.get('reply_rate') if blk.get('reply_rate') is not None else '—'}%, "
          f"returns {blk.get('return_rate') if blk.get('return_rate') is not None else '—'}% of {blk.get('settled', 0)} settled; {st.get('optouts', 0)} opted out)"]
     import re as _re
     L += [f"• {_cut(_re.sub(r'<[^>]+>', '', (t.text or '').split(chr(10))[0]), 160)}" for t in tags[:2]] or ["• no drafts today"]

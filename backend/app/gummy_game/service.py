@@ -1015,7 +1015,7 @@ async def _goal_button(db: Session, client: Any, settings: Any, cq: dict[str, An
         from app.members.gummy_welcome import member_of_tg
 
         m = member_of_tg(db, uid)
-        toast = goals.request_withdraw(db, settings, m, now)[1] if m is not None else "You need a Kiwi Passport first."
+        toast = goals.request_withdraw(db, settings, m, now)[1] if m is not None else "You need a Price Chat Passport first."
     await client.answer_callback(cq.get("id"), toast[:200], alert=bool(toast))
     if v["game"].get("simple") and _private(cq) and (cq.get("message") or {}).get("animation"):
         from app.gummy_game import menu
@@ -1135,7 +1135,7 @@ def claim_row(db: Session, settings: Any, v: dict[str, Any], now: float) -> list
     if now - float(v.get("claim_btn_at") or 0) < 6 * 3600:
         return None
     amount = int(gummy_welcome.config(db)["amount"])
-    return [{"text": f"🥝 Claim your Kiwi +{amount} GUMMY", "url": gummy_welcome.join_url("game")}]
+    return [{"text": f"🎁 Claim your +{amount} GUMMY", "url": gummy_welcome.join_url("game")}]
 
 
 async def _to_chat(db: Session, client: Any, actions: list[str], moments: list[str], settings: Any = None) -> None:
@@ -1369,7 +1369,7 @@ async def tick_job(db: Session, client: Any, settings: Any) -> dict[str, Any]:
             from app.gummy_game import chat as gchat
 
             text = engine.text("board", "🏆 <b>Today's GUMMY caretakers</b>") + "\n" + "\n".join(f"{place}. {html_escape(nm)}: {pts}" for place, pts, nm in top)
-            text += "\n\n🥝 = Kiwi Passport member"
+            text += "\n\n🪪 = Price Chat Passport member"
             fav = story.favourites_line(db, ps_today, today) if story.mode(settings) == "live" else None
             if fav:
                 text += "\n" + html_escape(fav)

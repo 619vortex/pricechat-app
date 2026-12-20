@@ -194,7 +194,7 @@ def _rules(multi: bool = False) -> dict[str, Any]:
             "tie": "A close exactly equal to the reference is a tie: no winner, taking part still earns its XP, streaks are unaffected.",
             "missing": "No verified close 6 hours after the close: the call is held and resolved by hand with a logged reason, or cancelled.",
             "cancelled": "A cancelled call earns no XP; XP already written for it is reversed.",
-            "xp": "Predictor XP builds your Predictor level and achievements only. It never counts towards the Kiwi rank or any reward with money value.",
+            "xp": "Predictor XP builds your Predictor level and achievements only. It never counts towards the Price Chat rank or any reward with money value.",
             "boards": f"Calendar week (Mon-Sun UTC), month and all time, by prediction points. Minimum settled calls: "
                       f"{rules.MIN_CALLS['week']} / {rules.MIN_CALLS['month']} / {rules.MIN_CALLS['all']}.",
             "money": "Free to play. No entry fees, no stakes, no cash prizes. Not financial advice."}

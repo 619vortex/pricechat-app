@@ -225,7 +225,7 @@ def test_google_sign_up_creates_member_and_session(mc: TestClient, db: Session) 
     cookie = r.headers["set-cookie"]
     assert "pc_session=" in cookie and "HttpOnly" in cookie and "SameSite=lax" in cookie
     p = me(mc)
-    assert p["member"]["username"].startswith("Kiwi") and p["rank"]["current"]["name"] == "The Egg"  # never the Google name
+    assert p["member"]["username"].startswith("Member") and p["rank"]["current"]["name"] == "The Egg"  # never the Google name
     assert "Gina" not in json.dumps(p)
     assert {e["event_type"] for e in p["recent"]} == {"website.account_created", "identity.google_linked"}
     assert p["member"]["xp"] == 40
@@ -320,7 +320,7 @@ def test_telegram_sign_in_with_bot_start_link(mc: TestClient, other_browser: Tes
     p = me(mc)
     linked = {l["platform"]: l for l in p["linked"] if l["connected"]}
     assert set(linked) == {"telegram"} and linked["telegram"]["username"] == "alice_tg"
-    assert p["member"]["username"].startswith("Kiwi")  # the Telegram handle is not made public automatically
+    assert p["member"]["username"].startswith("Member")  # the Telegram handle is not made public automatically
     assert db.scalar(select(func.count()).select_from(TelegramMessage)) == 0  # the /start message is never stored
     assert mc.get(f"/api/members/auth/telegram/status/{start['request']}").json() == {"status": "used"}
     edits = [b for m, b in fake_tg.calls if m == "editMessageText"]
@@ -385,7 +385,7 @@ def test_rank_calculation_and_progression(db: Session) -> None:
     p = service.rank_progress(db, m)
     assert p["current"]["key"] == "egg" and p["next"]["key"] == "chick" and p["xp_to_next"] == 30 and p["progress"] == 0.4
     ledger.adjust(db, m, 30, actor="dashboard", reason="test", ref="a")
-    assert m.rank_level == 2 and service.rank_progress(db, m)["current"]["name"] == "Kiwi Chick"
+    assert m.rank_level == 2 and service.rank_progress(db, m)["current"]["name"] == "Newcomer"
     ledger.adjust(db, m, 16000, actor="dashboard", reason="test", ref="b")
     top = service.rank_progress(db, m)
     assert top["current"]["key"] == "mythic" and top["next"] is None and top["progress"] == 1.0

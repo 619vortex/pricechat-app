@@ -79,7 +79,7 @@ def test_kitchen_shows_the_estimate_and_burns_only_while_filtering(monkeypatch: 
     c = next(c for c in ev.checks if c["id"] == "ml")
     assert c["status"] == "skip" and "advisory" in c["detail"]
     ev = kitchen.evaluate("BTC", *series(md), md.market("BTC"), md.now_ms, {**cfg, "ml": "filter"})
-    assert ev.state == "BURNT" and ev.reason.startswith("Kiwi ML") and "40%" in ev.reason
+    assert ev.state == "BURNT" and ev.reason.startswith("Setup Score") and "40%" in ev.reason
     fake_model(monkeypatch, validated=True, threshold=0.35, p=0.40)
     ev = kitchen.evaluate("BTC", *series(md), md.market("BTC"), md.now_ms, cfg)
     assert ev.state == "READY" and next(c for c in ev.checks if c["id"] == "ml")["status"] == "pass" and ev.passed == 8
@@ -102,11 +102,11 @@ def test_the_order_up_card_carries_the_estimate() -> None:
         analysis: dict[str, Any] = {"model": "F_scalp", "mode": "degen", "market_entry": True, "max_hold_min": 90, "ml_p": 0.473, "ml_filter": False}
 
     text = bot.kitchen_announcement(Sig(), "WAITING")  # type: ignore[arg-type]
-    assert text and "🧠 Kiwi ML: 47% estimated chance of profit (advisory)" in text
+    assert text and "🧠 Setup Score: 47% estimated chance of profit (advisory)" in text
     Sig.analysis = {**Sig.analysis, "ml_filter": True}
     assert "(advisory)" not in (bot.kitchen_announcement(Sig(), "WAITING") or "")  # type: ignore[arg-type]
     Sig.analysis = {"model": "F_scalp"}
-    assert "Kiwi ML" not in (bot.kitchen_announcement(Sig(), "WAITING") or "")  # type: ignore[arg-type]
+    assert "Setup Score" not in (bot.kitchen_announcement(Sig(), "WAITING") or "")  # type: ignore[arg-type]
 
 
 def test_features_are_signed_by_side_and_match_the_names(setups: None) -> None:

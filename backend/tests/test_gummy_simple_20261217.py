@@ -353,7 +353,7 @@ def test_the_night_post_is_a_thank_you_only_when_tips_were_sent(db: Session, clo
     line = '🍬 <b>GUMMY\'s tips tonight:</b> Ann 100 GUMMY (<a href="https://solscan.io/tx/abc">tx</a>)'
 
     async def fake_run(*a: Any, **k: Any) -> str | None:
-        return line if tipped else "💡 Top caretakers with a Kiwi Passport and a verified wallet get GUMMY's tips."
+        return line if tipped else "💡 Top caretakers with a Price Chat Passport and a verified wallet get GUMMY's tips."
 
     monkeypatch.setattr(tips, "run", fake_run)
     clock[0] = NINE + 13 * H  # 22:00 Dubai
@@ -459,7 +459,7 @@ def test_the_gift_panel_is_one_line_and_the_claim_is_unchanged(db: Session, who:
         text, kb = goals.simple_panel(db, sl, g, p, "5", NINE)
         assert text.split("\n")[0] == f"🎁 <b>Today's gift</b>: look after {c.name} 3 times (2 to go)"
         assert text.split("\n")[2] == "🍽✓  🫂  🧼" and "▰" not in text and "⬜" not in text
-        assert "Kiwi Passport" in texts(kb)[0]  # no Passport: the same button as before
+        assert "Price Chat Passport" in texts(kb)[0]  # no Passport: the same button as before
         assert goals.claim(db, sl, p, "5", NINE) == (False, "Finish today's goals first.")
 
 

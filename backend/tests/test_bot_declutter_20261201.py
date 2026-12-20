@@ -116,7 +116,7 @@ def test_the_chart_caption_leads_with_the_answer(db: Session, md: StudyMD, ref: 
     assert rows[0].startswith("📊 <b>$BTCUSD</b> | 1H | Hyperliquid Perpetual")
     # the answer right under the price (the /chart terminal, owner 2026-12-05: WAIT says "no active signal")
     assert re.match(r"(⏸ <b>WAIT</b> · no active signal|🟢 <b>LONG</b> · active signal|🔴 <b>SHORT</b> · active signal)", rows[2]), rows[2]
-    for gone in ("Price:", "Trend:", "Updated:", "🧱", "🧭", "💵", "⛽", "🎯", "Kiwi Take:", "🥝", "Support ", " UTC"):  # levels, take, time: Full Analysis
+    for gone in ("Price:", "Trend:", "Updated:", "🧱", "🧭", "💵", "⛽", "🎯", "Quick take:", "🥝", "Support ", " UTC"):  # levels, take, time: Full Analysis
         assert gone not in cap, gone
     assert "RSI " in cap and " · OI " in cap and " · Funding " in cap
 
@@ -146,7 +146,7 @@ def test_account_replies_are_compact_and_money_reads_naturally(db: Session, md: 
     monkeypatch.setattr(tgtrade, "entry_gate", lambda db, m: None)
     kiwi(db, 4, "993")
     status = body(ask(db, "/status", uid=993)[-1][2])
-    assert len(lines(status)) == 2 and "Kiwi Rank 4" in status and "Mode PAPER" in status
+    assert len(lines(status)) == 2 and "Price Chat Rank 4" in status and "Mode PAPER" in status
     risk = body(ask(db, "/risk", uid=993)[-1][2])
     assert len(lines(risk)) <= 6 and "Max leverage" in risk and "Daily loss limit" in risk and "$+" not in risk
     trades = body(ask(db, "/trades", uid=993)[-1][2])

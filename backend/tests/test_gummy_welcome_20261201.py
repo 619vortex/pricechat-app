@@ -116,10 +116,10 @@ def fund_and_activate(db: Session, budget: int = 10, balance: float = 5000) -> N
 
 
 def test_the_card_uses_the_owners_exact_wording_and_button() -> None:
-    assert gw.card_text(100) == ("🥝 <b>Your Kiwi is waiting!</b>\n\n🟢 <b>+100 GUMMY</b>\n\n"
-                                 "You've been part of Price Chat, but you haven't claimed your Kiwi yet.\n\n"
-                                 "Create your free Kiwi Passport and claim 100 real GUMMY tokens.")
-    assert gw.buttons(100, "https://x")[0][0] == {"text": "Claim my Kiwi & 100 GUMMY", "url": "https://x"}
+    assert gw.card_text(100) == ("🎁 <b>Your Passport is waiting!</b>\n\n🟢 <b>+100 GUMMY</b>\n\n"
+                                 "You've been part of Price Chat, but you haven't claimed your Passport yet.\n\n"
+                                 "Create your free Price Chat Passport and claim 100 real GUMMY tokens.")
+    assert gw.buttons(100, "https://x")[0][0] == {"text": "Claim my Passport & 100 GUMMY", "url": "https://x"}
     assert gw.card_png(100)[:8] == b"\x89PNG\r\n\x1a\n"
     assert gw.landing_url("group") == "https://pricechat.live/join?via=telegram&offer=gummy&src=group"
 
@@ -282,7 +282,7 @@ def test_group_invite_goes_only_to_real_community_members_without_a_passport(db:
     assert say(db, bot, LIVE, 53) == "prompt_group"
     p = bot.sent[-1]
     assert p["kind"] == "photo" and p["text"] == gw.card_text(100) and p["reply_to"]
-    assert p["buttons"][0][0]["text"] == "Claim my Kiwi & 100 GUMMY" and "/api/members/gw/go?src=group&e=" in p["buttons"][0][0]["url"]
+    assert p["buttons"][0][0]["text"] == "Claim my Passport & 100 GUMMY" and "/api/members/gw/go?src=group&e=" in p["buttons"][0][0]["url"]
     assert p["buttons"][1][0]["callback_data"] == "gw:no:53"
     assert db.scalar(select(TsAutoDelete).where(TsAutoDelete.chat_id == CHAT)) is not None  # cleaned up after 10 minutes
 
@@ -315,7 +315,7 @@ def test_private_invite_only_after_their_own_command_and_weekly(db: Session, com
     history(db, community, 71)
     assert asyncio.run(gw.after_command(db, bot, LIVE, 71, 71, False, 9, "/price")) == "prompt_dm"
     assert asyncio.run(gw.after_command(db, bot, LIVE, 71, 71, False, 10, "/price")) is None  # dm_cooldown_days
-    assert bot.sent[-1]["buttons"] == [[{"text": "Claim my Kiwi & 100 GUMMY", "url": bot.sent[-1]["buttons"][0][0]["url"]}]]  # no opt-out row in DMs
+    assert bot.sent[-1]["buttons"] == [[{"text": "Claim my Passport & 100 GUMMY", "url": bot.sent[-1]["buttons"][0][0]["url"]}]]  # no opt-out row in DMs
     assert asyncio.run(gw.after_command(db, bot, LIVE, 72, 72, False, 1, "/kiwi")) is None  # /kiwi answers itself
 
 
@@ -340,7 +340,7 @@ def test_not_interested_only_for_the_invited_person(db: Session) -> None:
 
 def test_kiwi_command_card_status_and_off(db: Session, community: TelegramSource) -> None:
     text, btns, png = gw.kiwi_reply(db, LIVE, 101, "kiwi")
-    assert text == gw.card_text(100) and png and btns[0][0]["text"] == "Claim my Kiwi & 100 GUMMY"
+    assert text == gw.card_text(100) and png and btns[0][0]["text"] == "Claim my Passport & 100 GUMMY"
     text, _, png = gw.kiwi_reply(db, OFF, 101, "kiwi")
     assert png is None and "GUMMY" not in text
     history(db, community, 102)

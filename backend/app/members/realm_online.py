@@ -113,7 +113,7 @@ class Hub:
         now = time.time() if now is None else now
         self.tickets = {k: t for k, t in self.tickets.items() if t.exp > now}
         token = secrets.token_urlsafe(24)
-        self.tickets[token] = Ticket(member_id, clean_text(name, 24) or "Kiwi", now + TICKET_TTL)
+        self.tickets[token] = Ticket(member_id, clean_text(name, 24) or "Member", now + TICKET_TTL)
         return token
 
     def redeem(self, token: str, now: float | None = None) -> Ticket | None:

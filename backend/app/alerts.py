@@ -297,7 +297,7 @@ def digest_items(db: Session) -> list[OwnerAlert]:
 def _area(key: str) -> str:
     k = key[len(DIGEST_PREFIX):]
     for prefix, name in (("ops:", "Server and jobs"), ("job:", "Server and jobs"), ("newsdesk:", "News Desk"), ("validation:", "News Desk"),
-                         ("trending:", "Trending"), ("brand:", "Brand Manager"), ("tiktok:", "Brand Manager"), ("vpn:", "Kiwi VPN")):
+                         ("trending:", "Trending"), ("brand:", "Brand Manager"), ("tiktok:", "Brand Manager"), ("vpn:", "Vortex VPN")):
         if k.startswith(prefix):
             return name
     return "Other"
@@ -619,13 +619,13 @@ async def check_vpn_servers(db: Session, *, settings: Settings | None = None, tr
             continue
         if v.fail_streak >= VPN_OFFLINE_AFTER:
             if not _is_open(db, off_key):
-                text = (f"Price Chat alert: Kiwi VPN server offline\nServer: {v.name} ({v.region or v.country_code})\n"
+                text = (f"Price Chat alert: Vortex VPN server offline\nServer: {v.name} ({v.region or v.country_code})\n"
                         f"The sync couldn't reach its agent {v.fail_streak} times in a row: {_first_line(v.last_error)}\n"
                         f"Members can't add devices there until it's back.\nTime: {_when(now)}")
                 out["vpn_offline"] += await notify_owner(db, off_key, text, settings=settings, transport=transport, now=now,
                                                          cooldown=False, open_=True)
         elif v.online and _is_open(db, off_key):
-            text = f"Price Chat: recovered\nKiwi VPN server {v.name} is online again.\nTime: {_when(now)}"
+            text = f"Price Chat: recovered\nVortex VPN server {v.name} is online again.\nTime: {_when(now)}"
             if await notify_owner(db, f"{off_key}:recovered", text, settings=settings, transport=transport, now=now, cooldown=False):
                 out["vpn_recovered"] += 1
                 _close(db, off_key)
@@ -633,8 +633,8 @@ async def check_vpn_servers(db: Session, *, settings: Settings | None = None, tr
         load = n / v.capacity if v.capacity > 0 else 1.0
         if load >= VPN_FULL_AT:
             if not _is_open(db, full_key):
-                text = (f"Price Chat alert: Kiwi VPN server nearly full\nServer: {v.name}: {n} of {v.capacity} devices "
-                        f"({round(load * 100)}%).\nAdd a server or raise its capacity (Admin › Kiwi VPN).\nTime: {_when(now)}")
+                text = (f"Price Chat alert: Vortex VPN server nearly full\nServer: {v.name}: {n} of {v.capacity} devices "
+                        f"({round(load * 100)}%).\nAdd a server or raise its capacity (Admin › Vortex VPN).\nTime: {_when(now)}")
                 out["vpn_full"] += await notify_owner(db, full_key, text, settings=settings, transport=transport, now=now,
                                                       cooldown=False, open_=True)
         elif load < VPN_FULL_CLEAR:
@@ -646,7 +646,7 @@ async def check_vpn_servers(db: Session, *, settings: Settings | None = None, tr
                 if share >= level:
                     key = f"vpn:traffic:{v.id}:{month}:{int(level * 100)}"  # once per server, level and month
                     if not _is_open(db, key):
-                        text = (f"Price Chat alert: Kiwi VPN server bandwidth\nServer: {v.name} is {label}.\n"
+                        text = (f"Price Chat alert: Vortex VPN server bandwidth\nServer: {v.name} is {label}.\n"
                                 f"This month: {used / 1e9:.0f} GB of {v.traffic_included_gb} GB ({round(share * 100)}%).\n"
                                 f"Consider moving users to another server or raising its plan.\nTime: {_when(now)}")
                         out["vpn_traffic"] += await notify_owner(db, key, text, settings=settings, transport=transport, now=now, cooldown=False, open_=True)
@@ -685,32 +685,32 @@ async def _check_vpn_fleet(db: Session, *, settings: Settings | None, transport:
     healthy = f["public_healthy"] + blips
     if vpn_settings(db).enabled and f["public_servers"] and healthy < VPN_MIN_HEALTHY:
         if not _is_open(db, key):
-            text = (f"Price Chat alert: Kiwi VPN has {healthy} healthy public server(s)\n"
+            text = (f"Price Chat alert: Vortex VPN has {healthy} healthy public server(s)\n"
                     f"{f['public_up']} of {f['public_servers']} public servers are up. If one more fails, members have nowhere to fail over to.\n"
-                    f"Check Admin › Kiwi VPN › Health.\nTime: {_when(now)}")
+                    f"Check Admin › Vortex VPN › Health.\nTime: {_when(now)}")
             out["vpn_fleet"] += await notify_owner(db, key, text, settings=settings, transport=transport, now=now, cooldown=False, open_=True)
     elif vpn_settings(db).enabled and f["public_servers"]:
         out["vpn_recovered"] += await _recovered(
-            db, key, f"Price Chat: recovered\nKiwi VPN has {healthy} healthy public servers again.\nTime: {_when(now)}", settings, transport, now)
+            db, key, f"Price Chat: recovered\nVortex VPN has {healthy} healthy public servers again.\nTime: {_when(now)}", settings, transport, now)
     else:
         _close(db, key)  # closed, or no public server: nothing to fail over between
     key = "vpn:fleet:capacity"
     util = f["utilization"]
     if util is not None and util >= VPN_FLEET_BUSY:
         if not _is_open(db, key):
-            text = (f"Price Chat alert: Kiwi VPN capacity\nDevices fill {util * 100:.0f}% of the public servers' capacity "
+            text = (f"Price Chat alert: Vortex VPN capacity\nDevices fill {util * 100:.0f}% of the public servers' capacity "
                     f"({f['devices']} of {f['capacity']}).\nAdd a server or raise capacities.\nTime: {_when(now)}")
             out["vpn_fleet"] += await notify_owner(db, key, text, settings=settings, transport=transport, now=now, cooldown=False, open_=True)
     elif util is None or util < VPN_FLEET_CLEAR:
         out["vpn_recovered"] += await _recovered(
-            db, key, f"Price Chat: recovered\nKiwi VPN capacity is back below {VPN_FLEET_CLEAR * 100:.0f}% used.\nTime: {_when(now)}", settings, transport, now)
+            db, key, f"Price Chat: recovered\nVortex VPN capacity is back below {VPN_FLEET_CLEAR * 100:.0f}% used.\nTime: {_when(now)}", settings, transport, now)
     month = now.strftime("%Y-%m")
     for r in rows:
         share = r["traffic_projected_share"]
         if r["enabled"] and share is not None and share >= 1:
             key = f"vpn:traffic:{r['id']}:{month}:pace"
             if not _is_open(db, key):
-                text = (f"Price Chat alert: Kiwi VPN traffic forecast\nServer: {r['name']} is on pace for {r['traffic_projected_gb']:.0f} GB "
+                text = (f"Price Chat alert: Vortex VPN traffic forecast\nServer: {r['name']} is on pace for {r['traffic_projected_gb']:.0f} GB "
                         f"this month, {share * 100:.0f}% of its {r['traffic_included_gb']} GB allowance ({r['traffic_month_gb']:.0f} GB so far).\n"
                         f"Traffic over the allowance is billed by the provider.\nTime: {_when(now)}")
                 out["vpn_fleet"] += await notify_owner(db, key, text, settings=settings, transport=transport, now=now, cooldown=False, open_=True)

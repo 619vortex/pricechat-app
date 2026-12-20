@@ -576,7 +576,7 @@ def _finish(db: Session, settings: Settings, identity: dict[str, Any], purpose: 
     if purpose == "link" and (current is None or current.id != started_by):
         # The callback must come back to the member who pressed Connect, in the same signed-in browser.
         logger.warning("Member %s link refused: callback session does not match the member who started it", platform)
-        return _error_page(purpose, "Please connect from your own Kiwi Passport, signed in, in this browser.", "session_mismatch", platform)
+        return _error_page(purpose, "Please connect from your own Price Chat Passport, signed in, in this browser.", "session_mismatch", platform)
     try:
         member = service.sign_in_with(db, identity, purpose, current, referral_code=ref, browser=browser)
     except MemberError as exc:
@@ -734,7 +734,7 @@ def telegram_status(request_id: int, response: Response, db: DbSession, runtime:
     current = _current(db, pc_session)
     if req.purpose == "link" and (current is None or current.id != req.member_id):
         logger.warning("Member telegram link refused: session does not match the member who started it")
-        return {"status": "failed", "error": "Please connect from your own Kiwi Passport, signed in, in this browser."}
+        return {"status": "failed", "error": "Please connect from your own Price Chat Passport, signed in, in this browser."}
     try:
         member = service.sign_in_with(db, identity, req.purpose, current, referral_code=pc_ref, browser=pc_auth)
     except MemberError as exc:

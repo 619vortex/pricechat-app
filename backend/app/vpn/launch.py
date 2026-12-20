@@ -406,7 +406,7 @@ def admin_report(db: Session, now: datetime | None = None) -> dict[str, Any]:
     out = {
         "generated_at": now.isoformat(), "mode": mode,
         "cap": {"monthly_cap_gb": s.monthly_cap_gb, "cap_set": s.monthly_cap_gb > 0,
-                "warning": None if s.monthly_cap_gb > 0 else "Monthly data cap not set (Admin › Kiwi VPN): members have no limit. The bot shows 50 GB."},
+                "warning": None if s.monthly_cap_gb > 0 else "Monthly data cap not set (Admin › Vortex VPN): members have no limit. The bot shows 50 GB."},
         "open": s.enabled, "community_free": vpn.members_free(s) or (vpn.is_free(s) and vpn.community_only()),
         "registered": {"total": reg["accounts"], "eligible": reg["eligible"], "via_bot": len(users["registered"]), "per_day": per_day},
         "active": active,
