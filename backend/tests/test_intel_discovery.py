@@ -13,6 +13,7 @@ from app.intel import desk as D
 from app.intel import edgar as E
 from app.intel import investigate as INV
 from app.intel import newsvisuals as V
+from app.intel import official as OF
 from app.intel import positioning as P
 from app.intel import wire as W
 from app.models.investigations import InvDraft
@@ -166,6 +167,50 @@ def test_the_same_story_in_other_words_is_not_told_twice(db: Session) -> None:
     assert a and b and b.chart_meta["desk"]["decision"] == "reject" and b.chart_meta["desk"]["copy_of"] == a.id
     c = D.judge(db, story(3, text="ACME chief executive resigns after an audit."), NOW)
     assert "copy_of" not in c and any("already" in w for w in c["why"])
+
+
+def test_the_press_release_and_the_quarterly_report_are_one_set_of_results(db: Session) -> None:
+    """Told twice on 20 December: the first is filed under "8k:MU", the second under "MU"."""
+    one = {**story(1, text="Micron Technology reports first-quarter fiscal 2027 revenue of $63.61 billion and GAAP net income of $47.21 billion."), "kind": "official", "size": 8.0}
+    one["trigger"] = {**one["trigger"], "subject": "8k:MU", "ticker": "MU"}
+    two = {**story(2, text="Micron quarterly revenue reaches $63.6 billion, up from $13.6 billion a year earlier. Net income $47.2 billion."), "kind": "filing"}
+    two["trigger"] = {**two["trigger"], "subject": "MU", "ticker": "MU"}
+    a = W.store(db, one, None, NOW)
+    assert a and D.judge(db, two, NOW).get("copy_of") == a.id
+    other = {**two, "trigger": {**two["trigger"], "subject": "AVGO", "ticker": "AVGO"}, "text": "Broadcom annual revenue rises 67% to $106.5 billion. Net income $45.5 billion."}
+    assert "copy_of" not in D.judge(db, other, NOW)
+    deal = {**one, "text": "Micron agrees to buy Bolt for $3.2 billion in cash."}
+    assert "copy_of" not in D.judge(db, deal, NOW)
+
+
+def test_the_same_notice_about_another_coin_is_another_story(db: Session) -> None:
+    def notice(i: int, coin: str) -> dict:
+        return {**story(i, text=f"Upbit to delist {coin} on January 18."), "kind": "exchange", "trigger": {"kind": "official", "subject": "ex:upbit", "cls": "crypto", "at": NOW.isoformat()}}
+
+    a = W.store(db, notice(1, "AHT"), None, NOW)
+    assert a and "copy_of" not in D.judge(db, notice(2, "CVC"), NOW) and D.judge(db, notice(3, "AHT"), NOW).get("copy_of") == a.id
+
+
+def test_an_event_of_weeks_ago_is_not_news() -> None:
+    """Fox closed its purchase of Roku on 6 November; a filing of 16 December mentioned it and it was rated a top story."""
+    at = datetime(2026, 12, 16, 21, tzinfo=timezone.utc)
+    src = "As previously disclosed, on November 6, 2026, Fox completed its acquisition of Roku. Net sales for the quarter ended November 30, 2026 rose."
+    assert OF.old_event("Fox Corporation completes its acquisition of Roku, Inc. on November 6, 2026.", "", src, at) == "old news: it happened on 6 November 2026"
+    assert OF.old_event("Fox completes its acquisition of Roku.", "2026-11-06", src, at)
+    assert not OF.old_event("Fox completes its acquisition of Roku.", "2026-10-01", src, at)  # a day the document doesn't give
+    assert not OF.old_event("Fox reports quarterly sales.", "2026-11-30", src, at)  # the end of a period
+    assert not OF.old_event("Omnicom says its president resigns on December 15, 2026.", "2026-12-15", src, at)
+    assert not OF.old_event("Globe Life says its chief executive retires on April 29, 2027.", "", src, at)
+
+
+def test_a_result_close_to_zero_is_not_written_as_a_loss_of_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    ends = [date(2025, 9, 30), date(2025, 12, 31), date(2026, 3, 31), date(2026, 6, 30), date(2026, 9, 30)]
+    monkeypatch.setattr(E, "date", type("Day", (date,), {"today": classmethod(lambda cls: date(2026, 12, 20))}))
+    for loss, said in ((-2e5, False), (-3e8, True)):
+        monkeypatch.setattr(E, "quarterly", lambda facts, names, loss=loss: [(d, 4.5e8 if names is E.REVENUE else loss / 4) for d in ends])
+        monkeypatch.setattr(E, "_unbroken", lambda x: x)
+        line = E.background(type("F", (), {"json": lambda self, u: {}})(), 1, "Alkermes")["line"]
+        assert ("net loss" in line) == said and line.endswith(".")
 
 
 def test_a_story_that_is_held_carries_no_label(db: Session) -> None:

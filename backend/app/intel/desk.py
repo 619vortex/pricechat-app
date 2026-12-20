@@ -52,6 +52,23 @@ def similar(a: str, b: str) -> float:
     return len(x & y) / max(1, min(len(x), len(y)))
 
 
+def _who(trigger: dict[str, Any] | None, subject: str) -> str:
+    """The company or institution a story is about: a company's 8-K ("8k:MU") and its quarterly report ("MU") are one company."""
+    return str((trigger or {}).get("ticker") or subject or "")
+
+
+RESULTS = re.compile(WORDS["results"] + r".*\b(quarter\w*|annual|year|fiscal)\b|\b(quarter\w*|annual|year|fiscal)\b.*" + WORDS["results"], re.I)
+
+
+def _told(f: dict[str, Any], r: Any, one: bool) -> bool:
+    """Whether an earlier story already told this one. `one`: both are about the same company or institution."""
+    if f["kind"] == "exchange" and (a := set(re.findall(r"\b[A-Z0-9]{2,}\b", f["text"]))) != set(re.findall(r"\b[A-Z0-9]{2,}\b", r.headline)) and a:
+        return False  # the same sentence about another coin is another story
+    if one and f["trigger"].get("ticker") and {f["kind"], (r.chart_meta or {}).get("kind_of_news")} <= {"official", "filing"} and RESULTS.search(f["text"]) and RESULTS.search(r.headline):
+        return True  # one set of results: the press release and the report filed after it
+    return similar(f["text"], r.headline) >= (0.6 if one else 0.8)
+
+
 # --- what was learned -----------------------------------------------------------------------------------------------------------------
 
 
@@ -158,16 +175,16 @@ def judge(db: Session, f: dict[str, Any], now: datetime, know: dict[str, dict[st
         if abs(pull) >= 1:
             t, x = max(taught, key=lambda y: abs(y[1]["weight"]))
             why.append(f"{pull:+.0f} learned, mostly from {t.split(':', 1)[1]} ({x['good']} wanted, {x['bad']} not)")
-    sub, same = str(f["trigger"].get("subject") or ""), 0
+    sub, same = _who(f["trigger"], str(f["trigger"].get("subject") or "")), 0
     copy = None
     for r in _rows(db, now - SAME):
-        like = similar(f["text"], r.headline)
+        one = _who(r.trigger, r.subject) == sub
         desk = (r.chart_meta or {}).get("desk") or {}
         if desk.get("copy_of"):
             continue  # the first telling is the one to compare with
-        if like >= (0.6 if r.subject == sub else 0.8):
+        if _told(f, r, one):
             copy = copy or r.id
-        elif r.subject == sub and f["trigger"].get("ticker") and desk.get("decision") != "reject":
+        elif one and f["trigger"].get("ticker") and desk.get("decision") != "reject":
             same += 1
     if same:
         s, _ = s - 7 * min(same, 4), why.append(f"{same} stories on it in three days already")

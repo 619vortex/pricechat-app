@@ -429,7 +429,8 @@ def background(fetch: Any, cik: int, name: str) -> dict[str, Any] | None:
     line = f"{name} had revenue of {_money(year)} in the four quarters to {rev[-1][0]:%B %Y}"
     if len(net) >= 4 and net[-1][0] == rev[-1][0]:
         n = sum(v for _, v in net[-4:])
-        line += f" and a net {'profit' if n > 0 else 'loss'} of {_money(abs(n))}"
+        if abs(n) >= 1e6:  # "a net loss of $0 million" was written once
+            line += f" and a net {'profit' if n > 0 else 'loss'} of {_money(abs(n))}"
     return {"line": line + ".", "year": year, "chart": {"type": "bars", "title": f"{name}: revenue by quarter", "unit": "$", "note": f"Company reports to the SEC. Last bar: quarter to {rev[-1][0]:%d %B %Y}",
                                                         "rows": [(d.isoformat(), v) for d, v in rev[-20:]]}}
 
