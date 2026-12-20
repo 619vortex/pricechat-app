@@ -11,7 +11,7 @@ rule work as for every other case. Market captions are fixed templates over meas
 forbid AI use (markets.NO_AI) can't reach one, because only official text is ever handed to the caption model.
 
 Labels are earned, from the event's own time, never from when we noticed:
-    BREAKING  a decision on interest rates, or a market shock (MAJOR), within JUST_IN of it happening
+    BREAKING  a decision on interest rates, a market shock (SHOCK) or a company filing of the first rank, within JUST_IN of it happening
     JUST IN   anything else within JUST_IN
     (none)    older than that, or a move that was already past its line half an hour ago"""
 
@@ -120,6 +120,23 @@ def passed_at(rows: list[dict[str, Any]], hours: int, line: float, up: bool, now
 # A find: {key, kind, at, text, sources (shown), licences (registry keys), major, fresh, url, trigger (for the picture), evidence}
 
 
+def _rarity(router: MK.Router, inst: Any, pct: float, now: datetime) -> tuple[str, str] | None:
+    """(venue, "seven months") since a 24-hour move this large was last possible in the market's own daily history, from two months up. Daily bars
+    can't show every 24-hour window, so each day is given the largest move it could have held: the claim can be too modest, never too bold."""
+    try:
+        venue, rows = router.candles_with_venue(inst.coin, "1d", now - timedelta(days=365 * 8), now)
+    except Exception:  # noqa: BLE001 - no history: the move is still news
+        return None
+    today = now.date()
+    days = [(datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc).date(), r["h"], r["l"]) for r in rows]
+    days = [d for d in days if d[0] < today - timedelta(days=1)]  # yesterday is inside the window itself
+    if len(days) < 60 or (today - days[-1][0]).days > 6 or any((b[0] - a[0]).days > RC.MAX_HOLE for a, b in zip(days, days[1:])):
+        return None
+    last = next((b[0] for a, b in reversed(list(zip(days, days[1:]))) if ((b[1] / min(a[2], b[2]) - 1) if pct > 0 else (1 - b[2] / max(a[1], b[1]))) * 100 >= abs(pct)), days[0][0])
+    n = (today - last).days
+    return None if n < 61 else (venue, f"{n // 365} years" if n >= 730 else f"{n // 30.5:.0f} months")
+
+
 def market_finds(router: MK.Router, now: datetime, keys: list[str] | None = None) -> list[dict[str, Any]]:
     from app.newsdesk import marketlane as ml
 
@@ -140,9 +157,11 @@ def market_finds(router: MK.Router, now: datetime, keys: list[str] | None = None
             log.info("wire: %s %+.2f%% on %s not shown by a second venue: held", key, m["pct"], venue)
             continue
         tracker = MK.TRACKER.get((venue, inst.coin), "")
+        rare = _rarity(router, inst, m["pct"], now) if h == 24 else None
         big = SHOCK[inst.cls] * (0.5 if h <= 4 else 1)
         out.append({"key": f"move:{key}:{'up' if m['pct'] > 0 else 'down'}", "size": abs(m["pct"]), "kind": "move", "at": passed_at(rows, h, lines[h], m["pct"] > 0, now), "found": now, "fresh": abs(m["before"]) < NEW * lines[h],
-                    "major": abs(m["pct"]) >= big, "text": move_text(inst, m, h, rows, now, tracker), "sources": [VENUE[venue]], "licences": [venue], "url": "",
+                    "major": abs(m["pct"]) >= big, "text": move_text(inst, m, h, rows, now, tracker).rstrip(".") + (f", its biggest {'rise' if m['pct'] > 0 else 'fall'} in at least {rare[1]}." if rare else "."), "sources": [VENUE[venue]],
+                    "licences": list(dict.fromkeys([venue, *rare[:1]])) if rare else [venue], "url": "",
                     "trigger": {"kind": "move", "subject": key, "name": f"{inst.name} ({tracker})" if tracker else inst.name, "coin": inst.coin, "cls": inst.cls, "venue": venue,
                                 "start": (now - timedelta(hours=h)).isoformat(), "t_move": now.isoformat(), "pct": round(m["pct"], 3), "hours": h},
                     "evidence": {"first": first, "second": second, "line": lines[h], "window_hours": h, "ref": m["ref"]}})
@@ -337,7 +356,7 @@ def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *,
             left.append({"feed": f.key, "title": it["title"], "url": it["url"], "caption": c["text"], "importance": c["importance"], "why": why})
             continue
         out.append({"key": f"official:{hashlib.sha1(OF.uid(it).encode()).hexdigest()[:20]}", "size": float(c["importance"] or 0), "kind": "official", "at": it["at"], "fresh": True,
-                    "topic": f.topic, "major": f.key in ("fed", "ecb", "boe", "boj", "snb", "boc", "rba", "rbnz", "riksbank", "rbi") and bool(RATES.search(c["text"])), "text": c["text"].rstrip(".") + ".", "flag": f.flag, "sources": [f.name],
+                    "topic": f.topic, "major": f.key in ("fed", "ecb", "boe", "boj", "snb", "boc", "rba", "rbnz", "riksbank", "rbi") and bool(RATES.search(c["text"])) or f.key.startswith("8k:") and (c["importance"] or 0) >= 9, "text": c["text"].rstrip(".") + ".", "flag": f.flag, "sources": [f.name],
                     "licences": [f.licence], "url": it["url"], "timed": it.get("timed", True), "found": it.get("found") or now,
                     "trigger": {"kind": "filing", "subject": f.key, "ticker": ticker, "name": company, "cls": "stock", "at": it["at"].isoformat()} if ticker else
                                {"kind": "official", "subject": f.key, "cls": "macro", "photo": f.photo, "at": it["at"].isoformat()},
@@ -375,7 +394,7 @@ def filing_finds(fetch: Any, now: datetime, *, back: timedelta, subs: dict[str, 
 def already(db: Session, f: dict[str, Any], now: datetime) -> bool:
     """Told within REPEAT, unless it has grown by GROWN; an announcement, a filing or a fixing is told once."""
     rows = list(db.scalars(select(InvCase).where(InvCase.key.like(f"wire:{f['key']}%")).order_by(InvCase.id.desc()).limit(5)))
-    if f["kind"] in ("official", "filing", "exchange", "chain") or f["key"].startswith(("fix:", "close:")):
+    if f["kind"] in ("official", "filing", "exchange", "chain", "insider", "stake", "quarter", "positioning") or f["key"].startswith(("fix:", "close:")):
         return bool(rows)
     for c in rows:
         at = c.opened_at if c.opened_at.tzinfo else c.opened_at.replace(tzinfo=timezone.utc)
@@ -388,7 +407,7 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
     """A find as a verified case with one draft, its label, caption and picture. None when it was told already. `since` = the watch has run without
     a break from then on: an event after it was found live, so its delay is a real one (wirejobs.latency)."""
     from app.datasources import licence
-    from app.intel import wirepic
+    from app.intel import desk, wirepic
 
     if already(db, f, now):
         return None
@@ -397,7 +416,9 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
             when = datetime.fromisoformat(c.trigger["at"])
             if _same_news({"trigger": c.trigger, "text": c.question, "at": when}, f["trigger"]["subject"], f["text"], f["at"]):
                 return None
-    lab = label(f["at"], now, f["major"], fresh=f["fresh"])
+    f["trigger"] = {k: v for k, v in f["trigger"].items() if v is not None}
+    verdict = desk.judge(db, f, now)
+    lab = label(f["at"], now, f["major"], fresh=f["fresh"]) if verdict["decision"] in ("lead", "run") else ""
     text = f"{f['flag']} {f['text']}" if f.get("flag") else f["text"]
     c = InvCase(key=f"wire:{f['key']}:{now:%Y%m%d%H%M%S}"[:160], origin="wire", trigger={**f["trigger"], "size": f["size"]}, subject=str(f["trigger"].get("subject") or "")[:80],
                 asset_class=str(f["trigger"].get("cls") or "macro")[:16], question=f["text"][:300], status="verified", stage="publish",
@@ -407,10 +428,10 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
     db.add(c)
     db.flush()
     missing = [x for x in dict.fromkeys(f["licences"]) if not licence.allowed(x, "publish", settings)]
-    d = InvDraft(case_id=c.id, headline=text[:300], body=caption(lab, text, f["sources"]), x_text="", writer="wire", numbers=[], verified=True, problems=[], originality=0, band="",
+    d = InvDraft(case_id=c.id, headline=text[:300], body=caption(lab, f"{text}\n\n{f['context']}" if f.get("context") else text, f["sources"]), x_text="", writer="wire", numbers=[], verified=True, problems=[], originality=0, band="",
                  licence="blocked" if missing else "publishable", blocked_by=missing, chart_png=png,
                  chart_meta={**meta, "label": lab, "sources": f["sources"], "url": f["url"], "event_at": f["at"].isoformat(), "found_at": (f.get("found") or now).isoformat(),
-                             "drafted_at": datetime.now(timezone.utc).isoformat(), "live": bool(since and f.get("timed", True) and f["at"] >= since), "kind_of_news": f["kind"], **({"market": f["market"]} if f.get("market") else {})}, review="pending")
+                             "drafted_at": datetime.now(timezone.utc).isoformat(), "live": bool(since and f.get("timed", True) and f["at"] >= since), "kind_of_news": f["kind"], "desk": verdict, **({"market": f["market"]} if f.get("market") else {})}, review="pending")
     db.add(d)
     db.commit()
     return d

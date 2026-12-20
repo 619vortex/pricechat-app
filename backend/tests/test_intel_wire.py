@@ -114,7 +114,7 @@ def test_a_level_is_crossed_only_when_the_price_went_through_it() -> None:
     assert f["text"] == "Bitcoin falls below $42,000, down 6.0% in an hour."
     long_ago = NOW - timedelta(hours=10)
     f = W.market_finds(router(step_up(long_ago, -6, 44_000), step_up(long_ago, -6, 44_000)), NOW, ["BTC"])[0]
-    assert f["text"] == "Bitcoin falls 6.0% in 24 hours to $41,360."  # the crossing is old news: no "falls below"
+    assert f["text"] .startswith("Bitcoin falls 6.0% in 24 hours to $41,360")  # the crossing is old news: no "falls below"
 
 
 @pytest.mark.parametrize(("age", "major", "fresh", "want"), [(5, True, True, "BREAKING"), (5, False, True, "JUST IN"), (31, True, True, ""), (5, True, False, ""), (-5, True, True, "")])

@@ -275,6 +275,69 @@ def liquidations(bars: list[tuple[datetime, float, float]], *, title: str, note:
     return _png(c.img)
 
 
+def amount(v: float, unit: str) -> str:
+    a, sign = abs(v), "−" if v < 0 else ""
+    n = f"{a / 1e9:.3g}B" if a >= 1e9 else f"{a / 1e6:.3g}M" if a >= 1e6 else f"{a / 1e3:.3g}K" if a >= 1e3 else f"{a:g}"
+    return f"{sign}{'$' if unit == '$' else ''}{n}"
+
+
+def series(rows: list[Any], *, form: str, title: str, unit: str, note: str) -> bytes:
+    """A company's or an institution's own figures over time. rows = (ISO date, value), oldest first. Bars stand on zero, one per report, the newest
+    bright; a line sits on its dates. The newest value is written on the picture."""
+    pts = [(datetime.fromisoformat(str(r[0])), float(r[1])) for r in rows]
+    if len(pts) < 2 or any(b[0] <= a[0] for a, b in zip(pts, pts[1:])):
+        raise VisualError("a series needs two or more rows in order")
+    vals = [v for _, v in pts]
+    bars = form == "bars"
+    lo, hi = min(0.0, *vals) if bars or min(vals) < 0 else min(vals), max(0.0, *vals) if bars or max(vals) < 0 else max(vals)
+    if hi <= lo:
+        raise VisualError("a flat series")
+    pad = (hi - lo) * 0.09
+    top, bot = hi + pad, lo - (pad if lo < 0 or not bars else 0)
+    c = _C(BG)
+    x0, x1, y0, y1 = 28.0, W - 128.0, 118.0, H - 98.0
+    y = lambda v: y0 + (top - v) / (top - bot) * (y1 - y0)  # noqa: E731
+    step = _step(top - bot, 6)
+    v = -int(-bot / step) * step if bot < 0 else (int(bot / step) + (0 if bot == 0 else 1)) * step
+    last, newest = y(vals[-1]), vals[-1]
+    while v <= top:
+        c.rect(x0, y(v), x1, y(v) + 1, DIM if abs(v) < step / 1e6 else GRID)
+        if abs(y(v) - last) > 32:
+            c.text(x1 + 14, y(v) + 8, amount(round(v, 9), unit), 21, DIM)
+        v += step
+    n = len(pts)
+    if bars:
+        cw = (x1 - x0) / n
+        xs = [x0 + cw * (i + 0.5) for i in range(n)]
+        half = min(cw * 0.39, 38)
+        for i, (_, v) in enumerate(pts):
+            col = UP if v >= 0 else DOWN
+            if i < n - 1:
+                col = tuple(round(a * 0.55 + b * 0.45) for a, b in zip(col, BG))
+            c.rect(xs[i] - half, min(y(v), y(0)), xs[i] + half, max(y(v), y(0), min(y(v), y(0)) + 2), col)
+    else:
+        span = (pts[-1][0] - pts[0][0]).total_seconds()
+        xs = [x0 + (x1 - x0) * (t - pts[0][0]).total_seconds() / span for t, _ in pts]
+        c.d.line([(x * SS, y(v) * SS) for x, (_, v) in zip(xs, pts)], fill=UP if newest >= 0 else DOWN, width=3 * SS, joint="curve")
+        c.d.ellipse([(xs[-1] - 6) * SS, (last - 6) * SS, (xs[-1] + 6) * SS, (last + 6) * SS], fill=UP if newest >= 0 else DOWN)
+    long, lx, seen = (pts[-1][0] - pts[0][0]).days > 900, -999.0, None
+    for x, (t, _) in zip(xs, pts):
+        lab = f"{t:%Y}" if long else f"{t:%b %y}"
+        if lab != seen and x - lx > (90 if long else 118) and 40 < x < x1 - 20:
+            c.text(x, y1 + 34, lab, 21, DIM, anchor="ms")
+            lx = x
+        seen = lab
+    c.rect(x1 + 1, last - 18, W, last + 18, UP if newest >= 0 else DOWN)
+    c.text(x1 + 12, last + 8, amount(newest, unit), 21, (255, 255, 255), "Bold")
+    size = next((s for s in (28, 25, 22, 19) if c.width(title, s, "Bold") < W - 260), 19)
+    c.text(28, 52, title, size, INK, "Bold")
+    if unit != "$":
+        c.text(28, 88, unit, 21, DIM)
+    c.text(28, H - 20, note, 20, DIM)
+    _brand(c.img, W - 28, 52, INK)
+    return _png(c.img)
+
+
 def photo(img: Image.Image, credit: str) -> bytes:
     """The photograph, cropped to the frame and otherwise untouched, with its credit and the mark in the bottom corners."""
     from app.newsdesk import photos

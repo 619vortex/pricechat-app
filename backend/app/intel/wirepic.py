@@ -136,6 +136,12 @@ def _bars(t: dict[str, Any]) -> list[M.Offer]:
     return [M.Offer("liquidations", data={"times": [b[0] for b in bars], "bars": bars})] if bars else []
 
 
+def _chart(t: dict[str, Any], spare: bool = False) -> list[M.Offer]:
+    """The story's own figures. A spare one (a company's revenue beside news that isn't about revenue) is drawn only when nothing shows the subject."""
+    ch = t.get("chart") or {}
+    return [M.Offer("chart", str(t.get("name") or t.get("subject") or ""), data=dict(ch))] if ch.get("rows") and bool(ch.get("spare")) == spare else []
+
+
 def _photo(ctx: Any, t: dict[str, Any], used: set[str]) -> list[M.Offer]:
     from app.newsdesk import photography as PH
 
@@ -171,7 +177,7 @@ def picture(db: Session, case: InvCase, headline: str, ctx: Any, now: datetime) 
     failed: list[str] = []
     for kind in M.plan(ev):
         try:
-            offers += {"candles": lambda: _candles(ctx, ev, str(t.get("venue") or "")), "liquidations": lambda: _bars(t), "heatmap": lambda: _board(ctx, t, ev, now), "photo": lambda: _photo(ctx, t, used),
+            offers += {"candles": lambda: _candles(ctx, ev, str(t.get("venue") or "")), "liquidations": lambda: _bars(t), "chart": lambda: _chart(t), "heatmap": lambda: _board(ctx, t, ev, now), "photo": lambda: _photo(ctx, t, used),
                        "logo": lambda: _logo(t, ev)}[kind]()
         except Exception as e:  # noqa: BLE001 - an unreachable source means one option fewer, never a failed draft
             failed.append(f"{kind}: could not be read ({type(e).__name__})")
@@ -180,6 +186,10 @@ def picture(db: Session, case: InvCase, headline: str, ctx: Any, now: datetime) 
         meta: dict[str, Any] = {"kind": c.kind, "why": c.why, "refused": failed + list(c.refused), "event": ev.type}
         o = c.offer
         if o is None:
+            spare, t = _chart(t, True), {k: v for k, v in t.items() if k != "chart"}
+            if spare and c.kind == "none" and ev.type in ("corporate", "official"):
+                offers = spare
+                continue
             return None, meta
         try:
             png = _draw(c.kind, o, t)
@@ -198,6 +208,8 @@ def _draw(kind: str, o: M.Offer, t: dict[str, Any]) -> bytes:
         return V.candles(o.data["rows"], name=name or o.subject.split(":")[-1], interval=NAMES[o.data["minutes"]], venue=VENUES.get(o.data["venue"], o.data["venue"]))
     if kind == "heatmap":
         return V.heatmap(o.data["tiles"], title=o.data["title"], note=o.data.get("note") or "Hyperliquid perpetuals. Bigger tile, more trading")
+    if kind == "chart":
+        return V.series(o.data["rows"], form=o.data["type"], title=o.data["title"], unit=o.data["unit"], note=o.data["note"])
     if kind == "liquidations":
         b = o.data["bars"]
         return V.liquidations(b, title=f"{t.get('subject')} liquidations, per minute", note=f"{t.get('where')}, {b[0][0]:%d %b %Y, %H:%M} to {b[-1][0] + timedelta(minutes=1):%H:%M} UTC")

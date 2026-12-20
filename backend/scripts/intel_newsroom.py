@@ -4,7 +4,7 @@ configured, and those variables are blanked before the app loads.
 
     python scripts/intel_newsroom.py --home ~/pricechat-newsroom/data [--port 8791] [--lease-client DIR] [--no-model]
 
-Jobs: intel.wire, intel.wire_docs, intel.wire_slow, intel.wire_crypto (app.intel.wirejobs), intel.investigate (the existing loop) and growth.history (once a day).
+Jobs: intel.wire, intel.wire_docs, intel.wire_slow, intel.wire_crypto, intel.wire_discover (app.intel.wirejobs), intel.investigate (the existing loop) and growth.history (once a day).
 Restart-safe: job rows, queues and what was already told are in the database; the scheduler lease keeps a second copy on standby.
 The model (--model) runs on this machine under a GPU broker lease, taken when a document needs it and given back after 15 idle seconds;
 while the owner is using the GPU the documents wait in line. The page listens on the loopback address only."""
@@ -171,7 +171,7 @@ class Saving:
 
 def page_server(port: int) -> ThreadingHTTPServer:
     from app.db.session import SessionLocal
-    from app.intel import newsroom
+    from app.intel import investigate, newsroom
     from app.models.investigations import InvDraft
 
     html = (BACKEND / "app" / "intel" / "newsroom.html").read_bytes()
@@ -193,10 +193,24 @@ def page_server(port: int) -> ThreadingHTTPServer:
                         return self._send(200, "image/png", d.chart_png)
             return self._send(404, "text/plain", b"")
 
+        def do_POST(self) -> None:  # noqa: N802
+            """One thing only: the owner's verdict on a story. Feedback for the editorial memory; it publishes nothing."""
+            if self.headers.get("Host") not in hosts or self.headers.get("Origin", "").removeprefix("http://") not in hosts or self.headers.get("Content-Type") != "application/json":
+                return self._send(403, "text/plain", b"")
+            if self.path != "/review" or not 0 < int(self.headers.get("Content-Length") or 0) < 4000:
+                return self._send(404, "text/plain", b"")
+            try:
+                b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                with SessionLocal() as db:
+                    investigate.review(db, int(b["id"]), str(b["verdict"]), str(b.get("reason") or ""))
+            except (KeyError, ValueError, TypeError) as e:
+                return self._send(422, "text/plain", str(e).encode())
+            return self._send(200, "application/json", b"{}")
+
         def _send(self, code: int, kind: str, body: bytes) -> None:
             self.send_response(code)
             for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))), ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "private, max-age=86400" if kind == "image/png" else "no-store"),
-                         ("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")):
+                         ("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)

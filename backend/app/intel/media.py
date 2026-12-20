@@ -27,7 +27,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 TYPES = ("move", "market_wide", "liquidation", "corporate", "official", "notice")
-KINDS = ("candles", "heatmap", "liquidations", "photo", "logo", "none")
+KINDS = ("chart", "candles", "heatmap", "liquidations", "photo", "logo", "none")
+MIN_POINTS = 4  # fewer is a sentence, not a chart
 MIN_CANDLES, MAX_CANDLES = 20, 90  # fewer says nothing; more is mush on a phone
 MIN_TILES = 12
 MIN_BARS = 12
@@ -77,7 +78,7 @@ def plan(ev: Event) -> tuple[str, ...]:
     if ev.type not in TYPES:
         raise ValueError(f"unknown event type {ev.type!r}")
     return {"move": ("candles",), "market_wide": ("heatmap", "candles"), "liquidation": ("liquidations",),
-            "corporate": ("photo", "logo"), "official": ("photo",), "notice": ()}[ev.type]
+            "corporate": ("chart", "photo", "logo"), "official": ("chart", "photo"), "notice": ()}[ev.type]
 
 
 def _norm(s: str) -> str:
@@ -124,6 +125,9 @@ def problem(ev: Event, o: Offer, used: frozenset[str]) -> str:
         if len(times) < MIN_BARS:
             return f"only {len(times)} bars"
         return "" if _covers(ev, times, int(o.data.get("minutes") or 0)) else "the bars don't cover the event"
+    if o.kind == "chart":
+        got = len(o.data.get("rows") or [])
+        return "" if got >= MIN_POINTS else f"only {got} points"
     return f"unknown kind {o.kind!r}"
 
 
@@ -143,7 +147,7 @@ def choose(ev: Event, offers: Iterable[Offer], used: Iterable[str] = ()) -> Choi
     return Choice("none", None, "nothing suitable: text only beats a weak picture", tuple(refused))
 
 
-WHY = {"candles": "one market moved: its own candles", "heatmap": "many markets moved together: the whole board",
+WHY = {"chart": "the figures the story is about, against their own history", "candles": "one market moved: its own candles", "heatmap": "many markets moved together: the whole board",
        "liquidations": "forced closures: longs against shorts, minute by minute", "photo": "a licensed photograph of {subject}",
        "logo": "no suitable photograph of {subject}: its logo"}
 

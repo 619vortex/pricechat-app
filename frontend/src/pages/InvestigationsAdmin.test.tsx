@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Newsroom } from "./NewsroomCard";
 import { InvestigationsAdminPage, catalystText, chartUrl, type CaseDetail, type CaseRow, type Dashboard } from "./InvestigationsAdmin";
 
 /** TEST FIXTURES only: a fake investigations API with made-up cases. */
@@ -36,11 +37,16 @@ const detail: CaseDetail = { ...row(), stages: { observe: { at: "x", note: "Fed 
     review_reason: "", numbers: [] }] };
 
 let calls: { key: string; body?: string }[] = [];
+const NEWS: Newsroom = { drafts_today: 2, left: [], waiting: [], sources: [{ key: "sec_edgar", name: "SEC EDGAR", stories: 2, cleared: true }], lanes: [{ lane: "companies", ok_at: null, fails: 1, error: "HTTP 503" }],
+  posts: [{ id: 21, text: "Acme buys Bolt.\n\nSource: Acme 8-K, SEC", picture: false, url: "", publishable: true, blocked_by: [], review: "pending", reason: "", event_at: null, desk: { decision: "lead", score: 81, why: ["importance 9 of 10 in the document"] } },
+    { id: 22, text: "Acme names a director.", picture: false, url: "", publishable: false, blocked_by: ["gmx"], review: "pending", reason: "", event_at: null, desk: { decision: "hold", score: 44, why: [] } }],
+  memory: { verdicts: { good: 3, rejected: 1 }, agreement: 75, lessons: [{ about: "insider", type: "kind", good: 3, bad: 1, weight: 0.29 }], week: { lead: 1, run: 0, hold: 1, reject: 0 }, readers: false } };
 function serve(d: Dashboard) {
   calls = [];
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${input}`;
     calls.push({ key, body: init?.body as string | undefined });
+    if (key.endsWith("/newsroom")) return new Response(JSON.stringify(NEWS), { status: 200 });
     if (key.includes("/cases/1")) return new Response(JSON.stringify(detail), { status: 200 });
     if (key.startsWith("GET")) return new Response(JSON.stringify(d), { status: 200 });
     return new Response(JSON.stringify({ ok: true, id: 7, review: "good", published: false }), { status: 200 });
@@ -95,6 +101,27 @@ describe("Admin › Intelligence › Investigations", () => {
     await act(async () => { vi.advanceTimersByTime(30_000); });
     await flush();
     expect(calls.filter((c) => c.key.endsWith("/dashboard")).length).toBeGreaterThan(before);
+  });
+
+  it("shows the newsroom's decisions, sources and lessons, and sends a verdict as feedback", async () => {
+    serve(dash());
+    render(<InvestigationsAdminPage />);
+    await flush();
+    expect(screen.getByText("Lead, 81 of 100")).toBeTruthy();
+    expect(screen.queryByText("Acme names a director.")).toBeNull();
+    const no = screen.getByText("Not wanted") as HTMLButtonElement;
+    expect(no.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Why story 21 is not wanted"), { target: { value: "too small" } });
+    fireEvent.click(no);
+    await flush();
+    const sent = calls.find((c) => c.key === "POST /api/intel/investigations/drafts/21/review");
+    expect(JSON.parse(sent!.body!)).toEqual({ verdict: "rejected", reason: "too small" });
+    fireEvent.click(screen.getByRole("tab", { name: "Held and rejected" }));
+    expect(screen.getByText("not cleared: gmx")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Live discovery" }));
+    expect(screen.getByText("1 failed: HTTP 503")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Learning" }));
+    expect(screen.getByText("+6 points")).toBeTruthy();
   });
 
   it("helpers", () => {

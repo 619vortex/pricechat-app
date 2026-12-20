@@ -262,6 +262,10 @@ def caption(it: dict[str, Any], text: str, ask: Callable[[str, str, dict[str, An
         from app.intel.crypto import IMPORTANCE
 
         system += IMPORTANCE
+    elif it["feed"].key.startswith("8k:"):
+        from app.intel.edgar import IMPORTANCE as COMPANY
+
+        system += COMPANY
     if ask is not None and len(text) > 200:
         note, summary = "", f"{it['summary']}\n" if it.get("summary") else ""  # some feeds (Census) give the figures there and link to a landing page
         for _ in range(2):

@@ -3,6 +3,8 @@
     intel.wire       every minute: liquidations; every 2: market moves and the board; every 15: price records
     intel.wire_docs  every minute: the official feeds that are due
     intel.wire_crypto  every minute: crypto feeds and status pages; every 3: exchange notices (Upbit answers 429 to more); every 5 to 15: votes, filings, the chain, search leads (app.intel.crypto)
+    intel.wire_discover  every 5 minutes: every US-listed company's filings; every 10: insiders' trades and new large holders; every 15: new quarters against
+                     the company's history; every 6 hours: futures positioning (app.intel.edgar, app.intel.positioning)
     intel.wire_slow  every 10 minutes: SEC filings; every 6 hours: fixings and the US close (apart, so they never hold up an announcement)
 
 State (one ex_settings row per job, so a restart or another server carries on where this one stopped):
@@ -28,9 +30,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.intel import crypto as CR
+from app.intel import edgar as ED
 from app.intel import liquidations as LQ
 from app.intel import markets as MK
 from app.intel import official as OF
+from app.intel import positioning as PO
 from app.intel import wire as W
 from app.models.investigations import InvCase, InvDraft
 
@@ -38,8 +42,9 @@ log = logging.getLogger(__name__)
 LOOKBACK = timedelta(hours=72)
 BREAK = timedelta(minutes=10)  # passes further apart than this: the watch was interrupted
 LANES = {"fast": {"liquidations": 60, "market": 120, "records": 900}, "docs": {"official": 60}, "slow": {"filings": 600, "daily": 21600},
-         "crypto": {"exchanges": 180, "crypto": 60, "votes": 600, "crypto_filings": 300, "rules": 900, "chain": 900, "leads": 900}}
-KEY = {"fast": "intel.wire", "docs": "intel.wire_docs", "slow": "intel.wire_slow", "crypto": "intel.wire_crypto"}
+         "crypto": {"exchanges": 180, "crypto": 60, "votes": 600, "crypto_filings": 300, "rules": 900, "chain": 900, "leads": 900},
+         "discover": {"companies": 300, "insiders": 600, "stakes": 600, "quarters": 900, "positions": 21600, "insider_history": 86400}}
+KEY = {"fast": "intel.wire", "docs": "intel.wire_docs", "slow": "intel.wire_slow", "crypto": "intel.wire_crypto", "discover": "intel.wire_discover"}
 PER_PASS, PASS_S = 12, 45.0  # a pass stops starting documents after this long: the feeds are read again before the rest of a backlog
 SEARCH: Any = None  # search(q), rest() and read(urls, seconds), set by scripts/intel_newsroom.py; None elsewhere
 _LOCAL: dict[str, Any] = {}  # this process's venue clients and liquidation tape; rebuilt after a restart
@@ -162,6 +167,139 @@ def _filings(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> 
     yield from W.filing_finds(t["fetch"], now, back=LOOKBACK, subs=subs)
 
 
+# --- every company's filings ------------------------------------------------------------------------------------------------------------
+
+
+def _universe(t: dict[str, Any]) -> dict[int, tuple[int, str, str]]:
+    got = t.get("universe")
+    if got is None or _now() - got[0] > timedelta(hours=24):
+        got = t["universe"] = (_now(), ED.universe(t["fetch"]))
+    return got[1]
+
+
+def _new(t: dict[str, Any], st: dict[str, Any], form: str, now: datetime, keep: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
+    """Filings of a form not handled yet, newest first, one row each. `upto` moves only when a pass has handled everything (_handled)."""
+    last = st.setdefault("upto", {}).get(form)
+    upto = max(_dt(last) - timedelta(minutes=20), now - LOOKBACK) if last else now - LOOKBACK
+    rows = {r["accn"]: r for r in ED.since_outage(t["fetch"], form, upto, now, set(st.setdefault("filings", []))) if keep(r)}
+    return sorted(rows.values(), key=lambda r: r["at"] or upto, reverse=True)
+
+
+def _handled(st: dict[str, Any], accn: str) -> None:
+    st["filings"] = [*st["filings"], accn][-9000:]
+
+
+def _companies(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> Iterator[dict[str, Any]]:
+    uni, seen = _universe(t), set()
+    rows = _new(t, st, "8-K", now, lambda r: ED.wanted(r, uni))
+    its = ED.items(t["fetch"], rows, uni, seen)
+    for a in seen:
+        _handled(st, a)
+    if len(rows) <= 40:
+        st["upto"]["8-K"] = now.isoformat()
+    tick = {x[1]: c for c, x in uni.items()}
+    for f in _documents(t, st, now, ask, its):
+        yield _with_background(t, f, tick.get(f["trigger"].get("ticker") or ""))
+
+
+def _with_background(t: dict[str, Any], f: dict[str, Any], cik: int | None) -> dict[str, Any]:
+    """The company's own figures beside its news: a line of context, and a chart where no photograph or logo shows the company."""
+    if cik and f["trigger"].get("kind") == "filing":
+        try:
+            b = ED.background(t["fetch"], cik, f["trigger"].get("name") or "")
+        except Exception as e:  # noqa: BLE001 - the story stands without it
+            log.info("wire: no background for %s: %s", cik, type(e).__name__)
+            b = None
+        place = _universe(t).get(cik, (None,))[0]
+        f["evidence"] = {**f["evidence"], "place": place}
+        if b:
+            f["context"] = b["line"]
+            if not f["trigger"].get("chart"):
+                f["trigger"] = {**f["trigger"], "chart": {**b["chart"], "spare": not any(w in f["evidence"].get("title", "") for w in ("results", "acquisition"))}}
+    return f
+
+
+def _insiders(t: dict[str, Any], st: dict[str, Any], db: Session, now: datetime) -> Iterator[dict[str, Any]]:
+    from app.growth import store
+
+    uni = _universe(t)
+    rows = _new(t, st, "4", now, lambda r: r["role"] in ("Issuer", "") and uni.get(r["cik"], (10**6,))[0] <= ED.MIDDLE)
+    buys = [{**b, "day": _dt(b["day"]).date() if "T" in b["day"] else datetime.fromisoformat(b["day"]).date()} for b in st.get("buys") or []]
+    t0, first = _now(), min((d for d in [store.first_day(db, "ins:all")] if d), default=None)
+    for r in reversed(rows):  # as they were filed
+        if (_now() - t0).total_seconds() > 400:
+            return
+        text = ED.submission(t["fetch"], r)
+        _handled(st, r["accn"])
+        r["at"] = r["at"] or ED.accepted(text)
+        f4 = ED.form4(text)
+        if f4 is None or r["at"] is None or now - r["at"] > LOOKBACK:
+            continue
+        f = ED.insider_find(f4, r, [b for b in buys if b["cik"] == f4["cik"]], store.load(db, ED.insider_series(f4["cik"])) if f4["buys"] else [], first, uni)
+        usd = sum(x[2] for x in f4["buys"])
+        if usd and f4["owners"]:
+            buys.append({"cik": f4["cik"], "who": f4["owners"][0][0], "usd": usd, "day": max(x[0] for x in f4["buys"])})
+        st["buys"] = [{**b, "day": b["day"].isoformat()} for b in buys if (now.date() - b["day"]).days <= ED.WINDOW]
+        if f:
+            yield _with_background(t, f, f4["cik"])
+    st["upto"]["4"] = now.isoformat()
+
+
+def _stakes(t: dict[str, Any], st: dict[str, Any], now: datetime) -> Iterator[dict[str, Any]]:
+    for r in reversed(_new(t, st, "SCHEDULE 13D", now, lambda r: True)):
+        text = ED.submission(t["fetch"], r)
+        _handled(st, r["accn"])
+        if (f := ED.stake(text, r, _universe(t))):
+            cik = next((c for c, x in _universe(t).items() if x[1] == f["trigger"]["ticker"]), None)
+            yield _with_background(t, f, cik)
+    st["upto"]["SCHEDULE 13D"] = now.isoformat()
+
+
+def _quarters(t: dict[str, Any], st: dict[str, Any], now: datetime) -> Iterator[dict[str, Any]]:
+    uni = _universe(t)
+    for form in ("10-Q", "10-K"):
+        for r in reversed(_new(t, st, form, now, lambda r: uni.get(r["cik"], (10**6,))[0] <= 2000)):
+            if r["at"] is None:
+                ED.complete(t["fetch"], r)
+            if r["at"] is None or now - r["at"] < timedelta(minutes=20):  # the SEC's figures follow the filing by some minutes
+                continue
+            f = ED.quarter_find(t["fetch"], r, form, uni)
+            _handled(st, r["accn"])
+            if f:
+                yield f
+        st["upto"][form] = (now - timedelta(minutes=30)).isoformat()
+
+
+def _insider_history(t: dict[str, Any], st: dict[str, Any], db: Session, now: datetime) -> list[dict[str, Any]]:
+    """The SEC's insider data set, a quarter at a time and each read once, back five years: days on which a company's insiders bought $100,000 or more."""
+    from app.growth import store
+
+    uni, have = {ED.insider_series(c) for c, x in _universe(t).items() if x[0] <= ED.MIDDLE}, st.setdefault("quarters", [])
+    y, q = now.year, (now.month + 2) // 3
+    for _ in range(21):
+        y, q = (y, q - 1) if q > 1 else (y - 1, 4)
+        name = f"{y}q{q}"
+        if name in have:
+            continue
+        try:
+            rows = ED.past_purchases(t["fetch"], name)
+        except Exception as e:  # noqa: BLE001 - the newest quarter appears some weeks after its end
+            log.info("wire: insider data %s: %s", name, type(e).__name__)
+            continue
+        by: dict[str, list[Any]] = {"ins:all": []}
+        total: dict[Any, float] = {}
+        for s, d, v in rows:
+            if s in uni and v >= 100_000:
+                by.setdefault(s, []).append((d, v))
+                total[d] = total.get(d, 0.0) + v
+        by["ins:all"] = [(d, v) for d, v in total.items() if d >= datetime(y, 3 * q - 2, 1).date()]
+        for s, p in by.items():
+            store.upsert(db, s, p, "sec_edgar")
+        db.commit()
+        have.append(name)
+    return []
+
+
 def _dt(s: Any) -> datetime:
     return datetime.fromisoformat(s) if s else datetime.min.replace(tzinfo=timezone.utc)
 
@@ -192,7 +330,9 @@ def run(kind: str, db: Session, settings: Any = None, *, ask: Any = None, make_f
             "votes": lambda: _documents(t, st, now, ask, CR.votes(t["fetch"], now, LOOKBACK, set(st["seen"]))),
             "crypto_filings": lambda: _documents(t, st, now, ask, CR.filings(t["fetch"], now, LOOKBACK, set(st["seen"]))),
             "rules": lambda: _documents(t, st, now, ask, CR.rules(t["fetch"], now, LOOKBACK, set(st["seen"])) + CR.sanctions(t["fetch"], now, LOOKBACK, set(st["seen"]))),
-            "chain": lambda: CR.difficulty_finds(t["fetch"], now, LOOKBACK)}
+            "chain": lambda: CR.difficulty_finds(t["fetch"], now, LOOKBACK),
+            "companies": lambda: _companies(t, st, now, ask), "insiders": lambda: _insiders(t, st, db, now), "stakes": lambda: _stakes(t, st, now), "quarters": lambda: _quarters(t, st, now),
+            "positions": lambda: PO.finds(t["fetch"], now), "insider_history": lambda: _insider_history(t, st, db, now)}
         health, made = st.setdefault("lanes", {}), []
         for lane, every in LANES[kind].items():
             h = health.setdefault(lane, {"fails": 0})
@@ -273,6 +413,8 @@ def specs(settings: Any, *, ask: Any = None, make_fetch: Callable[[], Any] | Non
                     "checked against its document. Never publishes", 60, job("docs"), initial_delay_seconds=25, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600),
             JobSpec("intel.wire_slow", "Wire: filings and fixings (shadow)", "Every minute, and works when something is due: SEC filings every 10 minutes, official fixings and the US close every "
                     "6 hours. Never publishes", 60, job("slow"), initial_delay_seconds=40, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600),
+            JobSpec("intel.wire_discover", "Wire: discovery (shadow)", "Every minute, and works when something is due: filings of every US-listed company, insiders' trades, new large holders, quarters that "
+                    "break a company's own history, futures positioning. Never publishes", 60, job("discover"), initial_delay_seconds=60, timeout_seconds=1800, own_lane=True, max_backoff_seconds=600),
             JobSpec("intel.wire_crypto", "Wire: crypto (shadow)", "Every minute: protocols, network incidents and regulators; every 3: exchange listings and delistings; every 5 to 15: DAO votes, "
                     "SEC filings about crypto, sanctions, the chain and search leads. Never publishes", 60, job("crypto"), initial_delay_seconds=50, timeout_seconds=1200, own_lane=True, max_backoff_seconds=600)]
 
