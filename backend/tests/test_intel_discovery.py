@@ -230,3 +230,24 @@ def test_the_discovery_job_finds_tells_once_and_goes_on_after_a_restart(db: Sess
     n = len(sec.calls)
     assert WJ.run("discover", db, on, ask=ask, make_fetch=lambda: sec, now=NOW + timedelta(minutes=2))["drafts"] == []
     assert not any(c.endswith(("a.htm", "000004.txt")) for c in sec.calls[n:])  # nothing is read twice
+
+
+def test_a_press_release_under_any_name_is_found_through_the_filings_index():
+    """Carnival's results, 18 December 2026: the filing's page names no exhibit 99, so only its cover was read and the story had no figure."""
+    from types import SimpleNamespace
+
+    from app.intel import official as OF
+    root = "https://www.sec.gov/Archives/edgar/data/815097/000081509726000121/"
+    pages = {root + "ccl-1.htm": "<p>See the press release.</p>", root + "0000815097-26-000121-index.htm": '<tr><td>1</td><td><a href="/ix?doc=/Archives/edgar/data/815097/000081509726000121/ccl-1.htm">ccl-1.htm</a></td><td>8-K</td></tr>'
+             '<tr><td>2</td><td><a href="/Archives/edgar/data/815097/000081509726000121/release.htm">release.htm</a></td><td>EX-99.1</td></tr>', root + "release.htm": "<p>Revenues of $26.6 billion.</p>"}
+    it = {"url": root + "ccl-1.htm", "feed": SimpleNamespace(key="8k:CCL")}
+    assert "$26.6 billion" in OF.read_document(SimpleNamespace(text=pages.__getitem__), it)
+    del pages[root + "0000815097-26-000121-index.htm"]
+    assert "press release" in OF.read_document(SimpleNamespace(text=pages.__getitem__), it)
+
+
+def test_a_trade_deal_or_a_takeover_is_market_news_and_a_fishing_quota_is_not():
+    from app.intel import wire
+    assert wire._market_words("EU and India sign free trade agreement liberalising over 96% of EU exports to India.")
+    assert wire._market_words("European Commission approves Boston Scientific's acquisition of Penumbra, subject to conditions.")
+    assert not wire._market_words("EU and UK agree 2027 fishing opportunities for EU fishers.")

@@ -367,7 +367,7 @@ def official_finds(fetch: Any, now: datetime, ask: Callable[..., Any] | None, *,
 def _market_words(text: str) -> str:
     from app.newsdesk import tgformat
 
-    m = tgformat.MARKET_LINK.search(tgformat.NOT_MARKET.sub(" ", text))
+    m = tgformat.MARKET_LINK.search(tgformat.NOT_MARKET.sub(" ", text)) or re.search(r"(?i)\b(free trade|trade (agreement|deal|pact)|acquisition|merger|takeover)\b", text)
     return m.group(0) if m else ""
 
 

@@ -183,12 +183,28 @@ def read_document(fetch: Any, it: dict[str, Any]) -> str:
         raw = fetch.text(url)
         if str(it["feed"].key).startswith("8k:") and (m := re.search(r'href="([^"]*?(?:ex|exhibit)[-_]?99[^"]*\.htm)"', raw, re.I)):  # the press release the filing attaches
             raw = fetch.text(url.rsplit("/", 1)[0] + "/" + m[1].rsplit("/", 1)[-1])
+        elif str(it["feed"].key).startswith("8k:") and (release := _release(fetch, url)):
+            raw = fetch.text(release)
         return page_text(raw)
     tool = shutil.which("pdftotext")
     if not tool:
         return ""
     r = subprocess.run([tool, "-l", "6", "-", "-"], input=fetch.bytes(url), capture_output=True, timeout=30, check=False)  # noqa: S603 - fixed program, the document on stdin
     return " ".join(r.stdout.decode("utf-8", "replace").split())[:14000]
+
+
+def _release(fetch: Any, url: str) -> str:
+    """The press release of a filing whose page doesn't link it under a telling name: the SEC's index says which document is exhibit 99."""
+    m = re.match(r"(https://www\.sec\.gov/Archives/edgar/data/\d+/(\d{10})(\d\d)(\d{6})/)", url)
+    if not m:
+        return ""
+    try:
+        page = str(fetch.text(f"{m[1]}{m[2]}-{m[3]}-{m[4]}-index.htm"))
+    except Exception as e:  # noqa: BLE001 - the filing's own page still stands
+        log.info("official: no index for %s: %s", url, type(e).__name__)
+        return ""
+    row = re.search(r'href="(?:/ix\?doc=)?(/Archives/edgar/data/[^"]+?\.htm)"[^>]*>[^<]*</a>(?:(?!</tr>).)*?<td[^>]*>EX-99(?:\.0?1)?</td>', page, re.S | re.I)
+    return "https://www.sec.gov" + row[1] if row else ""
 
 
 def page_text(raw: str) -> str:
