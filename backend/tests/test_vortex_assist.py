@@ -39,7 +39,7 @@ def md(monkeypatch: pytest.MonkeyPatch) -> FakeMD:
 def token() -> str:
     from app.security.credentials import secret_store
 
-    secret_store().set("vortex_assist_token", TOKEN)
+    secret_store().set("vortex_customer_token", TOKEN)  # trade checks are customer jobs: the customer worker takes them
     return TOKEN
 
 
@@ -79,7 +79,7 @@ def ask(db: Session, tg: TG, text: str, user: int = 42, chat: int = 42, msg: int
 
 
 def online(db: Session) -> None:
-    assist.mark_seen(db)
+    assist.mark_seen(db, who="customer")
     db.commit()
 
 
@@ -334,7 +334,7 @@ def test_claim_marks_vortex_seen(client: TestClient, db: Session, token: str) ->
     assert not assist.online(db)
     assert api(client, "claim", {"wait": 0}).json() == {"jobs": []}
     db.expire_all()
-    assert assist.online(db) and assist.config(db)["last_seen"]
+    assert assist.online(db) and not assist.owner_online(db)
 
 
 def test_claim_long_polls_without_a_session(client: TestClient, db: Session, md: FakeMD, token: str, monkeypatch: pytest.MonkeyPatch) -> None:

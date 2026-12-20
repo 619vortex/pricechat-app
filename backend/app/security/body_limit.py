@@ -23,6 +23,8 @@ DEFAULT = 1 * MB  # JSON bodies of the member and login APIs are a few KB
 WORKER = 8 * MB  # AI workers' scripts, progress and media lists
 UPLOAD = 16 * MB  # a worker's thumbnail + multipart overhead (added to the video limit below)
 _WORKER_RESULT = re.compile(r"^/api/(brand-manager|short-market)/worker/jobs/\d+/result/?$")
+_KIWI_RESULT = re.compile(r"^/api/kiwi/worker/jobs/[\w-]+/result/?$")
+KIWI_RESULT = 9 * MB  # a picture or clip of at most 8 MB (app/kiwi/jobs.MAX_FILE) and its multipart form
 _WORKER = ("/api/brand-manager/worker/", "/api/short-market/worker/", "/api/newsdesk-worker/", "/api/invite-manager/pc/")
 _BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -37,6 +39,8 @@ def limit_for(method: str, path: str, video_mb: int) -> int | None:
         return None
     if _WORKER_RESULT.match(path):
         return video_mb * MB + UPLOAD  # the finished video (settings.bm_max_video_mb) + its thumbnail
+    if _KIWI_RESULT.match(path):
+        return KIWI_RESULT
     if path.startswith(_WORKER):
         return WORKER
     return DEFAULT

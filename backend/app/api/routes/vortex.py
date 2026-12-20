@@ -9,8 +9,8 @@ failed tokens are rate-limited. Tokens are never logged. See app/tradingos/assis
 
 Two tokens (Kiwi Services, 2026-12-17). Every job has an audience: the owner's own Admin ask is "owner"; trade checks (/help) and AI
 Committee calls are "public".
-- vortex_assist_token (the owner's personal Vortex): owner jobs; and public jobs too while VORTEX_PUBLIC_ON_OWNER_TOKEN is on (the
-  default, so nothing changes until the Spark's customer worker runs).
+- vortex_assist_token (the owner's personal Vortex): owner jobs only. VORTEX_PUBLIC_ON_OWNER_TOKEN (off by default since
+  2026-12-20) is the old transitional setting that also handed it public jobs.
 - vortex_customer_token (the customer worker): public jobs only. An owner job is never handed to it, and answering, failing or
   looking one up with it is "No such job." (404), exactly like an unknown id.
 """

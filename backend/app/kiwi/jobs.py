@@ -44,7 +44,7 @@ KINDS = tuple(registry.KINDS.values())
 LIMITS: dict[str, dict[str, int]] = {
     "ai.chat": {"timeout_s": 120, "max_tokens": 700},
     "sec.research": {"timeout_s": 180, "max_tokens": 1200},
-    "image.generate": {"timeout_s": 150},
+    "image.generate": {"timeout_s": 240},
     "audio.tts": {"timeout_s": 120},
     "stock.analyze": {"timeout_s": 180, "max_tokens": 400},
     "audio.stt": {"timeout_s": 240, "max_seconds": 600},

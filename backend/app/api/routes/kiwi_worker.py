@@ -104,7 +104,7 @@ def heartbeat(body: HeartbeatIn, request: Request, db: DbSession, authorization:
     hb["resources"] = {str(k)[:40]: _scalar(v) for k, v in body.resources.items() if not isinstance(v, (dict, list))}
     hb["security"]["checks"] = {str(k)[:40]: (v if v in ("pass", "fail", "warn") else "fail") for k, v in body.security.checks.items()}
     accept = jobs.record_heartbeat(db, hb)
-    assist.mark_seen(db, who="customer")
+    # not assist.mark_seen: a heartbeat says the Kiwi queue is served, not that anyone takes trade checks; /api/vortex/claim does
     db.commit()
     return {"ok": True, "accept_kinds": accept}
 

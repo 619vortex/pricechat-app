@@ -492,9 +492,31 @@ def test_customer_token_never_sees_an_owner_ask(client: TestClient, db: Session,
     assert [j["id"] for j in _claim(client, OWNER_TOK)] == [ask]  # the owner's Vortex still gets its own ask
 
 
+def test_by_default_the_owner_token_never_sees_a_customer_job(client: TestClient, db: Session, tokens: None) -> None:
+    ask, pub = _jobs(db)
+    assert [j["id"] for j in _claim(client, OWNER_TOK)] == [ask]
+    h = {"Authorization": f"Bearer {OWNER_TOK}"}
+    for path, body in (("answer", {"text": "x"}), ("fail", {})):
+        assert client.post(f"/api/vortex/jobs/{pub}/{path}", json=body, headers=h).status_code == 404
+    assert [j["id"] for j in _claim(client, CUST_TOK)] == [pub]
+
+
+def test_a_kiwi_heartbeat_alone_does_not_promise_a_trade_check(client: TestClient, db: Session, tokens: None) -> None:
+    """It only says the Kiwi queue is served. Counting it as "online" left /help on "Vortex is thinking..." until the job expired."""
+    from app.tradingos import assist
+
+    r = client.post("/api/kiwi/worker/heartbeat", json={"worker_id": "w1", "kinds": ["ai.chat"]}, headers={"Authorization": f"Bearer {CUST_TOK}"})
+    assert r.status_code == 200 and not assist.online(db)
+    _claim(client, OWNER_TOK)  # the owner's own Vortex being around changes nothing for customers
+    assert not assist.online(db)
+    _claim(client, CUST_TOK)
+    db.expire_all()
+    assert assist.online(db)
+
+
 def test_owner_token_takes_public_jobs_only_while_the_transition_setting_is_on(client: TestClient, db: Session, tokens: None,
                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
-    assert Settings.model_fields["vortex_public_on_owner_token"].default is True
+    assert Settings.model_fields["vortex_public_on_owner_token"].default is False  # customer jobs never reach the owner's Vortex
     ask, pub = _jobs(db)
     monkeypatch.setattr(get_settings(), "vortex_public_on_owner_token", False, raising=False)
     assert [j["id"] for j in _claim(client, OWNER_TOK)] == [ask]
