@@ -241,6 +241,10 @@ def _numbers(s: str) -> set[str]:
     return {re.sub(r"(?<=\d)[, ](?=\d{3})", "", n).rstrip(".,").lstrip("0") or "0" for n in re.findall(r"\d[\d,]*(?:\.\d+)?", s)}
 
 
+TITLES = {"CEO": "chief executive", "CFO": "chief financial officer", "COO": "chief operating officer", "DOJ": "department of justice", "FDA": "food and drug administration", "FTC": "federal trade commission",
+          "SEC": "securities and exchange commission", "US": "united states", "U.S": "united states"}  # the short form of what the document writes out
+
+
 def caption_problems(cap: str, source: str) -> list[str]:
     """Why a caption can't stand on this document ([] = every figure, name and the direction are in it)."""
     out = []
@@ -255,7 +259,7 @@ def caption_problems(cap: str, source: str) -> list[str]:
         out.append("figures not in the document: " + ", ".join(sorted(miss)))
     low = source.lower()
     names = [w for w in re.findall(r"(?<![.!?] )\b[A-Z][\w’'&.-]+", " " + cap[1:]) if w.lower().strip(".'’").removesuffix("'s").removesuffix("’s") not in PLAIN]
-    gone = [w for w in names if w.lower().strip(".").removesuffix("'s").removesuffix("’s") not in low]
+    gone = [w for w in names if w.lower().strip(".").removesuffix("'s").removesuffix("’s") not in low and TITLES.get(w.strip(".,"), w.lower()) not in low]
     if gone:
         out.append("names not in the document: " + ", ".join(gone[:4]))
     if UP.search(cap) and not DOWN.search(cap) and not UP.search(source) or DOWN.search(cap) and not UP.search(cap) and not DOWN.search(source):

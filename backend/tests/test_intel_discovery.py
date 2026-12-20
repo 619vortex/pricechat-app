@@ -285,3 +285,10 @@ def test_the_context_line_spells_the_company_as_the_story_does(monkeypatch: Any)
     monkeypatch.setattr(J.ED, "background", lambda *a: {"line": "Blackberry had revenue of $636 million.", "chart": {}})
     f = J._with_background({"fetch": None}, {"text": "BlackBerry reports revenue of $163.7 million.", "trigger": {"kind": "filing", "name": "Blackberry", "chart": {}}, "evidence": {}}, 1)
     assert f["context"] == "BlackBerry had revenue of $636 million."
+
+
+def test_a_short_title_stands_on_the_long_one_in_the_document() -> None:
+    from app.intel import official as OF
+    doc = "Affiliated Managers Group names Jeffrey W. Parker as Chief Financial Officer, effective January 4, 2027."
+    assert OF.caption_problems("Affiliated Managers Group names Jeffrey Parker as CFO, effective January 4, 2027.", doc) == []
+    assert OF.caption_problems("Affiliated Managers Group names Jeffrey Parker as CEO, effective January 4, 2027.", doc) == ["names not in the document: CEO"]
