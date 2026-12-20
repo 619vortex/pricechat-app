@@ -1,4 +1,4 @@
-# App Store submission pack, Kiwi VPN for iPhone 0.2.0
+# App Store submission pack, Vortex VPN for iPhone 0.2.0
 
 Prepared 2026-11-20. **Nothing here has been submitted or uploaded, and no Apple account action has been taken.** Every answer below comes from the code on `feat/kiwi-ios-selective` and the backend it talks to. Re-check each one against the build you actually submit, and against Apple's pages on the day.
 
@@ -56,7 +56,7 @@ App Store Connect > App Privacy. Apple's definitions: <https://developer.apple.c
 ## 4. App Review notes, template
 Fill the gaps and paste into App Review Information > Notes.
 
-> Kiwi VPN is a WireGuard VPN for members of Price Chat (pricechat.live), provided by [LEGAL ENTITY], enrolled as an organization.
+> Vortex VPN is a WireGuard VPN for members of Price Chat (pricechat.live), provided by [LEGAL ENTITY], enrolled as an organization.
 >
 > **Sign in:** tap Sign in. A secure browser sheet (ASWebAuthenticationSession) opens pricechat.live. Use the review account below, then tap Allow. The app never sees the password.
 > Review account: [EMAIL] / [PASSWORD]. In the sheet, tap "App Store or Google Play reviewer? Use the review account", sign in with these, then tap Allow. This account uses the Helsinki server only.
@@ -65,7 +65,7 @@ Fill the gaps and paste into App Review Information > Notes.
 >
 > **What the app collects** is shown on the first screen, before sign-in, as Guideline 5.4 requires.
 >
-> **Every app on the iPhone uses the VPN.** The app doesn't offer per-app selection, which iOS reserves for MDM-managed devices; the screen "What uses Kiwi VPN on iPhone" explains this before sign-in.
+> **Every app on the iPhone uses the VPN.** The app doesn't offer per-app selection, which iOS reserves for MDM-managed devices; the screen "What uses Vortex VPN on iPhone" explains this before sign-in.
 >
 > **Account deletion:** Settings > Delete account. Type the username shown to confirm. This deletes the Price Chat account on our server, removes the VPN configuration and the keys from the iPhone, and returns to the sign-in screen. You can delete the review account: it deletes only your own copy, and signing in again with the same email and password creates a fresh one. Deletion is also available on the web at https://pricechat.live/vpn/delete-account.
 >
@@ -76,7 +76,7 @@ Fill the gaps and paste into App Review Information > Notes.
 **The review account (built 2026-11-20, not deployed).** Option 1 from the earlier version of this section was built, on `feat/kiwi-mobile`:
 - `/vpn/desktop` shows **"App Store or Google Play reviewer? Use the review account"** on a phone's sign-in. `/vpn/reviewer` then returns to the app's sign-in page, where the reviewer taps Allow.
 - Every review sign-in gets its own seat (its own member), so App Review and Google Play reviewing at the same time never disconnect each other.
-- From a Kiwi VPN app session, a seat can make **one** WireGuard device, with the key made on the iPhone, on **Helsinki 1** only. A new install on the same seat replaces its last device. The website still can't make one.
+- From a Vortex VPN app session, a seat can make **one** WireGuard device, with the key made on the iPhone, on **Helsinki 1** only. A new install on the same seat replaces its last device. The website still can't make one.
 - The password sign-in's browser session is restricted (`kr.`): VPN, who's signed in, deletion, sign-out, and handing the app its session. Nothing else of Price Chat's, and no linking another sign-in to the shared account.
 - Deleting it works. The next sign-in makes a fresh review account.
 - Tests: `backend/tests/test_vpn_reviewer_mobile.py` (12) and `frontend/src/website/vpnDesktop.test.tsx`. **Not yet tried on a real iPhone against Helsinki 1:** owner setup step 4 in `docs/KIWI-STORE-REVIEW-ACCOUNT.md`.
@@ -84,7 +84,7 @@ Fill the gaps and paste into App Review Information > Notes.
 
 ## 5. Guideline 5.4, the rest of it
 - **NEVPNManager API:** the app uses `NETunnelProviderManager`, a subclass of `NEVPNManager`, with a Packet Tunnel Provider. Correct for a custom protocol such as WireGuard.
-- **"May not sell, use, or disclose to third parties any data for any purpose, and must commit to this in their privacy policy."** Added to `/vpn/privacy` (The short version) on `feat/kiwi-mobile`, not deployed: "we don't sell, use or disclose to third parties any data from Kiwi VPN for any purpose other than providing and securing Kiwi VPN as this page describes", with the named providers acting on our behalf. Have a lawyer confirm the wording.
+- **"May not sell, use, or disclose to third parties any data for any purpose, and must commit to this in their privacy policy."** Added to `/vpn/privacy` (The short version) on `feat/kiwi-mobile`, not deployed: "we don't sell, use or disclose to third parties any data from Vortex VPN for any purpose other than providing and securing Vortex VPN as this page describes", with the named providers acting on our behalf. Have a lawyer confirm the wording.
 - **"Must not violate local laws"** and licence information for territories that need one: section 6.
 
 ## 6. Storefronts

@@ -102,7 +102,7 @@ describe("the window", () => {
   afterEach(() => { cleanup(); vi.useRealTimers(); });
 
   it("says the service is offline first, whatever else is true, and offers nothing it can't do", async () => {
-    reply = { service: false, status: null, message: "Something other than the Kiwi VPN service is answering. Nothing was sent to it." };
+    reply = { service: false, status: null, message: "Something other than the Vortex VPN service is answering. Nothing was sent to it." };
     view = signedOut();
     render(<App />);
     await settle();
@@ -215,10 +215,10 @@ describe("the window", () => {
 
   it("the service switched off: says so, and shows no trial, plan, countries or plans link", async () => {
     // even if something still reports a running trial, it isn't shown beside the unavailable message
-    view = signedIn({ account: account({ enabled: false, eligible: false, reason: "Kiwi VPN is unavailable right now. Please try again later.", plan: { kind: "trial", days_left: 30 }, trial: { available: false, days: 30 } }) });
+    view = signedIn({ account: account({ enabled: false, eligible: false, reason: "Vortex VPN is unavailable right now. Please try again later.", plan: { kind: "trial", days_left: 30 }, trial: { available: false, days: 30 } }) });
     render(<App />);
     await settle();
-    expect(document.body.textContent).toContain("Kiwi VPN is unavailable right now");
+    expect(document.body.textContent).toContain("Vortex VPN is unavailable right now");
     expect(document.body.textContent).not.toMatch(/Free trial|days left|See plans/);
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(main().textContent).toBe("Connect");
@@ -262,7 +262,7 @@ describe("the window", () => {
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     view = signedOut();
-    fireEvent.click(screen.getByRole("button", { name: "Sign out of Kiwi VPN" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of Vortex VPN" }));
     await settle();
     expect(calls).toContain("sign_out");
     expect(main().textContent).toBe("Sign in with Price Chat");

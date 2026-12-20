@@ -5,7 +5,7 @@
 **Not submitted, and not compliant yet.** This is what the rules ask for as read on 2026-11-05. Google's VpnService page carries no date, and policy changes, so re-read each page just before submitting. Sources are listed at the end.
 
 ## VpnService declaration
-The rule, from Google's page: "Only apps that use the VpnService and have VPN as their core functionality can create a secure device-level tunnel". Kiwi VPN answers yes to "Is providing a VPN the core functionality".
+The rule, from Google's page: "Only apps that use the VpnService and have VPN as their core functionality can create a secure device-level tunnel". Vortex VPN answers yes to "Is providing a VPN the core functionality".
 
 Also required:
 - A declaration form in Play Console. Changing how the API is used means submitting it again.

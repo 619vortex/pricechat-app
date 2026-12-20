@@ -164,12 +164,12 @@ pub const STRICT_HELD: &str = "The VPN couldn't reconnect. The strict kill switc
 /// kill switch holds through all of them except a reinstall or uninstall; only Disconnect, `kiwivpn-service unblock` or uninstalling
 /// removes it. Keep in step with the app's settings text (app/src/tools.tsx RELEASE_CASES).
 pub const RELEASE_CASES: &[&str] = &[
-    "for about 3 seconds while Windows restarts the Kiwi VPN service after a crash",
-    "while Windows starts, before the Kiwi VPN service is running",
+    "for about 3 seconds while Windows restarts the Vortex VPN service after a crash",
+    "while Windows starts, before the Vortex VPN service is running",
     "after the tunnel fails to restart 6 times in a row",
     "10 minutes after a restart if the server never answers",
     "2 minutes after a server switch that never completes",
-    "while Kiwi VPN is being updated",
+    "while Vortex VPN is being updated",
 ];
 
 /// Whether the service should give up bringing the tunnel back and release the block.
@@ -187,7 +187,7 @@ pub enum Caller {
     Other,
 }
 
-pub const NOT_ALLOWED: &str = "Only the Kiwi VPN app can do that.";
+pub const NOT_ALLOWED: &str = "Only the Vortex VPN app can do that.";
 
 /// Anyone signed in may read the status. Changing the tunnel is for the app.
 pub fn allowed(request: &Request, caller: Caller) -> bool {

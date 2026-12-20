@@ -9,8 +9,8 @@ enum DriverError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notInstalled: return "The VPN configuration isn't installed yet. Open Kiwi VPN and press Connect."
-        case .refused: return "Kiwi VPN needs your permission to add a VPN configuration. Press Connect, then choose Allow."
+        case .notInstalled: return "The VPN configuration isn't installed yet. Open Vortex VPN and press Connect."
+        case .refused: return "Vortex VPN needs your permission to add a VPN configuration. Press Connect, then choose Allow."
         case .failed: return "iOS couldn't start the VPN. Please try again."
         }
     }
@@ -56,7 +56,7 @@ actor NETunnelDriver: TunnelDriver {
             config.includeAllNetworks = settings.routeAllTraffic
             config.excludeLocalNetworks = settings.allowLocalNetwork
             m.protocolConfiguration = config
-            m.localizedDescription = "Kiwi VPN"
+            m.localizedDescription = "Vortex VPN"
             m.isEnabled = true
             m.onDemandRules = onDemandRules(settings.onDemand)
             m.isOnDemandEnabled = settings.onDemand != .off

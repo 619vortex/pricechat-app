@@ -65,7 +65,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-describe("Kiwi VPN 2.1 failover", () => {
+describe("Vortex VPN 2.1 failover", () => {
   it("a server that stops answering is left within 30 seconds, pausing the old tunnel first, with no retry of the dead one", async () => {
     await connectedTo(/Helsinki/);
     expect(connectCalls()).toEqual([{ serverId: 1 }]); // a person's own connect never pauses anything

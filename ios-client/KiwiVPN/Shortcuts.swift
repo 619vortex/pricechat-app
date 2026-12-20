@@ -6,24 +6,24 @@ import KiwiCore
 // installed and don't talk to Price Chat, so the first connection has to be made in the app. A Shortcut can't prove a tunnel is up by itself: the result says only that the request was made.
 
 struct ConnectKiwiVPN: AppIntent {
-    static let title: LocalizedStringResource = "Connect Kiwi VPN"
-    static let description = IntentDescription("Asks iOS to start Kiwi VPN using the last country you connected to.")
+    static let title: LocalizedStringResource = "Connect Vortex VPN"
+    static let description = IntentDescription("Asks iOS to start Vortex VPN using the last country you connected to.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         guard await Kiwi.driver.installedProfile() != nil else { throw DriverError.notInstalled }
         try await Kiwi.driver.start()
-        return .result(dialog: "Asked iOS to start Kiwi VPN. Open the app to see its status.")
+        return .result(dialog: "Asked iOS to start Vortex VPN. Open the app to see its status.")
     }
 }
 
 struct DisconnectKiwiVPN: AppIntent {
-    static let title: LocalizedStringResource = "Disconnect Kiwi VPN"
-    static let description = IntentDescription("Stops Kiwi VPN, and turns off on-demand rules so it doesn't start again by itself.")
+    static let title: LocalizedStringResource = "Disconnect Vortex VPN"
+    static let description = IntentDescription("Stops Vortex VPN, and turns off on-demand rules so it doesn't start again by itself.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         try? await Kiwi.driver.setOnDemand(false, settings: Kiwi.loadSettings())
         await Kiwi.driver.stop()
-        return .result(dialog: "Asked iOS to stop Kiwi VPN.")
+        return .result(dialog: "Asked iOS to stop Vortex VPN.")
     }
 }
 

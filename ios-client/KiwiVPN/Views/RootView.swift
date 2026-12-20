@@ -85,8 +85,8 @@ struct DeclarationView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Before you start").font(.title.bold())
-                Text("What Kiwi VPN keeps").font(.headline)
-                bullet("Your Price Chat account: your Kiwi Passport username and member number, to sign you in and check your plan.")
+                Text("What Vortex VPN keeps").font(.headline)
+                bullet("Your Price Chat account: your Price Chat Passport username and member number, to sign you in and check your plan.")
                 bullet("For each device: the name the app gives it, its public key and its tunnel address, to run the VPN.")
                 bullet("For each device: when it last connected, and how much data it used this month, to show your use and apply limits.")
                 bullet("If you start a free trial: one-way fingerprints of your sign-in identities, such as your email address, so a trial can be used only once. These stay after an account is deleted.")
@@ -97,7 +97,7 @@ struct DeclarationView: View {
                 Text("What it doesn't do").font(.headline)
                 bullet("We don't keep a history of the sites you visit or of the content of your traffic.")
                 bullet("Your device's private key is made on this iPhone and never leaves it.")
-                bullet("Kiwi VPN doesn't sell your data, use it for advertising, or disclose it to third parties. The infrastructure companies named in the privacy policy handle it only to run the service for us.")
+                bullet("Vortex VPN doesn't sell your data, use it for advertising, or disclose it to third parties. The infrastructure companies named in the privacy policy handle it only to run the service for us.")
                 bullet("No ads, analytics or tracking in the app.")
                 bullet("You can delete your account at any time, in Settings.")
                 Text("This is a public beta. There's no kill switch, and DNS and IPv6 leak testing isn't finished.").font(.footnote).foregroundStyle(KiwiColor.warn)
@@ -120,7 +120,7 @@ struct WelcomeView: View {
         VStack(spacing: 16) {
             Spacer()
             Image("Kiwi").resizable().scaledToFit().frame(width: 132, height: 132).accessibilityHidden(true)
-            Text("KIWI VPN").font(.largeTitle.weight(.black)).foregroundStyle(KiwiColor.limeBright)
+            Text("VORTEX VPN").font(.largeTitle.weight(.black)).foregroundStyle(KiwiColor.limeBright)
             Text("Covers every app on your iPhone. Sign in with your Price Chat account, choose a country and connect.").foregroundStyle(KiwiColor.soft).multilineTextAlignment(.center)
             BetaChip()
             Spacer()
@@ -129,7 +129,7 @@ struct WelcomeView: View {
             } else {
                 Button { Task { await model.signIn() } } label: { Text("Sign in").frame(maxWidth: .infinity).padding(.vertical, 6) }
                     .buttonStyle(.borderedProminent).foregroundStyle(KiwiColor.ink)
-                Text("Opens a secure browser sheet. Kiwi VPN never sees your password.").font(.footnote).foregroundStyle(KiwiColor.muted).multilineTextAlignment(.center)
+                Text("Opens a secure browser sheet. Vortex VPN never sees your password.").font(.footnote).foregroundStyle(KiwiColor.muted).multilineTextAlignment(.center)
             }
             if let notice = model.notice { Text(notice).foregroundStyle(KiwiColor.soft).multilineTextAlignment(.center) }
             if let error = model.error { Text(error).foregroundStyle(KiwiColor.warn).multilineTextAlignment(.center) }

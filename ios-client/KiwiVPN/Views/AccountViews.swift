@@ -9,10 +9,10 @@ struct RoutingExplainerView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("What uses Kiwi VPN on iPhone").font(.title.bold())
+                Text("What uses Vortex VPN on iPhone").font(.title.bold())
                 Text("Every app.").font(.headline).foregroundStyle(KiwiColor.limeBright)
-                point("When Kiwi VPN is on, all the apps on your iPhone use it: Safari, WhatsApp, Telegram, Signal, games and the rest.")
-                point("iPhone doesn't let a VPN app choose which other apps use it. Apple allows that only on iPhones managed by an organisation through device management (MDM), not on personal iPhones. So, unlike Kiwi VPN for Android, there's no list of apps here.")
+                point("When Vortex VPN is on, all the apps on your iPhone use it: Safari, WhatsApp, Telegram, Signal, games and the rest.")
+                point("iPhone doesn't let a VPN app choose which other apps use it. Apple allows that only on iPhones managed by an organisation through device management (MDM), not on personal iPhones. So, unlike Vortex VPN for Android, there's no list of apps here.")
                 point("iOS always keeps a little system traffic outside any VPN, such as Wi-Fi sign-in pages and some mobile network services.")
                 Text("If you only want it sometimes").font(.headline)
                 point("Connect when you need it, and disconnect after.")
@@ -74,9 +74,9 @@ struct DeleteAccountView: View {
     var body: some View {
         Form {
             Section {
-                Text("This deletes your whole Price Chat account, not only Kiwi VPN.").font(.headline)
-                line("Your Kiwi Passport: profile, sign-in methods, sessions on every device, XP history, rank and badges.")
-                line("Kiwi VPN: your plan and any time left, every device on every platform, browser extension logins, and support reports. Your other devices stop working once each server next updates.")
+                Text("This deletes your whole Price Chat account, not only Vortex VPN.").font(.headline)
+                line("Your Price Chat Passport: profile, sign-in methods, sessions on every device, XP history, rank and badges.")
+                line("Vortex VPN: your plan and any time left, every device on every platform, browser extension logins, and support reports. Your other devices stop working once each server next updates.")
                 line("On this iPhone: the VPN configuration, your session and the WireGuard keys.")
             } header: {
                 Text("What's deleted")
@@ -119,7 +119,7 @@ struct DeleteAccountView: View {
                 }
             }
         } message: {
-            Text("Kiwi VPN disconnects now, and your account, Passport and devices are deleted.")
+            Text("Vortex VPN disconnects now, and your account, Passport and devices are deleted.")
         }
     }
 

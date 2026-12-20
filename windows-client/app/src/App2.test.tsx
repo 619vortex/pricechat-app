@@ -55,7 +55,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-describe("Kiwi VPN 2.0", () => {
+describe("Vortex VPN 2.0", () => {
   it("Smart Connect is the default choice and connects to the fastest server that isn't busy", async () => {
     render(<App />);
     await settle();
@@ -92,7 +92,7 @@ describe("Kiwi VPN 2.0", () => {
     expect(connects()[2]).not.toBe(2);
     reply = up();
     await tick(2000);
-    expect(document.body.textContent).toMatch(/stopped answering, so Kiwi VPN moved you to/);
+    expect(document.body.textContent).toMatch(/stopped answering, so Vortex VPN moved you to/);
   });
 
   it("says when the kill switch is on, and while it blocks offers a way out", async () => {
@@ -183,7 +183,7 @@ describe("split tunneling limits", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await settle();
     fireEvent.change(screen.getByLabelText("Addresses that skip the VPN"), { target: { value: "20.1.2.3\n60.1.2.3\n100.1.2.3\n140.1.2.3" } });
-    expect(screen.getByRole("alert").textContent).toMatch(/pieces; Kiwi VPN allows 64/);
+    expect(screen.getByRole("alert").textContent).toMatch(/pieces; Vortex VPN allows 64/);
     expect((screen.getByRole("button", { name: /^Save/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

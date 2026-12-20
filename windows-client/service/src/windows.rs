@@ -1147,7 +1147,7 @@ fn exchange(mut pipe: std::fs::File, request: &Request) -> Result<Status, String
 /// Sends without checking who's listening, so only tests may use it: they run the loop themselves, and it's how the fake service test proves it could have caught something.
 #[doc(hidden)]
 pub fn ask_unverified(request: &Request) -> Result<Status, String> {
-    exchange(open_pipe().map_err(|_| "The Kiwi VPN service isn't running".to_string())?, request)
+    exchange(open_pipe().map_err(|_| "The Vortex VPN service isn't running".to_string())?, request)
 }
 
 #[derive(Debug, PartialEq)]
@@ -1162,9 +1162,9 @@ pub enum AskError {
 impl AskError {
     pub fn message(&self) -> String {
         match self {
-            AskError::NoService => "The Kiwi VPN service isn't running.".into(),
-            AskError::NotTheService => "Something other than the Kiwi VPN service is answering. Nothing was sent to it.".into(),
-            AskError::Broken(e) => format!("Couldn't talk to the Kiwi VPN service: {e}"),
+            AskError::NoService => "The Vortex VPN service isn't running.".into(),
+            AskError::NotTheService => "Something other than the Vortex VPN service is answering. Nothing was sent to it.".into(),
+            AskError::Broken(e) => format!("Couldn't talk to the Vortex VPN service: {e}"),
         }
     }
 }
@@ -1230,7 +1230,7 @@ pub fn in_protected_folder(exe: &str, program_files: &str) -> bool {
 pub fn install() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if !in_protected_folder(&exe.display().to_string(), &std::env::var("ProgramFiles").unwrap_or_default()) {
-        return Err("The Kiwi VPN service must be installed under Program Files.".into());
+        return Err("The Vortex VPN service must be installed under Program Files.".into());
     }
     let scm = manager()?;
     let command = format!("\"{}\" service", exe.display());

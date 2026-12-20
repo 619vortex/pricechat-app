@@ -76,7 +76,7 @@ pub fn config_for(backend: &dyn Backend, vault: &dyn Vault, computer: &str, serv
         friendly(e)
     })?;
     if !account.eligible {
-        return Err(account.reason.unwrap_or_else(|| "Your account doesn't include Kiwi VPN right now.".into()));
+        return Err(account.reason.unwrap_or_else(|| "Your account doesn't include Vortex VPN right now.".into()));
     }
     let server = account.servers.iter().find(|s| s.id == server_id).ok_or("That server is no longer available. Please choose another.")?;
     if !server.online {
