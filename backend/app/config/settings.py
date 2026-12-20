@@ -211,10 +211,10 @@ class Settings(BaseSettings):
     # Vortex trade checks (/help <trade>): the bearer Vortex (the owner's home AI) uses on /api/vortex/*. Set in Admin › Trading OS.
     vortex_assist_token: SecretStr | None = None
     # Customer Vortex jobs (Kiwi Services, 2026-12-17): this token claims only PUBLIC jobs (trade checks, AI Committee calls), never the
-    # owner's own Admin ask. While VORTEX_PUBLIC_ON_OWNER_TOKEN is on (until the Spark's customer worker runs) the owner's token
-    # also takes public jobs, as today.
+    # owner's own Admin ask. VORTEX_PUBLIC_ON_OWNER_TOKEN is off since 2026-12-20 (owner decision): customer jobs never reach the
+    # owner's personal Vortex. With no customer worker around, /help answers with the computed numbers and the committee with its rules.
     vortex_customer_token: SecretStr | None = None
-    vortex_public_on_owner_token: bool = True
+    vortex_public_on_owner_token: bool = False
     # Hyperliquid bot closes (manual close, /closeall, the emergency close of a position without a stop): the IOC limit's distance
     # from the mark. Reduce-only, so a wide bound can't open or flip a position; too tight and a close in a fast market isn't filled.
     trading_close_slippage: float = Field(0.03, ge=0.005, le=0.1)  # TRADING_CLOSE_SLIPPAGE

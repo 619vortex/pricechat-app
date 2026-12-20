@@ -24,7 +24,7 @@ TOKEN = "vx_" + "c0ffee12" * 5
 def auth() -> dict[str, str]:
     from app.security.credentials import secret_store
 
-    secret_store().set("vortex_assist_token", TOKEN)
+    secret_store().set("vortex_customer_token", TOKEN)
     return {"Authorization": f"Bearer {TOKEN}"}
 
 

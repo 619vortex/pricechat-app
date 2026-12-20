@@ -75,10 +75,10 @@ def customer_token() -> str | None:
 
 
 def public_on_owner() -> bool:
-    """Transitional (default on): the owner's token also takes public jobs, until the Spark's customer worker exists."""
+    """Off (2026-12-20): the owner's token takes only the owner's own asks. On = the old transitional behaviour."""
     from app.config.settings import get_settings
 
-    return bool(getattr(get_settings(), "vortex_public_on_owner_token", True))
+    return bool(getattr(get_settings(), "vortex_public_on_owner_token", False))
 
 
 CUSTOMER_SEEN = "vortex_customer_seen"  # ex_settings: when the customer worker last long-polled
