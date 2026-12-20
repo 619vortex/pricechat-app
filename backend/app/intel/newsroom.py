@@ -3,6 +3,7 @@ latency. Reads only. Used by the local page (scripts/intel_newsroom.py) and by A
 
 from __future__ import annotations
 
+import html
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -46,7 +47,7 @@ def snapshot(db: Session, settings: Any = None, now: datetime | None = None, *, 
     return {"now": now.isoformat(), "posts": out, "left": left[:80],
             "waiting": [{"title": x["title"], "feed": x["feed"], "at": x["at"], "found": x["found"]} for x in queue][:40],
             "investigations": cases, "case_counts": counts, "lanes": lanes, "venues": (state["fast"].get("venues") or {}), "feed_errors": {**(state["docs"].get("errors") or {}), **(state["crypto"].get("errors") or {})},
-            "feeds": sum(len(state[k].get("feeds") or {}) for k in ("docs", "crypto")), "leads": list(reversed(state["crypto"].get("leads") or []))[:40],
+            "feeds": sum(len(state[k].get("feeds") or {}) for k in ("docs", "crypto")), "leads": [{**x, "title": html.unescape(str(x.get("title") or ""))} for x in reversed(state["crypto"].get("leads") or [])][:40],
             "watch": {k: s.get("passes") or {} for k, s in state.items()}, "latency": WJ.latency(db, now, 24), "memory": desk.progress(db, now), "sources": sources(db, settings, now),
             "drafts_today": db.scalar(select(func.count()).select_from(InvDraft).where(InvDraft.created_at >= now - timedelta(hours=24))) or 0}
 
@@ -56,13 +57,16 @@ def sources(db: Session, settings: Any, now: datetime) -> list[dict[str, Any]]:
     from app.datasources import licence
     from app.growth.sources import SOURCES
 
+    from app.intel import official as OF
+
+    press = {f.licence: f"{f.name}, announcements" for f in reversed(OF.FEEDS) if f.licence.startswith("rss:")}
     n: dict[str, list[int]] = {}
     for meta, trig in db.execute(select(InvDraft.blocked_by, InvCase.stages).join(InvCase, InvCase.id == InvDraft.case_id).where(InvDraft.created_at >= now - timedelta(days=7), InvCase.origin == "wire")):
         for k in filter(None, str(((trig or {}).get("observe") or {}).get("note") or "").split(", ")):
             x = n.setdefault(k, [0, 0])
             x[0] += 1
             x[1] += k in (meta or [])
-    return [{"key": k, "name": SOURCES[k].label if k in SOURCES else k, "stories": a, "cleared": licence.allowed(k, "publish", settings)} for k, (a, _) in sorted(n.items(), key=lambda kv: -kv[1][0])]
+    return [{"key": k, "name": SOURCES[k].label if k in SOURCES else press.get(k) or k.replace("rss:", ""), "stories": a, "cleared": licence.allowed(k, "publish", settings)} for k, (a, _) in sorted(n.items(), key=lambda kv: -kv[1][0])]
 
 
 LANE = {lane: every for lanes in WJ.LANES.values() for lane, every in lanes.items()}
