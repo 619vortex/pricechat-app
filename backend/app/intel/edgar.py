@@ -337,20 +337,26 @@ def stake(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]]) ->
 
 
 def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, float]]:
-    """Every quarter's figure, oldest first. A fourth quarter is the year less its first nine months. The tag whose figures run latest is used."""
+    """Every quarter's figure, oldest first. A fourth quarter is the year less its first nine months, unless the year was restated: a company that
+    sold a business gives the year without it, and the nine months on the old basis then leave a wrong, even negative, quarter. That quarter stays
+    a hole, so a series starts after the change. The tag whose figures run latest is used."""
     best: list[tuple[date, float]] = []
     for tag in tags:
         rows = (((facts.get("facts") or {}).get("us-gaap") or {}).get(tag) or {}).get("units", {}).get("USD", [])
         by: dict[int, dict[tuple[date, date], float]] = {3: {}, 9: {}, 12: {}}
+        changed = set()
         for r in sorted((r for r in rows if r.get("start")), key=lambda r: r.get("filed") or ""):  # a later filing corrects an earlier one
             a, b = date.fromisoformat(r["start"]), date.fromisoformat(r["end"])
             n = next((k for k, (lo, hi) in {3: (80, 100), 9: (260, 285), 12: (350, 380)}.items() if lo <= (b - a).days <= hi), None)
             if n:
-                by[n][(a, b)] = float(r["val"])
+                v = float(r["val"])
+                if n == 12 and abs(by[12].get((a, b), v) - v) > 0.005 * abs(v):
+                    changed.add((a, b))
+                by[n][(a, b)] = v
         q = {b: v for (_, b), v in by[3].items()}
         for (a, b), v in by[12].items():
             nine = next((w for (a9, b9), w in by[9].items() if abs((a9 - a).days) <= 5 and 80 <= (b - b9).days <= 100), None)
-            if nine is not None and not any(abs((b - x).days) <= 5 for x in q):
+            if nine is not None and (a, b) not in changed and not (tag in REVENUE and v <= nine) and not any(abs((b - x).days) <= 5 for x in q):
                 q[b] = v - nine
         s = sorted(q.items())
         if s and (not best or s[-1][0] > best[-1][0] or s[-1][0] == best[-1][0] and len(s) > len(best)):

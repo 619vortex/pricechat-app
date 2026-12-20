@@ -169,6 +169,19 @@ def test_the_same_story_in_other_words_is_not_told_twice(db: Session) -> None:
     assert "copy_of" not in c and any("already" in w for w in c["why"])
 
 
+def test_a_restated_year_gives_no_fourth_quarter() -> None:
+    """AppLovin's chart showed revenue of minus $488 million: 2023 without the business it sold, less nine months with it."""
+    def r(a: str, b: str, v: float, filed: str) -> dict[str, Any]:
+        return {"start": a, "end": b, "val": v, "filed": filed}
+
+    rows = [r("2023-01-01", "2023-03-31", 10, "2023-05-01"), r("2023-01-01", "2023-09-30", 33, "2023-11-01"), r("2023-01-01", "2023-12-31", 45, "2024-02-20"), r("2024-01-01", "2024-03-31", 7, "2024-05-01")]
+    get = lambda x: E.quarterly({"facts": {"us-gaap": {"Revenues": {"units": {"USD": x}}}}}, ("Revenues",))  # noqa: E731
+    assert (date(2023, 12, 31), 12) in get(rows)
+    for year in (25, 40):  # below the nine months, and above them: both wrong
+        assert [d for d, _ in get([*rows, r("2023-01-01", "2023-12-31", year, "2026-02-20")])] == [date(2023, 3, 31), date(2024, 3, 31)]
+    assert (date(2023, 12, 31), 12) in get([*rows, r("2023-01-01", "2023-12-31", 45, "2025-02-20")])  # told again, unchanged
+
+
 def test_the_press_release_and_the_quarterly_report_are_one_set_of_results(db: Session) -> None:
     """Told twice on 20 December: the first is filed under "8k:MU", the second under "MU"."""
     one = {**story(1, text="Micron Technology reports first-quarter fiscal 2027 revenue of $63.61 billion and GAAP net income of $47.21 billion."), "kind": "official", "size": 8.0}
