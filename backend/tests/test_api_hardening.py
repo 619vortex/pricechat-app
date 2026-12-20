@@ -29,9 +29,22 @@ def test_body_limit_rules() -> None:
     assert body_limit.limit_for("POST", "/api/brand-manager/worker/jobs/3/result", 120) == 120 * mb + body_limit.UPLOAD
     assert body_limit.limit_for("POST", "/api/short-market/worker/jobs/3/result", 50) == 50 * mb + body_limit.UPLOAD
     assert body_limit.limit_for("POST", "/api/brand-manager/worker/claim", 120) == body_limit.WORKER
+    assert body_limit.limit_for("POST", "/api/kiwi/worker/jobs/0b1c-9/result", 120) == body_limit.KIWI_RESULT
+    assert body_limit.limit_for("POST", "/api/kiwi/worker/claim", 120) == body_limit.DEFAULT
     assert body_limit.limit_for("POST", "/api/admin/login", 120) == body_limit.DEFAULT
     assert body_limit.limit_for("GET", "/api/members/me", 120) is None  # no body
     assert body_limit.limit_for("POST", "/api/knowledge/import", 120) is None  # the owner's routes: behind the login
+
+
+def test_a_finished_picture_or_clip_gets_past_the_limit(prod: TestClient) -> None:  # noqa: F811
+    """2026-12-19: the 1 MB default refused every real picture and video; the small files of other tests went through."""
+    from app.kiwi import jobs
+
+    assert body_limit.KIWI_RESULT > jobs.MAX_FILE
+    url = "/api/kiwi/worker/jobs/no-such-job/result"
+    r = prod.post(url, data={"meta": "{}"}, files={"file": ("f", b"x" * (jobs.MAX_FILE - 10), "video/mp4")})
+    assert r.status_code == 401  # read, then refused for the missing token
+    assert prod.post(url, data={"meta": "{}"}, files={"file": ("f", b"x" * (body_limit.KIWI_RESULT + 10), "video/mp4")}).status_code == 413
 
 
 def test_public_json_body_over_the_limit_is_refused_before_it_is_read(prod: TestClient) -> None:  # noqa: F811

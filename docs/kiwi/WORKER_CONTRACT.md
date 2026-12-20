@@ -115,7 +115,7 @@ Compatible additions only; a worker that follows the contract above needs none o
 - The result's "meta" may carry "worker_id"; when it does and differs from the lease holder, the answer is 404.
 - If VORTEX_CUSTOMER_TOKEN and the owner's token hold the same value, every worker route answers 401 (isolation can't be proven).
 - accept_kinds = the kinds of services switched to preview or available in Admin › Kiwi Services.
-- Limits handed out: ai.chat 120 s / 700 tokens, sec.research 180 s / 1200 tokens, image.generate 150 s, audio.tts 120 s,
+- Limits handed out: ai.chat 120 s / 700 tokens, sec.research 180 s / 1200 tokens, image.generate 240 s, audio.tts 120 s,
   doc.analyze 420 s / 900 tokens / max_pages 40 / max_chars 60000 (420 s: the worker summarises long documents in parts that
   fit the shared model's default context, so a 60,000-character document takes ~12 model calls; to be measured on the Spark);
   lease_s = timeout_s + 60. A queued job nobody claims within 5 min expires (the person is told; nothing is used).
