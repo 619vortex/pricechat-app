@@ -43,7 +43,7 @@ LOOKBACK = timedelta(hours=72)
 BREAK = timedelta(minutes=10)  # passes further apart than this: the watch was interrupted
 LANES = {"fast": {"liquidations": 60, "market": 120, "records": 900}, "docs": {"official": 60}, "slow": {"filings": 600, "daily": 21600},
          "crypto": {"exchanges": 180, "crypto": 60, "votes": 600, "crypto_filings": 300, "rules": 900, "chain": 900, "leads": 900},
-         "discover": {"companies": 300, "insiders": 600, "stakes": 600, "quarters": 900, "positions": 21600, "insider_history": 86400}}
+         "discover": {"insider_history": 86400, "companies": 300, "insiders": 600, "stakes": 600, "quarters": 900, "positions": 21600}}  # the history first: without it no purchase is "the most since"
 KEY = {"fast": "intel.wire", "docs": "intel.wire_docs", "slow": "intel.wire_slow", "crypto": "intel.wire_crypto", "discover": "intel.wire_discover"}
 PER_PASS, PASS_S = 12, 45.0  # a pass stops starting documents after this long: the feeds are read again before the rest of a backlog
 SEARCH: Any = None  # search(q), rest() and read(urls, seconds), set by scripts/intel_newsroom.py; None elsewhere
