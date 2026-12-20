@@ -12,7 +12,7 @@ const q = (over: Partial<PredQuestion> = {}): PredQuestion => ({
 });
 const data = (over: Partial<PredOverview> = {}): PredOverview => ({
   open: [q()], recent: [q({ id: 4, status: "settled", outcome: "up", settle_price: 61840, split: { up: 0.58, down: 0.42 } })], signed_in: true,
-  rules: { xp: "Predictor XP never counts towards the Kiwi rank or any reward with money value." },
+  rules: { xp: "Predictor XP never counts towards the Price Chat rank or any reward with money value." },
   stats: { calls: 41, decided: 40, right: 26, accuracy: 0.65, accuracy_after: 10, streak: 4, best_streak: 9, xp: 312, pending_xp: 0,
     level: { level: 3, name: "Caller", xp: 312, floor: 150, next_at: 400, next_name: "Sharp Caller" }, week_position: 18, week_players: 642, linked: true },
   history: [{ question_id: 4, kind: "daily", title: "x", settle_day: "2026-11-27", call: "Higher", outcome: "Higher", result: "right", status: "settled", settle_price: 61840, via: "telegram" }],

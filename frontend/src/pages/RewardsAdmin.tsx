@@ -32,7 +32,7 @@ export function RewardsAdminPage() {
   const ov = useApi(() => request<Overview>("/rewards-admin/overview"));
   return (
     <div className="page">
-      <PageHeader title="Rank rewards" subtitle="What each Kiwi rank unlocks, and reward claims waiting for you." />
+      <PageHeader title="Rank rewards" subtitle="What each Price Chat rank unlocks, and reward claims waiting for you." />
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[
         { key: "rewards", label: "Rewards" }, { key: "knight", label: "$10 claims" }, { key: "royal", label: "VIP requests" }, { key: "gummy", label: "GUMMY welcome" },
         { key: "content", label: "Beginner lessons" }, { key: "history", label: "History", more: true },
@@ -54,8 +54,8 @@ export function RewardsAdminPage() {
 }
 
 const RANK_NAME: Record<string, string> = {
-  egg: "The Egg", chick: "Kiwi Chick", kiwi: "Kiwi", scout: "Scout Kiwi", warrior: "Warrior Kiwi", knight: "Knight Kiwi", royal: "Royal Kiwi",
-  golden: "Golden Kiwi", legend: "Kiwi Legend", mythic: "Mythic Kiwi",
+  egg: "The Egg", chick: "Newcomer", kiwi: "Member", scout: "Scout", warrior: "Warrior", knight: "Knight", royal: "Royal",
+  golden: "Golden", legend: "Legend", mythic: "Mythic",
 };
 
 function RewardsTab({ rewards, reload }: { rewards: Reward[]; reload: () => Promise<void> }) {
@@ -105,7 +105,7 @@ function ContentTab({ items, reload }: { items: Content[]; reload: () => Promise
   return (
     <>
       <Card title="New beginner lesson">
-        <p className="muted small">Shown at /learn to Kiwi Chicks and above, only once published. Until something is published members see "Coming soon".</p>
+        <p className="muted small">Shown at /learn to Newcomers and above, only once published. Until something is published members see "Coming soon".</p>
         <ContentForm onSaved={reload} />
       </Card>
       <Card title={`Lessons (${items.length})`}>
@@ -227,7 +227,7 @@ function RoyalTab({ s, reload }: { s: Settings; reload: () => Promise<void> }) {
   return (
     <>
       <Card title="WhatsApp VIP group">
-        <p className="muted small">The invite link is stored encrypted and only shown to members whose request you approved (while they're Royal Kiwi or above).
+        <p className="muted small">The invite link is stored encrypted and only shown to members whose request you approved (while they're Royal or above).
           It's never displayed here again. Describe the group with what you can confirm: don't name experts or investors unless they've agreed.</p>
         <form className="rwa-form" onSubmit={(e) => { e.preventDefault(); void save({ vip_invite_url: link, vip_description: desc }); }}>
           <label>Invite link {s.vip_invite_set ? <Badge tone="good">set</Badge> : <Badge tone="warn">not set</Badge>}

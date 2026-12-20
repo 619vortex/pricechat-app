@@ -85,11 +85,11 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
   const name = c.name; // GUMMY or BAKED: the same page for both characters
   return (
     <div className="gp" data-frame={c.cosmetics.frame}>
-      <section className="gp-card" aria-label={`${name}'s Kiwi Passport`}>
+      <section className="gp-card" aria-label={`${name}'s Price Chat Passport`}>
         <div className="gp-art">
           <img className="gp-gummy" src={c.state.picture} width={160} height={160} alt={`${name}, ${comp.stage_name}, ${c.state.alive ? c.state.condition ?? "" : "dead"}`} />
-          <div className="gp-companion" title={`His Kiwi companion: ${comp.rank.name}`}>
-            <RankKiwi art={comp.rank.art} rankKey={comp.rank.key} size={76} label={`${name}'s Kiwi companion, ${comp.rank.name}`} />
+          <div className="gp-companion" title={`His companion: ${comp.rank.name}`}>
+            <RankKiwi art={comp.rank.art} rankKey={comp.rank.key} size={76} label={`${name}'s companion, ${comp.rank.name}`} />
           </div>
         </div>
         <div className="gp-body">
@@ -101,7 +101,7 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
             <div><dt>Mood</dt><dd>{mood(c.state.condition)}</dd></div>
             <div><dt>Stage</dt><dd>{comp.stage_name}</dd></div>
             <div><dt>Game XP</dt><dd>{comp.evo_xp.toLocaleString("en-US")}</dd></div>
-            <div><dt>Kiwi companion</dt><dd>{comp.rank.name}</dd></div>
+            <div><dt>Companion</dt><dd>{comp.rank.name}</dd></div>
             <div><dt>Day</dt><dd>{c.state.age_days}</dd></div>
           </dl>
           {c.story.job && <p className="gp-job">💼 Today he works as {c.story.job.title}.{c.story.job.quip ? ` ${c.story.job.quip}` : ""}</p>}
@@ -120,8 +120,8 @@ export function GummyProfile({ p, onShare, shared }: { p: GummyPublicProfile; on
 
       {c.welcome && (
         <a className="gp-welcome" href={c.welcome.url}>
-          <span aria-hidden>🥝</span>
-          <span><strong>Claim your Kiwi +{c.welcome.amount} GUMMY.</strong> Make your free Kiwi Passport with Telegram: your caretaker points come with you.</span>
+          <span aria-hidden>🎁</span>
+          <span><strong>Claim your +{c.welcome.amount} GUMMY.</strong> Make your free Price Chat Passport with Telegram: your caretaker points come with you.</span>
           <span aria-hidden>→</span>
         </a>
       )}

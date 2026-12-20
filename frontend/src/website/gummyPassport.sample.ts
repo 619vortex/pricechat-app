@@ -9,13 +9,13 @@ export const SAMPLE_GUMMY: GummyPublicProfile = {
   username: "GUMMY",
   joined_at: "2026-12-02T08:00:00Z",
   official: true,
-  rank: { level: 4, key: "scout", name: "Scout Kiwi", min_xp: 400, description: "Out exploring the markets.", art: { ...egg, treatment: "none" } },
+  rank: { level: 4, key: "scout", name: "Scout", min_xp: 400, description: "Out exploring the markets.", art: { ...egg, treatment: "none" } },
   character: {
     official: true, label: "Official character · autonomous", name: "GUMMY",
     tagline: "The first official autonomous character inside Price Chat.",
     about: "GUMMY is Price Chat's official autonomous character.",
     companion: {
-      rank: { level: 4, key: "scout", name: "Scout Kiwi", min_xp: 400, description: "Out exploring the markets.", art: { ...egg, treatment: "none" } },
+      rank: { level: 4, key: "scout", name: "Scout", min_xp: 400, description: "Out exploring the markets.", art: { ...egg, treatment: "none" } },
       stage: 2, stage_name: "Degen GUMMY", evo_xp: 1480, next_stage_name: "Gigabrain GUMMY", next_at: 2500, progress: 0.32,
       stages: ["Baby GUMMY", "Toddler GUMMY", "Degen GUMMY", "Gigabrain GUMMY", "Galaxy GUMMY"],
     },
@@ -62,7 +62,7 @@ export const SAMPLE_GUMMY: GummyPublicProfile = {
         history: [[1, 1000, 1000], [2, 1004, 1005], [3, 996, 999], [4, 990, 993], [5, 987.4, 991.2]] },
     },
     caretakers: { players: 57, returning: 31, passport_players: 19, actions: 2410, points: 3820,
-      top: [{ username: "AnnCare", points: 312, title: "Gummy Medic" }, { username: "KiwiQueen", points: 254, title: "Boss Slayer" }] },
+      top: [{ username: "AnnCare", points: 312, title: "Gummy Medic" }, { username: "CardQueen", points: 254, title: "Boss Slayer" }] },
     cosmetics: { frame: "gummy", name: "Gummy glass frame", note: "Only GUMMY has this frame." },
     welcome: null,
     excluded: ["Leaderboards", "Member counts", "XP and rank rewards", "GUMMY Welcome claims", "Referrals"],
@@ -74,7 +74,7 @@ export const SAMPLE_PANEL: GummyPanel = {
   caretaker: { points: 74, level: 3, next_level_at: 150, title: "Snack Dealer", counts: { feed: 12, heal: 4 } },
   badges: [
     { key: "gg_first_feed", achievement: "first_feed", name: "First Snack", title: "Snack Dealer", earned: true, description: "Fed GUMMY for the first time." },
-    { key: "gg_kiwi", achievement: "kiwi", name: "Kiwi Caretaker", title: "Kiwi Caretaker", earned: true, description: "Looked after GUMMY with a Kiwi Passport." },
+    { key: "gg_kiwi", achievement: "kiwi", name: "Passport Caretaker", title: "Passport Caretaker", earned: true, description: "Looked after GUMMY with a Price Chat Passport." },
     { key: "gg_medic", achievement: "medic", name: "Gummy Medic", title: "Gummy Medic", earned: false, description: "Healed GUMMY 10 times." },
   ],
   xp_today: 4, xp_cap: 6, xp_per_tap: 2, play_url: "https://t.me/thepricechat", profile: "/u/GUMMY", welcome: null,

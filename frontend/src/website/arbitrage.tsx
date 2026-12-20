@@ -8,12 +8,12 @@ import { FundingAverages, FundingStart } from "./fundingstart";
 
 export type EarnTab = "bot" | "lunch" | "funding" | "kalshi" | "gummy" | "baked";
 const TABS: { key: EarnTab; href: string; icon: string; title: string; sub: string }[] = [
-  { key: "bot", href: "/earn", icon: "🥝", title: "Trading Bot", sub: "Kiwi's signals on Hyperliquid" },
+  { key: "bot", href: "/earn", icon: "🤖", title: "Trading Bot", sub: "live signals on Hyperliquid" },
   { key: "lunch", href: "/earn/lunch", icon: "🍱", title: "Lunch Bot", sub: "pump.fun launches · paper" },
   { key: "funding", href: "/earn/funding", icon: "⚖️", title: "Funding Arb", sub: "funding gaps across 4 DEXs" },
   { key: "kalshi", href: "/earn/kalshi", icon: "🎯", title: "Kalshi", sub: "your predictions, live · read-only" },
   // its own retro world (gummy/), linked from here so it isn't an orphan page
-  { key: "gummy", href: "/earn/gummy", icon: "🍬", title: "GUMMY", sub: "earn it with your Kiwi rank" },
+  { key: "gummy", href: "/earn/gummy", icon: "🍬", title: "GUMMY", sub: "earn it with your Price Chat rank" },
   { key: "baked", href: "/earn/baked", icon: "💚", title: "BAKED", sub: "the lazy one" },
 ];
 

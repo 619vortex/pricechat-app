@@ -9,7 +9,7 @@ const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { 
 const WALLET = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
 const options: FinanceData["options"] = {
   categories: { hosting: "Hosting", vpn_servers: "VPN servers", subscriptions: "Subscriptions", ai: "AI" },
-  projects: { price_chat: "Price Chat", kiwi_vpn: "Kiwi VPN", shared: "Shared" },
+  projects: { price_chat: "Price Chat", kiwi_vpn: "Vortex VPN", shared: "Shared" },
   currencies: ["USD", "EUR", "SOL"], cadences: { monthly: "Monthly", yearly: "Yearly", usage: "Usage", one_off: "One-off" },
   readings: { "": "None", hetzner: "Hetzner Cloud API" }, statuses: ["active", "cancelled"],
 };
@@ -31,14 +31,14 @@ const data = (over: Partial<FinanceData> = {}): FinanceData => ({
   wallets: [{ id: 7, label: "Ops wallet", chain: "solana", address: WALLET, source: "added", purpose: "fees", sol: 2, gummy: 5000, sol_usd: 300,
     gummy_usd: 10, total_usd: 310, read_at: "2026-12-02T10:00:00Z", error: null, explorer: `https://solscan.io/account/${WALLET}` }],
   readings: [
-    { key: "hetzner", label: "Hetzner Cloud (Kiwi VPN servers)", status: "not_connected", read_at: null, error: null, note: "Set HCLOUD_TOKEN on Railway",
+    { key: "hetzner", label: "Hetzner Cloud (Vortex VPN servers)", status: "not_connected", read_at: null, error: null, note: "Set HCLOUD_TOKEN on Railway",
       this_month_usd: null, last_month_usd: null, monthly_usd: null, basis: null, details: {} },
     { key: "vercel", label: "Vercel (website and admin)", status: "error", read_at: null, error: "Couldn't read Vercel (HTTP 403).", note: null,
       this_month_usd: null, last_month_usd: null, monthly_usd: null, basis: null, details: {} },
     { key: "ai", label: "AI (Anthropic / OpenAI calls on the ledger)", status: "ok", read_at: "2026-12-02T10:00:00Z", error: null, note: null,
       this_month_usd: 1.25, last_month_usd: 9.5, monthly_usd: 9.5, basis: "last month's actual", details: { by_purpose: { "intel.analyze": { this_month: 1.25, last_month: 9.5 } } } },
   ],
-  revenue: [{ key: "kiwi_revenue", label: "Kiwi VPN payments received", status: "ok", read_at: "2026-12-02T10:00:00Z", error: null, note: null,
+  revenue: [{ key: "kiwi_revenue", label: "Vortex VPN payments received", status: "ok", read_at: "2026-12-02T10:00:00Z", error: null, note: null,
     this_month_usd: 0, last_month_usd: 12, monthly_usd: null, basis: null, details: {} }],
   prices: { SOL: 150, GUMMY: 0.002, EUR: 1.1, errors: [] },
   options,

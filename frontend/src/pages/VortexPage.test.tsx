@@ -37,7 +37,7 @@ describe("Admin › Vortex", () => {
     expect(screen.getByText("What about BTC?")).toBeTruthy();
     expect(screen.getByText("Committee: trader")).toBeTruthy();
     expect(screen.getByText("bot answered")).toBeTruthy();
-    expect(screen.getByText(/Vortex trade checks/)).toBeTruthy();  // the settings and token card
+    expect(screen.getByText(/Vortex AI trade checks/)).toBeTruthy();  // the settings and token card
     fireEvent.change(screen.getByPlaceholderText("Ask Vortex anything…"), { target: { value: "Should I long ETH?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     await flush();

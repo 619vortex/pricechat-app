@@ -38,8 +38,8 @@ const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { 
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); FakeES.last = null; });
 
-describe("Kiwi Kitchen", () => {
-  const openChef = () => fireEvent.click(screen.getByRole("button", { name: /kiwi chef/i }));
+describe("15-minute Signals", () => {
+  const openChef = () => fireEvent.click(screen.getByRole("button", { name: /15-minute signal/i }));
 
   it("shows the state as animation only: no text next to the chef; tapping it explains (searching, no made-up progress)", async () => {
     vi.stubGlobal("EventSource", undefined);
@@ -50,7 +50,7 @@ describe("Kiwi Kitchen", () => {
     expect(container.querySelector(".kk")!.textContent!.replace(/\?/g, "").trim()).toBe("");  // the scene only (its "?" prop aside)
     openChef();
     const d = screen.getByRole("dialog");
-    expect(d.textContent).toContain("Kiwi is looking for ingredients.");
+    expect(d.textContent).toContain("Looking for a setup.");
     expect(d.textContent).toContain("Shadow mode");
     expect(screen.queryByRole("progressbar")).toBeNull();  // no setup: no fake progress bar
   });
@@ -64,29 +64,29 @@ describe("Kiwi Kitchen", () => {
     expect(container.querySelector(".kk-svg.kk-ready")).toBeTruthy();
     openChef();
     expect(container.querySelector(".kk-dish")!.textContent).toMatch(/BTC LONG.*Trend pullback.*waiting for approval/);
-    expect(screen.getByRole("progressbar").textContent).toBe("Ingredients: 7/7 checks passed");
+    expect(screen.getByRole("progressbar").textContent).toBe("Checks: 7/7 checks passed");
     expect(screen.getByRole("dialog").textContent).toContain("PAPER");  // live 15m trading not switched on
     fireEvent.click(screen.getByRole("tab", { name: "ETH" }));  // the other markets, switched from the analysis
     expect(container.querySelector(".kk-svg.kk-searching")).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "ETH trade analysis" })).toBeTruthy();
   });
 
-  it("clicking the chef opens the trade analysis: passed and failed checks, market, entry, risk, and the Kiwi Brain", async () => {
+  it("clicking the chef opens the trade analysis: passed and failed checks, market, entry, risk, and the Trading Lab", async () => {
     vi.stubGlobal("EventSource", undefined);
     serve(snap([market({ state: "BURNT", reason: "Funding & open interest: longs pay 0.0500%/h funding (crowded)", checks: checks(3, 3), passed: 3, setup,
       risk: [{ id: "crowding", label: "Funding & open interest", status: "fail", detail: "longs pay 0.0500%/h funding (crowded)" }] })]));
     render(<KiwiKitchen />);
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: /kiwi chef: btc burnt/i }));
+    fireEvent.click(screen.getByRole("button", { name: /15-minute signal: btc dropped/i }));
     const d = screen.getByRole("dialog", { name: "BTC trade analysis" });
-    expect(d.textContent).toContain("Why it burnt");
-    expect(d.textContent).toContain("Ingredients · 3/7 checks passed");
+    expect(d.textContent).toContain("Why it was dropped");
+    expect(d.textContent).toContain("Checks · 3/7 checks passed");
     expect(d.textContent).toContain("3 passed · 1 failed");
     expect(d.textContent).toContain("not a chance of winning");
     expect(d.textContent).toMatch(/Entry criteria.*BTC LONG.*stop 63,500/);
     expect(d.textContent).toContain("Funding0.0010%/h");
     expect(d.textContent).toContain("Risk checks");
-    expect(screen.getByRole("link", { name: /full kiwi brain/i }).getAttribute("href")).toBe("/earn/brain");
+    expect(screen.getByRole("link", { name: /full trading lab/i }).getAttribute("href")).toBe("/earn/brain");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -109,7 +109,7 @@ describe("Kiwi Kitchen", () => {
   });
 });
 
-describe("Kiwi ML panel", () => {
+describe("Setup Score panel", () => {
   const ml = { mode: "auto", filtering: false, validated: false, profitable: false, threshold: 0.41, trained_at: "2026-10-18T00:00:00+00:00",
     period: ["2024-10-10", "2026-09-30"], source: "binance perps, 15m", samples: 28783, auc: 0.518,
     without_ml: { trades: 763, win_rate: 42.3, expectancy_r: -0.157, trades_per_day: 2.65 },

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MembersPage } from "../Members";
 
 /** TEST FIXTURES only: a fake members admin API. */
-const row = (roles: string[]) => ({ id: "p1", username: "kiwi_bob", display_name: null, xp: 120, bonus_xp: 0, rank_level: 2, rank: "Kiwi Chick", linked: [],
+const row = (roles: string[]) => ({ id: "p1", username: "kiwi_bob", display_name: null, xp: 120, bonus_xp: 0, rank_level: 2, rank: "Newcomer", linked: [],
   rank_score: 120, legacy_points: 0, last_active_at: null, joined_at: new Date().toISOString(), status: "active", xp_suspended: false, open_flags: 0,
   leaderboard_opt_out: false, roles });
 const calls: string[] = [];

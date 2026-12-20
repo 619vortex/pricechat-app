@@ -1,5 +1,5 @@
 /**
- * Invite friends: the member's own link, one big copy button ("Copied 🥝"), and what invites have earned so far.
+ * Invite friends: the member's own link, one big copy button ("Copied"), and what invites have earned so far.
  * Plain about the rule: a click earns nothing; XP comes when the friend joins AND does one real thing.
  */
 import { useEffect, useRef, useState } from "react";
@@ -64,7 +64,7 @@ export function InvitePanel({ info }: { info: ReferralInfo }) {
         <input readOnly value={info.link} aria-label="Your invite link" onFocus={(e) => e.currentTarget.select()} />
       </div>
       <button ref={btn} type="button" className={`pp-go${copied === "copied" ? " pp-go-done" : ""}`} onClick={() => void copy()}>
-        {copied === "copied" ? <><svg className="pp-go-check" viewBox="0 0 16 16" aria-hidden><path d="M3 8.5l3.2 3.2L13 4.8" /></svg> Copied 🥝</>
+        {copied === "copied" ? <><svg className="pp-go-check" viewBox="0 0 16 16" aria-hidden><path d="M3 8.5l3.2 3.2L13 4.8" /></svg> Copied</>
           : "Copy invite link"}
       </button>
       {copied === "failed" && <p className="pp-problem" role="alert">Couldn't copy. Select the link above and copy it.</p>}
@@ -74,7 +74,7 @@ export function InvitePanel({ info }: { info: ReferralInfo }) {
         <div><dt>XP earned</dt><dd>{info.xp_earned}</dd></div>
       </dl>
       <p className="iv-fine">
-        Opening the link earns nothing. A friend counts once, after they create their Kiwi Passport
+        Opening the link earns nothing. A friend counts once, after they create their Price Chat Passport
         {info.qualifying.length > 0 ? <> and then do one of: {info.qualifying.join(", ").toLowerCase()}</> : null}. Inviting yourself never counts.
       </p>
     </div>

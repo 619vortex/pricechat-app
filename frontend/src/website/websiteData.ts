@@ -55,11 +55,11 @@ export const site = {
     title: ["Don't just watch.", "Join the chat."],
     lines: ["Markets move fast.", "The conversation moves faster."],
     // The community sign-up, under the social links
-    joinTitle: "Your Kiwi starts here.",
+    joinTitle: "Your Passport starts here.",
     joinLines: ["Join Price Chat.", "Participate.", "Earn your rank."],
-    joinCta: "Get your free Kiwi Passport", // the same words as the hero button: one action, one name
+    joinCta: "Get your free Price Chat Passport", // the same words as the hero button: one action, one name
     // what a first-time visitor gets, in one line under the call to action (signed-out visitors only)
-    joinNote: "Free, no password. Earn Kiwi XP for watching, reading and chatting, and unlock rewards as your Kiwi ranks up.",
+    joinNote: "Free, no password. Earn Price Chat XP for watching, reading and chatting, and unlock rewards as you rank up.",
   },
 
   // Our story: where we come from, told forward. No dispute, no claims about anyone: we were part of something, we

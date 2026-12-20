@@ -233,7 +233,7 @@ function BrainPage() {
           </Card>
 
           <Card title={<>{name === "GUMMY" ? "Tips (real GUMMY)" : "Rewards (prepared only, never sent)"} <Badge tone={MODE_TONE[d.tips.mode] ?? "neutral"}>{d.tips.mode}</Badge></>}>
-            <p className="muted small">Every night with the leaderboard: up to {d.tips.config.per_day} of the day's top caretakers with a Kiwi Passport and a
+            <p className="muted small">Every night with the leaderboard: up to {d.tips.config.per_day} of the day's top caretakers with a Price Chat Passport and a
               verified wallet get {d.tips.config.amount.toLocaleString()} {name} each (one per member every {d.tips.config.cooldown_days} days, never
               more than {Math.round(d.tips.config.max_share * 100)}% of his balance a day). Earned, never random.</p>
             {d.tips.skipped && <p className="small">Last skip: {d.tips.skipped.why}</p>}

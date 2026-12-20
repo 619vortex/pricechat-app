@@ -150,11 +150,11 @@ describe("content archive", () => {
 });
 
 describe("brand and community", () => {
-  it("sells the Kiwi VPN member perk next to the sign-up: three points, linking to /vpn", async () => {
+  it("sells the Vortex VPN member perk next to the sign-up: three points, linking to /vpn", async () => {
     serve({ "/api/website/home": baseHome() });
     const { container } = await renderSite(<Website />);
     const perk = container.querySelector("#community .site-vpnperk")!;
-    expect(perk.querySelector("h3")!.textContent).toContain("Kiwi VPN");
+    expect(perk.querySelector("h3")!.textContent).toContain("Vortex VPN");
     expect([...perk.querySelectorAll("li b")].map((b) => b.textContent)).toEqual(["Your address stays hidden", "We don't keep a history of the sites you visit", "30-day free trial"]);
     expect(perk.querySelector("a")!.getAttribute("href")).toBe("/vpn");
   });
@@ -165,7 +165,7 @@ describe("brand and community", () => {
     const actions = container.querySelector("#top .site-hero-actions")!;
     const links = [...actions.querySelectorAll<HTMLAnchorElement>("a")];
     expect(links.map((a) => [a.textContent!.replace("→", "").trim(), a.getAttribute("href")])).toEqual([
-      ["Get your free Kiwi Passport", "/join"],
+      ["Get your free Price Chat Passport", "/join"],
     ]);
   });
 

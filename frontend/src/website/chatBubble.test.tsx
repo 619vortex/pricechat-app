@@ -48,7 +48,7 @@ describe("community chat bubble", () => {
 
   it("shows no unread badge on a first visit, only the live dot; later messages count (audit UX-11)", async () => {
     const now = Date.now();
-    const msgs = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: "Kiwi", text: `msg ${i}`, at: new Date(now - (12 - i) * 20_000).toISOString(), reply_to: null, forwarded: false }));
+    const msgs = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: "Member", text: `msg ${i}`, at: new Date(now - (12 - i) * 20_000).toISOString(), reply_to: null, forwarded: false }));
     serve({ enabled: true, link: "https://t.me/thepricechat", messages: msgs });
     await show();
     const fab = document.querySelector<HTMLButtonElement>(".cb-fab")!;

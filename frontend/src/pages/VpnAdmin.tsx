@@ -64,8 +64,8 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
           <span className="vpna-control-state">{s.enabled ? "Open to members" : "Closed"}</span>
           <label className="toggle" title={s.enabled ? "Open" : "Closed"}>
             <input type="checkbox" aria-label="VPN open" checked={s.enabled} disabled={busy} onChange={(e) => void flip({ enabled: e.target.checked }, e.target.checked
-              ? `Open Kiwi VPN? ${free ? (s.trial_enabled ? "Anyone with a Passport gets one 30-day free trial when they sign in to the app, or start it at /vpn" : (community ? "Price Chat community members (a Passport linked to a Telegram account in the group) can use it for free" : "Anyone with a Passport can use it for free")) : "Anyone can buy it, with real money"}, and their traffic leaves through your servers' IP addresses.`
-              : "Close Kiwi VPN? Nobody new can join and members can't add devices. Devices already connected keep working.")} /><span />
+              ? `Open Vortex VPN? ${free ? (s.trial_enabled ? "Anyone with a Passport gets one 30-day free trial when they sign in to the app, or start it at /vpn" : (community ? "Price Chat community members (a Passport linked to a Telegram account in the group) can use it for free" : "Anyone with a Passport can use it for free")) : "Anyone can buy it, with real money"}, and their traffic leaves through your servers' IP addresses.`
+              : "Close Vortex VPN? Nobody new can join and members can't add devices. Devices already connected keep working.")} /><span />
           </label>
           <p>{s.enabled ? (free && !s.trial_enabled ? (community ? "Community members can sign in at /vpn and connect." : "Anyone with a Passport can sign in at /vpn and connect.") : s.trial_enabled ? "Members can start one free trial at /vpn." : "Anyone can pay and connect at /vpn.")
             : "The public sees “coming soon”. You can still make devices here, and test /vpn in this browser."}</p>
@@ -75,10 +75,10 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
           <span className="vpna-control-state">{s.trial_enabled ? "On · 30 days, once per account" : "Off"}</span>
           <label className="toggle" title={s.trial_enabled ? "On" : "Off"}>
             <input type="checkbox" aria-label="Free trial on" checked={!!s.trial_enabled} disabled={busy} onChange={(e) => void flip({ trial_enabled: e.target.checked }, e.target.checked
-              ? "Turn the 30-day free trial on? While Kiwi VPN is open, any signed-in member who hasn't had one can start it, and devices connect through your server."
-              : `Turn the free trial off? Nobody new can start one, and trials already running carry on. If payments are also off, Kiwi VPN becomes free for ${community ? "community members" : "every member"} while it's open.`)} /><span />
+              ? "Turn the 30-day free trial on? While Vortex VPN is open, any signed-in member who hasn't had one can start it, and devices connect through your server."
+              : `Turn the free trial off? Nobody new can start one, and trials already running carry on. If payments are also off, Vortex VPN becomes free for ${community ? "community members" : "every member"} while it's open.`)} /><span />
           </label>
-          <p>{s.trial_enabled ? (s.enabled ? "Members can start a trial at /vpn." : "Waiting: it only appears while Kiwi VPN is open.") : "The trial isn't offered to anyone."}</p>
+          <p>{s.trial_enabled ? (s.enabled ? "Members can start a trial at /vpn." : "Waiting: it only appears while Vortex VPN is open.") : "The trial isn't offered to anyone."}</p>
         </section>
         <section className={`vpna-control${s.payments_enabled ? " is-on" : ""}`}>
           <span className="vpna-control-label">Payments</span>
@@ -88,7 +88,7 @@ function Controls({ s, canCharge, onSaved }: { s: VpnSettings; canCharge: boolea
               ? testPay
                 ? "Turn payments on in test mode? Only you (signed in to Admin in this browser) and named testers see a way to pay. Nothing changes for anyone else. Payments are real money."
                 : "Turn payments on? Anyone without paid time loses access within 5 minutes (their devices are kept for 30 days). Devices you made here stay free. Payments are real money."
-              : "Turn payments off? Kiwi VPN becomes free and everyone's devices switch back on within 5 minutes. A payment already started still gets credited.")} /><span />
+              : "Turn payments off? Vortex VPN becomes free and everyone's devices switch back on within 5 minutes. A payment already started still gets credited.")} /><span />
           </label>
           <p>{free ? (canCharge ? "Nobody is asked to pay and no payment option is shown. Turn on when you're ready to charge." : "Nobody is asked to pay. Add the NOWPayments keys on the server to allow turning this on.")
             : testPay ? "Test mode: only you and testers can pay, at /vpn. Everyone else sees no way to pay, as when payments are off. Opening payments to everyone needs VPN_PAYMENTS_PUBLIC=true on the server, after the first real payment is verified."
@@ -319,7 +319,7 @@ function MakeDevice({ servers, onMade }: { servers: VpnAdminServer[]; onMade: ()
     <Card title="Make a device">
       {!usable.length ? <Empty>{servers.length ? "No server is online right now." : "Connect a server first, in the Servers tab."}</Empty> : (
         <form className="form" onSubmit={go}>
-          <p className="muted small vpna-note">Connect your phone or laptop, or set one up for someone. Free, and it works even while Kiwi VPN is closed.</p>
+          <p className="muted small vpna-note">Connect your phone or laptop, or set one up for someone. Free, and it works even while Vortex VPN is closed.</p>
           <div className="form-grid">
             <Field label="Device name"><input className="input" aria-label="Device name" maxLength={32} value={name} onChange={(e) => setName(e.target.value)} placeholder="My iPhone" /></Field>
             <Field label="Server">
@@ -505,7 +505,7 @@ function AddTester({ onAdd }: { onAdd: (username: string, days: number) => Promi
       <input className="input" aria-label="Tester's username" placeholder="Tester's username" value={name} onChange={(e) => setName(e.target.value)} />
       <input className="input" aria-label="Days" type="number" min={0} max={90} style={{ width: 80 }} value={days} onChange={(e) => setDays(e.target.value)} />
       <button className="btn btn-sm" type="submit" disabled={!clean}>{Number(days) > 0 ? "Add tester" : "End tester"}</button>
-      <span className="muted small">Can use Kiwi VPN while it's closed. 0 days ends it.</span>
+      <span className="muted small">Can use Vortex VPN while it's closed. 0 days ends it.</span>
     </form>
   );
 }
@@ -632,7 +632,7 @@ function Support() {
     <Card title="Support" actions={<label className="small"><input type="checkbox" checked={hideDone} onChange={(e) => setHideDone(e.target.checked)} /> Hide done</label>}>
       {r.failure ? <ApiErrorBanner error={r.failure} /> : null}
       {note && <Badge tone={note.ok ? "good" : "bad"}>{note.text}</Badge>}
-      {r.loading && !r.data ? <Loading /> : !items.length ? <Empty>{r.data?.items?.length ? "Everything is done." : "No reports yet. Members send them from the Kiwi VPN app (Tools › Support)."}</Empty> : (
+      {r.loading && !r.data ? <Loading /> : !items.length ? <Empty>{r.data?.items?.length ? "Everything is done." : "No reports yet. Members send them from the Vortex VPN app (Tools › Support)."}</Empty> : (
         <ul className="vpna-support">
           {items.map((x) => (
             <li key={x.id} className={x.done ? "is-done" : ""}>
@@ -712,7 +712,7 @@ export function TelegramLaunch() {
       {d.readiness && <Readiness r={d.readiness} />}
       <Card title="Genuine active users" actions={<Badge tone={d.mode === "live" ? "good" : d.mode === "preview" ? "warn" : "neutral"}>{MODE_TEXT[d.mode]}</Badge>}>
         {d.cap.warning && <p className="vpna-warn" role="alert">{d.cap.warning}</p>}
-        {!d.open && <p className="vpna-warn">Kiwi VPN is closed: nobody but you and testers can connect.</p>}
+        {!d.open && <p className="vpna-warn">Vortex VPN is closed: nobody but you and testers can connect.</p>}
         <div className="stats">
           <Stat label="Registered" value={d.registered.total} hint={`${d.registered.eligible} in the group · ${d.registered.via_bot} via the bot`} />
           <Stat label="Used it today" value={d.active.dau} tone={d.active.dau > 0 ? "good" : "neutral"} />
@@ -820,7 +820,7 @@ export function VpnAdminPage() {
   const [tab, setTab] = useState<Tab>("overview");
   return (
     <div className="stack">
-      <PageHeader title="Kiwi VPN" subtitle="Your WireGuard VPN: who can use it, whether it costs anything, servers and devices. No traffic is logged."
+      <PageHeader title="Vortex VPN" subtitle="Your WireGuard VPN: who can use it, whether it costs anything, servers and devices. No traffic is logged."
         actions={<button className="btn" onClick={() => void r.reload()} disabled={r.loading}>Refresh</button>} />
       {r.failure ? <ApiErrorBanner error={r.failure} /> : null}
       <AlertsGoNowhere />

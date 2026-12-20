@@ -9,7 +9,7 @@ const DATA: PublicServices = { open_url: "https://t.me/some_bot?start=services_w
   { key: "docs", emoji: "📄", name: "Documents", line: "Summaries.", example: "Send a PDF", limit: "2 a day", open: true, queue: "" },
 ] };
 
-describe("Kiwi Services page", () => {
+describe("Vortex AI Services page", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("/api/kiwi/services")

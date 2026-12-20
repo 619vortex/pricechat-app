@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { SitePage } from "./community";
 import { pageHead } from "./seo";
 import "./services.css";
+import { BRAND } from "../brand";
 
 /**
  * Kiwi Services (/services): what each service does, its free limit and an example. Everything comes from the server
@@ -48,7 +49,7 @@ export function ServicesPage() {
   const list = d ? [...d.services.filter((s) => s.open), ...d.services.filter((s) => !s.open)] : [];
   return (
     <SitePage {...pageHead("services")}>
-      <h1 className="site-page-h">Kiwi Services</h1>
+      <h1 className="site-page-h">{BRAND.services}</h1>
       <p className="site-body">Useful tools for Price Chat members, right inside Telegram. Your Telegram is your account. A request that fails uses none of your limit.</p>
       {d?.open_url && <p><a className="site-button is-go" href={d.open_url}>Open in Telegram</a></p>}
       {!d && <p className="site-body" role="status">{failed ? "The list can't be loaded right now. It will try again by itself." : "Loading the services…"}</p>}

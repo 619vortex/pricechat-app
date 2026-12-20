@@ -6,7 +6,7 @@ import "../website/website.css";
 export function RealmAdminPage() {
   return (
     <div className="page">
-      <PageHeader title="Vortex Realm" subtitle="Test the Warrior Kiwi game. Members play it in their Passport → Realm tab from Warrior Kiwi up." />
+      <PageHeader title="Price Chat Realm" subtitle="Test the Warrior game. Members play it in their Passport → Realm tab from Warrior up." />
       <div className="site vr-admin"><RealmPlayer /></div>
     </div>
   );

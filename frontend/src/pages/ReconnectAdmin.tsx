@@ -109,7 +109,7 @@ export function ReconnectAdminPage() {
   const o = data;
   return (
     <div className="stack">
-      <PageHeader title="Kiwi Reconnect" subtitle="Twice a day, one quiet member is tagged once in @thepricechat with a friendly question." />
+      <PageHeader title="Member Reconnect" subtitle="Twice a day, one quiet member is tagged once in @thepricechat with a friendly question." />
       <Card title="Status" actions={<Badge tone={MODE_TONE[o.mode] ?? "neutral"}>{`KIWI_RECONNECT_MODE ${o.mode}`}</Badge>}>
         <div className="small stack">
           <div>{o.mode === "off" ? "Off: nothing runs. The owner switches it on in Railway (shadow first)." : o.mode === "shadow"

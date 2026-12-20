@@ -24,12 +24,12 @@ const BING = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bin
 const CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const TWITTER = "Twitterbot/1.0";
 
-const OG = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>kiwi_fan · Kiwi Passport · Price Chat</title>
-<meta name="description" content="Kiwi Chick · Kiwi Rank 2 · in Price Chat since 2026-03."><link rel="canonical" href="https://pricechat.live/u/kiwi_fan">
+const OG = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>kiwi_fan · Price Chat Passport · Price Chat</title>
+<meta name="description" content="Newcomer · Price Chat Rank 2 · in Price Chat since 2026-03."><link rel="canonical" href="https://pricechat.live/u/kiwi_fan">
 <meta property="og:type" content="website"><meta property="og:site_name" content="Price Chat"><meta property="og:url" content="https://pricechat.live/u/kiwi_fan">
-<meta property="og:title" content="kiwi_fan · Kiwi Passport · Price Chat"><meta property="og:image" content="https://pricechat.live/og.jpg">
+<meta property="og:title" content="kiwi_fan · Price Chat Passport · Price Chat"><meta property="og:image" content="https://pricechat.live/og.jpg">
 <meta name="twitter:card" content="summary"><meta name="twitter:title" content="kiwi_fan">
-<script type="application/ld+json">{"@type":"ProfilePage"}</script><meta http-equiv="refresh" content="0;url=https://pricechat.live/u/kiwi_fan"></head><body><a href="https://pricechat.live/u/kiwi_fan">kiwi_fan · Kiwi Passport · Price Chat</a><p>Kiwi Chick · Kiwi Rank 2 · in Price Chat since 2026-03.</p></body></html>`;
+<script type="application/ld+json">{"@type":"ProfilePage"}</script><meta http-equiv="refresh" content="0;url=https://pricechat.live/u/kiwi_fan"></head><body><a href="https://pricechat.live/u/kiwi_fan">kiwi_fan · Price Chat Passport · Price Chat</a><p>Newcomer · Price Chat Rank 2 · in Price Chat since 2026-03.</p></body></html>`;
 
 describe("vercel.json: crawlers get the page's own head", () => {
   it("sends Googlebot, Bingbot and AI crawlers on a profile page to /api/seo-shell with the path", () => {
@@ -67,9 +67,9 @@ describe("injectHead", () => {
   const all = (sel: string) => [...doc.querySelectorAll(sel)];
 
   it("puts the page's title, description, canonical, OG tags and JSON-LD in index.html, once each", () => {
-    expect(doc.title).toBe("kiwi_fan · Kiwi Passport · Price Chat");
+    expect(doc.title).toBe("kiwi_fan · Price Chat Passport · Price Chat");
     expect(all("title")).toHaveLength(1);
-    expect(all('meta[name="description"]').map((m) => m.getAttribute("content"))).toEqual(["Kiwi Chick · Kiwi Rank 2 · in Price Chat since 2026-03."]);
+    expect(all('meta[name="description"]').map((m) => m.getAttribute("content"))).toEqual(["Newcomer · Price Chat Rank 2 · in Price Chat since 2026-03."]);
     expect(all('link[rel="canonical"]').map((l) => l.getAttribute("href"))).toEqual(["https://pricechat.live/u/kiwi_fan"]);
     expect(all('meta[property="og:title"]')).toHaveLength(1);
     expect(all('meta[property="og:image"]').map((m) => m.getAttribute("content"))).toEqual(["https://pricechat.live/og.jpg"]);
@@ -81,7 +81,7 @@ describe("injectHead", () => {
   it("keeps the app (its script and #root) and never the social bots' redirect", () => {
     expect(html).not.toMatch(/http-equiv="refresh"/);
     expect(all('script[type="module"]').map((s) => s.getAttribute("src"))).toEqual(["/src/main.tsx"]);
-    expect(doc.querySelector("#root main")!.textContent).toContain("Kiwi Rank 2 · in Price Chat");
+    expect(doc.querySelector("#root main")!.textContent).toContain("Price Chat Rank 2 · in Price Chat");
     expect(all('meta[name="viewport"]')).toHaveLength(1);
     expect(all('meta[charset], meta[charSet]')).toHaveLength(1);
   });

@@ -52,7 +52,7 @@ function StyleSection({ s, mode, busy, put }: { s: Style; mode: Mode; busy: stri
                   onClick={() => void put({ timeframe: v }, `AUTO takes ${label.toLowerCase()} ✓`)}>{label}</button>
         ))}
       </div>
-      <p className="tb-sub">15m signals: a 15-minute entry confirmed by the 30-minute candle (the Kiwi Kitchen). More trades, each held up to 3 hours.</p>
+      <p className="tb-sub">15m signals: a 15-minute entry confirmed by the 30-minute candle. More trades, each held up to 3 hours.</p>
       <div className="td-row" role="group" aria-label="Frequency">
         {(["standard", "active"] as const).map((v) => (
           <button key={v} className={`td-mode${s.frequency === v ? " is-on" : ""}`} aria-pressed={s.frequency === v} disabled={busy !== null}
@@ -428,8 +428,8 @@ function SignalMsg({ onDesk, ...acts }: SignalActs & { onDesk: () => void }) {
       </dl>
       <RecordLine record={x.record} strategy={x.strategy} />
       <CrowdLine x={x} />
-      <button className="kt-chart-btn" onClick={onDesk}>📈 Open chart & ask Kiwi</button>
-      {x.reason && <p className="kt-says"><b>Kiwi says:</b> “{x.reason}”</p>}
+      <button className="kt-chart-btn" onClick={onDesk}>📈 Open chart & ask Vortex AI</button>
+      {x.reason && <p className="kt-says"><b>Quick take:</b> “{x.reason}”</p>}
       <div className="kt-actions"><SignalAction {...acts} /></div>
     </div>
   );
@@ -498,9 +498,9 @@ function AccountLines({ c }: { c: Conn }) {
       <div><dt>Your Hyperliquid account</dt><dd>{short(c.wallet?.address)}</dd></div>
       <div><dt>Balance</dt><dd>{!b ? "Can't read right now" : b.unified ? `$${(b.trading ?? b.spot_usdc).toFixed(2)} USDC (unified account)`
         : `Perps $${b.perps.toFixed(2)} · Spot $${b.spot_usdc.toFixed(2)}`}</dd></div>
-      {b && !b.unified && b.perps < 10 && b.spot_usdc > 0 && <p className="kt-explain">Kiwi trades from your <b>Perps</b> balance. On Hyperliquid, press <b>Transfer</b> and move USDC
+      {b && !b.unified && b.perps < 10 && b.spot_usdc > 0 && <p className="kt-explain">The bot trades from your <b>Perps</b> balance. On Hyperliquid, press <b>Transfer</b> and move USDC
         from Spot to Perps.</p>}
-      {c.authorization.agent && <div><dt>Kiwi's trading key</dt><dd>{short(c.authorization.agent)}</dd></div>}
+      {c.authorization.agent && <div><dt>The bot's trading key</dt><dd>{short(c.authorization.agent)}</dd></div>}
       {c.authorization.agent && <p className="kt-explain">The trading key is a separate address Hyperliquid created to sign orders for your account. It never holds
         money, so it shows $0 on Hyperliquid: your funds stay in your account.</p>}
     </>
@@ -562,7 +562,7 @@ export function ConnectDialog({ onClose, onChanged }: { onClose: () => void; onC
     <Modal label="Connect Hyperliquid" onClose={onClose}>
       {!c ? <p className="tt-dl-line">Loading…</p> : c.connected && !edit ? (
         <div className="kt-done">
-          <h3>🥝 KIWI IS CONNECTED</h3>
+          <h3>✅ THE BOT IS CONNECTED</h3>
           <dl className="kt-confirm">
             <div><dt>Hyperliquid</dt><dd className="is-up">Connected</dd></div>
             <div><dt>Referral</dt><dd className="is-up">Verified</dd></div>
@@ -571,7 +571,7 @@ export function ConnectDialog({ onClose, onChanged }: { onClose: () => void; onC
             <div><dt>Bot</dt><dd className="is-up">Online</dd></div>
             <div><dt>Auto trading</dt><dd>{c.auto ? "ON" : "OFF"}</dd></div>
           </dl>
-          <p className="tb-sub">Kiwi trades only when you press ENTER TRADE and confirm. AUTO stays off until you turn it on in ⚙ settings.
+          <p className="tb-sub">The bot trades only when you press ENTER TRADE and confirm. AUTO stays off until you turn it on in ⚙ settings.
             {c.authorization.valid_until ? ` Your API key expires ${new Date(c.authorization.valid_until).toLocaleDateString()}: create a new one on Hyperliquid before then.` : ""}</p>
           <button className="kt-btn is-go is-wide" onClick={onClose}>OPEN TRADING TERMINAL</button>
           <button className="kt-btn is-wide" onClick={() => setEdit(true)}>REPLACE API KEY</button>
@@ -594,7 +594,7 @@ export function ConnectDialog({ onClose, onChanged }: { onClose: () => void; onC
               </li>
               <li>
                 <b>Paste the key here</b>
-                <span>Just the private key: Kiwi finds your Hyperliquid account from it.</span>
+                <span>Just the private key: the bot finds your Hyperliquid account from it.</span>
                 <label className="kt-field"><span>API wallet private key</span>
                   <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="0x… (64 characters)" autoComplete="off" spellCheck={false} /></label>
                 <span className="kt-note">Only the API wallet key from that page: never your main wallet's private key or seed phrase. It's sent over HTTPS,
@@ -602,7 +602,7 @@ export function ConnectDialog({ onClose, onChanged }: { onClose: () => void; onC
                 <ul className="kt-perms">{c.permissions.map((p) => <li key={p}>{p}</li>)}</ul>
                 <span className="kt-note">Connecting keeps you in <b>paper trading</b>. Live trading is a separate step you confirm yourself.</span>
                 {replace !== null && <label className="tt-check"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-                  Switch my Kiwi Passport to this Hyperliquid account</label>}
+                  Switch my Price Chat Passport to this Hyperliquid account</label>}
                 <button className="kt-btn is-go" disabled={busy !== null || !validKey || replace === false} onClick={() => void connect()}>
                   {busy === "connect" ? "Checking with Hyperliquid…" : "CONNECT"}</button>
               </li>
@@ -625,7 +625,7 @@ export function ConnectDialog({ onClose, onChanged }: { onClose: () => void; onC
                 <button className="kt-btn" disabled={busy !== null} onClick={() => void recheck()}>{busy === "recheck" ? "Checking…" : "RETRY VERIFICATION"}</button></p>}
               {!c.eligible && ref === "VERIFIED" && c.deposit.status !== "verified" && <p className="kt-explain">Deposit: ${c.deposit.usd.toFixed(2)} of the ${c.deposit.min_usd.toFixed(0)} minimum
                 on Hyperliquid. <button className="kt-inline" disabled={busy !== null} onClick={() => void recheck()}>Check again</button></p>}
-              {!c.eligible && !c.rank.ok && <p className="kt-explain">Kiwi Rank {c.rank.required_level} is needed (you're Rank {c.rank.level}). <a href="/passport">Level up</a></p>}
+              {!c.eligible && !c.rank.ok && <p className="kt-explain">Price Chat Rank {c.rank.required_level} is needed (you're Rank {c.rank.level}). <a href="/passport">Level up</a></p>}
               {keyOk && c.eligible && !c.connected && (
                 <p className="kt-row-btns">
                   <label className="tt-check"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> I understand live trading
@@ -665,7 +665,7 @@ function DepositDialog({ c, onClose }: { c: Conn; onClose: () => void }) {
   return (
     <Modal label="Deposit USDC" onClose={onClose}>
       <h3>DEPOSIT USDC</h3>
-      <p className="tt-dl-line">Your Hyperliquid account: this is where your money goes, and what Kiwi trades for.</p>
+      <p className="tt-dl-line">Your Hyperliquid account: this is where your money goes, and what the bot trades for.</p>
       <div className="kt-deposit">
         {qr && <img className="kt-qr" src={qr} width={168} height={168} alt={`QR code of your Hyperliquid address ${address}`} />}
         <code className="kt-addr">{address}</code>
@@ -679,8 +679,8 @@ function DepositDialog({ c, onClose }: { c: Conn; onClose: () => void }) {
         <li><b>From another Hyperliquid account</b>, or an exchange that offers the <b>Hyperliquid</b> network for USDC: send it to this address.</li>
         <li><b>From your own wallet (USDC on Arbitrum):</b> use <b>Deposit</b> on Hyperliquid. Sending Arbitrum USDC straight to this address leaves it in your
           Arbitrum wallet, not on Hyperliquid.</li>
-        {!b?.unified && <li><b>Kiwi trades from Perps.</b> If it lands in Spot, press <b>Transfer</b> on Hyperliquid and move it to Perps.</li>}
-        <li>Never send money to Kiwi's trading key address: it isn't your account.</li>
+        {!b?.unified && <li><b>The bot trades from Perps.</b> If it lands in Spot, press <b>Transfer</b> on Hyperliquid and move it to Perps.</li>}
+        <li>Never send money to the bot's trading key address: it isn't your account.</li>
       </ul>
       <a className="kt-btn is-go is-wide" href="https://app.hyperliquid.xyz/trade" target="_blank" rel="noopener noreferrer">Open Hyperliquid (Deposit / Transfer) ↗</a>
     </Modal>
@@ -734,7 +734,7 @@ function SettingsDialog({ a, conn, busy, err, run, put, onClose, onAskAuto }: {
       {(["LIVE", "TESTNET"] as Network[]).filter((n) => a.agents[n].approved).map((n) => (
         <div key={n} className="td-row"><span>{n === "LIVE" ? "Trading authorization" : "Test wallet"} ✓ {a.agents[n].address?.slice(0, 8)}…</span>
           <button className="kt-btn" disabled={busy !== null} onClick={() => window.confirm(n === "LIVE"
-            ? "Revoke Kiwi's trading access?\n\nPrice Chat deletes its trading key at once, so it can't place orders any more. Hyperliquid will still list the API wallet until you remove it there too (app.hyperliquid.xyz/API)."
+            ? "Revoke the bot's trading access?\n\nPrice Chat deletes its trading key at once, so it can't place orders any more. Hyperliquid will still list the API wallet until you remove it there too (app.hyperliquid.xyz/API)."
             : "Remove the test wallet here?")
             && void run("agent-rm", () => memberApi<Account>("/members/trading/agent/remove", { method: "POST", body: JSON.stringify({ network: n }) }),
               n === "LIVE" ? "Trading access revoked here. Also remove it on Hyperliquid → API." : "Test wallet removed")}>{n === "LIVE" ? "REVOKE TRADING ACCESS" : "Remove"}</button></div>
@@ -819,7 +819,7 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
   const closable = positions.filter((p) => (p.status === "OPEN" || p.status === "PROTECTION_FAILED") && p.size > 0);
   const paused = ov?.paused ?? a?.paused ?? false;
   const autoOn = ov?.auto ?? a?.auto.enabled ?? false;
-  const restricted = [!conn.rankOk && `Kiwi Rank ${conn.minRank} is needed for new trades`, !conn.wallet && "your wallet isn't verified",
+  const restricted = [!conn.rankOk && `Price Chat Rank ${conn.minRank} is needed for new trades`, !conn.wallet && "your wallet isn't verified",
     !conn.bot && `@${conn.botUsername} isn't linked`].filter(Boolean) as string[];
   const [chat, setChat] = useState<GroupChat | null>(null);
   useEffect(() => {
@@ -884,13 +884,13 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
   const missing = !cx ? "" : cx.blocker ? `Not live yet: ${cx.blocker}` : "Paper trading until you enable live trading";
 
   return (
-    <div className="kt" aria-label="Kiwi trading bot">
+    <div className="kt" aria-label="Price Chat trading bot">
       {/* 1 · Kiwi's chat */}
-      <section className="kt-chat" aria-label="Kiwi trading bot chat">
+      <section className="kt-chat" aria-label="Price Chat trading bot chat">
         <header className="kt-head">
           <KiwiAvatar big />
           <div className="kt-who">
-            <h1>KIWI TRADING BOT</h1>
+            <h1>PRICE CHAT TRADING BOT</h1>
             <span className={`kt-online${t?.global_paused ? " is-off" : ""}`}><i aria-hidden />{t?.global_paused ? "Paused" : "Online"}</span>
           </div>
           <div className="kt-head-right">
@@ -922,7 +922,7 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
           </div>
         )}
         <div className="kt-body" ref={bodyRef} aria-live="polite">
-          {msgs.length === 0 && <p className="kt-empty">{t || sigs.length ? "No signals yet. Kiwi posts here the moment it finds a setup." : "Loading…"}</p>}
+          {msgs.length === 0 && <p className="kt-empty">{t || sigs.length ? "No signals yet. The bot posts here the moment it finds a setup." : "Loading…"}</p>}
           {msgs.map((m) => m.member ? (
             <div key={m.key} className="kt-msg is-member">
               <span className="kt-av kt-av-member" style={{ background: avColor(m.member) }} aria-hidden>{[...m.member][0]?.toUpperCase()}</span>
@@ -935,7 +935,7 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
             <div key={m.key} id={m.sig ? `kt-sig-${m.sig.id}` : undefined} className={`kt-msg${m.sig ? " is-signal" : ""}${m.tone ? ` is-${m.tone}` : ""}`}>
               <KiwiAvatar />
               <div className="kt-bubble">
-                <p className="kt-meta">KIWI BOT · {clock(m.at)}</p>
+                <p className="kt-meta">PRICE CHAT BOT · {clock(m.at)}</p>
                 {m.sig ? (
                   <SignalMsg {...signalActs(m.sig)} onDesk={() => { setErr(null); setDeskId(m.sig!.id); }} />
                 ) : <p className="kt-text">{m.text}</p>}
@@ -946,12 +946,12 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
         </div>
         {chat?.link && <a className="kt-join" href={chat.link} target="_blank" rel="noopener noreferrer">💬 Chat with the community in Telegram ↗</a>}
         {authBad && (
-          <p className="kt-restricted" role="alert">Kiwi's trading permission isn't active on Hyperliquid{auth === "WALLET_CHANGED" ? " for your current wallet" : ""}:
+          <p className="kt-restricted" role="alert">The bot's trading permission isn't active on Hyperliquid{auth === "WALLET_CHANGED" ? " for your current wallet" : ""}:
             new trades are blocked. Open positions keep their stop-loss. <button className="kt-inline" onClick={() => setConnect(true)}>Enable bot trading again</button></p>
         )}
         {restricted.length > 0 && (
           <p className="kt-restricted" role="alert">New trades need: {restricted.join(" · ")}.{" "}
-            {!conn.rankOk ? <a href="/passport">Level up my Kiwi</a> : !conn.wallet ? <a href="/passport#account-wallet">Reconnect wallet</a>
+            {!conn.rankOk ? <a href="/passport">Level up</a> : !conn.wallet ? <a href="/passport#account-wallet">Reconnect wallet</a>
               : <a href={`https://t.me/${conn.botUsername}`} target="_blank" rel="noopener noreferrer">Open the bot ↗</a>}</p>
         )}
       </section>
@@ -1008,7 +1008,7 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
         ) : t && <p className="kt-none">No open positions.</p>}
         {(t?.other_positions.length ?? 0) > 0 && (
           <details className="kt-others">
-            <summary>{t!.other_positions.length} other position{t!.other_positions.length === 1 ? "" : "s"} on this account · not managed by Kiwi</summary>
+            <summary>{t!.other_positions.length} other position{t!.other_positions.length === 1 ? "" : "s"} on this account · not managed by the bot</summary>
             <ul>{t!.other_positions.map((o) => <li key={o.coin}><b>{o.coin} {o.side}</b> {usd(o.value)} · entry {px(o.entry)} · <span className={tone(o.upnl)}>{usd(o.upnl, true)}</span></li>)}</ul>
           </details>
         )}
@@ -1040,7 +1040,7 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
       {deskSig && (
         <Suspense fallback={null}>
           <SignalDesk sig={deskSig} modeTag={mode === "LIVE" ? "LIVE · REAL MONEY" : NOT_LIVE[mode]} error={err}
-                      notice={authBad ? "Kiwi's trading permission isn't active on Hyperliquid: new trades are blocked." : restricted.length > 0 ? `New trades need: ${restricted.join(" · ")}.` : paused ? "New trades are paused." : null}
+                      notice={authBad ? "The bot's trading permission isn't active on Hyperliquid: new trades are blocked." : restricted.length > 0 ? `New trades need: ${restricted.join(" · ")}.` : paused ? "New trades are paused." : null}
                       actions={<SignalAction {...signalActs(deskSig)} onView={() => setDeskId(null)} />}
                       onClose={() => { if (!pv) setDeskId(null); }} />
         </Suspense>
@@ -1070,8 +1070,8 @@ export function TradingTerminal({ conn, after }: { conn: Connection; after?: Rea
       {connect && <ConnectDialog onChanged={() => { refreshed(); void loadConn(); }} onClose={() => { setConnect(false); void load(); void loadConn(); }} />}
       {autoAsk && a && (
         <Modal label="Turn AUTO on" onClose={() => setAutoAsk(false)}>
-          <h3>AUTO: FOLLOW KIWI</h3>
-          <p className="tt-dl-line">Kiwi enters every new signal for you, at market, within your limits: max {a.limits.max_leverage}x, {usd(a.limits.max_loss_per_trade_usd)} max
+          <h3>AUTO: FOLLOW THE BOT</h3>
+          <p className="tt-dl-line">The bot enters every new signal for you, at market, within your limits: max {a.limits.max_leverage}x, {usd(a.limits.max_loss_per_trade_usd)} max
             loss per trade, {a.limits.max_positions} positions at once, {usd(a.limits.daily_loss_limit_usd)} daily loss limit.</p>
           {mode === "LIVE" ? <p className="kt-warn">LIVE: these are real-money trades on your Hyperliquid account, and they can lose money.</p>
             : <p className="kt-explain">{NOT_LIVE[mode]}: practice trades, no real money.</p>}

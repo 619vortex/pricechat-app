@@ -185,7 +185,7 @@ function Bar({ label, have, need }: { label: string; have: number; need: number 
 }
 
 const HEAD: Record<GummyWelcomeState, (amount: number, token: string) => string> = {
-  sign_in: () => "Your Kiwi is waiting!",
+  sign_in: () => "Your Passport is waiting!",
   ineligible: (a, t) => `Almost there: your ${a} ${t} is waiting`,
   need_wallet: (a, t) => `You qualify for ${a} ${t}!`,
   ready: (a, t) => `Your ${a} ${t} is ready`,
@@ -223,7 +223,7 @@ export function GummyWelcomeView({ s, onChange, reload }: { s: GummyWelcomeStatu
   switch (s.state) {
     case "sign_in":
       body = <>
-        <p>Create your free Kiwi Passport and claim {amount} real {token} tokens. A one-time welcome reward.</p>
+        <p>Create your free Price Chat Passport and claim {amount} real {token} tokens. A one-time welcome reward.</p>
         <div className="gw-actions"><button type="button" className="gw-btn" onClick={openLogin}>Create my free Passport</button></div>
         <p className="gw-fine">Already have a Passport? Sign in: members get the same welcome reward.</p>
       </>;
@@ -360,7 +360,7 @@ export function GummyJoinBanner() {
       <img src="/brand/kiwi.webp" alt="" width={48} height={40} />
       <div>
         <span className="gw-pill">+{s.amount} {s.token}</span>
-        <p>Create your free Kiwi Passport and claim {s.amount} real {s.token} tokens.</p>
+        <p>Create your free Price Chat Passport and claim {s.amount} real {s.token} tokens.</p>
       </div>
     </div>
   );

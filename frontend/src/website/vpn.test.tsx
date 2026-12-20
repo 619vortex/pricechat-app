@@ -178,7 +178,7 @@ describe("Free while payments are off", () => {
 
   it("shows the three apps, then the extension, each with an icon, a description and a status", () => {
     const { container } = render(<Downloads agent={CHROME} />);
-    expect([...container.querySelectorAll(".vpn-app h3")].map((h) => h.childNodes[0].textContent)).toEqual(["Kiwi VPN for Windows", "Kiwi VPN for Android", "Kiwi VPN for iPhone", "Browser extension"]);
+    expect([...container.querySelectorAll(".vpn-app h3")].map((h) => h.childNodes[0].textContent)).toEqual(["Vortex VPN for Windows", "Vortex VPN for Android", "Vortex VPN for iPhone", "Browser extension"]);
     for (const c of container.querySelectorAll(".vpn-app")) {
       expect(c.querySelector(".vpn-app-icon")).toBeTruthy();
       expect(c.querySelector("p")!.textContent!.length).toBeGreaterThan(10);
@@ -370,7 +370,7 @@ describe("Free while payments are off", () => {
 
   it("says one account, and links to device management only when it leads somewhere", () => {
     let view = render(<Downloads agent={CHROME} />);
-    expect(view.container.textContent).toContain("One Price Chat account. Kiwi VPN across your devices.");
+    expect(view.container.textContent).toContain("One Price Chat account. Vortex VPN across your devices.");
     expect(screen.getByRole("link", { name: "Manage your devices" }).getAttribute("href")).toBe("/vpn/devices");
     view.unmount();
     view = render(<Downloads agent={CHROME} manualOpen={false} />);
@@ -427,7 +427,7 @@ describe("Free while payments are off", () => {
   });
 });
 
-describe("The dashboard: plans, trial, Royal Kiwi and real figures", () => {
+describe("The dashboard: plans, trial, Royal and real figures", () => {
   afterEach(() => { try { sessionStorage.clear(); } catch { /* none */ } });
   const TRIAL_LABEL = "Start Free Trial — 30 Days";
   const STATS = { active_users: 2, countries: 1, online_servers: 1, uptime: null,
@@ -496,18 +496,18 @@ describe("The dashboard: plans, trial, Royal Kiwi and real figures", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/already used/);
   });
 
-  it("offers a Royal Kiwi no trial, and shows access active only when the server says so", async () => {
+  it("offers a Royal no trial, and shows access active only when the server says so", async () => {
     serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, state({ royal: true, plan: { kind: "royal", until: null, days_left: null }, trial: { available: false, days: 30 } })] });
     let view = render(<VpnPage />);
     await settle();
-    expect(screen.getAllByText("Royal Kiwi Access Active").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Royal Access Active").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: TRIAL_LABEL })).toBeNull();
-    expect(screen.getByRole("link", { name: "View My Kiwi Passport" }).getAttribute("href")).toBe("/passport");
+    expect(screen.getByRole("link", { name: "View my Price Chat Passport" }).getAttribute("href")).toBe("/passport");
     view.unmount();
     serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, state({ royal: false, plan: { kind: "free", until: null, days_left: null } })] });
     view = render(<VpnPage />);
     await settle();
-    expect(screen.queryByText("Royal Kiwi Access Active")).toBeNull();
+    expect(screen.queryByText("Royal Access Active")).toBeNull();
     expect(document.querySelector(".vpn-hero")!.textContent).not.toMatch(/Forever/);
   });
 
@@ -536,7 +536,7 @@ describe("Paying and anonymous keys", () => {
   it("shows a new key once and won't continue until it's saved; then pays with the key, never a cookie login", async () => {
     let sent: RequestInit | undefined;
     serve({ ...SIGNED_OUT, "POST /api/members/vpn/anon": [201, { key: "KIWI-TEST" }],
-            "GET /api/members/vpn/anon": [200, state({ eligible: false, reason: "Kiwi VPN is $9.99 for 30 days. Add time to start.", anonymous: true, billing: BILL, paid_until: null })],
+            "GET /api/members/vpn/anon": [200, state({ eligible: false, reason: "Vortex VPN is $9.99 for 30 days. Add time to start.", anonymous: true, billing: BILL, paid_until: null })],
             "POST /api/members/vpn/anon/usdt": (init) => { sent = init; return [200, { network_name: "USDT on Solana", address: "TAddr1", amount: 5, amount_usd: 5, expires_at: null, days: 15 }]; } });
     render(<VpnPage />);
     await settle();
@@ -555,7 +555,7 @@ describe("Paying and anonymous keys", () => {
     expect(document.body.textContent).toMatch(/Buys about 15\.0 days/);
     // EU/UK right to cancel: no payment until the customer asks for the time to start now, never ticked for them
     const pay = screen.getByRole("button", { name: "Pay with USDT" }) as HTMLButtonElement;
-    const startNow = screen.getByRole("checkbox", { name: /Start my Kiwi VPN time as soon as my payment is confirmed/ }) as HTMLInputElement;
+    const startNow = screen.getByRole("checkbox", { name: /Start my Vortex VPN time as soon as my payment is confirmed/ }) as HTMLInputElement;
     expect(startNow.checked).toBe(false);
     expect(pay.disabled).toBe(true);
     expect(startNow.closest("label")!.textContent).toMatch(/if I cancel within 14 days, I get back only the part of my payment for time I haven't used/);
@@ -628,14 +628,14 @@ describe("Paying and anonymous keys", () => {
   });
 });
 
-describe("Kiwi VPN page", () => {
+describe("Vortex VPN page", () => {
   it("shows the price, and no rank talk, when locked", async () => {
     serve({ "/api/website/home": [200, HOME],
-            "GET /api/members/vpn": [200, state({ eligible: false, reason: "Kiwi VPN is $9.99 for 30 days. Add time to start.", devices: [] })] });
+            "GET /api/members/vpn": [200, state({ eligible: false, reason: "Vortex VPN is $9.99 for 30 days. Add time to start.", devices: [] })] });
     const { container } = render(<VpnPage />);
     await settle();
-    expect(screen.getByText(/Kiwi VPN is \$9\.99 for 30 days\. Add time to start\./)).toBeTruthy();
-    expect(container.textContent).not.toMatch(/Kiwi Rank|Rank up/);
+    expect(screen.getByText(/Vortex VPN is \$9\.99 for 30 days\. Add time to start\./)).toBeTruthy();
+    expect(container.textContent).not.toMatch(/Price Chat Rank|Rank up/);
     expect(container.querySelector(".vpn-form")).toBeNull();  // no device form while locked
   });
 
@@ -719,7 +719,7 @@ describe("Kiwi VPN page", () => {
   it.each([
     [409, "You've reached your device limit."],
     [503, "Frankfurt is offline."],
-    [403, "Reach Scout Kiwi first."],
+    [403, "Reach Scout first."],
   ])("shows the API's message on %i", async (status, detail) => {
     serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, state()], "POST /api/members/vpn/devices": [status, { detail }] });
     render(<VpnDevicesPage />);
@@ -925,7 +925,7 @@ describe("The redesigned page", () => {
     expect(second.container.querySelector(".vpn-expiring")!.textContent).toBe("Your free trial ends soon. Paid plans aren't open yet.");
   });
 
-  it("doesn't warn with plenty of time left, or for Royal Kiwis", async () => {
+  it("doesn't warn with plenty of time left, or for Royal members", async () => {
     serve(member({ ...PAID_SOON, plan: { kind: "paid", until: "2026-12-04T00:00:00+00:00", days_left: 4 } }));
     const { container, unmount } = render(<VpnPage />);
     await settle();
@@ -1016,13 +1016,13 @@ describe("The redesigned page", () => {
     expect(container.querySelector(".vpn-app .vpn-status")!.textContent).toBe("In development");
   });
 
-  it("replaces Explore Apps with Get Kiwi VPN, going to the apps", async () => {
+  it("replaces Explore Apps with Get Vortex VPN, going to the apps", async () => {
     serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [401, { detail: "x" }], "GET /api/members/vpn/public": [200, { enabled: false, trial: false, billing: null }] });
     const { container } = render(<VpnPage />);
     await settle();
     expect(screen.queryByText("Explore Apps")).toBeNull();
     const cta = container.querySelector(".vpn-hero .site-button")!;
-    expect(cta.textContent).toBe("Get Kiwi VPN");
+    expect(cta.textContent).toBe("Get Vortex VPN");
     expect(cta.getAttribute("href")).toBe("#vpn-downloads");
     expect(cta.className).toContain("is-go");
   });
@@ -1149,7 +1149,7 @@ describe("The redesigned page", () => {
     serve(member({ royal: false, anonymous: true, billing: BILL }));  // paid: while it is free the Royal card has nothing to add and is left out
     view = render(<VpnPage />);
     await settle();
-    expect(view.container.querySelector("#royal")!.textContent).toMatch(/Ranks belong to a Kiwi Passport/);
+    expect(view.container.querySelector("#royal")!.textContent).toMatch(/Ranks belong to a Price Chat Passport/);
   });
 
   it("keeps the test-mode note to testers", async () => {
@@ -1215,10 +1215,10 @@ describe("helpers", () => {
   });
 });
 
-describe("Onboarding: signing in from Kiwi VPN comes back to Kiwi VPN", () => {
+describe("Onboarding: signing in from Vortex VPN comes back to Vortex VPN", () => {
   beforeEach(() => { sessionStorage.clear(); refreshSession(); });
 
-  it("only the Kiwi VPN pages are ever a destination, once, and not after half an hour", () => {
+  it("only the Vortex VPN pages are ever a destination, once, and not after half an hour", () => {
     expect(signInFor("/vpn")).toBe("/join?next=/vpn");
     for (const bad of ["https://evil.example", "//evil.example", "/vpn/../passport", "/vpnx", "/passport", "", null, "javascript:alert(1)"])
       expect(rememberVpnReturn(bad as string | null, 1000), String(bad)).toBe(false);
@@ -1252,7 +1252,7 @@ describe("Onboarding: signing in from Kiwi VPN comes back to Kiwi VPN", () => {
     expect(replace).toHaveBeenCalledWith("/vpn");
   });
 
-  it("a member already signed in who follows a Kiwi VPN sign-in link goes straight back", async () => {
+  it("a member already signed in who follows a Vortex VPN sign-in link goes straight back", async () => {
     const replace = vi.fn();
     vi.stubGlobal("location", { ...window.location, replace, assign: vi.fn(), search: "?next=/vpn/devices", hostname: "example.test", pathname: "/join" });
     serve({ "/api/website/home": [200, HOME], "GET /api/members/session": [200, { signed_in: true, member: { id: "m1", username: "kiwi", xp: 0, unread: 0,
@@ -1307,7 +1307,7 @@ describe("Free for Price Chat community members", () => {
   });
 
   it("asks a Passport without Telegram to link it, and names the group", async () => {
-    const reason = "Free Kiwi VPN is for Price Chat community members: link Telegram in your Passport and join t.me/thepricechat.";
+    const reason = "Free Vortex VPN is for Price Chat community members: link Telegram in your Passport and join t.me/thepricechat.";
     serve({ "/api/website/home": [200, HOME], "GET /api/members/vpn": [200, gated("no_telegram", reason)], ...tg });
     const { container } = render(<VpnPage />);
     await settle();

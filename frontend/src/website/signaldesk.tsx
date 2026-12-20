@@ -88,12 +88,12 @@ function DeskChat({ sig }: { sig: Sig }) {
       const a = await memberApi<{ answer: string }>("/members/kiwi-brain/ask", { method: "POST", body: JSON.stringify({ question, signal_id: sig.id, history }) });
       setMsgs((m) => [...m, { who: "kiwi", text: a.answer }]);
     } catch (e) {
-      setMsgs((m) => [...m, { who: "kiwi", text: e instanceof Error ? e.message : "Kiwi couldn't answer.", err: true }]);
+      setMsgs((m) => [...m, { who: "kiwi", text: e instanceof Error ? e.message : "Vortex AI couldn't answer.", err: true }]);
     } finally { setBusy(false); }
   }
 
   return (
-    <section className="sd-chat" aria-label={`Discuss ${sig.coin} with Kiwi`}>
+    <section className="sd-chat" aria-label={`Discuss ${sig.coin} with Vortex AI`}>
       <div className="sd-msgs" aria-live="polite">
         {!msgs.length && (
           <>
@@ -102,7 +102,7 @@ function DeskChat({ sig }: { sig: Sig }) {
           </>
         )}
         {msgs.map((m, i) => <p key={i} className={`sd-msg is-${m.who}${m.err ? " is-err" : ""}`}>{m.text}</p>)}
-        {busy && <p className="sd-msg is-kiwi">Kiwi is reading the chart…</p>}
+        {busy && <p className="sd-msg is-kiwi">Vortex AI is reading the chart…</p>}
         <div ref={end} />
       </div>
       <form className="sd-in" onSubmit={(e) => { e.preventDefault(); void ask(q); }}>

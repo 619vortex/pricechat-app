@@ -122,7 +122,7 @@ function Hero() {
         <span className="pc-parallax">
           <span className="pc-idle-kiwi" style={{ display: "block", position: "relative" }}>
             <span className="site-hero-kiwi-shadow" aria-hidden />
-            <KiwiRig variant="hero" alt="Kiwi, the Price Chat mascot" eager />
+            <KiwiRig variant="hero" alt="The Price Chat mascot" eager />
           </span>
         </span>
       </div>
@@ -152,7 +152,7 @@ function HeroActions() {
     <div className="site-hero-actions">
       <a className="site-button" href={member ? "/passport" : "/join"}
          onClick={member ? undefined : (e) => { e.preventDefault(); openLogin(); }}>
-        {member ? "Your Kiwi Passport" : "Get your free Kiwi Passport"}
+        {member ? "Your Price Chat Passport" : "Get your free Price Chat Passport"}
       </a>
     </div>
   );
@@ -470,11 +470,11 @@ export interface VpnPublic { enabled: boolean; payments?: boolean; trial?: boole
 /** The offer point follows the live settings (audit UX-6): a price only while it can actually be paid. null = not loaded (no price either). */
 export function vpnOffer(v: VpnPublic | null): [string, string] {
   const trial = `${PLAN.trial_days}-day free trial`;
-  if (!v) return [trial, "No payment details needed. Free for Royal Kiwi and above."];
-  if (v.free) return ["Free for members", "Sign in with your Kiwi Passport and add a device. Nothing to pay."];
-  if (v.payments && v.billing) return [v.trial ? trial : "Paid plan", `${v.trial ? "Then " : ""}$${v.billing.price_usd} for ${v.billing.period_days} days, renewed by hand. Free for Royal Kiwi and above.`];
-  if (v.enabled && v.trial) return [trial, "No payment details needed. The paid plan isn't open yet. Free for Royal Kiwi and above."];
-  return ["Opening soon", "Kiwi VPN isn't open to new members yet. Free for Royal Kiwi and above."];
+  if (!v) return [trial, "No payment details needed. Free for Royal and above."];
+  if (v.free) return ["Free for members", "Sign in with your Price Chat Passport and add a device. Nothing to pay."];
+  if (v.payments && v.billing) return [v.trial ? trial : "Paid plan", `${v.trial ? "Then " : ""}$${v.billing.price_usd} for ${v.billing.period_days} days, renewed by hand. Free for Royal and above.`];
+  if (v.enabled && v.trial) return [trial, "No payment details needed. The paid plan isn't open yet. Free for Royal and above."];
+  return ["Opening soon", "Vortex VPN isn't open to new members yet. Free for Royal and above."];
 }
 
 /** A member perk, sold briefly next to the sign-up: Kiwi VPN's three selling points and a link to /vpn. */
@@ -491,12 +491,12 @@ function VpnPerk() {
       <aside className="site-vpnperk site-reveal" aria-labelledby="vpnperk-title">
         <div className="site-vpnperk-head">
           <p className="site-eyebrow">Member perk</p>
-          <h3 className="site-display" id="vpnperk-title"><span aria-hidden>🛡️ </span>Kiwi VPN</h3>
+          <h3 className="site-display" id="vpnperk-title"><span aria-hidden>🛡️ </span>Vortex VPN</h3>
         </div>
         <ul className="site-vpnperk-points">
           {points.map(([title, line]) => <li key={title}><b>{title}</b><span>{line}</span></li>)}
         </ul>
-        <a className="site-more site-link" href="/vpn">Get Kiwi VPN <span aria-hidden>→</span></a>
+        <a className="site-more site-link" href="/vpn">Get Vortex VPN <span aria-hidden>→</span></a>
       </aside>
     </div>
   );
@@ -587,7 +587,7 @@ function JoinCta({ signedIn }: { signedIn: boolean }) {
   return (
     <div className="site-wrap">
       <div className="site-joincta site-reveal">
-        <ol className="site-joincta-ladder" aria-label="Kiwi ranks, from The Egg to Mythic Kiwi">
+        <ol className="site-joincta-ladder" aria-label="Price Chat ranks, from The Egg to Mythic">
           {LADDER.map((r) => (
             <li key={r.key}>
               <RankKiwi art={r.art} rankKey={r.key} size={r.size} />
@@ -607,7 +607,7 @@ function JoinCta({ signedIn }: { signedIn: boolean }) {
         <div className="site-joincta-actions">
           <a className="site-button" href={signedIn ? "/passport" : "/website/join"}
              onClick={signedIn ? undefined : (e) => { e.preventDefault(); openLogin(); }}>
-            {signedIn ? "Your Kiwi Passport" : joinCta}
+            {signedIn ? "Your Price Chat Passport" : joinCta}
           </a>
           <a className="site-more site-link" href="/leaderboard">
             Leaderboard <span aria-hidden>→</span>

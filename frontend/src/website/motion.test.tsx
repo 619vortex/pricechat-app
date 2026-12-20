@@ -58,7 +58,7 @@ afterEach(() => {
 });
 
 const egg = { level: 1, key: "egg", name: "The Egg", min_xp: 0, description: "", art: { treatment: "egg", overlay: null, placeholder: null, slot: null } };
-const chick = { ...egg, level: 2, key: "chick", name: "Kiwi Chick", min_xp: 50, art: { ...egg.art, treatment: "chick" } };
+const chick = { ...egg, level: 2, key: "chick", name: "Newcomer", min_xp: 50, art: { ...egg.art, treatment: "chick" } };
 const home = { sections: {}, latest: [], trending: [], whats_it_worth: [], originals: [], price_board: [], categories: [],
                links: { telegram: null, x: null, youtube: null }, site_url: null };
 

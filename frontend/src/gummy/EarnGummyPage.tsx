@@ -22,15 +22,15 @@ const GUMMY: Who = {
   key: "gummy", name: "GUMMY", home: "PATIENT: GUMMY", cite: "GUMMY, bed 404", lifeTitle: "LIFE_SUPPORT.EXE", gameTitle: "GUMMY_LIFE_SUPPORT.EXE",
   sub: "A gummy bear on life support. His heartbeat is real trading on Solana: quiet market, sleepy bear.", note: "Fewer trades, deeper sleep.",
   quips: QUIPS, noSignal: NO_SIGNAL_QUIP, connecting: "Connecting to the ward…", noMarket: "No market reading right now. The nurses are on it.",
-  wristband: "Every GUMMY needs a wristband. Yours is a Kiwi Passport: free, takes a minute, works with Telegram.",
+  wristband: "Every GUMMY needs a wristband. Yours is a Price Chat Passport: free, takes a minute, works with Telegram.",
   title: "GUMMY on life support · Price Chat",
-  description: "GUMMY the gummy bear wakes up when real trading does. Live DEX figures for GUMMY on Solana, and how to earn GUMMY with a Kiwi Passport.",
+  description: "GUMMY the gummy bear wakes up when real trading does. Live DEX figures for GUMMY on Solana, and how to earn GUMMY with a Price Chat Passport.",
 };
 const BAKED: Who = {
   key: "baked", name: "BAKED", home: "RESIDENT: BAKED", cite: "BAKED, the couch", lifeTitle: "COUCH_CAM.EXE", gameTitle: "BAKED_BARELY_AWAKE.EXE",
   sub: "A gummy bear who has seen it all from one couch. His pulse is real trading on Solana: quiet market, perfect nap.", note: "Fewer trades, better nap.",
   quips: BAKED_QUIPS, noSignal: BAKED_NO_SIGNAL_QUIP, connecting: "Looking for the remote…", noMarket: "No market reading right now. He hasn't noticed.",
-  wristband: "One Kiwi Passport works for both bears: free, takes a minute, works with Telegram.",
+  wristband: "One Price Chat Passport works for both bears: free, takes a minute, works with Telegram.",
   title: "BAKED on the couch · Price Chat",
   description: "BAKED the green gummy bear: lazy, sarcastic and permanently chilled. Live DEX figures for BAKED on Solana, his Telegram game, and his weekly match with GUMMY.",
 };
@@ -277,7 +277,7 @@ function CaretakersWin({ c }: { c: Caretakers }) {
       {c.top.length > 0 ? (
         <ol className="gm-feed">{c.top.map((t) => (
           <li key={t.username}><a href={`/u/${encodeURIComponent(t.username)}`}>{t.username}</a>{t.title ? ` · ${t.title}` : ""} <b>{t.points}</b></li>))}</ol>
-      ) : <p className="gm-small">The board shows caretakers with a public Kiwi Passport. Nobody yet.</p>}
+      ) : <p className="gm-small">The board shows caretakers with a public Price Chat Passport. Nobody yet.</p>}
     </Win>
   );
 }
@@ -303,7 +303,7 @@ function PassportWin() {
     <Win id="gm-passport" title="PASSPORT.EXE" icon="🪪">
       <div className="gm-passport">
         <p>{w.wristband}</p>
-        <a className="gm-btn gm-btn--big" href="/join">🥝 Claim your Kiwi Passport</a>
+        <a className="gm-btn gm-btn--big" href="/join">🪪 Claim your Price Chat Passport</a>
       </div>
     </Win>
   );
@@ -311,15 +311,15 @@ function PassportWin() {
 
 /** The Kiwi ranks (backend/app/members/catalog.py RANKS). */
 export const KIWI_RANKS: [string, number][] = [
-  ["The Egg", 0], ["Kiwi Chick", 50], ["Kiwi", 150], ["Scout Kiwi", 400], ["Warrior Kiwi", 900],
-  ["Knight Kiwi", 1800], ["Royal Kiwi", 3500], ["Golden Kiwi", 6000], ["Kiwi Legend", 10000], ["Mythic Kiwi", 16000],
+  ["The Egg", 0], ["Newcomer", 50], ["Member", 150], ["Scout", 400], ["Warrior", 900],
+  ["Knight", 1800], ["Royal", 3500], ["Golden", 6000], ["Legend", 10000], ["Mythic", 16000],
 ];
 
 function EarnWin() {
   return (
     <Win id="gm-earn" title="EARN_GUMMY.EXE" icon="🍬">
-      <p className="gm-earn__lede"><b>Earn GUMMY through Kiwi progression.</b> Take part in Price Chat, earn XP, and your Kiwi climbs the ladder.</p>
-      <ol className="gm-ladder" aria-label="Kiwi ranks and the XP each needs">
+      <p className="gm-earn__lede"><b>Earn GUMMY as you level up.</b> Take part in Price Chat, earn XP, and you climb the ladder.</p>
+      <ol className="gm-ladder" aria-label="Price Chat ranks and the XP each needs">
         {KIWI_RANKS.map(([name, xp], i) => (
           <li key={name} className="gm-ladder__step">
             <span className="gm-ladder__lv" aria-hidden>{i + 1}</span>
@@ -356,7 +356,7 @@ export function EarnGummyView({ live, preview, wallet, baked }: { baked?: boolea
       {preview && <div className="gm-ribbon" role="note" data-testid="gm-preview-ribbon">{preview.label}</div>}
       {/* the way back into Price Chat, drawn as a Win98 taskbar so the ward keeps its own look */}
       <nav className="gm-taskbar" aria-label="Price Chat">
-        <a className="gm-taskbar__start" href="/">🥝 Price Chat</a>
+        <a className="gm-taskbar__start" href="/">Price Chat</a>
         <a href="/passport">Passport</a>
         <a href="/earn">Earn</a>
         <a href="/predictions">Predictions</a>
@@ -388,7 +388,7 @@ export function EarnGummyView({ live, preview, wallet, baked }: { baked?: boolea
           {links.dexscreener && <a href={links.dexscreener} target="_blank" rel="noopener noreferrer">DEX Screener</a>}
         </nav>
         <p>Market data, not advice.</p>
-        <p><a href="/">made with 🥝 by Price Chat</a></p>
+        <p><a href="/">made by Price Chat</a></p>
       </footer>
       {preview && m && (
         <fieldset className="gm-preview-ctl">

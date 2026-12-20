@@ -116,13 +116,13 @@ describe("GUMMY on /earn/gummy", () => {
     expect(quipFor("asleep", null, 0)).not.toContain("{n}");
   });
 
-  it("links the Kiwi Passport and shows the real rank ladder without promising amounts", () => {
+  it("links the Price Chat Passport and shows the real rank ladder without promising amounts", () => {
     render(<EarnGummyView live={live(state())} />);
-    expect(screen.getByRole("link", { name: /Claim your Kiwi Passport/ }).getAttribute("href")).toBe("/join");
+    expect(screen.getByRole("link", { name: /Claim your Price Chat Passport/ }).getAttribute("href")).toBe("/join");
     expect(screen.getByRole("link", { name: /See how to earn XP/ }).getAttribute("href")).toBe("/passport");
     expect(KIWI_RANKS[0]).toEqual(["The Egg", 0]);
-    expect(KIWI_RANKS[9]).toEqual(["Mythic Kiwi", 16000]);
-    expect(screen.getByText("Mythic Kiwi")).toBeTruthy();
+    expect(KIWI_RANKS[9]).toEqual(["Mythic", 16000]);
+    expect(screen.getByText("Mythic")).toBeTruthy();
     expect(screen.getByText("How much GUMMY each rank earns will be announced by the team.")).toBeTruthy();
     expect(screen.getByText("Market data, not advice.")).toBeTruthy();
   });

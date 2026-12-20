@@ -56,7 +56,7 @@ describe("GUMMY Welcome card", () => {
     serve({ "GET /api/members/gummy-welcome": [200, status()] });
     const { container } = render(<GummyWelcomeCard />);
     await settle();
-    expect(screen.getByText("Your Kiwi is waiting!")).toBeTruthy();
+    expect(screen.getByText("Your Passport is waiting!")).toBeTruthy();
     expect(container.querySelector(".gw-pill")!.textContent).toBe("+100 GUMMY");
     expect(container.querySelector("img.gw-kiwi")!.getAttribute("src")).toBe("/brand/kiwi.webp");
     expect(screen.getByText("Create my free Passport")).toBeTruthy();
@@ -209,7 +209,7 @@ describe("Join page banner (/join?offer=gummy)", () => {
     const { container } = await join("?via=telegram&offer=gummy&src=group", status());
     const banner = container.querySelector(".gw-join")!;
     expect(banner.textContent).toContain("+100 GUMMY");
-    expect(banner.textContent).toContain("Create your free Kiwi Passport and claim 100 real GUMMY tokens.");
+    expect(banner.textContent).toContain("Create your free Price Chat Passport and claim 100 real GUMMY tokens.");
     const panel = container.querySelector(".lg-panel")!;
     expect(banner.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(container.querySelector(".lg-social .site-provider")!.textContent!.trim()).toBe("Continue with Telegram");

@@ -49,7 +49,7 @@ describe("VPN admin: access, payments, customers and blocking", () => {
     expect(container.textContent).toMatch(/Payments.*Off · free/);
     fireEvent.click(screen.getByLabelText("VPN open"));
     await flush();
-    expect(seen[0]).toMatch(/Open Kiwi VPN\? Anyone with a Passport can use it for free/);
+    expect(seen[0]).toMatch(/Open Vortex VPN\? Anyone with a Passport can use it for free/);
     expect(calls.some((c) => c.startsWith("PUT"))).toBe(false);  // declined: nothing sent
   });
 
@@ -67,7 +67,7 @@ describe("VPN admin: access, payments, customers and blocking", () => {
     await flush();
     fireEvent.click(screen.getByLabelText("VPN open"));
     await flush();
-    expect(seen[0]).toMatch(/Open Kiwi VPN\? Price Chat community members \(a Passport linked to a Telegram account in the group\) can use it for free/);
+    expect(seen[0]).toMatch(/Open Vortex VPN\? Price Chat community members \(a Passport linked to a Telegram account in the group\) can use it for free/);
   });
 
   it("turns payments on after warning who loses access, and it applies at once", async () => {
@@ -500,14 +500,14 @@ describe("VPN admin: Telegram launch", () => {
   });
 
   it("warns when the monthly cap isn't set", async () => {
-    serve(() => [200, report({ mode: "live", cap: { monthly_cap_gb: 0, cap_set: false, warning: "Monthly data cap not set (Admin › Kiwi VPN): members have no limit. The bot shows 50 GB." } })]);
+    serve(() => [200, report({ mode: "live", cap: { monthly_cap_gb: 0, cap_set: false, warning: "Monthly data cap not set (Admin › Vortex VPN): members have no limit. The bot shows 50 GB." } })]);
     render(<TelegramLaunch />);
     await flush();
     expect(screen.getByRole("alert").textContent).toMatch(/cap not set/);
     expect(screen.getByText("Live · everyone")).toBeTruthy();
   });
 
-  it("is a tab on the Kiwi VPN page", async () => {
+  it("is a tab on the Vortex VPN page", async () => {
     serve((key) => (key.endsWith("/telegram") ? [200, report()] : [200, overview()]));
     render(<MemoryRouter><VpnAdminPage /></MemoryRouter>);
     await flush();

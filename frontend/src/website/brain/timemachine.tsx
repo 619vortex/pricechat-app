@@ -138,7 +138,7 @@ export function TimeMachine({ start, onClear }: { start: number | null; onClear:
         {!items.length && <p className="kb-empty">No published signals yet.</p>}
       </aside>
       <section className="kbp-panel kbtm-main">
-        {!sel ? <p className="kb-empty">Pick a signal to replay what the Kiwi saw and did, step by step.</p>
+        {!sel ? <p className="kb-empty">Pick a signal to replay what the bot saw and did, step by step.</p>
           : r.err ? <p className="kb-warn">{r.err}</p> : !cur ? <div className="kb-skel" style={{ height: 380 }} /> : <>
             <header className="kbp-ph"><h3>Replay · #{String(cur.signal.number).padStart(3, "0")} {cur.signal.coin} {cur.signal.side}</h3><span className="kb-src">{cur.source}</span></header>
             {cur.gap && <p className="kb-warn">{cur.gap}</p>}

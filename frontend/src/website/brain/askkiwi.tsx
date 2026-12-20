@@ -24,8 +24,8 @@ function ProposalCard({ p, onDone }: { p: Proposal; onDone: (msg: string) => voi
     setErr(null);
     try {
       if (p.kind === "config") {
-        const r = await post<{ version: number }>("/members/kiwi-brain/config", { config: p.config, note: `Ask Kiwi: ${p.summary}` }, "PUT");
-        onDone(`Saved as Kiwi config v${r.version}. You can roll it back in the Control room.`);
+        const r = await post<{ version: number }>("/members/kiwi-brain/config", { config: p.config, note: `Ask Vortex AI: ${p.summary}` }, "PUT");
+        onDone(`Saved as Bot config v${r.version}. You can roll it back in the Control room.`);
       } else {
         await post("/members/trading/settings", changes, "PUT");
         onDone("Risk limits updated (checked by the same validation as the settings page).");
@@ -62,14 +62,14 @@ export function AskKiwi({ open, onClose, onJump }: { open: boolean; onClose: () 
       const a = await post<Answer>("/members/kiwi-brain/ask", { question: text });
       setMsgs((m) => [...m, { who: "kiwi", text: a.answer, a }]);
     } catch (e) {
-      setMsgs((m) => [...m, { who: "kiwi", text: e instanceof Error ? e.message : "Kiwi couldn't answer.", err: true }]);
+      setMsgs((m) => [...m, { who: "kiwi", text: e instanceof Error ? e.message : "Vortex AI couldn't answer.", err: true }]);
     } finally {
       setBusy(false);
     }
   }
   return (
-    <aside className="kba" role="dialog" aria-label="Ask Kiwi">
-      <header className="kba-h"><img src={site.kiwi.src} alt="" width={30} height={25} /><b>ASK KIWI 🥝</b><span className="kb-src">answers only from your records</span>
+    <aside className="kba" role="dialog" aria-label="Ask Vortex AI">
+      <header className="kba-h"><img src={site.kiwi.src} alt="" width={30} height={25} /><b>ASK VORTEX AI</b><span className="kb-src">answers only from your records</span>
         <button className="kb-x" onClick={onClose} aria-label="Close">✕</button></header>
       <div className="kba-body">
         {!msgs.length && <div className="kba-sug">{SUGGEST.map((s) => <button key={s} onClick={() => void ask(s)}>{s}</button>)}</div>}
