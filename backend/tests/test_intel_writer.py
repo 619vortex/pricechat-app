@@ -33,6 +33,15 @@ def _v(head: str, body: str, comps: list[str] | None = None, cat: bool = True) -
     return WR.validate({"headline": head, "body": body}, NUMS, WORDS, comps or [], cat)[2]
 
 
+def test_the_dots_of_an_abbreviation_end_no_sentence() -> None:
+    """On 20 December a good text was refused because "U.S." alone "is not a sentence"."""
+    assert not any("not a sentence" in p for p in _v("U.S. crude jumped {chg} on {rday}", "The U.S. market was quiet elsewhere."))
+
+
+def test_a_refused_text_is_kept_as_a_person_reads_it() -> None:
+    assert WR.filled("{name} hits {chg}, highest since {since}", NUMS, WORDS) == "WTI crude hits 2.5%, highest since [since?]"
+
+
 def test_a_clean_text_passes() -> None:
     assert _v("{name} jumped {chg} on {rday}", "The move came in the hour after {catalyst}, and Brent did not follow.") == []
 

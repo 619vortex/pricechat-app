@@ -323,7 +323,7 @@ def meaning_problems(tpl: str, numbers: dict[str, Any], words: dict[str, str], b
     filled = PLACE.sub(text_of, tpl)
     figs = [k for k in PLACE.findall(tpl) if k in numbers and not FC.is_label(numbers[k])]
     post = measure_of(base_text) or next((m for m in (measure_of(str(numbers[k].get("label") or "")) for k in figs) if m), "")
-    sents = re.split(r"(?<=[.;])\s+", tpl)
+    sents = re.split(r"(?<=[.;])(?<!\b[A-Z]\.)\s+", tpl)  # "U.S. debt": an initial ends no sentence
     for sent in sents:
         for rx, means, instead in VERB_MEASURE:
             for m in rx.finditer(sent):
@@ -435,6 +435,11 @@ def validate(out: Any, numbers: dict[str, Any], words: dict[str, str], comps: li
     if len(filled_head) > MAX_HEADLINE:
         probs.append(f"headline {len(filled_head)} characters (limit {MAX_HEADLINE})")
     return head, tpl, probs
+
+
+def filled(tpl: str, numbers: dict[str, Any], words: dict[str, str]) -> str:
+    """A template as a person reads it; an id the facts don't hold stays visible as "[id?]"."""
+    return PLACE.sub(lambda m: str((numbers.get(m.group(1)) or {}).get("text") or words.get(m.group(1)) or f"[{m.group(1)}?]"), tpl)
 
 
 def comparison_problems(tpl: str, numbers: dict[str, Any]) -> list[str]:

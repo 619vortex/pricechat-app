@@ -1435,7 +1435,7 @@ def write_pass(db: Session, writer: Callable[[dict[str, Any]], Any] | None, *, c
         label = f"llm:{model}" if model else "llm"
         if probs:
             _stage(c, "create", (f"{label} refused: " + "; ".join(probs))[:280], now)
-            db.add(InvDraft(case_id=c.id, headline=str(out.get("headline") or "")[:300] if isinstance(out, dict) else "", body=tpl, x_text="",
+            db.add(InvDraft(case_id=c.id, headline=WR.filled(str(out.get("headline") or ""), numbers, words)[:300] if isinstance(out, dict) else "", body=WR.filled(tpl, numbers, words), x_text="",
                             writer=label, numbers=[], verified=False, problems=probs[:12], originality=0, band="", licence="blocked", blocked_by=[],
                             chart_png=None, chart_meta={"refused": True}, review="pending"))
             db.flush()
