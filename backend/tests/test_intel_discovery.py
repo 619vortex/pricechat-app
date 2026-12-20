@@ -50,7 +50,7 @@ def test_what_is_not_a_purchase_by_an_insider_is_left_out() -> None:
     assert find(form(price=0)) is None
     assert find(form(cik=300)) is None  # too small a company
     holder = "<isTenPercentOwner>1</isTenPercentOwner>"
-    assert find(form("BIG FUND LP", who=holder)) is None and "already holds over 10%" in find(form("BIG FUND LP", who=holder, shares=100_000))["text"]
+    assert find(form("BIG FUND LP", who=holder)) is None and find(form("BIG FUND LP", who=holder, shares=100_000))["text"].startswith("Big Fund buys $20.0 million more of Acme Holdings. It already held over 10%")
 
 
 def test_one_buyer_on_two_forms_is_added_up_and_three_buyers_are_a_run() -> None:
@@ -58,8 +58,19 @@ def test_one_buyer_on_two_forms_is_added_up_and_three_buyers_are_a_run() -> None
     f = find(form(shares=3_000), others=[{"cik": 100, "who": "Jane Doe", "usd": 600_000, "day": d}])
     assert "$1.2 million" in f["text"] and f["evidence"]["people"] == ["Jane Doe"]
     f = find(form(shares=1_000), others=[{"cik": 100, "who": w, "usd": 300_000, "day": d} for w in ("A B", "C D")])
-    assert f["text"] == "3 Acme Holdings insiders buy $800,000 of its shares within 14 days."
+    assert f["text"] == "Three Acme Holdings insiders buy $800,000 of its shares within 14 days."
     assert find(form(shares=1_000), others=[{"cik": 100, "who": w, "usd": 300_000, "day": d - timedelta(days=30)} for w in ("A B", "C D")]) is None
+
+
+def test_a_stake_belongs_to_the_one_who_has_it_not_to_the_first_name() -> None:
+    def person(name: str, pct: float) -> str:
+        return f"<reportingPersonInfo><reportingPersonName>{name}</reportingPersonName><percentOfClass>{pct}</percentOfClass></reportingPersonInfo>"
+
+    text = "<issuerCIK>0000000100</issuerCIK>" + person("Old Holder Limited", 0) + person("Cherry Investments S.a r.l.", 11.4) + person("Parent Corp", 11.4)
+    assert E.stake(text, FILED, UNI)["text"] == "Cherry Investments reports an 11.4% stake in Acme Holdings."
+    got = E.stake(text + "<fundsSource>shares issued under the Agreement and Plan of Merger</fundsSource>", FILED, UNI)
+    assert got["text"] == "Cherry Investments reports an 11.4% stake in Acme Holdings, received through a merger."
+    assert E.stake("<issuerCIK>0000000100</issuerCIK>" + person("X", 3), FILED, UNI) is None
 
 
 def q(vals: list[float], end: date = date(2026, 9, 30)) -> list[tuple[date, float]]:

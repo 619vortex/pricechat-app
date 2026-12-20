@@ -357,7 +357,8 @@ def run(kind: str, db: Session, settings: Any = None, *, ask: Any = None, make_f
                 h.update(fails=h["fails"] + 1, error=f"{type(e).__name__}: {e}"[:200])
                 log.warning("wire: %s failed: %s", lane, h["error"])
             h["seconds"] = round((_now() - t0).total_seconds(), 1)
-            h["due"] = (now + timedelta(seconds=min(every * (1 + h["fails"]), 6 * every) - 5)).isoformat()
+            wait = min(every * (1 + h["fails"]), 6 * every) if h["fails"] or lane != "companies" or not st.get("queue") else 60  # documents still waiting are read on the next pass
+            h["due"] = (now + timedelta(seconds=wait - 5)).isoformat()
         p["last"] = now.isoformat()
         st["venues"] = t["router"].status()
         row, _ = _setting(db, KEY[kind], now)

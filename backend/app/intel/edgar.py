@@ -156,7 +156,8 @@ IMPORTANCE = """
 This is a company's filing. importance: a takeover or sale above $10 billion 9, above $1 billion 8, a bankruptcy or past accounts withdrawn at a known company 8, a large company's chief
 executive leaving at once 7, results of a top-100 company 8, of a top-500 company 7, of a smaller one 6 when something is unusual and 4 when not, a large cyber attack 7, a large layoff or
 closure 7, a buyback or order above $1 billion 7, a planned change of another executive 4, a director elected 1, a loan, credit agreement, bond or share sale programme 2, a meeting, vote,
-bylaw or regular dividend 1. A company nobody outside its trade knows scores two less. Name the company as it calls itself. Give the amount when there is one."""
+bylaw or regular dividend 1, the approval or closing of a deal that was announced before one less than the deal itself. A company nobody outside its trade knows scores two less. Name the company as it calls itself. Give the amount when there is one. Say what an authority or partner is when its name
+alone would mean nothing to a reader ("Australia's foreign investment board", not its initials), and whether money is paid now or only promised. Results need a figure: sales or profit, with the change on a year earlier when the document gives it."""
 
 
 # --- insiders (Form 4) ----------------------------------------------------------------------------------------------------------------
@@ -172,7 +173,7 @@ def form4(text: str) -> dict[str, Any] | None:
     m = re.search(r"<ownershipDocument>.*?</ownershipDocument>", text, re.S)
     if not m:
         return None
-    x, buys, sells = m[0], [], []
+    x, buys, sells, held = m[0], [], [], None
     for t in re.findall(r"<nonDerivativeTransaction>.*?</nonDerivativeTransaction>", x, re.S):
         code = _v(t, "transactionCode")
         try:
@@ -181,12 +182,14 @@ def form4(text: str) -> dict[str, Any] | None:
             continue
         if code in ("P", "S") and n > 0 and p > 0:
             (buys if code == "P" else sells).append((d, n, n * p))
+        if code == "P" and re.fullmatch(r"[\d.]+", left := _v(t, "sharesOwnedFollowingTransaction")):
+            held = float(left)
     owners = []
     for o in re.findall(r"<reportingOwner>.*?</reportingOwner>", x, re.S):
         yes = lambda tag, o=o: _v(o, tag).lower() in ("1", "true")
         role = _title(_v(o, "officerTitle")) if yes("isOfficer") else "director" if yes("isDirector") else "holder" if yes("isTenPercentOwner") else "other"
         owners.append((_person(_v(o, "rptOwnerName")), role))
-    return {"cik": int(_v(x, "issuerCik") or 0), "ticker": _v(x, "issuerTradingSymbol").upper(), "issuer": _v(x, "issuerName"), "owners": owners, "plan": _v(x, "aff10b5One").lower() in ("1", "true"), "buys": buys, "sells": sells}
+    return {"cik": int(_v(x, "issuerCik") or 0), "ticker": _v(x, "issuerTradingSymbol").upper(), "issuer": _v(x, "issuerName"), "owners": owners, "plan": _v(x, "aff10b5One").lower() in ("1", "true"), "buys": buys, "sells": sells, "held": held}
 
 
 def _title(t: str) -> str:
@@ -209,6 +212,9 @@ def _person(n: str) -> str:
 BUY_ONE, BUY_MANY, MANY, SOLD, BUY_HOLDER = 1_000_000, 500_000, 3, 100_000_000, 10_000_000
 FUND = re.compile(r"\b(fund|credit opportunities|lending|bdc|income trust|municipal)\b", re.I)  # its manager buying its units is housekeeping
 WINDOW = 14  # days in which several insiders' purchases count as one story
+
+
+COUNT = {3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven", 8: "Eight", 9: "Nine"}
 
 
 def insider_series(cik: int) -> str:
@@ -242,7 +248,7 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
         long_ago = start is not None and (when - start).days >= 180
         rec = "" if not long_ago else f", the largest insider purchase there since {start:%B %Y}" if beyond and not run else f", the most since at least {start:%B %Y}"
         if run:
-            text = f"{len(people)} {name} insiders buy {usd_words(total)} of its shares within {WINDOW} days"
+            text = f"{COUNT.get(len(people), len(people))} {name} insiders buy {usd_words(total)} of its shares within {WINDOW} days"
         else:
             text = f"{name} {role} {who} buys {usd_words(usd)} of the company's shares"
         hist = sorted([*[(d.isoformat(), v) for d, v in history if when - timedelta(days=5 * 365) <= d < when], (when.isoformat(), amount)])
@@ -254,7 +260,9 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
         usd += sum(o["usd"] for o in others if o["who"] == who and 0 <= (when - o["day"]).days <= WINDOW)
         if usd < BUY_HOLDER:
             return None
-        return {**base, "key": f"insider:{f4['cik']}:{who}", "size": usd, "text": f"{who} buys {usd_words(usd)} more of {name}, where it already holds over 10%.",
+        firm = re.sub(r"(?i),?\s+(inc|corp|ltd|l\.?l\.?c|l\.?p)\.?$", "", who)
+        now = f", raising its stake to {f4['held'] / 1e6:.1f} million shares" if (f4.get("held") or 0) >= 1e6 and len(f4["owners"]) == 1 else ""
+        return {**base, "key": f"insider:{f4['cik']}:{who}", "size": usd, "text": f"{firm} buys {usd_words(usd)} more of {name}{now}. It already held over 10% of the company.",
                 "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": f["at"].isoformat()}, "evidence": {"usd": usd, "people": [who], "role": "holder", "place": place}}
     sold = sum(x[2] for x in f4["sells"])
     if sold >= SOLD and inside:
@@ -300,16 +308,19 @@ def past_purchases(fetch: Any, quarter: str) -> list[tuple[str, date, float]]:
 def stake(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]]) -> dict[str, Any] | None:
     issuer = int(_v(text, "issuerCIK") or _v(text, "issuerCik") or 0)
     place, tick, title = uni.get(issuer, (10**6, "", ""))
-    pct = [float(p) for p in re.findall(r"<percentOfClass>\s*([\d.]+)", text)]
-    who = re.search(r"<reportingPersonName>\s*([^<]+?)\s*<", text)
-    if place > MIDDLE or not pct or not who or not 5 <= max(pct) <= 100:
+    # every person in the filing has a share of their own: one that has just passed its shares on stands there with 0%
+    each = [(float(p[1]), w[1]) for b in re.findall(r"<reportingPersonInfo>.*?</reportingPersonInfo>", text, re.S)
+            if (p := re.search(r"<percentOfClass>\s*([\d.]+)", b)) and (w := re.search(r"<reportingPersonName>\s*([^<]+?)\s*<", b))]
+    pct = [p for p, _ in each]
+    if place > MIDDLE or not pct or not 5 <= max(pct) <= 100:
         return None
-    name, holder = company_name(title), html.unescape(who[1])
-    holder = re.sub(r"(?i)[,.]?\s+(limited|ltd|l\.?l?\.?p|llc|inc|corp(oration)?)\.?$", "", holder.title() if holder.isupper() else holder)
+    name, holder = company_name(title), html.unescape(next(w for p, w in each if p == max(pct)))
+    merger = re.search(r"(?i)agreement and plan of merger|merger agreement|merger consideration", _v(text, "fundsSource"))
+    holder = re.sub(r"(?i)[,.]?\s+(limited|ltd|l\.?l?\.?p|llc|inc|corp(oration)?|s\.?\s?[aà]\s?\.?r\.?\s?l|s\.a|n\.v|b\.v)\.?$", "", holder.title() if holder.isupper() else holder)
     at = f["at"] or accepted(text)
-    return {"key": f"stake:{issuer}:{holder[:40]}", "size": max(pct), "kind": "stake", "at": at, "fresh": True, "major": False, "flag": "", "text": f"{holder} reports {'an' if re.match(r"8|1[18](\D|$)", f"{max(pct):g}") else 'a'} {max(pct):g}% stake in {name}.",
+    return {"key": f"stake:{issuer}:{holder[:40]}", "size": max(pct), "kind": "stake", "at": at, "fresh": True, "major": False, "flag": "", "text": f"{holder} reports {'an' if re.match(r"8|1[18](\D|$)", f"{max(pct):g}") else 'a'} {max(pct):g}% stake in {name}{', received through a merger' if merger else ''}.",
             "sources": [f"{name} Schedule 13D, SEC"], "licences": ["sec_edgar"], "url": f["folder"] + f["accn"] + "-index.htm",
-            "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": at.isoformat()}, "evidence": {"percent": max(pct), "holder": holder, "place": place, "event": _v(text, "dateOfEvent")}}
+            "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": at.isoformat()}, "evidence": {"percent": max(pct), "holder": holder, "place": place, "event": _v(text, "dateOfEvent"), "merger": bool(merger)}}
 
 
 # --- a quarter against the company's own history ----------------------------------------------------------------------------------------
