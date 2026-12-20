@@ -223,7 +223,7 @@ def insider_series(cik: int) -> str:
 
 def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, Any]], history: list[tuple[date, float]], first_day: date | None, uni: dict[int, tuple[int, str, str]]) -> dict[str, Any] | None:
     """One purchase or a run of them as a find, or None. others: earlier purchases at the company in the window ({who, role, usd, day}); history: dollars bought
-    per day by its directors and officers, before this filing; first_day: where the history starts."""
+    per day by its directors and officers, before this filing; first_day: where this company's own record starts."""
     place, tick, title = uni.get(f4["cik"], (10**6, "", ""))
     if place > MIDDLE or not f4["owners"] or FUND.search(title):
         return None
@@ -245,7 +245,7 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
         before = [(d, v) for d, v in history if d < when - timedelta(days=WINDOW if run else 0)]
         beyond = next((d for d, v in sorted(before, reverse=True) if v >= amount), None)
         start = beyond or first_day
-        long_ago = start is not None and (when - start).days >= 180
+        long_ago = start is not None and (when - start).days >= (180 if beyond else 365)
         rec = "" if not long_ago else f", the largest insider purchase there since {start:%B %Y}" if beyond and not run else f", the most since at least {start:%B %Y}"
         if run:
             text = f"{COUNT.get(len(people), len(people))} {name} insiders buy {usd_words(total)} of its shares within {WINDOW} days"
@@ -277,8 +277,9 @@ def usd_words(v: float) -> str:
     return f"${v / 1e9:.1f} billion" if v >= 1e9 else f"${v / 1e6:.1f} million" if v >= 1e6 else f"${round(v, -3):,.0f}"
 
 
-def past_purchases(fetch: Any, quarter: str) -> list[tuple[str, date, float]]:
-    """[(series, day, dollars)] bought on the open market by directors and officers in one quarter ("2026q3"), from the SEC's data set."""
+def past_purchases(fetch: Any, quarter: str) -> tuple[list[tuple[str, date, float]], dict[int, date]]:
+    """[(series, day, dollars)] bought on the open market by directors and officers in one quarter ("2026q3"), from the SEC's data set, and the day of each
+    company's first insider form in it: before a company's insiders had to report, there is no record to compare with."""
     root = "datastandardsinnovation" if quarter >= "2026q2" else "structureddata"
     z = zipfile.ZipFile(io.BytesIO(fetch.bytes(f"https://www.sec.gov/files/{root}/data/insider-transactions-data-sets/{quarter}_form345.zip")))
 
@@ -287,7 +288,15 @@ def past_purchases(fetch: Any, quarter: str) -> list[tuple[str, date, float]]:
             head = fh.readline().decode().rstrip("\n\r").split("\t")
             for line in fh:
                 yield dict(zip(head, line.decode("utf-8", "replace").rstrip("\n\r").split("\t")))
-    subs = {r["ACCESSION_NUMBER"]: int(r["ISSUERCIK"]) for r in table("SUBMISSION.tsv") if r["DOCUMENT_TYPE"] == "4"}
+    subs, filed = {}, {}
+    for r in table("SUBMISSION.tsv"):
+        if r["DOCUMENT_TYPE"] == "4":
+            c = subs[r["ACCESSION_NUMBER"]] = int(r["ISSUERCIK"])
+            try:
+                d = datetime.strptime(r["FILING_DATE"], "%d-%b-%Y").date()
+            except ValueError:
+                continue
+            filed[c] = min(filed.get(c, d), d)
     who = {r["ACCESSION_NUMBER"] for r in table("REPORTINGOWNER.tsv") if re.search(r"Director|Officer", r["RPTOWNER_RELATIONSHIP"])}
     out: dict[tuple[int, date], float] = {}
     for r in table("NONDERIV_TRANS.tsv"):
@@ -299,7 +308,7 @@ def past_purchases(fetch: Any, quarter: str) -> list[tuple[str, date, float]]:
                 continue
             if 0 < v < 2e10 and date(2000, 1, 1) < d <= date.today():
                 out[(subs[a], d)] = out.get((subs[a], d), 0.0) + v
-    return [(insider_series(c), d, v) for (c, d), v in out.items()]
+    return [(insider_series(c), d, v) for (c, d), v in out.items()], filed
 
 
 # --- a new large holder (Schedule 13D) --------------------------------------------------------------------------------------------------

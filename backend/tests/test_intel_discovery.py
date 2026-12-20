@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -251,3 +252,22 @@ def test_a_trade_deal_or_a_takeover_is_market_news_and_a_fishing_quota_is_not():
     assert wire._market_words("EU and India sign free trade agreement liberalising over 96% of EU exports to India.")
     assert wire._market_words("European Commission approves Boston Scientific's acquisition of Penumbra, subject to conditions.")
     assert not wire._market_words("EU and UK agree 2027 fishing opportunities for EU fishers.")
+
+
+def test_the_record_starts_when_the_companys_own_insiders_began_to_report() -> None:
+    """Seaport Therapeutics, December 2026: newly listed, and its first purchases were called "the most since at least July 2021"."""
+    assert "since" not in find(form(), first=None)["text"]  # no earlier form at all
+    assert "since" not in find(form(), first=date(2026, 3, 18))["text"]  # foreign companies' directors report since March 2026
+    assert find(form(), first=date(2025, 6, 2))["text"].endswith("the most since at least June 2025.")
+
+
+def test_the_data_set_gives_each_companys_first_form_bought_or_not() -> None:
+    import io
+    import zipfile
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as z:
+        z.writestr("SUBMISSION.tsv", "ACCESSION_NUMBER\tFILING_DATE\tDOCUMENT_TYPE\tISSUERCIK\na\t10-AUG-2026\t4\t100\nb\t03-JUL-2026\t4\t100\nc\t05-JUL-2026\t4\t200\n")
+        z.writestr("REPORTINGOWNER.tsv", "ACCESSION_NUMBER\tRPTOWNER_RELATIONSHIP\na\tDirector\nb\tOfficer\nc\tDirector\n")
+        z.writestr("NONDERIV_TRANS.tsv", "ACCESSION_NUMBER\tTRANS_CODE\tTRANS_DATE\tTRANS_SHARES\tTRANS_PRICEPERSHARE\na\tP\t08-AUG-2026\t100\t50\nb\tS\t01-JUL-2026\t100\t50\nc\tA\t01-JUL-2026\t100\t0\n")
+    rows, filed = E.past_purchases(SimpleNamespace(bytes=lambda u: raw.getvalue()), "2026q3")
+    assert rows == [("ins:100", date(2026, 8, 8), 5000.0)] and filed == {100: date(2026, 7, 3), 200: date(2026, 7, 5)}

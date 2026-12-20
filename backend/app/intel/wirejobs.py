@@ -225,7 +225,7 @@ def _insiders(t: dict[str, Any], st: dict[str, Any], db: Session, now: datetime)
     uni = _universe(t)
     rows = _new(t, st, "4", now, lambda r: r["role"] in ("Issuer", "") and uni.get(r["cik"], (10**6,))[0] <= ED.MIDDLE)
     buys = [{**b, "day": _dt(b["day"]).date() if "T" in b["day"] else datetime.fromisoformat(b["day"]).date()} for b in st.get("buys") or []]
-    t0, first = _now(), min((d for d in [store.first_day(db, "ins:all")] if d), default=None)
+    t0, filed = _now(), st.get("first_filed") or {}
     for r in reversed(rows):  # as they were filed
         if (_now() - t0).total_seconds() > 400:
             return
@@ -235,7 +235,8 @@ def _insiders(t: dict[str, Any], st: dict[str, Any], db: Session, now: datetime)
         f4 = ED.form4(text)
         if f4 is None or r["at"] is None or now - r["at"] > LOOKBACK:
             continue
-        f = ED.insider_find(f4, r, [b for b in buys if b["cik"] == f4["cik"]], store.load(db, ED.insider_series(f4["cik"])) if f4["buys"] else [], first, uni)
+        f = ED.insider_find(f4, r, [b for b in buys if b["cik"] == f4["cik"]], store.load(db, ED.insider_series(f4["cik"])) if f4["buys"] else [],
+                            datetime.fromisoformat(d).date() if (d := filed.get(str(f4["cik"]))) else None, uni)
         usd = sum(x[2] for x in f4["buys"])
         if usd and f4["owners"]:
             buys.append({"cik": f4["cik"], "who": f4["owners"][0][0], "usd": usd, "day": max(x[0] for x in f4["buys"])})
@@ -275,6 +276,9 @@ def _insider_history(t: dict[str, Any], st: dict[str, Any], db: Session, now: da
     from app.growth import store
 
     uni, have = {ED.insider_series(c) for c, x in _universe(t).items() if x[0] <= ED.MIDDLE}, st.setdefault("quarters", [])
+    if "first_filed" not in st:  # read before the first filings were kept: once more
+        have.clear()
+    filed = st.setdefault("first_filed", {})
     y, q = now.year, (now.month + 2) // 3
     for _ in range(21):
         y, q = (y, q - 1) if q > 1 else (y - 1, 4)
@@ -282,10 +286,13 @@ def _insider_history(t: dict[str, Any], st: dict[str, Any], db: Session, now: da
         if name in have:
             continue
         try:
-            rows = ED.past_purchases(t["fetch"], name)
+            rows, firsts = ED.past_purchases(t["fetch"], name)
         except Exception as e:  # noqa: BLE001 - the newest quarter appears some weeks after its end
             log.info("wire: insider data %s: %s", name, type(e).__name__)
             continue
+        for c, d in firsts.items():
+            if ED.insider_series(c) in uni and d.isoformat() < filed.get(str(c), "9"):
+                filed[str(c)] = d.isoformat()
         by: dict[str, list[Any]] = {"ins:all": []}
         total: dict[Any, float] = {}
         for s, d, v in rows:
