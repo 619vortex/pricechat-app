@@ -128,7 +128,7 @@ def make_device(db: Session, token: str, now: datetime | None = None) -> tuple[i
     acct = db.get(VpnAccount, row.account_id)
     member = db.get(Member, row.member_id) if row.member_id is not None else None
     if acct is None or member is None or member.status != "active":
-        return 403, "This account can't use KiwiVPN.", None
+        return 403, "This account can't use Vortex VPN.", None
 
     def give_back() -> None:
         db.rollback()
@@ -141,7 +141,7 @@ def make_device(db: Session, token: str, now: datetime | None = None) -> tuple[i
         best = _recommended(db, acct)
         if best is None:
             give_back()
-            return 503, "No KiwiVPN location is online right now. Please try again in a few minutes.", None
+            return 503, "No Vortex VPN location is online right now. Please try again in a few minutes.", None
         server_id = best
     try:
         vpn.device_precheck(db, member, row.device_name, server_id, row.preview, "bot")
@@ -228,7 +228,7 @@ def _badge() -> str:
 def _page(nonce: str, title: str, body: str) -> str:
     return (f"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             f"<meta name=\"referrer\" content=\"no-referrer\"><meta name=\"robots\" content=\"noindex,nofollow\"><title>{html.escape(title)}</title>"
-            f"<style nonce=\"{nonce}\">{CSS}</style></head><body><main><div class=\"brand\"><img class=\"dot\" src=\"{_badge()}\" alt=\"\" width=\"36\" height=\"36\">KiwiVPN</div>{body}</main></body></html>")
+            f"<style nonce=\"{nonce}\">{CSS}</style></head><body><main><div class=\"brand\"><img class=\"dot\" src=\"{_badge()}\" alt=\"\" width=\"36\" height=\"36\">Vortex VPN</div>{body}</main></body></html>")
 
 
 def bot_link() -> str:
@@ -245,8 +245,8 @@ def bot_link() -> str:
 
 def expired_page(nonce: str, message: str = EXPIRED, bot: str | None = None) -> str:
     bot = bot or "https://t.me/cryptopricechatbot?start=vpn"
-    return _page(nonce, "KiwiVPN", f"<div class=\"card\"><h1>Link not available</h1><p>{html.escape(message)}</p>"
-                                    f"<a class=\"btn\" href=\"{html.escape(bot)}\">Open KiwiVPN in Telegram</a></div>")
+    return _page(nonce, "Vortex VPN", f"<div class=\"card\"><h1>Link not available</h1><p>{html.escape(message)}</p>"
+                                    f"<a class=\"btn\" href=\"{html.escape(bot)}\">Open Vortex VPN in Telegram</a></div>")
 
 
 def get_page(db: Session, token: str, nonce: str) -> tuple[int, str]:
@@ -273,7 +273,7 @@ def get_page(db: Session, token: str, nonce: str) -> tuple[int, str]:
             "<form method=\"post\"><button class=\"btn\" type=\"submit\">🔐 Get my config</button></form>"
             "<p class=\"muted\">The config is made when you press the button and is shown only once. This link works once and "
             "for 15 minutes.</p></div>")
-    return 200, _page(nonce, "KiwiVPN setup", body)
+    return 200, _page(nonce, "Vortex VPN setup", body)
 
 
 def post_page(db: Session, token: str, nonce: str) -> tuple[int, str]:
@@ -304,4 +304,4 @@ def post_page(db: Session, token: str, nonce: str) -> tuple[int, str]:
             f"<img class=\"qr\" alt=\"Your WireGuard config as a QR code\" width=\"300\" src=\"{qr}\">"
             f"<ol>{steps}</ol><p class=\"warn\">Shown once. It holds your private key: don't share it or screenshot it for anyone. "
             "Lost it? Remove the device in /vpn and set it up again.</p></div>")
-    return 201, _page(nonce, "KiwiVPN setup", body)
+    return 201, _page(nonce, "Vortex VPN setup", body)

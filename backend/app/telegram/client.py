@@ -21,6 +21,7 @@ from typing import Any
 
 import httpx
 
+from app import brand
 from app.telegram.errors import (
     TelegramAuthError,
     TelegramConflictError,
@@ -235,7 +236,7 @@ class TelegramBotClient:
         """An audio file (when the clip isn't OGG/Opus, so it can't be a voice message)."""
         import json as _json
 
-        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html), "title": "Kiwi Audio"}
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html), "title": brand.AI + " Audio"}
         if html:
             data["parse_mode"] = "HTML"
         if buttons:

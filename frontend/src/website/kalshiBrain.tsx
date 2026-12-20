@@ -147,11 +147,11 @@ export function BotBrain({ onState }: { onState?: (s: BotState) => void } = {}) 
   useEffect(() => { onState?.(reported); }, [reported, onState]);
   if (!a) {
     return (
-      <section className="arb-card kb" aria-label="Kiwi's Kalshi bot">
+      <section className="arb-card kb" aria-label="The Kalshi bot">
         <Core markets={0} hot={0} cycle={0} mode="idle" />
         <header className="kb-head">
           <span className="kb-mode is-offline">STANDBY</span>
-          <h2>Kiwi's Kalshi bot</h2>
+          <h2>The Kalshi bot</h2>
         </header>
         <p className="arb-muted kb-what">{err ?? "The bot hasn't reported here yet. Its scans, its reasoning and its trades show up the moment it does."}</p>
       </section>
@@ -163,11 +163,11 @@ export function BotBrain({ onState }: { onState?: (s: BotState) => void } = {}) 
   const c = a.counts;
   const closest = a.closest ?? [];
   return (
-    <section className={`arb-card kb is-${state}`} aria-label="Kiwi's Kalshi bot, live">
+    <section className={`arb-card kb is-${state}`} aria-label="The Kalshi bot, live">
       <Core markets={c?.markets ?? 0} hot={c?.over_one_dollar ?? 0} cycle={a.cycle} mode={state} />
       <header className="kb-head">
         <span className={`kb-mode is-${state}`}>{state === "stale" ? "STALE" : state === "live" ? "LIVE · REAL ORDERS" : state === "halted" ? "HALTED" : "PAPER"}</span>
-        <h2>Kiwi's Kalshi bot</h2>
+        <h2>The Kalshi bot</h2>
         <span className="kb-meta">cycle {a.cycle} · last report {utc(a.received_at)}{a.elapsed_s ? ` · took ${a.elapsed_s}s` : ""}
           {inst ? ` · pid ${inst.pid} since ${utc(inst.started_at_utc)}` : ""}</span>
       </header>

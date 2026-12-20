@@ -140,7 +140,7 @@ def test_keys_and_config_contents() -> None:
     assert keys.ipv6_for("10.66.0.1/16", "10.66.0.2", "") is None and keys.ipv6_for("10.66.0.1/16", "10.66.0.2", "junk") is None
     assert keys.ipv6_for("10.66.0.1/16", "10.66.1.2", "fd66:66::1/120") is None  # doesn't fit the v6 pool
     fn = keys.filename("Frankfurt 1", "My iPhone 15 Pro Max!!")
-    assert fn.startswith("kiwi-vpn-frankfurt-my-iphone") and fn.endswith(".conf") and len(fn) - 5 <= 32
+    assert fn.startswith("vortex-vpn-frankfurt-my-iphone") and fn.endswith(".conf") and len(fn) - 5 <= 32
 
 
 # --- member API -----------------------------------------------------------------------------------------------------
@@ -177,7 +177,7 @@ def test_create_device_returns_config_once_and_stores_public_key_only(client: Te
     assert r.status_code == 201
     body = r.json()
     cfg, dev = body["config"], body["device"]
-    assert body["filename"] == "kiwi-vpn-frankfurt-my-phone.conf"
+    assert body["filename"] == "vortex-vpn-frankfurt-my-phone.conf"
     assert dev["ip"] == "10.66.0.2" and dev["name"] == "My phone" and dev["last_handshake"] is None and dev["rx_bytes"] == 0
     priv = next(line.split(" = ", 1)[1] for line in cfg.splitlines() if line.startswith("PrivateKey"))
     assert f"PublicKey = {fake.server_key}" in cfg and "DNS = 1.1.1.1\n" in cfg and "Endpoint = 203.0.113.10:51820" in cfg
@@ -537,7 +537,7 @@ def test_vpn_command_private_only_and_sends_a_setup_link_never_the_config(client
     assert "deleted" in tg.sent[-1][2] and db.scalars(select(VpnDevice)).all() == []
     # an unlinked Telegram user / a member without access
     asyncio.run(bot.handle_command(db, tg, 777, 777, "/vpn"))
-    assert "Link your Kiwi Passport" in tg.sent[-1][2]
+    assert "Link your Price Chat Passport" in tg.sent[-1][2]
     low = member_at(db, "knight", "egg", paid=False)
     members.link_identity(db, low, "telegram", "555", "egg", None)
     db.commit()
@@ -679,7 +679,7 @@ async def test_owner_alerts_offline_recovered_and_nearly_full(db: Session, fake:
     for _ in range(3):  # two in a row: one message, however long it stays down
         await asyncio.to_thread(vpn.sync_all, db)
         await run()
-    assert len(tg.sent) == 1 and "Kiwi VPN server offline" in tg.sent[0]["text"] and "Frankfurt" in tg.sent[0]["text"]
+    assert len(tg.sent) == 1 and "Vortex VPN server offline" in tg.sent[0]["text"] and "Frankfurt" in tg.sent[0]["text"]
     fake.fail = False
     await asyncio.to_thread(vpn.sync_all, db)
     assert (await run())["vpn_recovered"] == 1 and "online again" in tg.sent[-1]["text"]

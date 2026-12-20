@@ -53,8 +53,8 @@ describe("Earn: the trading bot funnel", () => {
             "POST /api/members/trading-bot/hyperliquid/joined": { xp: 25, state: state({ flow: { hyperliquid: true, first_trade: false, has_wallet: false },
                                                                                      access: { ready: true, group: false, bot: false, group_url: "https://t.me/botpricechat" } }) } });
     const { container } = await render$();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/meet the kiwi trading bot/i);
-    expect(screen.getByLabelText("Done").textContent).toContain("✓ Kiwi Rank 3");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/meet the price chat trading bot/i);
+    expect(screen.getByLabelText("Done").textContent).toContain("✓ Price Chat Rank 3");
     expect(screen.queryByLabelText(/^Step 1:/)).toBeNull();  // done steps disappear
     const ref = screen.getByRole("link", { name: /open hyperliquid/i });
     expect(ref.getAttribute("href")).toBe("/api/r/site_trading_bot?src=web");
@@ -74,7 +74,7 @@ describe("Earn: the trading bot funnel", () => {
   it("sends a below-rank Kiwi to level up first", async () => {
     serve({ ...site, "GET /api/members/trading-bot": state({ rank: { current: rank(1), required: rank(3), ok: false, xp: 20, score: 20, score_needed: 300, remaining: 280, progress: 0.07 } }) });
     await render$();
-    expect(screen.getByRole("link", { name: /level up my kiwi/i }).getAttribute("href")).toBe("/passport");
+    expect(screen.getByRole("link", { name: /level up/i }).getAttribute("href")).toBe("/passport");
     expect(screen.queryByRole("link", { name: /open hyperliquid/i })).toBeNull();
   });
 
@@ -111,19 +111,19 @@ describe("Earn: the trading bot funnel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use Paper Trading" }));
     await flush(6);
     expect(calls).toContain("POST /api/members/trading/paper");
-    expect(screen.getByLabelText("Kiwi trading bot chat")).toBeTruthy();  // the terminal, in paper
+    expect(screen.getByLabelText("Price Chat trading bot chat")).toBeTruthy();  // the terminal, in paper
   });
 
   it("a connected trader gets Kiwi's chat, then their positions: no hero, no onboarding, no leaderboard or control panels", async () => {
     serve({ ...site, "GET /api/members/trading-bot": state({ flow: { hyperliquid: true, first_trade: true, has_wallet: true },
                                                             access: { ready: true, group: true, bot: true, group_url: null } }) });
     const { container } = await render$();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/kiwi trading bot/i);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/price chat trading bot/i);
     expect(container.textContent).not.toMatch(/unlock the private/i);
     expect(screen.queryByRole("list", { name: /progress/i })).toBeNull();
     expect(container.querySelector(".tb-step, .tb-journey, .tb-hero")).toBeNull();
     expect(screen.queryByLabelText("Leaderboard")).toBeNull();
-    const order = ["Kiwi trading bot chat", "My positions"].map((l) => screen.getByLabelText(l));
+    const order = ["Price Chat trading bot chat", "My positions"].map((l) => screen.getByLabelText(l));
     expect(order[0].compareDocumentPosition(order[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("link", { name: /open hyperliquid/i })).toBeNull();
   });

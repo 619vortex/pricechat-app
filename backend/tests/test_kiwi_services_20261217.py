@@ -124,12 +124,12 @@ def test_menu_photo_with_two_buttons_a_row_and_green_or_yellow(db: Session, svc_
     kind, chat, caption, kb, png = t.last
     assert kind == "photo" and chat == UID and png[:8] == b"\x89PNG\r\n\x1a\n"
     head, _, tail = caption.partition("\n\n🟡 <b>Upcoming</b>\n")
-    assert re.fullmatch(r"🥝 <b>Kiwi Services</b>\nFree for Price Chat members\. Your Telegram is your account\.\n\n🟢 <b>Available</b>\n"
-                        r"🛡️ <b>KiwiVPN</b>: private browsing · \d+ GB a month", head)
+    assert re.fullmatch(r"🌀 <b>Vortex AI Services</b>\nFree for Price Chat members\. Your Telegram is your account\.\n\n🟢 <b>Available</b>\n"
+                        r"🛡️ <b>Vortex VPN</b>: private browsing · \d+ GB a month", head)
     assert [ln.split("</b>")[0].split("<b>")[-1] for ln in tail.split("\n\n")[0].splitlines()] == [
         registry.BY_KEY[k].name for k in registry.TOOLS if k != "vpn"] and " a day" not in tail  # limits only for what works now
     assert tail.endswith("Tap a green one to start. Tap a yellow one to hear when it opens.")
-    assert kb_texts(t.last) == [["🟢 KiwiVPN", "🟡 AI Assistant"], ["🟡 Deep Research", "🟡 Stock Analysis"], ["🟡 Company Research", "🟡 Images"],
+    assert kb_texts(t.last) == [["🟢 Vortex VPN", "🟡 AI Assistant"], ["🟡 Deep Research", "🟡 Stock Analysis"], ["🟡 Company Research", "🟡 Images"],
                                 ["🟡 Video", "🟡 Audio"], ["🟡 Transcribe", "🟡 Documents"], ["📖 Examples and limits", "👤 My Account"]]
     assert all(len(b["callback_data"].encode()) <= 64 for row in kb for b in row)
     run(bot.handle_command(db, t, UID, UID, "/start services_promo"))
@@ -160,9 +160,9 @@ def test_coming_soon_cards_and_notify_toggle(db: Session, svc_live: None) -> Non
     t = KTG()
     s = stap(db, t, UID, "svc:o:ai")
     assert s[0] == "photo_edit" and s[2].startswith("🧠 <b>AI Assistant</b> · 🟡 Upcoming\nAsk anything in plain words")
-    assert kb_texts(s) == [["🔔 Notify me"], ["‹ Kiwi Services"]]
+    assert kb_texts(s) == [["🔔 Notify me"], ["‹ Vortex AI Services"]]
     s = stap(db, t, UID, "svc:o:sec")
-    assert "· 🟡 Upcoming" in s[2] and "next Kiwi service to open" in s[2]
+    assert "· 🟡 Upcoming" in s[2] and "next Vortex AI service to open" in s[2]
     s = stap(db, t, UID, "svc:n:ai")
     assert t.toasts[-1] == ktg.NOTIFY_ON and kb_texts(s)[0] == ["🔕 Stop the alert"] and "one message when it opens" in s[2]
     assert db.scalar(select(func.count()).select_from(KiwiNotify)) == 1
@@ -172,7 +172,7 @@ def test_coming_soon_cards_and_notify_toggle(db: Session, svc_live: None) -> Non
     stap(db, t, UID, "svc:n:images")
     assert sorted(db.scalars(select(KiwiNotify.service))) == ["ai", "images"]
     s = stap(db, t, UID, "svc:menu")
-    assert s[0] == "photo_edit" and s[2].startswith("🥝 <b>Kiwi Services</b>")
+    assert s[0] == "photo_edit" and s[2].startswith("🌀 <b>Vortex AI Services</b>")
     for key in registry.TOOLS[1:]:
         assert "free" not in stap(db, t, UID, f"svc:o:{key}")[2].lower()
 
@@ -184,7 +184,7 @@ def test_kiwivpn_opens_the_dashboard_with_a_way_back(db: Session, svc_live: None
     stap(db, t, UID, "svc:o:vpn")
     assert t.deleted == [5]  # the menu message makes way for the dashboard
     kind, _, text, kb = t.last[:4]
-    assert kind == "msg" and text.startswith("🥝 <b>KiwiVPN</b> · ✅ Active") and kb[-1] == [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
+    assert kind == "msg" and text.startswith("🛡️ <b>Vortex VPN</b> · ✅ Active") and kb[-1] == [{"text": "‹ Vortex AI Services", "callback_data": "svc:menu"}]
     assert ("click", "services") in {(e.kind, e.src) for e in db.scalars(select(VpnTgEvent))}
     stap(db, t, UID, "svc:menu", photo=False)  # back from a text message: a new photo menu replaces it
     assert t.last[0] == "photo" and t.deleted == [5, 5]
@@ -201,8 +201,8 @@ def test_account_activate_in_one_tap_with_the_group_check(db: Session, svc_live:
     assert "for Price Chat members" in s[2] and vtg.member_of(db, UID) is None
     t.members[UID] = "member"
     s = stap(db, t, UID, "svc:act")
-    assert t.toasts[-1] == "✅ Your Kiwi account is ready"
-    assert s[2].startswith("👤 <b>My Account</b>\nKiwi Passport · linked to this Telegram\nPlan: Member")
+    assert t.toasts[-1] == "✅ Your account is ready"
+    assert s[2].startswith("👤 <b>My Account</b>\nPrice Chat Passport · linked to this Telegram\nPlan: Member")
     assert "🟡 More services: upcoming" in s[2] and "opens soon" not in s[2] and "🕘 Last 7 days: no use yet" in s[2]
     stap(db, t, UID, "svc:act")  # again: the same Passport, one registration
     assert db.scalar(select(func.count()).select_from(KiwiEvent).where(KiwiEvent.kind == "registered")) == 1
@@ -220,12 +220,12 @@ def test_account_shows_vpn_use_days_alerts_and_history(db: Session, svc_live: No
     db.commit()
     stap(db, t, UID, "svc:n:sec")
     s = stap(db, t, UID, "svc:acct")
-    assert "🛡️ KiwiVPN: 0.0 of 50 GB this month" in s[2] and "🕘 Last 7 days: 3 VPN days" in s[2]
+    assert "🛡️ Vortex VPN: 0.0 of 50 GB this month" in s[2] and "🕘 Last 7 days: 3 VPN days" in s[2]
     assert "🔔 Alerts on: Company Research" in s[2]
     h = stap(db, t, UID, "svc:hist")
     lines = h[2].split("\n")
     assert lines[0] == "🕘 <b>Usage history</b> · last 7 days" and len(lines) == 9
-    assert lines[1].endswith("· 🛡️ KiwiVPN") and lines[3].endswith("· —") and kb_texts(h) == [["‹ My Account"]]
+    assert lines[1].endswith("· 🛡️ Vortex VPN") and lines[3].endswith("· —") and kb_texts(h) == [["‹ My Account"]]
 
 
 # --- the ledger, allowances and costs -----------------------------------------------------------------------------------------
@@ -304,8 +304,8 @@ def test_limit_screen_and_kiwi_plus_interest(db: Session, svc_live: None) -> Non
     title, sub, caption, kb = ktg.limit_screen(db, "ai", ledger.check(db, m, "ai", 1, now), now)
     assert (title, sub) == ("See you tomorrow", "Daily allowance used")
     assert caption == ("🧠 That's all your AI messages for today (10 of 10 used).\nThey're back at 00:00 UTC (in 6 h).\n"
-                       "Kiwi Plus with higher limits is coming. Want to hear first?")
-    assert kb[0][0] == {"text": "✨ Tell me about Kiwi Plus", "callback_data": "svc:plus"}
+                       "Vortex AI Plus with higher limits is coming. Want to hear first?")
+    assert kb[0][0] == {"text": "✨ Tell me about Vortex AI Plus", "callback_data": "svc:plus"}
     t = KTG()
     n = len(t.out)
     run(ktg.handle_callback(db, t, scq(UID, "svc:plus")))
@@ -366,9 +366,9 @@ def test_promo_rotates_vpn_and_services_rests_on_sunday_and_never_repeats(db: Se
     assert slots == ["vpn", "services"] * 6  # eight variants per slot since step 2: no skipped day (60 days: test_kiwi_promo_20261217.py)
     captions = [x[2] for x in t.out if x[0] == "photo"]
     assert len(captions) == len(set(captions)) == 12  # never the same caption within 14 days
-    svc = next(x for x in t.out if x[0] == "photo" and "Kiwi Services" in x[2])
-    assert svc[3] == [[{"text": "🥝 Explore Services", "url": "https://t.me/cryptopricechatbot?start=services_promo"}]]
-    assert "KiwiVPN is open now" in captions[1] and "free" not in " ".join(captions).lower()
+    svc = next(x for x in t.out if x[0] == "photo" and "Vortex AI Services" in x[2])
+    assert svc[3] == [[{"text": "🌀 Explore Services", "url": "https://t.me/cryptopricechatbot?start=services_promo"}]]
+    assert "Vortex VPN is open now" in captions[1] and "free" not in " ".join(captions).lower()
     assert db.scalar(select(func.count()).select_from(KiwiEvent).where(KiwiEvent.kind == "promo_post")) == 12
 
 
@@ -385,7 +385,7 @@ def test_promo_numbers_are_kiwi_numbers_or_none(db: Session, svc_live: None, fak
     assert promo.kiwi_numbers(db) == [("2", "members registered")]  # nobody used anything today: no "0 used"
     ledger.consume(db, a, "ai", 1, "message")
     db.commit()
-    assert promo.kiwi_numbers(db) == [("2", "members registered"), ("1", "used Kiwi today")]
+    assert promo.kiwi_numbers(db) == [("2", "members registered"), ("1", "used Vortex AI today")]
     monkeypatch.setattr(get_settings(), "vpn_promo_min_users", 5, raising=False)
     assert promo.kiwi_numbers(db) == []
     out = run(promo.run(db, t, MON + dt.timedelta(days=1)))
@@ -408,8 +408,8 @@ def test_cards_use_the_canonical_mascot() -> None:
     if canonical.exists():
         assert hashlib.sha256(cards.MASCOT.read_bytes()).digest() == hashlib.sha256(canonical.read_bytes()).digest()
     assert cards.GREEN == "#00e58f"
-    png = cards.screen_card("Kiwi Services", "One account · Price Chat members")
-    assert png[:8] == b"\x89PNG\r\n\x1a\n" and cards.screen_card("Kiwi Services", "One account · Price Chat members") is png  # cached
+    png = cards.screen_card("Vortex AI Services", "One account · Price Chat members")
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and cards.screen_card("Vortex AI Services", "One account · Price Chat members") is png  # cached
 
 
 # --- the bot's menus ---------------------------------------------------------------------------------------------------------
@@ -421,7 +421,7 @@ def test_bot_menu_and_welcome(db: Session, svc_live: None) -> None:
     assert cmds[-3:] == ["services", "vpn", "help"] and len(menu) == 12 and "leaderboard" not in cmds  # owner 12-17: both in the menu
     t = KTG()
     run(bot.handle_command(db, t, UID, UID, "/start"))
-    assert [b["text"] for b in t.last[3][-1]] == ["🥝 Get VPN", "🥝 Kiwi Services"]
+    assert [b["text"] for b in t.last[3][-1]] == ["🛡️ Get VPN", "🌀 Vortex AI Services"]
 
 
 # --- Admin --------------------------------------------------------------------------------------------------------------------

@@ -253,11 +253,11 @@ describe("System and Overview: one page each (stage 5)", () => {
     expect(rows["X: dry run / live"]).toBe("LIVE");
     expect(rows["Telegram trading: mainnet"]).toBe("ON");
     expect(rows["Brand Manager: emergency stop"]).toBe("off");
-    expect(rows["Kiwi VPN: payments"]).toBe("off");
+    expect(rows["Vortex VPN: payments"]).toBe("off");
     expect(rows["News Desk emergency stop and market-data pause"]).toBe("in Terminal");
     expect([...list.querySelectorAll("a")].find((a) => a.textContent === "Price Chat Terminal")!.getAttribute("href")).toBe("/terminal");
     expect((container.querySelector("#panel-settings") as HTMLDetailsElement).open).toBe(true);
-    expect(screen.getByLabelText("Kiwi VPN").textContent).toContain("Devices / members7 / 5");
+    expect(screen.getByLabelText("Vortex VPN").textContent).toContain("Devices / members7 / 5");
   });
 
   it("opens API keys, Activity and Kalshi from their old addresses", async () => {

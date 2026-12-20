@@ -76,7 +76,7 @@ function SettingsForm({ initial, onSaved }: { initial: Settings; onSaved: () => 
       {bool("auto_verify", "Check Hyperliquid automatically", "Read referral and deposit records as soon as a wallet is verified.")}
       {bool("manual_approval", "Every application needs my approval", "Off: applications with everything verified are approved automatically. Anything unverified always waits for you.")}
       <div className="tba-grid">
-        {num("min_rank_level", "Minimum Kiwi rank")}
+        {num("min_rank_level", "Minimum Price Chat rank")}
         {num("min_deposit_usd", "Minimum deposit (USD)", "Counted from Hyperliquid deposit records only")}
         <label className="tba-field"><span>Referral codes (comma-separated; first is shown)</span><input value={v.referral_code} onChange={(e) => set("referral_code", e.target.value)} /></label>
         <label className="tba-field"><span>Referral link</span><input value={v.referral_url} onChange={(e) => set("referral_url", e.target.value)} /></label>
@@ -118,7 +118,7 @@ function AppCard({ a, onChange }: { a: App; onChange: (items: App[]) => void }) 
     <Card title={<span>{a.member.username} <Badge tone={TONE[a.status] ?? "neutral"}>{a.status.replace("_", " ")}</Badge> {a.manual_review && <Badge tone="warn">manual review</Badge>}</span>}
           actions={<span className="muted small">applied {relativeTime(a.created_at)}</span>}>
       <dl className="tba-evidence">
-        <div><dt>Kiwi rank at applying</dt><dd>Rank {a.rank_level} · {a.xp.toLocaleString()} XP</dd></div>
+        <div><dt>Price Chat rank at applying</dt><dd>Rank {a.rank_level} · {a.xp.toLocaleString()} XP</dd></div>
         <div><dt>Wallet (signature-verified)</dt><dd><a href={`https://app.hyperliquid.xyz/explorer/address/${a.wallet}`} target="_blank" rel="noopener noreferrer">{a.wallet}</a></dd></div>
         <div><dt>Referral</dt><dd><Badge tone={TONE[a.referral]}>{a.referral}</Badge></dd></div>
         <div><dt>Deposit</dt><dd><Badge tone={TONE[a.deposit]}>{a.deposit}</Badge> ${a.deposit_usd.toLocaleString()} in bridge deposits</dd></div>

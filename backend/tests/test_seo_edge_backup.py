@@ -56,7 +56,7 @@ def test_link_previews_show_what_the_page_shows(client: TestClient, db: Session)
     from app.members import service as members
 
     html = client.get("/api/website/seo/og/vpn").text
-    assert "<title>Kiwi VPN · Price Chat" in html and 'property="og:image"' in html and "/vpn" in html
+    assert "<title>Vortex VPN · Price Chat" in html and 'property="og:image"' in html and "/vpn" in html
     private = members.create_member(db)
     private.username, private.username_key, private.public_profile = "secret_kiwi", "secret_kiwi", False
     db.commit()
@@ -64,9 +64,9 @@ def test_link_previews_show_what_the_page_shows(client: TestClient, db: Session)
     assert "secret_kiwi" not in p and "Everything has a price" in p and 'content="noindex"' in p  # a private profile gets the site preview
     private.public_profile = True
     db.commit()
-    assert "secret_kiwi · Kiwi Passport · Price Chat" in client.get("/api/website/seo/og/u/secret_kiwi").text
+    assert "secret_kiwi · Price Chat Passport · Price Chat" in client.get("/api/website/seo/og/u/secret_kiwi").text
     earn = client.get("/api/website/seo/og/earn").text
-    assert "Kiwi Trading Bot" in earn and "summary_large_image" in earn
+    assert "Price Chat Trading Bot" in earn and "summary_large_image" in earn
     assert "<script" not in client.get("/api/website/seo/og/u/%3Cscript%3E").text  # names are escaped
 
 

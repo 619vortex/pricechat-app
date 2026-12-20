@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.db.singleton import get_or_create
 from app.db.base import utcnow
 from app.members import xp as ledger
@@ -28,19 +29,19 @@ from app.models.rewards import BeginnerContent, RankReward, RewardAudit, RewardC
 from app.security.secrets import protect, unprotect
 
 REWARDS: list[dict[str, Any]] = [
-    dict(rank_key="egg", kind="none", title="Your Kiwi journey starts here",
-         description="Hatch your Kiwi to unlock your first exclusive content."),
+    dict(rank_key="egg", kind="none", title="Your Price Chat journey starts here",
+         description="Reach Newcomer to unlock your first exclusive content."),
     dict(rank_key="chick", kind="content", title="BEGINNER CONTENT",
-         description="Exclusive beginner lessons from Price Chat: videos and guides, only for Kiwi Chicks and above."),
+         description="Exclusive beginner lessons from Price Chat: videos and guides, only for Newcomers and above."),
     dict(rank_key="kiwi", kind="profile", title="PROFILE CUSTOMIZATION",
          description="Choose your Passport display name and a Passport frame colour."),
-    dict(rank_key="scout", kind="earn", title="UNLOCK EARN — Your Kiwi Trading Bot",
-         description="Earn opens: the Kiwi trading bot onboarding and connecting your Hyperliquid API wallet. Paper trading first; "
+    dict(rank_key="scout", kind="earn", title="UNLOCK EARN — Your Price Chat Trading Bot",
+         description="Earn opens: the Price Chat trading bot onboarding and connecting your Hyperliquid API wallet. Paper trading first; "
                      "live trading keeps every existing safeguard."),
-    dict(rank_key="warrior", kind="arena", title="VORTEX REALM",
+    dict(rank_key="warrior", kind="arena", title=brand.REALM.upper(),
          description="A 3D fantasy RPG in your browser: create a hero, fight monsters, take on quests and collect loot. Play it in your Passport."),
     dict(rank_key="knight", kind="trading_credit", title="$10 HYPERLIQUID TRADING REWARD",
-         description="A one-time trading reward for Knight Kiwis with a verified Hyperliquid account. Reviewed by the Price Chat team."),
+         description="A one-time trading reward for Knight members with a verified Hyperliquid account. Reviewed by the Price Chat team."),
     dict(rank_key="royal", kind="vip", title="WHATSAPP VIP COMMUNITY",
          description="Request access to the private Price Chat WhatsApp VIP group: stocks, commodities and financial markets."),
     dict(rank_key="golden", kind="tba", title="Exclusive reward — To Be Announced", description=""),
@@ -52,7 +53,7 @@ CLAIMABLE = {"knight", "royal"}
 NO_REWARD = {"none", "tba"}  # Egg (a teaser) and the ranks whose reward isn't announced: nothing to unlock
 # shown on the Earn rank's card while the trading bot's own rule (tradingbot min_rank_level) already lets lower ranks in
 EARN_OPEN = ("EARN — Open to every member",
-             "The Kiwi trading bot is already free for every Kiwi Passport member, at any rank: onboarding, paper trading and "
+             "The Price Chat trading bot is already free for every Price Chat Passport member, at any rank: onboarding, paper trading and "
              "connecting your Hyperliquid API wallet.")
 
 ACCENTS = ("green", "gold", "ice", "ember", "violet")

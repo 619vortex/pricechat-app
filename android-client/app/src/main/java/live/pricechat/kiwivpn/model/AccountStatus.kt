@@ -25,8 +25,8 @@ fun accountStatus(account: Account?): AccountStatus {
             if (offer) AccountStatus(StatusKind.NEEDS_TRIAL, "Free ${account.trial.days}-day trial available", "One per account.", false, true)
             else AccountStatus(StatusKind.EXPIRED, "No active plan", account.reason, false, false)
         "expired" -> AccountStatus(StatusKind.EXPIRED, "Plan ended", account.reason, false, false)
-        "closed" -> AccountStatus(StatusKind.CLOSED, "Kiwi VPN is unavailable", account.reason, false, false)
-        "blocked" -> AccountStatus(StatusKind.BLOCKED, "This account can't use Kiwi VPN", account.reason, false, false)
+        "closed" -> AccountStatus(StatusKind.CLOSED, "Vortex VPN is unavailable", account.reason, false, false)
+        "blocked" -> AccountStatus(StatusKind.BLOCKED, "This account can't use Vortex VPN", account.reason, false, false)
         // A kind this version doesn't know: follow the server's own yes or no, and say what it said.
         else -> AccountStatus(if (account.eligible) StatusKind.UNLIMITED else StatusKind.UNAVAILABLE, if (account.eligible) "Active" else "Not available", account.reason, account.eligible, offer)
     }

@@ -297,7 +297,7 @@ def _vpn_servers_month(db: Session) -> dict[str, Any]:
 
     c = ledger.costs(db)
     if c["vpn_server_usd_month"] is not None:
-        return {"usd": round(c["vpn_server_usd_month"], 2), "source": "your figure (Kiwi Services settings)", "default": False, "items": []}
+        return {"usd": round(c["vpn_server_usd_month"], 2), "source": "your figure (Vortex AI Services settings)", "default": False, "items": []}
     rows = list(db.execute(select(FinCost.vendor, FinCost.amount, FinCost.currency).where(
         FinCost.category == "vpn_servers", FinCost.status == "active", FinCost.cadence == "monthly", FinCost.amount.is_not(None))))
     usd = [(v, float(a)) for v, a, cur in rows if cur in ("USD", "USDT")]

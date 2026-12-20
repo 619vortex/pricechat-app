@@ -64,7 +64,7 @@ def ensure_catalog(db: Session) -> None:
                           xp=r["xp"], daily_cap=r["daily_cap"], max_per_member=1 if r["event_type"] == "predictions.first_call" else None,
                           min_member_age_hours=rules.MIN_MEMBER_AGE_HOURS, enabled=True, verification_source=rules.SOURCE,
                           availability="available", category=rules.CATEGORY,
-                          availability_note="Predictor XP: never counts towards the Kiwi rank or any reward with money value."))
+                          availability_note="Predictor XP: never counts towards the Price Chat rank or any reward with money value."))
     # a rule someone moved to another category in the dashboard is put back: prediction XP must never reach the rank
     for rule in db.scalars(select(XPRule).where(XPRule.event_type.like("predictions.%"), XPRule.category != rules.CATEGORY)):
         rule.category = rules.CATEGORY

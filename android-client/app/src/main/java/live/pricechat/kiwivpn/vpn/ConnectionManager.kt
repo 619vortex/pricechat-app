@@ -193,7 +193,7 @@ class ConnectionManager(
                 return
             }
             memory.setWanted(null)
-            _state.value = ConnectionState.Failed("The connection ended while the app wasn't running. Traffic is no longer going through Kiwi VPN.", wanted)
+            _state.value = ConnectionState.Failed("The connection ended while the app wasn't running. Traffic is no longer going through Vortex VPN.", wanted)
             Diag.event("found_lost_tunnel")
         }
     }
@@ -383,7 +383,7 @@ class ConnectionManager(
             }
             job?.cancel()
             memory.setWanted(null)
-            _state.value = ConnectionState.Failed("Android stopped the connection, or another VPN started. Traffic is no longer going through Kiwi VPN.", server)
+            _state.value = ConnectionState.Failed("Android stopped the connection, or another VPN started. Traffic is no longer going through Vortex VPN.", server)
             Diag.event("tunnel_stopped_from_outside")
         }
     }

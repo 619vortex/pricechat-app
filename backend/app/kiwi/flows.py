@@ -60,8 +60,8 @@ ACTIONS = {"ai": "typing", "sec": "typing", "images": "upload_photo", "audio": "
            "transcribe": "typing", "research": "typing", "video": "upload_video"}
 UNIT = {"ai": "message", "sec": "report", "images": "picture", "audio": "clip", "docs": "document", "stocks": "analysis",
         "transcribe": "transcript", "research": "answer", "video": "video"}
-MENU_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
-RESULT_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:m"}]  # under a result: a new menu card, the result stays
+MENU_BACK = [{"text": "‹ Vortex AI Services", "callback_data": "svc:menu"}]
+RESULT_BACK = [{"text": "‹ Vortex AI Services", "callback_data": "svc:m"}]  # under a result: a new menu card, the result stays
 NEW_CHAT = {"text": "🆕 New chat", "callback_data": "svc:new:ai"}
 NEW_DOC = {"text": "📄 New document", "callback_data": "svc:new:docs"}
 NEW_RESEARCH = {"text": "🔎 New question", "callback_data": "svc:new:research"}
@@ -110,7 +110,7 @@ INTRO = {
 }
 EXAMPLES: dict[str, tuple[str, ...]] = {
     "ai": ("Explain the Bitcoin halving in simple words", "Write a friendly reminder to a client who hasn't paid"),
-    "images": ("A kiwi bird surfing at sunset, watercolor", "A cozy cabin in snowy mountains at night, digital art"),
+    "images": ("A lighthouse at dawn, watercolour", "A cozy cabin in snowy mountains at night, digital art"),
     "audio": ("Good morning! Here's a quick reminder: the team call starts at ten.",),
     "research": ("What does research say about coffee and sleep?", "How do proof of work and proof of stake differ?"),
     "video": ("A red fox walking through fresh snow in a pine forest", "Waves rolling onto a beach at sunset, seen from above"),
@@ -521,7 +521,7 @@ async def _entry(db: Session, client: Any, chat_id: int, uid: int) -> tuple[Sess
     member = vpn_tg.member_of(db, uid)
     if member is None:
         leave(uid)
-        await client.send_message(chat_id, "👤 Activate your Kiwi account first.", [[{"text": "✅ Activate", "callback_data": "svc:act"}], MENU_BACK])
+        await client.send_message(chat_id, "👤 Activate your account first.", [[{"text": "✅ Activate", "callback_data": "svc:act"}], MENU_BACK])
         return sess, None
     return sess, member
 
@@ -682,7 +682,7 @@ async def owner_test(db: Session, client: Any, key: str, text: str) -> dict[str,
         raise ValueError(f"{name} isn't open for you: set it to Preview first (and KIWI_SERVICES_MODE must not be off).")
     member = vpn_tg.member_of(db, uid)
     if member is None:
-        raise ValueError("Your Kiwi account isn't activated: open the bot, Kiwi Services › My Account › Activate.")
+        raise ValueError("Your account isn't activated: open the bot, Vortex AI Services › My Account › Activate.")
     text = (text or "").strip()
     file: bytes | None = None
     mime = ""
@@ -783,7 +783,7 @@ async def handle_document(db: Session, client: Any, chat_id: int, uid: int, docu
     if sess.service != "docs":
         s = registry.BY_KEY[sess.service]
         await client.send_message(chat_id, f"📄 {htmlmod.escape(s.name)} doesn't read files. For documents, open "
-                                           "<b>Documents</b> in Kiwi Services.", [MENU_BACK], html=True)
+                                           "<b>Documents</b> in Vortex AI Services.", [MENU_BACK], html=True)
         return True
     file_id, name, mime, size = document
     fmt = doc_format(name, mime)

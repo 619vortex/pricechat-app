@@ -123,7 +123,7 @@ def test_friends_need_a_passport_and_say_yes_and_can_leave(db: Session) -> None:
 
     bot = Bot()
     asyncio.run(story.friend_start(db, bot, 41, 41))
-    assert "Kiwi Passport" in bot.calls[-1][2]  # no Passport: the invitation
+    assert "Price Chat Passport" in bot.calls[-1][2]  # no Passport: the invitation
     m = service.create_member(db)
     service.link_identity(db, m, "telegram", "41", "ann", "Ann")
     db.commit()

@@ -10,7 +10,7 @@ enum class AutoCallStatus(val message: String) {
     AUDIO_BUSY("A call still seems to be in progress. VPN stays on."),
     UNCERTAIN("Couldn't confirm the call ended. VPN stays on until you disconnect it."),
     CONNECT_FAILED("Couldn't connect the VPN for this call."),
-    NEEDS_APP("Open Kiwi VPN to allow this connection."),
+    NEEDS_APP("Open Vortex VPN to allow this connection."),
     DISCONNECTED("Call over. VPN disconnected."),
 }
 

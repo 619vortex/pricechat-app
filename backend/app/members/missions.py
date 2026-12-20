@@ -147,7 +147,7 @@ def generate(db: Session, telegram_url: str | None = None) -> dict[str, int]:
             key=key, kind="open_short", cadence="once", platform="youtube", xp=3, verification="verified_click", priority=95,
             title=f"Watch the latest {'Short' if is_short else 'video'}",
             description=clean_title(item.title),
-            verification_method=("Playing it in your Kiwi Passport for the set number of seconds (Watch & Earn), or opening it from "
+            verification_method=("Playing it in your Price Chat Passport for the set number of seconds (Watch & Earn), or opening it from "
                                  "the website. YouTube doesn't tell us who watched, so this never claims you watched it all."),
             target={"url": item.url, "external_id": item.external_id, "thumbnail": item.thumbnail_url, "title": clean_title(item.title),
                     "duration_seconds": item.duration_seconds, "published_at": item.published_at.isoformat() if item.published_at else None},

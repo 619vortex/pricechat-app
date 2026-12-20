@@ -32,11 +32,11 @@ SAMPLES = {
     "ai": "In two sentences, what is a stablecoin?",
     "sec": "AAPL",
     "stocks": "AAPL",
-    "audio": "Hello! This is Kiwi. Your text becomes a voice message, right here in Telegram.",
+    "audio": "Hello! This is Vortex AI. Your text becomes a voice message, right here in Telegram.",
     "transcribe": "(a short clip)",
     "research": "What does research say about coffee and sleep?",
     "video": "A red fox walking through fresh snow in a pine forest",
-    "images": "A kiwi bird surfing at sunset, watercolor",
+    "images": "A lighthouse at dawn, watercolour",
     "docs": "Minutes of the garden club, 3 March. Twelve members attended. The club voted to plant forty tulips by the north gate and to spend "
             "120 dollars on soil. Maria will order the soil by 10 March. The next meeting is on 7 April at six in the evening.",
 }

@@ -3,6 +3,7 @@ import { AI_TIMEOUT_MS, request } from "../api/client";
 import { useApi } from "../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, Stat, relativeTime, type Tone } from "../components/ui";
 import { VortexAssist, type VortexCfg } from "./TradingOS";
+import { BRAND } from "../brand";
 
 /** Admin › System › Vortex (owner, 2026-11-30). The owner's home AI on one page: whether it's connected, asking it something directly,
  *  the work it did (trade checks from /help in the bot, the AI Investment Committee's calls, the owner's own questions) and its
@@ -37,7 +38,7 @@ function Ask({ online, tokenSet, onAsked }: { online: boolean; tokenSet: boolean
     } catch (e) { setErr(e); } finally { setBusy(false); }
   }
   return (
-    <Card title="Ask Vortex">
+    <Card title="Ask your private Vortex">
       {!tokenSet ? <p className="muted">Vortex has no token yet: set one under Settings below, and the same value in Vortex's .env as VORTEX_ASSIST_TOKEN.</p>
         : !online ? <p className="muted">Vortex is away. Start it on the PC; questions open again as soon as it checks in.</p> : null}
       <div className="tba-settings">
@@ -64,17 +65,17 @@ function Ask({ online, tokenSet, onAsked }: { online: boolean; tokenSet: boolean
 
 export function VortexPage() {
   const ov = useApi(() => request<VortexOverview>("/tradingos/admin/vortex/overview"), 20000);
-  if (ov.failure && !ov.data) return <><PageHeader title="Vortex" /><ApiErrorBanner error={ov.failure} /></>;
-  if (!ov.data) return <><PageHeader title="Vortex" /><Loading /></>;
+  if (ov.failure && !ov.data) return <><PageHeader title={BRAND.privateVortex} /><ApiErrorBanner error={ov.failure} /></>;
+  if (!ov.data) return <><PageHeader title={BRAND.privateVortex} /><Loading /></>;
   const d = ov.data;
   const a = d.assist;
   return (
     <>
-      <PageHeader title="Vortex" subtitle="Your home AI: whether it's connected, ask it something, what it did, and its settings." />
+      <PageHeader title={BRAND.privateVortex} subtitle="Your home AI: whether it's connected, ask it something, what it did, and its settings." />
       <div className="stats">
         <Stat label="Status" value={a.online ? "Online" : "Away"} tone={a.online ? "good" : "neutral"} hint={`last seen ${relativeTime(a.last_seen)}`} />
-        <Stat label="Waiting for Vortex" value={a.pending + d.llm_pending} hint={`${a.pending} trade checks · ${d.llm_pending} AI calls`} />
-        <Stat label="Trade checks, 24 h" value={sum(d.last_24h.checks)} hint={`${d.last_24h.checks.answered ?? 0} answered by Vortex · ${d.last_24h.checks.fallback ?? 0} by the bot`} />
+        <Stat label="Waiting for your Vortex" value={a.pending + d.llm_pending} hint={`${a.pending} trade checks · ${d.llm_pending} AI calls`} />
+        <Stat label="Trade checks, 24 h" value={sum(d.last_24h.checks)} hint={`${d.last_24h.checks.answered ?? 0} answered by your Vortex · ${d.last_24h.checks.fallback ?? 0} by the bot`} />
         <Stat label="AI calls, 24 h" value={sum(d.last_24h.llm)} hint={`${d.last_24h.llm.answered ?? 0} answered · ${(d.last_24h.llm.expired ?? 0) + (d.last_24h.llm.failed ?? 0)} missed`}
           tone={(d.last_24h.llm.expired ?? 0) + (d.last_24h.llm.failed ?? 0) ? "warn" : "neutral"} />
       </div>

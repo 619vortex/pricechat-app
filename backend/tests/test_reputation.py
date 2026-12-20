@@ -213,7 +213,7 @@ def test_legacy_points_can_rank_a_member_up(db: Session) -> None:
     db.refresh(a)
     assert a.rank_score == a.xp_total + 500 and a.rank_level == 4  # 40 XP + 500 legacy = 540: Scout Kiwi (400)
     notes = [n.title for n in db.scalars(select(MemberNotification).where(MemberNotification.member_id == a.id))]
-    assert "Telegram history imported" in notes and "Scout Kiwi unlocked" in notes
+    assert "Telegram history imported" in notes and "Scout unlocked" in notes
 
 
 def test_no_record_found_does_not_fail_linking(db: Session) -> None:

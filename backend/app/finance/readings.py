@@ -164,7 +164,7 @@ async def _hget(c: httpx.AsyncClient, path: str, token: str, key: str | None = N
 
 
 async def hetzner(settings: Any) -> dict[str, Any]:
-    label = "Hetzner Cloud (Kiwi VPN servers)"
+    label = "Hetzner Cloud (Vortex VPN servers)"
     token = _secret(getattr(settings, "hcloud_token", None))
     if not token:
         return not_connected("hetzner", label, "Set HCLOUD_TOKEN on Railway (a Read-only Hetzner Cloud project token) to read the servers and their prices.")
@@ -435,7 +435,7 @@ def kiwi_revenue(db: Session, now: datetime | None = None) -> dict[str, Any]:
     t, tn = total(this, None)
     lm, ln = total(last, this)
     all_s, all_n = db.execute(select(func.sum(VpnPayment.paid_usd), func.count()).where(VpnPayment.paid_usd > 0)).one()
-    return result("kiwi_revenue", "Kiwi VPN payments received", this_month_usd=t, last_month_usd=lm,
+    return result("kiwi_revenue", "Vortex VPN payments received", this_month_usd=t, last_month_usd=lm,
                   details={"this_month_payments": tn, "last_month_payments": ln, "all_time_usd": round(float(all_s or 0), 2), "all_time_payments": int(all_n or 0)},
                   note="Payments recorded through NOWPayments or Stripe. USDT received by hand isn't recorded here: add it as a note.")
 

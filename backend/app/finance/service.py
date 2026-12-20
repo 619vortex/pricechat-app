@@ -26,7 +26,7 @@ from app.models.finance import FinCost, FinWallet
 
 CATEGORIES = {"hosting": "Hosting", "vpn_servers": "VPN servers", "ai": "AI", "apis": "APIs", "subscriptions": "Subscriptions",
               "domains": "Domains", "app_stores": "App stores", "crypto": "Crypto", "other": "Other"}
-PROJECTS = {"price_chat": "Price Chat", "kiwi_vpn": "Kiwi VPN", "gummy": "GUMMY", "shared": "Shared"}
+PROJECTS = {"price_chat": "Price Chat", "kiwi_vpn": "Vortex VPN", "gummy": "GUMMY", "shared": "Shared"}
 CURRENCIES = ("USD", "EUR", "USDT", "SOL", "GUMMY")
 CADENCES = {"monthly": "Monthly", "yearly": "Yearly", "one_off": "One-off", "usage": "Usage"}
 STATUSES = ("active", "cancelled")
@@ -60,25 +60,25 @@ SEEDS: tuple[tuple[str, str, str, str, float | None, str, str, str, str, str], .
     ("x_api", "X API (pay per use)", "apis", "price_chat", None, "USD", "usage", "x", "https://console.x.com/",
      "Owner's caps: $5 a day and $30 a month across all X activity, never raised (docs/intel-radar/README.md)."),
     ("github", "GitHub Pro", "subscriptions", "shared", None, "USD", "monthly", "", "https://github.com/settings/billing",
-     "Private repos 619vortex/pricechat-app and 619vortex/KIWIVPN (Actions: CI, Kiwi Windows builds)."),
+     "Private repos 619vortex/pricechat-app and 619vortex/KIWIVPN (Actions: CI, Vortex VPN Windows builds)."),
     ("apple", "Apple Developer Program", "app_stores", "kiwi_vpn", None, "USD", "yearly", "", "https://developer.apple.com/account",
-     "Kiwi VPN iPhone app (ios-client). Set the amount and the renewal date."),
+     "Vortex VPN iPhone app (ios-client). Set the amount and the renewal date."),
     ("google_play", "Google Play Console", "app_stores", "kiwi_vpn", None, "USD", "one_off", "", "https://play.google.com/console",
-     "Kiwi VPN Android app (android-client)."),
+     "Vortex VPN Android app (android-client)."),
     ("chrome_store", "Chrome Web Store developer account", "app_stores", "kiwi_vpn", None, "USD", "one_off", "",
-     "https://chrome.google.com/webstore/devconsole", "Kiwi VPN Chrome extension listing."),
+     "https://chrome.google.com/webstore/devconsole", "Vortex VPN Chrome extension listing."),
     ("codemagic", "Codemagic", "subscriptions", "kiwi_vpn", None, "USD", "usage", "", "https://codemagic.io/teams",
      "iPhone builds in the cloud (ios-client/docs/CLOUD-BUILD.md)."),
     ("sslcom", "SSL.com eSigner code signing", "subscriptions", "kiwi_vpn", None, "USD", "yearly", "", "https://secure.ssl.com/",
-     "Signs the Kiwi VPN Windows installer (windows-client/docs/SIGNING.md). Check the plan's monthly signing limit."),
+     "Signs the Vortex VPN Windows installer (windows-client/docs/SIGNING.md). Check the plan's monthly signing limit."),
     ("domain", "Domain pricechat.live", "domains", "shared", None, "USD", "yearly", "", "",
      "DNS is on Vercel (also vpn.pricechat.live). The registrar isn't recorded in the repo: add its billing link and renewal date."),
     ("resend", "Resend (email sign-in codes)", "apis", "price_chat", None, "USD", "monthly", "", "https://resend.com/settings/billing",
      "Passwordless email sign-in (RESEND_API_KEY). Cancel this item if it's on the free plan."),
-    ("nowpayments", "NOWPayments (Kiwi crypto payments)", "apis", "kiwi_vpn", None, "USD", "usage", "", "https://account.nowpayments.io/",
-     "Fees on Kiwi VPN crypto payments. Payments are still in test mode."),
-    ("stripe", "Stripe (Kiwi card payments)", "apis", "kiwi_vpn", None, "USD", "usage", "", "https://dashboard.stripe.com/settings/billing",
-     "Fees on Kiwi VPN card payments, if Stripe is switched on."),
+    ("nowpayments", "NOWPayments (Vortex VPN crypto payments)", "apis", "kiwi_vpn", None, "USD", "usage", "", "https://account.nowpayments.io/",
+     "Fees on Vortex VPN crypto payments. Payments are still in test mode."),
+    ("stripe", "Stripe (Vortex VPN card payments)", "apis", "kiwi_vpn", None, "USD", "usage", "", "https://dashboard.stripe.com/settings/billing",
+     "Fees on Vortex VPN card payments, if Stripe is switched on."),
     ("combot", "Combot API", "apis", "price_chat", None, "USD", "monthly", "", "https://combot.org/",
      "Legacy Telegram reputation sync (COMBOT_API_KEY). Cancel this item if the plan is free."),
     ("pumpportal", "PumpPortal data key", "crypto", "price_chat", 0.02, "SOL", "one_off", "", "https://pumpportal.fun/",

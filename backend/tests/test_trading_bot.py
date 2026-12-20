@@ -491,7 +491,7 @@ def test_funnel_v2_one_time_steps_then_first_signal_then_leaderboard(tb: Any) ->
     from app.models.telegram import TelegramMessage, TelegramSource
 
     m = member(db, client, 4, telegram="4242")
-    ledger.adjust(db, m, 450, actor="test", reason="real XP for Rank 4 (Scout Kiwi)", ref="v2")  # awards recalc rank from the ledger
+    ledger.adjust(db, m, 450, actor="test", reason="real XP for Rank 4 (Scout)", ref="v2")  # awards recalc rank from the ledger
     st = client.get("/api/members/trading-bot").json()
     assert st["flow"] == {"hyperliquid": False, "first_trade": False, "has_wallet": False} and not st["access"]["ready"]
     # 2: opening Hyperliquid with our link is the join (once, +25 XP)

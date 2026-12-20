@@ -174,14 +174,14 @@ def test_committee_doge_placeholder_is_edited_into_the_compact_summary(db: Sessi
     say(db, tg, "/committee doge 4h")
     assert world == ["DOGE 4h"]
     ph = tg.of("send")[0]
-    assert ph["chat"] == GROUP and ph["reply_to"] == 77 and "Kiwi Committee is meeting on <b>DOGE 4h</b>" in ph["text"]
+    assert ph["chat"] == GROUP and ph["reply_to"] == 77 and "Vortex AI Committee is meeting on <b>DOGE 4h</b>" in ph["text"]
     assert "@botpricechat" not in ph["text"]  # the footer only goes under the finished answer
     ed = tg.of("edit")
     assert len(ed) == 1 and ed[0]["id"] == ph["id"] and ed[0]["chat"] == GROUP
     text = ed[0]["text"]
     body = text.split(bot.CHANNEL_FOOTER)[0]
     assert len(body) <= 1300 and len(text) <= 4096 and text.endswith(bot.footer(db))
-    assert body.startswith("🥝 <b>KIWI AI INVESTMENT COMMITTEE</b> · <b>DOGE 4H</b> · Hyperliquid perp")
+    assert body.startswith("🌀 <b>VORTEX AI INVESTMENT COMMITTEE</b> · <b>DOGE 4H</b> · Hyperliquid perp")
     assert "Price 0.07948 · 03:36 UTC" in body
     assert "Technical: Bearish · Fundamental: Neutral · News: Neutral · Sentiment: Neutral" in body
     assert "<b>Verdict: WAIT</b> (Underweight)" in body
@@ -231,7 +231,7 @@ def test_debate_research_and_risk_render_their_views(db: Session, tg: TG, world:
     tg.sent.clear()
     say(db, tg, "/risk BTC")
     r = tg.of("send")[0]["text"]
-    assert "RISK REVIEW" in r and "Kiwi risk engine: NOT APPLICABLE" in r and "Conservative (support)" in r and "Passed" in r
+    assert "RISK REVIEW" in r and "Risk engine: NOT APPLICABLE" in r and "Conservative (support)" in r and "Passed" in r
     assert world == ["BTC 1h"]
 
 
@@ -341,7 +341,7 @@ def _first_run(db: Session, tg: TG, text: str = "/committee doge 4h", chat: int 
 
 def test_each_view_edits_the_same_message_with_a_back_button(db: Session, tg: TG, world: list[str]) -> None:
     rid, mid = _first_run(db, tg, chat=USER)  # a private chat: the buttons switch the message in place
-    for view, needle in (("bull", "BULL CASE"), ("bear", "BEAR CASE"), ("risk", "RISK REVIEW"), ("sum", "KIWI AI INVESTMENT COMMITTEE")):
+    for view, needle in (("bull", "BULL CASE"), ("bear", "BEAR CASE"), ("risk", "RISK REVIEW"), ("sum", "VORTEX AI INVESTMENT COMMITTEE")):
         tg.sent.clear()
         press(db, tg, f"cm:{rid}:{view}", chat=USER, mid=mid, user=USER)
         ed = tg.of("edit")
@@ -361,7 +361,7 @@ def test_full_report_in_the_main_chat_goes_privately(db: Session, tg: TG, world:
     db.commit()
     say(db, tg, "/research doge 4h", chat=MAIN)
     edits = tg.of("edit")
-    assert "KIWI AI INVESTMENT COMMITTEE" in edits[0]["text"] and "FULL REPORT" not in edits[0]["text"]  # the chat gets the summary
+    assert "VORTEX AI INVESTMENT COMMITTEE" in edits[0]["text"] and "FULL REPORT" not in edits[0]["text"]  # the chat gets the summary
     dms = [m for m in tg.of("send") if m["chat"] == USER]
     assert dms and "FULL REPORT" in dms[0]["text"]
     rid = db.query(CmRun).one().public_id
@@ -448,7 +448,7 @@ def test_group_and_private_routing(db: Session, tg: TG, world: list[str]) -> Non
     assert tg.of("send")[0]["chat"] == USER and "Verdict: WAIT" in tg.of("send")[0]["text"]
     tg.sent.clear()
     say(db, tg, "/risk", chat=USER, reply_to=None)  # private /risk alone: the trading account's limits, as before
-    assert "Link your Kiwi Passport first" in tg.of("send")[0]["text"]
+    assert "Link your Price Chat Passport first" in tg.of("send")[0]["text"]
 
 
 def test_committee_status_reuses_the_status_route(db: Session, tg: TG, world: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -460,7 +460,7 @@ def test_committee_status_reuses_the_status_route(db: Session, tg: TG, world: li
     monkeypatch.setattr(evidence, "provider_status", providers)
     say(db, tg, "/committee status")
     t = tg.of("send")[0]["text"]
-    assert "Kiwi Committee status" in t and "backend now: <b>rules</b>" in t and "✅ rules" in t and "❌ vortex" in t
+    assert "Vortex AI Committee status" in t and "backend now: <b>rules</b>" in t and "✅ rules" in t and "❌ vortex" in t
     assert "✅ hyperliquid 12 s" in t and "❌ news never" in t and "Budget today: 0/300 model calls" in t
     assert "Your runs today: 0 of 3" in t and world == []
 
@@ -621,7 +621,7 @@ def test_group_buttons_answer_the_presser_privately_and_keep_the_summary(db: Ses
             assert ids_in(dms[0]["buttons"])[0] == f"cm:{rid}:sum"
     tg.sent.clear()
     press(db, tg, f"cm:{rid}:sum", mid=mid)  # Back / summary in the group: the summary, edited in place
-    assert "KIWI AI INVESTMENT COMMITTEE" in tg.of("edit")[0]["text"] and not tg.of("send")
+    assert "VORTEX AI INVESTMENT COMMITTEE" in tg.of("edit")[0]["text"] and not tg.of("send")
 
 
 def test_group_button_without_a_private_chat_asks_to_press_start(db: Session, tg: TG, world: list[str]) -> None:

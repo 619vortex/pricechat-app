@@ -48,12 +48,12 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-describe("Kiwi VPN 2.2 updates", () => {
+describe("Vortex VPN 2.2 updates", () => {
   it("shows the new version with an Install button, and Install asks the service with nothing else", async () => {
     reply = answer({ update: available() });
     render(<App />);
     await tick();
-    expect(text()).toMatch(/New version available: Kiwi VPN 2\.2\.1/);
+    expect(text()).toMatch(/New version available: Vortex VPN 2\.2\.1/);
     expect(text()).toMatch(/Fixes reconnect after sleep/);
     fireEvent.click(screen.getByRole("button", { name: "Install" }));
     await settle();
@@ -91,7 +91,7 @@ describe("Kiwi VPN 2.2 updates", () => {
     reply = answer({ update: available({ state: "required", security: true }) });
     render(<App />);
     await tick();
-    expect(text()).toMatch(/Update required: Kiwi VPN 2\.2\.1/);
+    expect(text()).toMatch(/Update required: Vortex VPN 2\.2\.1/);
     expect(text()).toMatch(/fixes a security problem/);
   });
 
@@ -99,11 +99,11 @@ describe("Kiwi VPN 2.2 updates", () => {
     reply = answer({ update: available({ state: "downloading" }) });
     render(<App />);
     await tick();
-    expect(text()).toMatch(/Downloading Kiwi VPN 2\.2\.1/);
+    expect(text()).toMatch(/Downloading Vortex VPN 2\.2\.1/);
     reply = answer({ update: available({ state: "installing" }) });
     await tick();
-    expect(text()).toMatch(/Installing Kiwi VPN 2\.2\.1/);
-    reply = answer({ update: available({ state: "failed", error: "The update couldn't be installed (wrong-signer). Kiwi VPN will try again later." }) });
+    expect(text()).toMatch(/Installing Vortex VPN 2\.2\.1/);
+    reply = answer({ update: available({ state: "failed", error: "The update couldn't be installed (wrong-signer). Vortex VPN will try again later." }) });
     await tick();
     expect(text()).toMatch(/wrong-signer/);
     for (const state of ["none", "unknown"] as const) {
@@ -132,7 +132,7 @@ describe("Kiwi VPN 2.2 updates", () => {
   });
 });
 
-describe("Kiwi VPN 2.2 kill switch", () => {
+describe("Vortex VPN 2.2 kill switch", () => {
   const openSettings = async () => {
     render(<App />);
     await settle();

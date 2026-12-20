@@ -126,11 +126,11 @@ def check_live_permission(db: Session, member: Member, acc: TrAccount) -> None:
         raise TradeError("Your verified wallet changed: enable bot trading again for it. Open positions keep their stop-loss.")
     st, _ = agent_status(acc)
     if st == "UNKNOWN":
-        raise TradeError("Couldn't confirm Kiwi's trading permission with Hyperliquid right now. Nothing was sent; try again in a moment.")
+        raise TradeError("Couldn't confirm the Price Chat bot's trading permission with Hyperliquid right now. Nothing was sent; try again in a moment.")
     if st != "ACTIVE":
         signals.audit(db, f"m:{member.id}", "agent_not_listed", None, agent=acc.mainnet_agent)
         db.commit()
-        raise TradeError("Kiwi's trading permission isn't active on Hyperliquid anymore (revoked or expired). New trades are blocked; "
+        raise TradeError("The Price Chat bot's trading permission isn't active on Hyperliquid anymore (revoked or expired). New trades are blocked; "
                          "open positions keep their stop-loss. Enable bot trading again to continue.")
 
 
@@ -1217,7 +1217,7 @@ def run_auto(db: Session, sig: TsSignal) -> list[int]:
 
         why = brainx.config_allows(brainx.current_config(db, member)["config"], sig)
         if why:  # the member's own Kiwi config filters it out (filters only ever remove trades)
-            _auto_skip(db, acc, member, sig, "Your Kiwi config: " + "; ".join(why), "config", source="teach-your-kiwi", reasons=why)
+            _auto_skip(db, acc, member, sig, "Your bot config: " + "; ".join(why), "config", source="teach-your-kiwi", reasons=why)
             continue
         try:
             it = preview(db, member, sig)

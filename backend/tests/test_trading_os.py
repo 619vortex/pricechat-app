@@ -197,7 +197,7 @@ def test_commands_public_and_private(db: Session, md: FakeMD) -> None:
     asyncio.run(bot.handle_command(db, tg, 1, 555, "/chart BTC 5m"))
     assert tg.sent[-1][0] == "photo"
     asyncio.run(bot.handle_command(db, tg, 1, 555, "/risk"))
-    assert "Link your Kiwi Passport" in tg.sent[-1][2]  # the private service needs a linked Passport
+    assert "Link your Price Chat Passport" in tg.sent[-1][2]  # the private service needs a linked Passport
     kiwi(db, 1, "556")
     asyncio.run(bot.handle_command(db, tg, 2, 556, "/risk"))
     assert "Mode: PAPER" in tg.sent[-1][2]  # open to every member: Rank 1 can use it

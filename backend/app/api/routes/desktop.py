@@ -115,7 +115,7 @@ def refresh(db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
     member = _require(db, pc_session)
     row = db.query(MemberSession).filter(MemberSession.token_hash == service._hash(pc_session or "")).one_or_none()
     if row is None or row.kind != "desktop":
-        raise HTTPException(403, "Only the Kiwi VPN app can do that.")
+        raise HTTPException(403, "Only the Vortex VPN app can do that.")
     db.delete(row)
     db.flush()
     return {"token": service.new_session(db, member, SESSION_DAYS, DESKTOP_TOKEN_PREFIX, kind="desktop"), "expires_in_days": SESSION_DAYS}

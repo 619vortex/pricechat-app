@@ -17,7 +17,7 @@ describe("page heads match the link previews", () => {
     for (const [path, no] of Object.entries(golden.noindex)) expect([path, isNoindexPath(path)]).toEqual([path, no]);
   });
 
-  it("Kiwi Passports", () => {
+  it("Price Chat Passports", () => {
     for (const c of golden.profiles) expect(profileHead(c.profile)).toEqual(c.head);
   });
 });

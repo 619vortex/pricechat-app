@@ -1,4 +1,4 @@
-# Price Chat. Sitemaps: /sitemap.xml (an index of every public page and public Kiwi Passport).
+# Price Chat. Sitemaps: /sitemap.xml (an index of every public page and public Price Chat Passport).
 # Personal pages that can be crawled say noindex themselves.
 User-agent: *
 Allow: /

@@ -16,7 +16,7 @@ beforeEach(() => { document.head.innerHTML = staticHead(); document.title = "Pri
 afterEach(() => { cleanup(); document.head.innerHTML = ""; });
 
 describe("useHead with index.html's static tags", () => {
-  const card: HeadInfo = { title: "kiwi_fan · Kiwi Passport · Price Chat", description: "Kiwi Chick", path: "/u/kiwi_fan",
+  const card: HeadInfo = { title: "kiwi_fan · Price Chat Passport · Price Chat", description: "Newcomer", path: "/u/kiwi_fan",
     siteUrl: "https://pricechat.live", image: "/cards/u/b5292d9dcf0b2022.webp" };
 
   it("keeps exactly one of each OG / X tag, with the page's own values", () => {

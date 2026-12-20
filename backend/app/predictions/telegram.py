@@ -271,7 +271,7 @@ LAUNCH_TEXT = ("🎯 <b>Price Chat Predictions is live</b>\n\n"
                "• Today's first call is the post right below\n"
                "• Tap <b>Higher</b> or <b>Lower</b> under it. You can change your call until 20:00 UTC\n"
                "• It settles on the Hyperliquid BTC daily close (00:00 UTC)\n"
-               "• No sign-up needed. Link a Kiwi Passport to keep your Predictor XP, or play on pricechat.live/predictions\n\n"
+               "• No sign-up needed. Link a Price Chat Passport to keep your Predictor XP, or play on pricechat.live/predictions\n\n"
                "<i>Free game for XP only. No money involved. Not financial advice.</i>")
 _launched: set[str] = set()
 

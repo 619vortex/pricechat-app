@@ -69,7 +69,7 @@ def test_private_stats_show_personal_bests_and_achievements(db: Session, live: A
     body = tg.full_stats(db, live, service.Voter(tg_user_id=3), SUN, "Cat's")
     assert "This week: 6/6 right (100%) · #1 of 3" in body
     assert "Personal bests: streak 6 · best week 75 pts (6 of 6, w/c 30 Nov) · best finish #3 of 3 (w/c 23 Nov)" in body
-    assert "First Call ✓" in body and "Hat-trick ✓" in body and "Sharp Kiwi ✓" in body and "Next: " in body
+    assert "First Call ✓" in body and "Hat-trick ✓" in body and "Sharp Caller ✓" in body and "Next: " in body
     sent = []
 
     class Dm:

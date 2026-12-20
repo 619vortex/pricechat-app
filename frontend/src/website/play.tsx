@@ -330,7 +330,7 @@ export function PassportPlay({ p, ranks, reload, extra, rewardFrom, onEditName, 
   const levelsUp = (m: MissionView) => !!next && m.earns_xp !== false && m.xp > 0 && m.xp >= p.rank.xp_to_next;
 
   return (
-    <section className="pp-play pp-a" aria-label="Kiwi Passport">
+    <section className="pp-play pp-a" aria-label="Price Chat Passport">
       <div className="pp-hero">
         <div className="pp-kiwi" ref={kiwiRef}>
           <PlayKiwi rank={shown.rank} size={200} reaction={reaction} charge={next ? shown.progress : 0} label={shown.rank.name}

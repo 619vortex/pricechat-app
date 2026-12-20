@@ -38,7 +38,7 @@ REFERRER_RULE = "referral.qualified"
 WELCOME_RULE = "referral.welcome"
 DEFAULT_QUALIFYING = ["identity.telegram_linked", "identity.x_linked", "telegram.first_participation"]
 SAME_BROWSER_FLAG_AT = 3  # invites of one referrer from one browser before a person is asked to look
-CODE_PREFIX = "kiwi"
+CODE_PREFIX = "pc"  # new codes; the older kiwi... codes are stored rows and keep resolving
 
 
 def program(db: Session) -> ProgramSettings:

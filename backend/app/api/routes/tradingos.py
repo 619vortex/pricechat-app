@@ -369,7 +369,7 @@ async def site_signal_chart(sid: int, db: DbSession) -> Response:
 # to the owner only, never posted anywhere.
 
 ASK_WAIT = 85.0  # a job unclaimed or unanswered within the committee's TIMEOUT (90 s) expires
-ASK_SYSTEM = ("You are Vortex, the Price Chat owner's own AI assistant, answering the owner directly in the Price Chat admin panel. "
+ASK_SYSTEM = ("You are the private Vortex, the Price Chat owner's own AI assistant, answering the owner directly in the Price Chat admin panel. "
               "Be clear and concise. Say plainly when you don't know something or would need live data you don't have.")
 
 
@@ -422,9 +422,9 @@ async def vortex_ask(payload: VortexAskIn, request: Request, db: DbSession) -> d
     from app.committee import remote
 
     if not assist.token():
-        raise HTTPException(status.HTTP_409_CONFLICT, "Vortex has no token yet: set one under Settings below, and the same value in Vortex's .env.")
+        raise HTTPException(status.HTTP_409_CONFLICT, "The private Vortex has no token yet: set one under Settings below, and the same value in its .env.")
     if not assist.owner_online(db):  # only the owner's own Vortex takes an ask (audience "owner"), never the customer worker
-        raise HTTPException(status.HTTP_409_CONFLICT, "Vortex is away: it hasn't asked for work in the last few minutes. Start it on the PC and try again.")
+        raise HTTPException(status.HTTP_409_CONFLICT, "The private Vortex is away: it hasn't asked for work in the last few minutes. Start it on the PC and try again.")
     job = remote.create(db, role="owner", tier=payload.tier, system=ASK_SYSTEM, prompt=payload.question.strip(), schema=None,
                         max_tokens=1500 if payload.tier == "deep" else 800, temperature=0.4, audience="owner")
     signals.audit(db, _actor(db, request), "vortex_ask", None, job=job.public_id, tier=payload.tier)
@@ -433,6 +433,6 @@ async def vortex_ask(payload: VortexAskIn, request: Request, db: DbSession) -> d
     try:
         r = await remote.wait(job.public_id, ASK_WAIT)
     except remote.RemoteError as e:
-        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, f"No answer from Vortex ({e}).") from e
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, f"No answer from the private Vortex ({e}).") from e
     return {"id": job.public_id, "text": r["text"], "model": r["model"], "tokens_in": r["tokens_in"], "tokens_out": r["tokens_out"],
             "seconds": round(time.monotonic() - started, 1)}

@@ -385,9 +385,9 @@ def text(db: Session | None, c: TsSignalCard, lead: str = "") -> str:
         out += [f"{dot} <b>{c.verdict} {name} {c.timeframe}</b>{where} · {px(c.price)}{move}",
                 f"{trend.capitalize()} · {c.confidence.lower()} confidence",
                 f"<code>Entry  {_zone(p['lo'], p['hi'])}\nTarget {px(p['tp1'])} · Stop {px(p['stop'])} · R/R {p['rr1']:.1f}</code>",
-                f"🥝 {kiwi_take(c)}", WAIT_LINE]
+                f"💡 {kiwi_take(c)}", WAIT_LINE]
     else:
-        out += [f"⏸ <b>WAIT {name} {c.timeframe}</b>{where} · no trade", f"{px(c.price)}{move} · {trend}", f"🥝 {kiwi_take(c)}", WAIT_LINE]
+        out += [f"⏸ <b>WAIT {name} {c.timeframe}</b>{where} · no trade", f"{px(c.price)}{move} · {trend}", f"💡 {kiwi_take(c)}", WAIT_LINE]
     return "\n".join(out)
 
 
@@ -752,7 +752,7 @@ async def _trade(db: Session, client: Any, cq: dict[str, Any], uid: int, c: TsSi
         return
     m = member_for(db, uid)
     if m is None or not has_access(db, m):
-        await _answer(client, cq, uid, f"Trading works for linked Kiwi Passports: {SITE}/passport → Connect Telegram.", alert=True, dm=False)
+        await _answer(client, cq, uid, f"Trading works for linked Price Chat Passports: {SITE}/passport → Connect Telegram.", alert=True, dm=False)
         return
     try:
         from app.tradingos import execution

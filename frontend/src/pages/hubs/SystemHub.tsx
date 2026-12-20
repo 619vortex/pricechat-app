@@ -7,6 +7,7 @@ import { Badge, relativeTime } from "../../components/ui";
 import { bm } from "../brand/api";
 import type { TgStatus } from "../TelegramTradingCard";
 import type { VpnOverview } from "../VpnAdmin";
+import { BRAND } from "../../brand";
 
 const SettingsPage = lazy(() => import("../Settings").then((m) => ({ default: m.SettingsPage })));
 const ApiKeysPage = lazy(() => import("../ApiKeys").then((m) => ({ default: m.ApiKeysPage })));
@@ -36,7 +37,7 @@ export function SystemHub() {
     { name: "Telegram trading: emergency stop", state: tg.data ? (tg.data.switches.kill ? "ON" : "off") : "…", tone: tg.data?.switches.kill ? "bad" : "good", where: "Telegram trading", to: "/telegram-trading" },
     { name: "Telegram trading: mainnet", state: tg.data ? (tg.data.switches.mainnet_execution ? "ON" : "OFF") : "…", tone: tg.data?.switches.mainnet_execution ? "warn" : "good", where: "Telegram trading", to: "/telegram-trading" },
     { name: "Brand Manager: emergency stop", state: brand.data ? (brand.data.automation.emergency_stop ? "ON" : "off") : "…", tone: brand.data?.automation.emergency_stop ? "bad" : "good", where: "Brand Manager", to: "/brand-manager" },
-    { name: "Kiwi VPN: payments", state: vpn.data ? (vpn.data.settings.payments_enabled ? "ON" : "off") : "…", tone: vpn.data?.settings.payments_enabled ? "warn" : "neutral", where: "Kiwi VPN", to: "/vpn" },
+    { name: "Vortex VPN: payments", state: vpn.data ? (vpn.data.settings.payments_enabled ? "ON" : "off") : "…", tone: vpn.data?.settings.payments_enabled ? "warn" : "neutral", where: "Vortex VPN", to: "/vpn" },
   ];
   const failing = s?.failing_jobs ?? [];
 
@@ -55,7 +56,7 @@ export function SystemHub() {
           ) : <p className="muted small">Loading…</p>}
           {failing.length > 0 && <p className="muted small">Having problems: {failing.join(", ")}</p>}
         </HubCard>
-        <HubCard title="Kiwi VPN" to="/vpn">
+        <HubCard title={BRAND.vpn} to="/vpn">
           {vpn.data ? (
             <ul className="hub-facts">
               <li><span>VPN</span><Badge tone={vpn.data.settings.enabled ? "good" : "neutral"}>{vpn.data.settings.enabled ? "on" : "off"}</Badge></li>
@@ -63,19 +64,19 @@ export function SystemHub() {
               <li><span>Devices / members</span><b>{vpn.data.totals.devices} / {vpn.data.totals.members}</b></li>
               <li><span>Active (24 h)</span><b>{vpn.data.totals.active_24h}</b></li>
             </ul>
-          ) : <p className="muted small">{vpn.failure ? "Couldn't load Kiwi VPN." : "Loading…"}</p>}
+          ) : <p className="muted small">{vpn.failure ? "Couldn't load Vortex VPN." : "Loading…"}</p>}
         </HubCard>
         <HubCard title="Finance" to="/finance">
           <p className="muted small">Every running cost, the monthly run-rate, renewals and the project's wallets. Nothing here moves money.</p>
         </HubCard>
-        <HubCard title="Vortex" to="/vortex">
+        <HubCard title={BRAND.privateVortex} to="/vortex">
           <p className="muted small">Your home AI: whether it's connected, ask it something, what it answered, its settings and token.</p>
         </HubCard>
         <HubCard title="Intelligence (shadow)" to="/intelligence">
           <p className="muted small">What the AI models would decide next to News Desk and Trending, possible missed stories, the PC worker and AI spend. Shadow only: nothing is published by AI.</p>
         </HubCard>
         <HubCard title="Realm (test)" to="/realm" open="Play">
-          <p className="muted small">Vortex Realm, the Warrior Kiwi game, to test it. Members play it in Passport.</p>
+          <p className="muted small">Price Chat Realm, the Warrior game, to test it. Members play it in Passport.</p>
         </HubCard>
       </HubCards>
 

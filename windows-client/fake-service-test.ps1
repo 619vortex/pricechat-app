@@ -1,4 +1,4 @@
-# Proves a program posing as the Kiwi VPN service can't catch a connect request. Run it INSIDE THE VM, in a NORMAL PowerShell, NOT as administrator: an attacker wouldn't be.
+# Proves a program posing as the Vortex VPN service can't catch a connect request. Run it INSIDE THE VM, in a NORMAL PowerShell, NOT as administrator: an attacker wouldn't be.
 #   powershell -ExecutionPolicy Bypass -File fake-service-test.ps1
 # It asks for administrator approval twice, to stop and restart the service. The "key" it uses is made up.
 $ErrorActionPreference = "Stop"
@@ -50,7 +50,7 @@ try {
   Write-Host ""
   Write-Host "Now the real app, against the fake:" -ForegroundColor Yellow
   Write-Host "  1. Open $Dir\KiwiVPN.exe"
-  Write-Host "  2. It should say SERVICE OFFLINE and 'Something other than the Kiwi VPN service is answering. Nothing was sent to it.', with Connect greyed out."
+  Write-Host "  2. It should say SERVICE OFFLINE and 'Something other than the Vortex VPN service is answering. Nothing was sent to it.', with Connect greyed out."
   Write-Host "  3. Leave it open for 10 seconds, then close it."
   $seen = Read-Host "Did it say that? (y/n)"
   Check "the app refuses the fake service" ($seen -match "^y")

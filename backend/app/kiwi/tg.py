@@ -35,10 +35,10 @@ logger = logging.getLogger(__name__)
 PREFIX = "svc:"
 START = "services"
 SRC_OK = set("abcdefghijklmnopqrstuvwxyz0123456789_")
-MENU_BACK = [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]
+MENU_BACK = [{"text": "‹ Vortex AI Services", "callback_data": "svc:menu"}]
 NOTIFY_ON = "🔔 Done. You'll get one message when it opens. Nothing else."
 NOTIFY_OFF = "🔕 Okay: no message when it opens."
-PLUS_TOAST = "✨ Noted. You'll be among the first to hear about Kiwi Plus."
+PLUS_TOAST = "✨ Noted. You'll be among the first to hear about Vortex AI Plus."
 
 Kb = list[list[dict[str, str]]]
 Screen = tuple[str, str, str, Kb]  # card title, card subtitle, caption (HTML), buttons
@@ -126,8 +126,8 @@ def menu_screen(db: Session, uid: int) -> Screen:
     btn = [{"text": registry.label(k, "available" if k in ready else "soon"), "callback_data": f"svc:o:{k}"} for k in ready + later]
     kb = [btn[i:i + 2] for i in range(0, len(btn), 2)] + [[
         {"text": "📖 Examples and limits", "callback_data": "svc:help"}, {"text": "👤 My Account", "callback_data": "svc:acct"}]]
-    return ("Kiwi Services", "One account · Price Chat members",
-            "🥝 <b>Kiwi Services</b>\nFree for Price Chat members. Your Telegram is your account.\n"
+    return ("Vortex AI Services", "One account · Price Chat members",
+            "🌀 <b>Vortex AI Services</b>\nFree for Price Chat members. Your Telegram is your account.\n"
             + ("\n🟢 <b>Available</b>\n" + "\n".join(_line(db, k, True, queues) for k in ready) + "\n" if ready else "")
             + ("\n🟡 <b>Upcoming</b>\n" + "\n".join(_line(db, k, False) for k in later) + "\n" if later else "")
             + ("\n⏱ No queue right now.\n" if any(k in registry.KINDS for k in ready) and not any(
@@ -142,7 +142,7 @@ def soon_screen(db: Session, key: str, uid: int) -> Screen:
     on = key in _notified(db, uid)
     lines = [f"{s.emoji} <b>{escape(s.name)}</b> · {when}", escape(s.line)]
     if s.next:
-        lines.append("It's the next Kiwi service to open, for Price Chat members first.")
+        lines.append("It's the next Vortex AI service to open, for Price Chat members first.")
     else:
         lines.append("It opens to Price Chat members first.")
     if limit and key != "vpn":
@@ -156,8 +156,8 @@ def join_screen() -> Screen:
     from app.vpn import community
 
     url = community.join_url() or "https://t.me/thepricechat"
-    return ("Kiwi Services", "For Price Chat members",
-            "🥝 <b>Kiwi Services</b> are for Price Chat members.\nJoin the group, then tap Check.",
+    return ("Vortex AI Services", "For Price Chat members",
+            "🌀 <b>Vortex AI Services</b> are for Price Chat members.\nJoin the group, then tap Check.",
             [[{"text": "Join Price Chat", "url": url}], [{"text": "✅ I've joined", "callback_data": "svc:act"}], MENU_BACK])
 
 
@@ -173,16 +173,16 @@ def account_screen(db: Session, uid: int, now: datetime | None = None) -> Screen
     member = vpn_tg.member_of(db, uid)
     if member is None:
         return ("My Account", "Activate in one tap",
-                "👤 <b>My Account</b>\nNot activated yet. One tap makes your Kiwi Passport from this Telegram account "
+                "👤 <b>My Account</b>\nNot activated yet. One tap makes your Price Chat Passport from this Telegram account "
                 "(for Price Chat members).\nPlan: Member",
                 [[{"text": "✅ Activate", "callback_data": "svc:act"}], MENU_BACK])
     plan = ledger.plan_name(db, member)
-    lines = ["👤 <b>My Account</b>", "Kiwi Passport · linked to this Telegram", f"Plan: {escape(plan)}", ""]
+    lines = ["👤 <b>My Account</b>", "Price Chat Passport · linked to this Telegram", f"Plan: {escape(plan)}", ""]
     acct = vpn_tg._account(db, member)
     if acct is not None:
-        lines.append(f"🛡️ KiwiVPN: {_gb(vpn.account_usage(db, acct.id, now))} of {vpn_tg.cap_gb(db)} GB this month")
+        lines.append(f"🛡️ Vortex VPN: {_gb(vpn.account_usage(db, acct.id, now))} of {vpn_tg.cap_gb(db)} GB this month")
     elif usable(db, "vpn", uid):
-        lines.append("🛡️ KiwiVPN: not set up yet")
+        lines.append("🛡️ Vortex VPN: not set up yet")
     soon = False
     for k in registry.TOOLS:
         if k == "vpn":
@@ -204,7 +204,7 @@ def account_screen(db: Session, uid: int, now: datetime | None = None) -> Screen
     alerts = [registry.BY_KEY[k].name for k in registry.TOOLS if k in _notified(db, uid)]
     if alerts:
         lines.append(f"🔔 Alerts on: {', '.join(alerts)}")
-    return ("My Account", f"Kiwi Passport · {plan}", "\n".join(lines),
+    return ("My Account", f"Price Chat Passport · {plan}", "\n".join(lines),
             [[{"text": "🕘 Usage history", "callback_data": "svc:hist"}], MENU_BACK])
 
 
@@ -243,9 +243,9 @@ def limit_screen(db: Session, key: str, chk: dict[str, Any], now: datetime | Non
     title = {"day": "See you tomorrow", "week": "See you next week", "month": "See you next month"}[period]
     caption = (f"{s.emoji} That's all your {escape(s.unit)} for {which} ({chk.get('limit')} of {chk.get('limit')} used).\n"
                f"They're back {when} (in {_in(reset - now)}).\n"
-               "Kiwi Plus with higher limits is coming. Want to hear first?")
+               "Vortex AI Plus with higher limits is coming. Want to hear first?")
     return (title, {"day": "Daily", "week": "Weekly", "month": "Monthly"}[period] + " allowance used", caption,
-            [[{"text": "✨ Tell me about Kiwi Plus", "callback_data": "svc:plus"}], MENU_BACK])
+            [[{"text": "✨ Tell me about Vortex AI Plus", "callback_data": "svc:plus"}], MENU_BACK])
 
 
 # --- sending -----------------------------------------------------------------------------------------------------------
@@ -284,8 +284,8 @@ async def open_menu(db: Session, client: Any, chat_id: int, uid: int, src: str =
 
 async def group_reply(db: Session, client: Any, chat_id: int, reply_to: int | None = None) -> None:
     """/services in a group: one line and a button that opens the bot privately."""
-    await client.send_message(chat_id, "🥝 <b>Kiwi Services</b> for Price Chat members: open them in a private chat with me.",
-                              [[{"text": "🥝 Explore Services", "url": start_url(db, "group")}]], html=True, reply_to=reply_to)
+    await client.send_message(chat_id, "🌀 <b>Vortex AI Services</b> for Price Chat members: open them in a private chat with me.",
+                              [[{"text": "🌀 Explore Services", "url": start_url(db, "group")}]], html=True, reply_to=reply_to)
 
 
 async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
@@ -381,7 +381,7 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
         else:
             new = ledger.event_once(db, "registered", uid, got.id, src="services")
             db.commit()
-            toast = "✅ Your Kiwi account is ready" if new else ""
+            toast = "✅ Your account is ready" if new else ""
             screen = account_screen(db, uid)
     elif parts[0] == "plus":
         member = vpn_tg.member_of(db, uid)

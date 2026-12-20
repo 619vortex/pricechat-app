@@ -416,7 +416,7 @@ def update_rank(level: int, payload: RankUpdate, db: DbSession) -> dict[str, Any
     if "min_xp" in changes:  # keep every member's stored rank in line with the new ladder
         for m in db.scalars(select(Member)):
             m.rank_level = ledger.rank_for(db, m.rank_score).level
-    _log(db, None, "rank_changed", {"level": level, **changes}, f"Kiwi rank {level}: {changes}")
+    _log(db, None, "rank_changed", {"level": level, **changes}, f"Price Chat rank {level}: {changes}")
     return config(db)
 
 

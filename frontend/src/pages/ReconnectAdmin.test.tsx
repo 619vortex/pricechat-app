@@ -34,7 +34,7 @@ function serve(o: Overview) {
   }));
 }
 
-describe("Admin › Community › Kiwi Reconnect", () => {
+describe("Admin › Community › Member Reconnect", () => {
   it("shows the mode, today's slots, live against the shadow baseline, history as members see it, and opt-outs", async () => {
     serve(overview());
     render(<ReconnectAdminPage />);

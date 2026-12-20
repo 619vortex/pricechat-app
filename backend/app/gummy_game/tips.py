@@ -377,7 +377,7 @@ async def run(db: Session, settings: Any, ps: dict[str, dict[str, Any]], day: in
 def _invite(no_wallet: int) -> str | None:
     if not no_wallet:
         return None
-    return "💡 Top caretakers with a Kiwi Passport and a verified wallet get GUMMY's tips."
+    return "💡 Top caretakers with a Price Chat Passport and a verified wallet get GUMMY's tips."
 
 
 def view(db: Session, settings: Any = None) -> dict[str, Any]:

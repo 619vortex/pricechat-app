@@ -93,7 +93,7 @@ export function TelegramBar({ t, row = false }: { t: TelegramActivity | null | u
       </span>
       <span className="tgb-count" aria-live="polite"><span key={shown} className="tgb-num">{shown.toLocaleString("en-GB")}</span><small>messages</small></span>
       {row && <a className="tgb-go" href={COMMUNITY_URL} target="_blank" rel="noopener noreferrer">Open chat</a>}
-      {gained && glow && <span className="tgb-conv" aria-hidden>{gained.m} 💬 → 🥝</span>}
+      {gained && glow && <span className="tgb-conv" aria-hidden>{gained.m} 💬 → XP</span>}
       {pop && <span className="tgb-pop" role="status">{pop}</span>}
     </div>
   );

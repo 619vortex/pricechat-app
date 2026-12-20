@@ -68,16 +68,16 @@ export function KiwiBrainPage() {
     <div className="kbx">
       <header className="kbx-top">
         <a className="kbx-back" href="/earn">← Terminal</a>
-        <h1>KIWI BRAIN <small>SECRET TRADING LAB</small></h1>
+        <h1>TRADING LAB <small>HOW THE BOT DECIDES</small></h1>
         <div className="kbx-mood" aria-live="polite"><KiwiMood mood={mood} /><span>{mood.line}</span></div>
       </header>
       {ov.err === "signin" ? (
-        <section className="kbp-panel kbx-gate"><p>The Kiwi Brain shows your own bot, so sign in first.</p><a className="kb-btn" href="/passport">Sign in with Kiwi Passport</a></section>
+        <section className="kbp-panel kbx-gate"><p>The Trading Lab shows your own bot, so sign in first.</p><a className="kb-btn" href="/passport">Sign in with Price Chat Passport</a></section>
       ) : ov.err && !o ? <p className="kb-warn kbx-gate">{ov.err}</p> : !o ? <div className="kb-skel kbx-gate" style={{ height: 300 }} /> : (
         <>
           <StatusBar o={o} onChanged={ov.reload} onAsk={() => setAsk(true)} onControl={() => setControl(true)} />
           {ov.err && <p className="kb-warn">Status refresh failed ({ov.err}); showing the last good read from {new Date(ov.at ?? 0).toLocaleTimeString()}.</p>}
-          <nav className="kbx-tabs" role="tablist" aria-label="Kiwi Brain">
+          <nav className="kbx-tabs" role="tablist" aria-label="Trading Lab">
             {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>)}
           </nav>
           <main className="kbx-main">
@@ -88,7 +88,7 @@ export function KiwiBrainPage() {
               {tab === "timemachine" && <TimeMachine start={replay} onClear={() => setReplay(null)} />}
             </Boundary>
           </main>
-          <Boundary name="Ask Kiwi"><AskKiwi open={ask} onClose={() => setAsk(false)} onJump={jump} /></Boundary>
+          <Boundary name="Ask Vortex AI"><AskKiwi open={ask} onClose={() => setAsk(false)} onJump={jump} /></Boundary>
           <Boundary name="Control room"><ControlRoom o={o} open={control} onClose={() => setControl(false)} onChanged={ov.reload} /></Boundary>
         </>
       )}

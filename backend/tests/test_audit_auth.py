@@ -129,7 +129,7 @@ def test_link_needs_yes_and_names_the_passport(mc: TestClient, fake_tg: FakeTele
     assert _status(mc, a["request"]) == {"status": "pending"}
     assert db.scalar(select(LinkedIdentity).where(LinkedIdentity.platform == "telegram", LinkedIdentity.platform_user_id == "888")) is None
     q = [b for m, b in fake_tg.calls if m == "sendMessage"][-1]
-    assert f"Kiwi Passport “{username}”" in q["text"] and q["reply_markup"]["inline_keyboard"][0][0]["text"] == "✅ Yes, connect it"
+    assert f"Price Chat Passport “{username}”" in q["text"] and q["reply_markup"]["inline_keyboard"][0][0]["text"] == "✅ Yes, connect it"
     _press(fake_tg, "y", a["request"], user_id=888)  # only an explicit Yes links it
     mc.post("/api/telegram/sync")
     assert _status(mc, a["request"])["status"] == "done"

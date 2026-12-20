@@ -241,7 +241,7 @@ function AccountLink() {
       </a>
     );
   return (
-    <a className="site-account site-account-member" href="/passport" aria-label={`${member.username}, ${member.rank.name}: your Kiwi Passport`}>
+    <a className="site-account site-account-member" href="/passport" aria-label={`${member.username}, ${member.rank.name}: your Price Chat Passport`}>
       <RankKiwi art={member.rank.art} rankKey={member.rank.key} size={30} />
       {member.unread ? <span className="site-account-dot" aria-label={`${member.unread} new notifications`} /> : null}
       <span className="site-account-text">

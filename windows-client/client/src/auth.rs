@@ -80,7 +80,7 @@ pub fn read_callback(request_line: &str, state: &str) -> Option<String> {
     code.filter(|c| (20..=100).contains(&c.len()))
 }
 
-const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Kiwi VPN</title><body style=\"background:#070b09;color:#f6f8f4;font:18px system-ui;display:grid;place-items:center;height:90vh\"><p>You're signed in. You can close this tab and go back to Kiwi VPN.</p>";
+const PAGE: &str = "<!doctype html><meta charset=utf-8><title>Vortex VPN</title><body style=\"background:#070b09;color:#f6f8f4;font:18px system-ui;display:grid;place-items:center;height:90vh\"><p>You're signed in. You can close this tab and go back to Kiwi VPN.</p>";
 
 fn answer(stream: &mut TcpStream, ok: bool) {
     let (status, body) = if ok { ("200 OK", PAGE) } else { ("400 Bad Request", "This link isn't valid.") };

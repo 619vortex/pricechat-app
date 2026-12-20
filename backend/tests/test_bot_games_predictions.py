@@ -191,7 +191,7 @@ def test_stats_shows_only_achievements_battles_can_earn(db: Session, live: Any) 
     bot = Bot()
     text = _cmd(db, bot, live, "/stats", uid=802, now=datetime(2026, 12, 8, 14, 0, tzinfo=UTC))
     assert "Achievements (0 of 2)" in text and "First Call" in text and "Against the Crowd" in text
-    for gone in ("Hat-trick", "Sharp Kiwi", "Oracle Kiwi", "Perfect Week", "Regular"):
+    for gone in ("Hat-trick", "Sharp Caller", "Oracle", "Perfect Week", "Regular"):
         assert gone not in text
     assert "under 15% of players" in text  # the text matches the battle rule (rules.BATTLE_CONTRARIAN_SHARE)
     assert rules.BATTLE_CONTRARIAN_SHARE == 0.15

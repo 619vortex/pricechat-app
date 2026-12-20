@@ -246,7 +246,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             when (val result = app.accountDeletion.delete(typed, _ui.value.username)) {
                 is DeletionResult.Deleted -> {
                     Diag.event("account_deleted")
-                    _ui.update { UiState(notice = "Your Price Chat account was deleted, and Kiwi VPN erased what it kept on this phone.") }
+                    _ui.update { UiState(notice = "Your Price Chat account was deleted, and Vortex VPN erased what it kept on this phone.") }
                 }
                 is DeletionResult.Failed -> {
                     if (result.signedOut) {

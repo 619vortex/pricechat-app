@@ -500,7 +500,7 @@ def test_the_claim_button_needs_the_approved_campaign_and_comes_rarely(db: Sessi
     gummy_welcome._save(db, st=st)
     assert svc.claim_row(db, SimpleNamespace(gummy_welcome_mode="preview"), v, NOON) is None  # campaign not live
     row = svc.claim_row(db, live, v, NOON)
-    assert row and row[0]["text"] == "🥝 Claim your Kiwi +100 GUMMY" and "/api/members/gw/go?src=game" in row[0]["url"]
+    assert row and row[0]["text"] == "🎁 Claim your +100 GUMMY" and "/api/members/gw/go?src=game" in row[0]["url"]
     v["claim_btn_at"] = NOON
     assert svc.claim_row(db, live, v, NOON + 3600) is None and svc.claim_row(db, live, v, NOON + 6 * 3600 + 1)
 

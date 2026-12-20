@@ -71,7 +71,7 @@ RPC = "https://api.mainnet-beta.solana.com"
 EXPLORER = "https://solscan.io/tx/"
 CALLBACK = "gw:"
 START = "gw"  # t.me/<bot>?start=gw
-BUTTON = "Claim my Kiwi & 100 GUMMY"
+BUTTON = "Claim my Passport & 100 GUMMY"
 CHALLENGE_TTL = timedelta(minutes=10)
 TREASURY_FRESH = timedelta(hours=24)
 LIVE_CLAIMS = ("PENDING", "APPROVED", "FULFILLED")
@@ -284,7 +284,7 @@ def wallet_challenge(db: Session, member: Member, address: str) -> SolWalletChal
     if other is not None:
         raise RewardError("This wallet is already linked to another Passport.", 409)
     now = utcnow()
-    msg = (f"Price Chat · Kiwi Passport\nI own this Solana wallet and link it to my Passport for the GUMMY welcome reward.\n\n"
+    msg = (f"Price Chat Passport\nI own this Solana wallet and link it to my Passport for the GUMMY welcome reward.\n\n"
            f"Passport: @{member.username}\nWallet: {address}\nNonce: {secrets.token_hex(12)}\nIssued: {now:%Y-%m-%d %H:%M} UTC\n\n"
            "Signing is free and moves no funds.")
     ch = SolWalletChallenge(member_id=member.id, address=address, message=msg, expires_at=now + CHALLENGE_TTL)
@@ -442,10 +442,10 @@ def check_decision(db: Session, member: Member, c: RewardClaim, to: str, referen
 
 def card_text(amount: int) -> str:
     """The owner's exact wording (Telegram HTML)."""
-    return ("🥝 <b>Your Kiwi is waiting!</b>\n\n"
+    return ("🎁 <b>Your Passport is waiting!</b>\n\n"
             f"🟢 <b>+{amount} GUMMY</b>\n\n"
-            "You've been part of Price Chat, but you haven't claimed your Kiwi yet.\n\n"
-            f"Create your free Kiwi Passport and claim {amount} real GUMMY tokens.")
+            "You've been part of Price Chat, but you haven't claimed your Passport yet.\n\n"
+            f"Create your free Price Chat Passport and claim {amount} real GUMMY tokens.")
 
 
 def button_text(amount: int) -> str:
@@ -494,8 +494,8 @@ def card_png(amount: int) -> bytes:
 
     x = w * 0.52
     ink, green, dark = (14, 30, 22), (0, 168, 104), (0, 120, 74)
-    d.text((x, h * 0.16), "Kiwi Passport", fill=dark, font=f(30))
-    d.text((x, h * 0.25), "Your Kiwi", fill=ink, font=f(76))
+    d.text((x, h * 0.16), "Price Chat Passport", fill=dark, font=f(30))
+    d.text((x, h * 0.25), "Your Passport", fill=ink, font=f(76))
     d.text((x, h * 0.39), "is waiting!", fill=ink, font=f(76))
     pill = f"+{amount} GUMMY"
     pw = d.textlength(pill, font=f(54)) + 64 * s
@@ -657,13 +657,13 @@ def kiwi_reply(db: Session, settings: Any, tg_user_id: int, source: str) -> tupl
     member = member_of_tg(db, tg_user_id)
     if member is None:
         if not shown:
-            return ("🥝 <b>Kiwi Passport</b>\nYour free Price Chat profile: rank, XP and rewards for taking part.",
-                    [[{"text": "Create my Kiwi Passport", "url": f"{SITE}/join?via=telegram"}]], None)
+            return ("🪪 <b>Price Chat Passport</b>\nYour free Price Chat profile: rank, XP and rewards for taking part.",
+                    [[{"text": "Create my Price Chat Passport", "url": f"{SITE}/join?via=telegram"}]], None)
         e = event(db, "card", tg_user_id=tg_user_id, source=source)
         db.commit()
         return card_text(amount), buttons(amount, join_url(source, e.id)), card_png(amount)
     rank = rank_for(db, member.rank_score)
-    head = f"🥝 <b>@{member.username}</b> · Kiwi Rank {current_level(db, member)} {rank.name} · {member.xp_total:,} XP"
+    head = f"🪪 <b>@{member.username}</b> · Price Chat Rank {current_level(db, member)} {rank.name} · {member.xp_total:,} XP"
     btn = [[{"text": "Open my Passport", "url": f"{SITE}/passport"}]]
     if not shown:
         return head, btn, None
@@ -838,7 +838,7 @@ def checks(db: Session, settings: Any) -> list[dict[str, Any]]:
          "detail": ("automatic payouts from the campaign wallet " + str(st.get("wallet_address"))) if int(cfg["auto_pay"]) and st.get("wallet_address")
                    else ("create the campaign wallet first" if int(cfg["auto_pay"]) else "manual: you send each payout and record its signature")},
         {"name": "Eligibility rules", "ok": True, "detail": f"{cfg['min_messages']} messages on {cfg['min_days']} days, first one "
-                                                            f"{cfg['min_age_days']}+ days old; existing members from Kiwi Rank {cfg['existing_min_rank']}"},
+                                                            f"{cfg['min_age_days']}+ days old; existing members from Price Chat Rank {cfg['existing_min_rank']}"},
     ]
 
 

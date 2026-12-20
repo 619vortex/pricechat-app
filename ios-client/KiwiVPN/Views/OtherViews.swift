@@ -47,7 +47,7 @@ struct PassportView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Kiwi Passport").font(.title.bold())
+                Text("Price Chat Passport").font(.title.bold())
                 if let p = model.passport {
                     KiwiCard {
                         HStack(spacing: 14) {
@@ -111,8 +111,8 @@ struct AutoCallLimitsView: View {
             Section {
                 Text("1. Open the Shortcuts app, then Automation, and add a new automation.")
                 Text("2. Choose App, pick WhatsApp or Telegram, and choose Is Opened.")
-                Text("3. Choose Run Immediately, then add the action Connect Kiwi VPN.")
-                Text("4. If you want it to stop too, make a second automation with Is Closed and Disconnect Kiwi VPN.")
+                Text("3. Choose Run Immediately, then add the action Connect Vortex VPN.")
+                Text("4. If you want it to stop too, make a second automation with Is Closed and Disconnect Vortex VPN.")
             } header: {
                 Text("Connect when you open an app")
             } footer: {
@@ -141,7 +141,7 @@ struct SettingsView: View {
                 autoCallSection
                 advancedSection
                 Section {
-                    NavigationLink("What uses Kiwi VPN on iPhone") { RoutingExplainerView() }
+                    NavigationLink("What uses Vortex VPN on iPhone") { RoutingExplainerView() }
                     NavigationLink("Connection diagnostics") { DiagnosticsView(connection: connection) }
                     if model.capabilities[Capability.gamingMode] == true {
                         NavigationLink("Gaming Mode") { GamingModeView() }
@@ -156,7 +156,7 @@ struct SettingsView: View {
                     Button("Sign out", role: .destructive) { Task { await model.signOut() } }
                     NavigationLink("Delete account") { DeleteAccountView(model: model) }
                 } footer: {
-                    Text("Deleting removes your Price Chat account, Passport and Kiwi VPN devices for good.")
+                    Text("Deleting removes your Price Chat account, Passport and Vortex VPN devices for good.")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -217,7 +217,7 @@ struct SettingsView: View {
         } header: {
             Text("Calls")
         } footer: {
-            Text("iPhone apps can't detect WhatsApp or Telegram calls, so Kiwi VPN can't connect by itself for a call on iPhone.")
+            Text("iPhone apps can't detect WhatsApp or Telegram calls, so Vortex VPN can't connect by itself for a call on iPhone.")
         }
     }
 
@@ -294,7 +294,7 @@ struct DiagnosticsView: View {
 struct GamingModeView: View {
     var body: some View {
         Form {
-            Text("Gaming Mode isn't finished. It will show measured latency, jitter and packet loss for each route once those can really be measured. Kiwi VPN doesn't claim to lower your ping.").foregroundStyle(KiwiColor.soft)
+            Text("Gaming Mode isn't finished. It will show measured latency, jitter and packet loss for each route once those can really be measured. Vortex VPN doesn't claim to lower your ping.").foregroundStyle(KiwiColor.soft)
         }
         .scrollContentBackground(.hidden)
         .background(KiwiColor.ground)

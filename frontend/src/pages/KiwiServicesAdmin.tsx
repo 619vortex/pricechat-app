@@ -2,6 +2,7 @@ import { useState } from "react";
 import { request } from "../api/client";
 import { useApi } from "../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, formatTime, Loading, PageHeader, Stat } from "../components/ui";
+import { BRAND } from "../brand";
 
 /* Kiwi Services (OWNER ONLY, 2026-12-17): one Telegram account for every Kiwi service. Real numbers only (backend app/kiwi/admin.py):
    registered = Kiwi accounts, active = genuine use (opening a menu never counts), costs from the ledger with your prices. */
@@ -264,7 +265,7 @@ export function GpuPanel({ o }: { o: Ops }) {
         <Stat label="End to end p50 · p95" value={t.total_p50_ms == null ? "—" : `${secs(t.total_p50_ms)} · ${secs(t.total_p95_ms)}`} hint="request → result" />
         <Stat label="GPU seconds" value={g.today_s} hint={`today · ${g.d7_s} in 7 d · ${g.month_s} this month`} />
         <Stat label="GPU memory now" value={g.mem_used_mb == null ? "not reported" : `${mb(g.mem_used_mb)}${g.mem_total_mb ? ` of ${mb(g.mem_total_mb)}` : ""}`}
-          hint={g.name ? `${g.name}${g.util_pct != null ? ` · ${g.util_pct}% busy` : ""} · whole GPU (your Vortex work too)` : "from the last heartbeat"} />
+          hint={g.name ? `${g.name}${g.util_pct != null ? ` · ${g.util_pct}% busy` : ""} · whole GPU (your private Vortex work too)` : "from the last heartbeat"} />
         <Stat label="Peak GPU memory" value={g.mem_peak_today_mb == null ? "not reported" : mb(g.mem_peak_today_mb)} hint={`today · 7 days: ${mb(g.mem_peak_7d_mb)}`} />
       </div>
       {g.per_day.some((v) => v > 0) && <div style={{ marginTop: 12 }}><span className="muted small">GPU seconds per day</span>
@@ -301,13 +302,13 @@ export function VpnUsagePanel({ o }: { o: Ops }) {
   const v = o.vpn;
   const share = v.allowance_gb > 0 && v.accounts_with_traffic > 0 ? v.month_gb / (v.allowance_gb * v.accounts_with_traffic) : null;
   return (
-    <Card title="KiwiVPN usage">
+    <Card title="Vortex VPN usage">
       <div className="stats">
         <Stat label="Registered" value={v.registered} hint="member VPN accounts" />
         <Stat label="Active (real traffic)" value={v.active.d1} hint={`today · ${v.active.d7} in 7 d · ${v.active.d30} in 30 d`} />
         <Stat label="Connected now" value={v.connected_now} />
         <Stat label={`Data ${v.month}`} value={`${v.month_gb} GB`} hint={`${v.accounts_with_traffic} account(s) used data`} />
-        <Stat label="Allowance" value={`${v.allowance_gb} GB a month`} tone={v.cap_set ? "neutral" : "warn"} hint={v.cap_set ? "cap set in Admin › Kiwi VPN" : "the bot's 50 GB; no cap set in Admin › Kiwi VPN"} />
+        <Stat label="Allowance" value={`${v.allowance_gb} GB a month`} tone={v.cap_set ? "neutral" : "warn"} hint={v.cap_set ? "cap set in Admin › Vortex VPN" : "the bot's 50 GB; no cap set in Admin › Vortex VPN"} />
       </div>
       {v.accounts_with_traffic === 0 ? <Empty>No VPN data used this month yet.</Empty> : (
         <p className="small">Median {v.median_gb} GB per account · top {v.top_gb.map((g) => `${g} GB`).join(", ")} · {v.over_80pct} at 80%+ of the allowance · {v.at_allowance} at the allowance
@@ -331,7 +332,7 @@ export function funnelText(f: KiwiReport["promo"]["funnel"][number]): string {
   return `${f.posts} posts → ${f.clicks} clicks → ${f.registered} sign-ups → ${f.first_use} first use`;
 }
 
-export const slotName = (slot: string): string => (slot === "vpn" ? "KiwiVPN" : slot === "ai" ? "Kiwi AI" : "Explore Kiwi Services");
+export const slotName = (slot: string): string => (slot === "vpn" ? BRAND.vpn : slot === "ai" ? BRAND.ai : "Explore Vortex AI Services");
 
 function Settings({ s, onSaved }: { s: KiwiSettings; onSaved: () => void }) {
   const [err, setErr] = useState<unknown>(null);
@@ -349,7 +350,7 @@ function Settings({ s, onSaved }: { s: KiwiSettings; onSaved: () => void }) {
       <ApiErrorBanner error={err} />
       {msg && <p className="muted small" role="status">{msg}</p>}
       <h4>Allowances (Member)</h4>
-      <p className="muted small">KiwiVPN's is its monthly cap in Admin › Kiwi VPN. Plus and Pro are defined but not active; nothing is sold.</p>
+      <p className="muted small">Vortex VPN's is its monthly cap in Admin › Vortex VPN. Plus and Pro are defined but not active; nothing is sold.</p>
       <table className="table">
         <thead><tr><th>Service</th><th>Limit</th><th>Per</th><th /></tr></thead>
         <tbody>
@@ -442,7 +443,7 @@ const TEST_SAMPLE: Record<string, string> = {
   docs: "Meeting notes, 12 March. Attendees: Ana, Ben. Decision: launch the newsletter in April. Action: Ben drafts the first issue by 1 April. Risk: the designer is away until 25 March.",
   stocks: "AAPL",
   audio: "Good morning! Here's a quick reminder: the team call starts at ten.",
-  images: "A kiwi bird surfing at sunset, watercolor",
+  images: "A lighthouse at dawn, watercolour",
   transcribe: "(a short clip is sent)",
   research: "What does research say about coffee and sleep?",
   video: "A red fox walking through fresh snow in a pine forest",
@@ -504,12 +505,12 @@ export function KiwiServicesAdminPage() {
   };
   return (
     <div className="stack">
-      <PageHeader title="Kiwi Services" subtitle="One Telegram account for every Kiwi service: real sign-ups, genuine use, costs and the daily promo." />
+      <PageHeader title={BRAND.services} subtitle="One Telegram account for every Vortex AI service: real sign-ups, genuine use, costs and the daily promo." />
       {r.failure ? <ApiErrorBanner error={r.failure} /> : null}
       {!d && !r.failure ? <Loading /> : null}
       {d && <>
         <Card title="Overview" actions={<Badge tone={d.settings.mode === "live" ? "good" : d.settings.mode === "preview" ? "warn" : "neutral"}>{MODE[d.settings.mode]}</Badge>}>
-          <p className="muted small">Active = people who got a finished result from a service or really used KiwiVPN (traffic) that day. Opening a menu never counts.</p>
+          <p className="muted small">Active = people who got a finished result from a service or really used Vortex VPN (traffic) that day. Opening a menu never counts.</p>
           {d.ops ? <AtAGlance d={d} o={d.ops} /> : (
             <div className="stats">
               <Stat label="Registered" value={d.registered.total} hint={`${d.registered.in_group} in the group`} />
@@ -518,7 +519,7 @@ export function KiwiServicesAdminPage() {
               <Stat label="Active 30 days" value={d.active.mau} />
             </div>
           )}
-          <p className="small" style={{ marginTop: 12 }}>Sign-ups and active people per day (14 days) · Kiwi Plus interest: {d.promo.plus_interest}</p>
+          <p className="small" style={{ marginTop: 12 }}>Sign-ups and active people per day (14 days) · Vortex AI Plus interest: {d.promo.plus_interest}</p>
           {d.registered.per_day.some((x) => x.new > 0 || x.active > 0) ? (
             <table className="table" aria-label="New per day">
               <tbody>
@@ -597,9 +598,9 @@ export function KiwiServicesAdminPage() {
             : <Empty>No promotion has gone out yet.</Empty>}
           <p className="muted small">People, not taps. You, testers and review accounts are left out.</p>
         </Card>
-        <Card title="Vortex customer channel">
+        <Card title="Vortex AI customer channel">
           <p>Customer token: {d.vortex.customer_token_set ? "set" : "not set"} · worker {d.vortex.customer_online ? "online" : "not seen"} ·
-            your Vortex {d.vortex.public_on_owner_token ? "also takes public jobs (transition)" : "takes only your own jobs"}</p>
+            your private Vortex {d.vortex.public_on_owner_token ? "also takes public jobs (transition)" : "takes only your own jobs"}</p>
         </Card>
         <Settings s={d.settings} onSaved={r.reload} />
       </>}

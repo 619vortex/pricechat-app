@@ -116,7 +116,7 @@ def celebrate_evolutions(db: Session, st: dict[str, Any]) -> list[str]:
         before = seen.get(key)
         seen[key] = lvl
         if before is not None and lvl > before:
-            out.append(f"🎉 {characters.current().name} celebrates: {r.name}'s Kiwi evolved into {rank_for(db, m.rank_score).name}! He's pretending he isn't jealous.")
+            out.append(f"🎉 {characters.current().name} celebrates: {r.name} reached the rank {rank_for(db, m.rank_score).name}! He's pretending he isn't jealous.")
     return out
 
 
@@ -174,7 +174,7 @@ def card_png(st: dict[str, Any], g: dict[str, Any]) -> bytes:
     for ln in lines[:5]:
         d.text((x, y + 10 * s), ln, fill=(90, 50, 80), font=f(24))
         y += 34 * s
-    d.text((x, h - 70 * s), f"Keep him {'warm' if baked else 'alive'} in the {c.name} Telegram · Be his friend with a free Kiwi Passport", fill=pink, font=f(20))
+    d.text((x, h - 70 * s), f"Keep him {'warm' if baked else 'alive'} in the {c.name} Telegram · Be his friend with a free Price Chat Passport", fill=pink, font=f(20))
     d.text((x, h - 40 * s), "pricechat.live" + c.site_path, fill=ink, font=f(20))
     out = img.resize((960, 540), Image.LANCZOS)
     buf = io.BytesIO()

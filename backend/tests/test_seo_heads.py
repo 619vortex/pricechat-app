@@ -67,12 +67,12 @@ def test_profiles_and_owner_pages_preview(client: TestClient, db: Session) -> No
     _member(db, "kiwi_fan", public_profile=True)
     _member(db, "quiet_one", public_profile=False)
     r = _og(client, "u/kiwi_fan")
-    assert _title(r.text).startswith("kiwi_fan · Kiwi Passport") and "x-robots-tag" not in r.headers
+    assert _title(r.text).startswith("kiwi_fan · Price Chat Passport") and "x-robots-tag" not in r.headers
     q = _og(client, "u/quiet_one")
     assert "quiet_one" not in q.text and q.headers["x-robots-tag"] == "noindex" and '<meta name="robots" content="noindex">' in q.text
     for path in ("passport", "u/nobody_here", "nowhere/at/all", "pokemon", "pokemon/cards/7", "pokemon/vault/5", "pokemon/portfolio/u/ash", "giveaway"):
         assert _og(client, path).headers.get("x-robots-tag") == "noindex", path  # retired Pokémon pages: the general card, never indexed
-    assert "x-robots-tag" not in _og(client, "vpn").headers and _title(_og(client, "vpn").text) == "Kiwi VPN · Price Chat"
+    assert "x-robots-tag" not in _og(client, "vpn").headers and _title(_og(client, "vpn").text) == "Vortex VPN · Price Chat"
 
 
 # --- sitemaps ------------------------------------------------------------------------------------------------------------

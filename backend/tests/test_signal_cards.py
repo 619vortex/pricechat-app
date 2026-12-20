@@ -68,7 +68,7 @@ def test_a_setup_card_has_the_whole_plan_from_the_rules(db: Session, md: StudyMD
     assert (p["lo"], p["hi"], p["stop"], p["tp1"], p["rr1"]) == (min(a.entry), max(a.entry), a.stop, a.target, a.rr)
     assert p["tp2"] == pytest.approx(risk.tp2_of(mid, a.target)) and p["rr2"] > p["rr1"]  # TP2 exactly as execution places it
     # owner, 2026-12-01: the compact card: signal, asset, timeframe, price, 24h, trend, entry / target / stop / R/R, one Kiwi Take
-    for part in ("🟢 <b>LONG SOL 1h</b>", "Entry", "Target", "Stop", "R/R", "Trend up", "confidence", "🥝 ", "Not financial advice"):
+    for part in ("🟢 <b>LONG SOL 1h</b>", "Entry", "Target", "Stop", "R/R", "Trend up", "confidence", "💡 ", "Not financial advice"):
         assert part in text, part
     for gone in ("RSI", "MACD", "EMA20", "TP2", "Lev", "📊 Setup record", "Hyperliquid Perpetual"):  # now in Full analysis
         assert gone not in text, gone
@@ -90,7 +90,7 @@ def test_a_wait_card_names_the_exact_conditions_each_side_still_needs(db: Sessio
     c = ask(db, tg, "/signal FLAT")
     text = tg.sent[-1][2]
     assert c.verdict == "WAIT" and c.plan is None and c.confidence == "" and c.idea_id is None
-    assert "⏸ <b>WAIT" in text and "no trade" in text and "🥝 No trade" in text  # a WAIT is unmistakably not a trade
+    assert "⏸ <b>WAIT" in text and "no trade" in text and "💡 No trade" in text  # a WAIT is unmistakably not a trade
     for banned in ("Entry", "Target", "Stop", "R/R", "onfidence", "⚡"):  # no plan and no confidence on a WAIT
         assert banned not in text
     assert "⚡ Trade" not in labels(tg.buttons[-1]) and "🔔 Alert Me" in labels(tg.buttons[-1])
@@ -119,7 +119,7 @@ def test_market_blockers_stop_both_sides(db: Session, md: StudyMD) -> None:
     db.commit()
     tg = CardTG()
     c = ask(db, tg, "/signal SOL")
-    assert c.verdict == "WAIT" and "🥝 No trade either way: 24h volume" in tg.sent[-1][2]
+    assert c.verdict == "WAIT" and "💡 No trade either way: 24h volume" in tg.sent[-1][2]
 
 
 # ---------------------------------------------------------------- buttons
@@ -172,7 +172,7 @@ def test_trade_is_tgtrades_own_preview_never_an_order(db: Session, md: StudyMD) 
     loss = float(sized[2]) * lev / worst * (worst - c.plan["stop"] + worst * (2 * risk.TAKER_FEE + 2 * risk.SLIPPAGE))
     assert sized[3] == f"{lev}x" and 4.5 < loss <= 4.75 + 1e-6
     press(db, tg, c, "t", uid=4401)  # not linked: nothing but how to link
-    assert "Kiwi Passport" in tg.sent[-1][2] and db.scalar(select(TrIntent)) is None
+    assert "Price Chat Passport" in tg.sent[-1][2] and db.scalar(select(TrIntent)) is None
     banter(db, "4402")
     press(db, tg, c, "t", uid=4402)
     dm = [x for x in tg.sent if x[0] == "msg" and x[1] == 4402]

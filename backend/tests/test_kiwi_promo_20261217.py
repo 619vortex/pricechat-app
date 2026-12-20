@@ -35,7 +35,7 @@ def test_eight_variants_per_slot_plain_and_honest(db: Session, svc_live: None, f
     texts = [c(db) for k in ("vpn", "services") for c in promo.CAPTIONS[k]]
     assert len(set(texts)) == len(texts)
     assert not any("free" in x.lower() for x in texts)
-    assert promo.SLOTS["vpn"].button == "🥝 Get VPN" and promo.SLOTS["services"].button == promo.SLOTS["ai"].button == "🥝 Explore Services"
+    assert promo.SLOTS["vpn"].button == "🛡️ Get VPN" and promo.SLOTS["services"].button == promo.SLOTS["ai"].button == "🌀 Explore Services"
 
 
 def test_sixty_days_with_constant_numbers_post_every_day_but_the_rest_day(db: Session, svc_live: None, fake: FakeNode) -> None:  # noqa: F811
@@ -76,9 +76,9 @@ def test_ai_slot_only_for_public_ai_services_and_names_only_those(db: Session, s
     out = _days(db, t, 13)
     slots = [re.match(r"posted (\w+)", o).group(1) for o in out if o.startswith("posted")]
     assert slots == ["vpn", "ai"] * 6 + ["vpn"]  # 13 days, every day
-    ai_caps = [x for x in t.out if x[0] == "photo" and "Kiwi AI" in x[2]]
+    ai_caps = [x for x in t.out if x[0] == "photo" and "Vortex AI" in x[2]]
     assert len(ai_caps) == 6 and all("Images" not in x[2] and "AI Assistant" in x[2] for x in ai_caps)
-    assert ai_caps[0][3] == [[{"text": "🥝 Explore Services", "url": "https://t.me/cryptopricechatbot?start=services_ai"}]]
+    assert ai_caps[0][3] == [[{"text": "🌀 Explore Services", "url": "https://t.me/cryptopricechatbot?start=services_ai"}]]
     from app.kiwi import tg as ktg
 
     assert ktg.parse_start("services_ai") == "ai"

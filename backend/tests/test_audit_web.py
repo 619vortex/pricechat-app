@@ -40,11 +40,11 @@ def test_scout_card_does_not_claim_to_unlock_earn_while_earn_is_open_to_everyone
     assert earn.settings(db).min_rank_level == 1
     card = _scout_card(db, m)
     assert "UNLOCK" not in card["reward"]["title"] and card["reward"]["open_to_all"] is True and card["unlocked"] is True
-    assert "every Kiwi Passport member" in card["reward"]["description"]
+    assert "every Price Chat Passport member" in card["reward"]["description"]
     assert _scout_card(db, None)["reward"]["open_to_all"] is True  # the signed-out catalog says the same
     earn.settings(db).min_rank_level = 4  # the owner gates Earn at Scout again: the original reward comes back
     card = _scout_card(db, m)
-    assert card["reward"]["title"] == "UNLOCK EARN — Your Kiwi Trading Bot" and "open_to_all" not in card["reward"] and card["unlocked"] is False
+    assert card["reward"]["title"] == "UNLOCK EARN — Your Price Chat Trading Bot" and "open_to_all" not in card["reward"] and card["unlocked"] is False
 
 
 def test_vpn_description_promises_no_price_while_payments_can_be_off() -> None:

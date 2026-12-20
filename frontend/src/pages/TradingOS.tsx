@@ -231,10 +231,10 @@ function TradingMode({ k, onSaved }: { k: KitchenModes; onSaved: () => void }) {
     );
   };
   return (
-    <Card title="Trading mode (15-minute Kiwi Kitchen)">
+    <Card title="Trading mode (15-minute Signals)">
       <div className="tmode-grid" role="radiogroup" aria-label="Trading mode">{card("standard")}{card("degen")}</div>
       <p className="tmode-foot">
-        Opened by the Kitchen: <b>{k.signals_24h}</b> in the last 24 h · <b>{k.signals_7d}</b> in 7 days.{" "}
+        Opened by 15-minute Signals: <b>{k.signals_24h}</b> in the last 24 h · <b>{k.signals_7d}</b> in 7 days.{" "}
         {!k.publishing && <span className="muted">15-minute signals are off (shadow): the mode applies once they're switched on below. </span>}
         {k.live ? <Badge tone="bad">Real money on for opted-in members</Badge> : <span className="muted">Paper only for members.</span>}
       </p>
@@ -278,7 +278,7 @@ function SettingsForm({ s, onSaved }: { s: Settings; onSaved: () => void }) {
         <h3 className="tos-h">Where signals come from</h3>
         {check("scanner_enabled", "Look for signals", "Checks the biggest markets every 15 minutes. Off: no new signals at all.")}
         {check("trend_pullback_v1", "1-hour trend signals", "Waits for a market in a clear trend to dip back, then signals in the trend's direction. A few a week.")}
-        {check("intraday_15m_v1", "15-minute Kiwi Kitchen signals", "Faster signals on BTC and ETH, checked every 45 seconds. Off: the Kitchen only shows what it would do on the Earn page.")}
+        {check("intraday_15m_v1", "15-minute signals", "Faster signals on BTC and ETH, checked every 45 seconds. Off: the bot only shows what it would do on the Earn page.")}
         <h3 className="tos-h">Posting</h3>
         {check("auto_publish", "Post signals without asking me", "Off: each new signal waits here for you to press Publish. On: posted to Telegram straight away.")}
         {check("brief_enabled", "Daily brief in the signal group", "Once a day: market overview, the most promising setup with its chart, and how /signal ideas played out.")}
@@ -352,21 +352,21 @@ export function VortexAssist({ v, onSaved }: { v: VortexCfg; onSaved: () => void
     <label className="tba-field"><span>{label}</span><input type="number" min={0} value={f[k]} onChange={(e) => set(k, Number(e.target.value))} /></label>
   );
   return (
-    <Card title="Vortex trade checks (/help <trade>)">
+    <Card title="Vortex AI trade checks (/help <trade>)">
       <div className="tba-settings">
         <p className="muted">
-          Vortex {v.online ? <Badge tone="good">online</Badge> : <Badge tone="neutral">away</Badge>} · last seen {relativeTime(v.last_seen)}
-          {v.pending ? ` · ${v.pending} waiting` : ""}. While Vortex is away the bot answers with its own assessment.
+          Your private Vortex {v.online ? <Badge tone="good">online</Badge> : <Badge tone="neutral">away</Badge>} · last seen {relativeTime(v.last_seen)}
+          {v.pending ? ` · ${v.pending} waiting` : ""}. While it is away the bot answers with its own assessment.
         </p>
         <label className="tba-check"><input type="checkbox" checked={f.vortex_on} onChange={(e) => set("vortex_on", e.target.checked)} />
           <span><b>Answer "/help &lt;trade&gt;" with a risk check</b><small className="muted">In groups and private chats. /help alone still lists the commands.</small></span></label>
         <div className="tba-grid">
           {num("vortex_daily_public", "Checks a day per Telegram user")}
-          {num("vortex_daily_ranked", "Checks a day with a linked Kiwi Passport at the rank below")}
-          {num("vortex_min_rank", "Kiwi Rank for the higher limit")}
+          {num("vortex_daily_ranked", "Checks a day with a linked Price Chat Passport at the rank below")}
+          {num("vortex_min_rank", "Price Chat Rank for the higher limit")}
         </div>
         <div className="btn-group"><button className="btn btn-primary" onClick={() => void call("/tradingos/admin/settings", "PUT", f)}>Save</button></div>
-        <h3 className="tos-h">Vortex's token</h3>
+        <h3 className="tos-h">The private Vortex's token</h3>
         <p className="muted">{v.token_set ? "A token is set. It's never shown again: set a new one to replace it." : "No token yet: Vortex can't connect."}
           {" "}Put the same value in Vortex's .env as VORTEX_ASSIST_TOKEN.</p>
         <div className="tba-grid">
@@ -435,7 +435,7 @@ function Execution() {
       </div>
       <p className="muted small">Telegram trading (mainnet switch, emergency stop) is under <b>Telegram → Telegram trading</b> in the sidebar.</p>
       <Card title="LIVE allowlist">
-        <p className="muted small">Kiwi Passport usernames allowed to authorize a mainnet API wallet and, after passing the pre-live checks, enable LIVE themselves.
+        <p className="muted small">Price Chat Passport usernames allowed to authorize a mainnet API wallet and, after passing the pre-live checks, enable LIVE themselves.
           Everyone else stays in PAPER or TESTNET.</p>
         <form className="btn-group" onSubmit={(ev) => { ev.preventDefault();
           if (!window.confirm(`Save the LIVE allowlist as "${allow ?? d.live_allowlist}"? Listed members can enable real-money trading after passing the pre-live checks.`)) return;
@@ -588,14 +588,14 @@ function Decisions() {
       <Card title="Do higher scores do better? (calibration)">
         {Object.values(r.calibration).map((c) => (
           <div key={c.by}>
-            <h3 className="tos-h">{c.by === "score" ? "Signal quality score" : "Kiwi ML estimate"} · <span className="muted">{c.verdict}</span></h3>
+            <h3 className="tos-h">{c.by === "score" ? "Signal quality score" : "Setup Score estimate"} · <span className="muted">{c.verdict}</span></h3>
             <table className="table">{DHEAD}<tbody>{c.buckets.map((b) => <DRow key={b.bucket} name={b.bucket} m={b} />)}</tbody></table>
           </div>
         ))}
         <ul className="muted small">{r.rules.map((x) => <li key={x}>{x}</li>)}</ul>
       </Card>
       <Card title="Latest decisions">
-        {!recent.length ? <Empty>No candidates yet: the kitchen records one each time a 15-minute setup appears.</Empty> : (
+        {!recent.length ? <Empty>No candidates yet: one is recorded each time a 15-minute setup appears.</Empty> : (
           <table className="table">
             <thead><tr><th>When</th><th>Market</th><th>Decision</th><th>Regime</th><th>Score</th><th>R after costs</th><th>Outcome</th></tr></thead>
             <tbody>{recent.map((x) => (

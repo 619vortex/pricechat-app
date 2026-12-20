@@ -29,7 +29,7 @@ describe("GUMMY's official profile", () => {
     const { rerender } = render(<GummyProfile p={SAMPLE_GUMMY} />);
     expect(screen.queryByText(/Claim your Kiwi/)).toBeNull();
     rerender(<GummyProfile p={{ ...SAMPLE_GUMMY, character: { ...SAMPLE_GUMMY.character, welcome: { amount: 100, url: "/x" } } }} />);
-    expect(screen.getByText(/Claim your Kiwi \+100 GUMMY/)).toBeTruthy();
+    expect(screen.getByText(/Claim your \+100 GUMMY/)).toBeTruthy();
   });
 });
 

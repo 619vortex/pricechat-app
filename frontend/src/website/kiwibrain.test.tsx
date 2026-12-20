@@ -60,14 +60,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-describe("Kiwi Brain 2.0", () => {
+describe("Trading Lab 2.0", () => {
   it("the Kiwi's butt reveals the brain, then opens the bookmarkable page", () => {
     vi.useFakeTimers();
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
     render(<KiwiButt />);
-    fireEvent.click(screen.getByRole("button", { name: /kiwi/i }));
-    expect(screen.getByRole("status").textContent).toContain("YOU FOUND THE KIWI'S BRAIN");
+    fireEvent.click(screen.getByRole("button", { name: /price chat bird/i }));
+    expect(screen.getByRole("status").textContent).toContain("YOU FOUND THE TRADING LAB");
     act(() => { vi.advanceTimersByTime(2000); });
     expect(assign).toHaveBeenCalledWith(BRAIN_PATH);
   });
@@ -78,7 +78,7 @@ describe("Kiwi Brain 2.0", () => {
     localStorage.setItem("pc-kiwi-brain-found", "1");
     const { container } = render(<KiwiButt />);
     expect(container.textContent).toBe("");  // animation only
-    fireEvent.click(screen.getByRole("button", { name: "Kiwi Brain" }));
+    fireEvent.click(screen.getByRole("button", { name: "Trading Lab" }));
     expect(assign).toHaveBeenCalledWith(BRAIN_PATH);
     expect(screen.queryByRole("status")).toBeNull();
     localStorage.removeItem("pc-kiwi-brain-found");
@@ -143,7 +143,7 @@ describe("Kiwi Brain 2.0", () => {
   });
 });
 
-describe("Kiwi Brain money formatting", () => {
+describe("Trading Lab money formatting", () => {
   it("profits and losses are always signed; amounts use a real minus sign", () => {
     expect(fmt.pnl(4.2)).toBe("+$4.20"); expect(fmt.pnl(-3.1)).toBe("−$3.10"); expect(fmt.pnl(0)).toBe("$0.00"); expect(fmt.pnl(null)).toBe("—");
     expect(fmt.usd(-3.1)).toBe("−$3.10");

@@ -144,7 +144,7 @@ describe("Read & Earn", () => {
     expect(container.querySelector(".xf-nextbtn")!.className).toContain("is-primary");
     await act(async () => screen.getByRole("button", { name: "Next post" }).click());
     await tick(400);
-    expect(container.querySelector(".xf-empty-title")!.textContent).toBe("You're caught up 🥝");
+    expect(container.querySelector(".xf-empty-title")!.textContent).toBe("You're caught up");
   });
 
   it("without the posting permission: Like, Reply and Repost open X's own screens, never XP", async () => {

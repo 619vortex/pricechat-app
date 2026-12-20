@@ -260,7 +260,7 @@ def claim(db: Session, settings: Any, p: dict[str, Any], uid: str, now: float) -
         return False, "Finish today's goals first."
     m = member_of_tg(db, int(uid))
     if m is None:
-        return False, "You need a free Kiwi Passport linked to this Telegram account to claim."
+        return False, "You need a free Price Chat Passport linked to this Telegram account to claim."
     why = _member_problem(db, m)
     if why:
         return False, why
@@ -499,19 +499,19 @@ def panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, Any], u
     elif claimed:
         lines.append(f"🎁 Claimed today: +{AMOUNT} {who.name}. See you tomorrow.")
     elif g["complete"] and m is None:
-        lines.append(f"🎉 All done! A free Kiwi Passport is all you need to claim {AMOUNT} {who.name}.")
+        lines.append(f"🎉 All done! A free Price Chat Passport is all you need to claim {AMOUNT} {who.name}.")
     elif g["complete"]:
         t = treasury(db, now, settings)
         lines.append(f"🎉 All done! Your {AMOUNT} {who.name} is ready." if t["open"] else f"🎉 All done! {t['why']}")
         if t["open"]:
             rows.append([{"text": f"🎁 CLAIM {AMOUNT} {who.name}", "callback_data": who.prefix + "claim", "style": "success"}])
     if m is None:
-        b = gummy_passport.kiwi_button(db, settings, int(uid)) or {"text": "🥝 Get a free Kiwi Passport", "url": f"{gummy_passport.SITE}/join?via=telegram&src=goals"}
+        b = gummy_passport.kiwi_button(db, settings, int(uid)) or {"text": "🪪 Get a free Price Chat Passport", "url": f"{gummy_passport.SITE}/join?via=telegram&src=goals"}
         rows.append([b])
     else:
         bal = balance(db, m.id)
         if bal or mode(settings) == "live":
-            lines.append(f"🥝 Passport balance: <b>{bal} {who.name}</b> (withdraw from {config(db)['min_withdraw']})")
+            lines.append(f"Passport balance: <b>{bal} {who.name}</b> (withdraw from {config(db)['min_withdraw']})")
         if mode(settings) == "live" and bal >= int(config(db)["min_withdraw"]):
             rows.append([{"text": f"💸 Withdraw {bal} {who.name}", "callback_data": who.prefix + "withdraw"}])
     rows.append([{"text": "☰ Menu", "callback_data": who.prefix + "menu"}])
@@ -533,7 +533,7 @@ def reward_lines(db: Session, settings: Any, p: dict[str, Any], uid: str, now: f
         return f"{'✅' if ok else '⬜'} {text}"
 
     return [f"🎁 <b>Reward: {AMOUNT} {who.name} a day</b>", tick(done, "All of today's goals done"),
-            tick(m is not None and _member_problem(db, m) is None, "A free Kiwi Passport linked to this Telegram account"),
+            tick(m is not None and _member_problem(db, m) is None, "A free Price Chat Passport linked to this Telegram account"),
             tick(bool(t["open"]), "Claims open now" + ("" if t["open"] else f": {t['why']}")),
             f"Withdraw from {cfg['min_withdraw']}, after playing on {cfg['min_play_days']} days, to the Solana wallet on your Passport.",
             "Nothing to buy. Being away costs nothing."]
@@ -565,16 +565,16 @@ def simple_panel(db: Session, settings: Any, game: dict[str, Any], p: dict[str, 
     elif claimed:
         lines.append(f"✅ Claimed today: +{AMOUNT} {who.name}. See you tomorrow!")
     elif g["complete"] and m is None:
-        lines.append(f"🎉 All done! A free Kiwi Passport is all you need to claim {AMOUNT} {who.name}.")
+        lines.append(f"🎉 All done! A free Price Chat Passport is all you need to claim {AMOUNT} {who.name}.")
     elif g["complete"]:
         t = treasury(db, now, settings)
         lines.append(f"🎉 All done! Your {AMOUNT} {who.name} is ready." if t["open"] else f"🎉 All done! {t['why']}")
         if t["open"]:
             rows.append([{"text": f"🎁 CLAIM {AMOUNT} {who.name}", "callback_data": who.prefix + "claim", "style": "success"}])
     else:
-        lines.append(f"Finish to unlock {AMOUNT} {who.name}." + (" Claiming needs a free Kiwi Passport." if m is None else ""))
+        lines.append(f"Finish to unlock {AMOUNT} {who.name}." + (" Claiming needs a free Price Chat Passport." if m is None else ""))
     if m is None:
-        b = gummy_passport.kiwi_button(db, settings, int(uid)) or {"text": "🥝 Get a free Kiwi Passport", "url": f"{gummy_passport.SITE}/join?via=telegram&src=goals"}
+        b = gummy_passport.kiwi_button(db, settings, int(uid)) or {"text": "🪪 Get a free Price Chat Passport", "url": f"{gummy_passport.SITE}/join?via=telegram&src=goals"}
         rows.append([b])
     elif mode(settings) == "live":
         bal = balance(db, m.id)

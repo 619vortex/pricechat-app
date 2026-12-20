@@ -43,7 +43,7 @@
   Pop $0
   ${If} $0 != 0
     ; /SD IDOK: an automatic update runs this installer silently as SYSTEM, where nobody could ever click the box
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Kiwi VPN was installed, but its service didn't start (code $0). Restart your PC and run the installer again." /SD IDOK
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Vortex VPN was installed, but its service didn't start (code $0). Restart your PC and run the installer again." /SD IDOK
   ${EndIf}
 !macroend
 

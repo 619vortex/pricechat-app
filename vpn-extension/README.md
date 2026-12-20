@@ -1,9 +1,9 @@
-# Kiwi VPN browser extension
+# Vortex VPN browser extension
 
 Chrome and Edge (Manifest V3). One switch sends the browser's traffic through a server's encrypted proxy (`vpn-node/proxy.py`).
 Browsers can't run WireGuard, so this covers the browser only; the WireGuard app covers a whole device.
 
-- **Sign-in:** the Kiwi Passport session on pricechat.live. The extension gets a login for one server from `POST /api/members/vpn/browser`; only its hash is stored on our side.
+- **Sign-in:** the Price Chat Passport session on pricechat.live. The extension gets a login for one server from `POST /api/members/vpn/browser`; only its hash is stored on our side.
 - **Fails closed:** while on, a lost connection stops traffic and shows a red badge. Only switching off goes back to the normal connection.
 - **Goes direct:** `pricechat.live` and local addresses, so the extension can still reach the account API and explain a problem. Price Chat sees the real IP.
 - **Doesn't cover:** other apps, incognito windows unless allowed in the extension's settings, and anything that runs outside the browser. The popup's "What isn't covered" says so.

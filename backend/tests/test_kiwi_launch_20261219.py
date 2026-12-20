@@ -125,8 +125,8 @@ def test_available_services_come_first_and_the_vpn_is_upcoming_until_its_bot_is_
     db.commit()
     assert registry.status(db, "vpn") == "preview" and registry.available(db, "ai")
     s = ktg.menu_screen(db, UID)
-    assert kb_texts(("", "", s[2], s[3]))[0] == ["🟢 AI Assistant", "🟡 KiwiVPN"]
-    assert "🟢 <b>Available</b>\n🧠 <b>AI Assistant</b>: ask anything · 10 a day\n\n🟡 <b>Upcoming</b>\n🛡️ <b>KiwiVPN</b>: private browsing\n" in s[2]
+    assert kb_texts(("", "", s[2], s[3]))[0] == ["🟢 AI Assistant", "🟡 Vortex VPN"]
+    assert "🟢 <b>Available</b>\n🧠 <b>AI Assistant</b>: ask anything · 10 a day\n\n🟡 <b>Upcoming</b>\n🛡️ <b>Vortex VPN</b>: private browsing\n" in s[2]
     assert len(s[2]) < 1024
 
 
@@ -143,7 +143,7 @@ def test_a_daily_post_names_only_what_is_open_and_links_to_services(db: Session,
     assert {x[1] for x in posts} == {"@thepricechat"} and destinations.problem("@thepricechat") is None
     assert destinations.problem("@cryptopricechat")  # the old name is someone else's channel
     text = [x[2] for x in posts]
-    assert all("/services" in c and "KiwiVPN" not in c for c in text)
+    assert all("/services" in c and "Vortex VPN" not in c for c in text)
     assert all(text[i] not in text[max(0, i - 13):i] for i in range(len(text)))  # never the same words within 14 days
     assert run(promo.run(db, t, MON + dt.timedelta(days=29, hours=1))) == "already posted today"
 

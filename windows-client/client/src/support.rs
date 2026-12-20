@@ -63,7 +63,7 @@ pub struct Facts {
 
 pub fn report(f: &Facts) -> String {
     let mut out = String::new();
-    out.push_str(&format!("Kiwi VPN for Windows {}\n", f.app_version));
+    out.push_str(&format!("Vortex VPN for Windows {}\n", f.app_version));
     out.push_str(&format!("Service: {}\nTunnel: {}\n", f.service, f.tunnel));
     out.push_str(&format!("Last handshake: {}\n", f.handshake_age_seconds.map(|s| format!("{s} s ago")).unwrap_or_else(|| "none".into())));
     if let Some(e) = &f.tunnel_error {
@@ -280,7 +280,7 @@ mod tests {
                         options: vec![("Smart Connect".into(), true), ("Kill switch".into(), false)], split_ranges: 2, signed_in: true, last_server: Some(3), known_servers: vec![3, 5],
                         log: format!("{log}PrivateKey = {PRIV}\n"), ..Facts::default() };
         let out = report(&f);
-        assert!(out.starts_with("Kiwi VPN for Windows 2.1.0\n") && out.contains("Smart Connect on, Kill switch off") && out.contains("Split-tunnel ranges: 2"));
+        assert!(out.starts_with("Vortex VPN for Windows 2.1.0\n") && out.contains("Smart Connect on, Kill switch off") && out.contains("Split-tunnel ranges: 2"));
         assert!(out.contains("App log (last 60 lines)") && out.contains("199 connect") && !out.contains("\n139 connect"));
         assert!(!out.contains("192.168") && !out.contains(PRIV) && out.chars().count() <= MAX_DIAGNOSTICS);
         let huge = Facts { log: "x".repeat(400).repeat(100).chars().collect::<Vec<_>>().chunks(300).map(|c| c.iter().collect::<String>() + "\n").collect(), ..f };

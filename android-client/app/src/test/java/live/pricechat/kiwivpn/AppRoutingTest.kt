@@ -57,7 +57,7 @@ class AppRoutingTest {
         val p = RoutingPolicy.plan(RoutingPrefs(RoutingMode.ALL_EXCEPT), own, everythingInstalled)
         assertTrue(p.apps.isEmpty())
         assertNull(RoutingPolicy.saveProblem(RoutingPrefs(RoutingMode.ALL_EXCEPT)))
-        assertEquals("All apps use Kiwi VPN", RoutingPolicy.describe(p))
+        assertEquals("All apps use Vortex VPN", RoutingPolicy.describe(p))
     }
 
     @Test fun uninstalled_apps_are_left_out_because_android_throws_on_them() {

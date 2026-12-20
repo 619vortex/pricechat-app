@@ -458,7 +458,7 @@ def test_passport_api_flag_preview_and_one_shared_vote(client: TestClient, db: S
     monkeypatch.setattr(s, "predictions_mode", "preview")
     monkeypatch.setattr(s, "predictions_preview_members", "Fran")
     body = client.get("/api/members/predictions").json()
-    assert body["open"][0]["split"] is None and body["stats"]["calls"] == 0 and "never counts towards the Kiwi rank" in body["rules"]["xp"]
+    assert body["open"][0]["split"] is None and body["stats"]["calls"] == 0 and "never counts towards the Price Chat rank" in body["rules"]["xp"]
     r = client.post(f"/api/members/predictions/{q.id}/vote", json={"option": "up"})
     assert r.status_code == 200 and r.json()["question"]["my_call"] == "up"
     members.link_identity(db, m, "telegram", "888", None, None)

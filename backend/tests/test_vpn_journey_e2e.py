@@ -153,7 +153,7 @@ def open_kiwi(client: TestClient, db: Session, **over: Any) -> int:
 def ipn_body(order: str, payment_id: str, status: str, paid: float, currency: str = "usdtsol") -> str:
     return json.dumps({"payment_id": int(payment_id), "payment_status": status, "pay_address": "So1TestAddress", "price_amount": 9.99,
                        "price_currency": "usd", "pay_amount": paid, "actually_paid": paid, "pay_currency": currency, "order_id": order,
-                       "order_description": "Kiwi VPN time", "outcome_amount": paid, "outcome_currency": currency})
+                       "order_description": "Vortex VPN time", "outcome_amount": paid, "outcome_currency": currency})
 
 
 def sign(body: str, secret: str = IPN_SECRET) -> str:

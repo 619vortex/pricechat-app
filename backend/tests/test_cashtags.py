@@ -262,7 +262,7 @@ def test_scan_lists_every_market_and_what_couldnt_be_read(db: Session, md: FakeM
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/scan $KAS", group=True, reply_to=1))
     out = tg.sent[-1][2]
     assert "🔎 <b>$KAS</b>" in out and "$KASUSDT | Bybit Spot" in out and "Not a Hyperliquid perpetual" not in out and "MACD" in out
-    assert "Binance: blocks requests from this server's region" in out and "🥝 " in out and "/chart $KASUSDT bybit 4h" in out
+    assert "Binance: blocks requests from this server's region" in out and "💡 " in out and "/chart $KASUSDT bybit 4h" in out
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/scan BTC", group=True, reply_to=2))
     out = tg.sent[-1][2]
     assert out.index("$BTCUSDT | Bybit Perpetual") < out.index("$BTCUSD | Hyperliquid Perpetual")  # most liquid first
@@ -277,7 +277,7 @@ def test_fc_accepts_cashtags_timeframes_and_options_but_not_chat(db: Session, md
     asyncio.run(bot.handle_command(db, tg, -5, 9, bot.fc_command("Fc $SOL 4h") or "", group=True, reply_to=1))
     fc = tg.sent[-1][2]
     assert "$SOLUSD</b> | 4H | Hyperliquid Perpetual" in fc
-    assert "Kiwi Take" not in fc and "/signal" not in fc and "Signal:" not in fc and "Plan:" not in fc and "Best idea" not in fc  # fc: chart only
+    assert "Quick take" not in fc and "/signal" not in fc and "Signal:" not in fc and "Plan:" not in fc and "Best idea" not in fc  # fc: chart only
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/chart SOL 4h", group=True, reply_to=1))
     assert re.search(r"<b>(LONG|SHORT|WAIT)</b> · ", tg.sent[-1][2]) and "/signal SOL" not in tg.sent[-1][2]  # /chart keeps the signal line
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/fc $BTCUSDT 15m rsi", group=True, reply_to=2))

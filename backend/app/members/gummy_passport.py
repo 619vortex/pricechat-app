@@ -92,8 +92,8 @@ BADGE_TEXT = {
     "slayer": "Helped GUMMY beat a boss.",
     "caretaker": "Earned 100 caretaker points looking after GUMMY.",
     "legend": "Earned 1,000 caretaker points looking after GUMMY.",
-    "kiwi": "Looked after GUMMY with a Kiwi Passport.",
-    "kiwi_guardian": "Looked after GUMMY on 3 days with a Kiwi Passport.",
+    "kiwi": "Looked after GUMMY with a Price Chat Passport.",
+    "kiwi_guardian": "Looked after GUMMY on 3 days with a Price Chat Passport.",
     "diplomat": "Looked after both GUMMY and BAKED with one Passport.",
     "double_shift": "Looked after GUMMY and BAKED on the same day, 3 times.",
 }
@@ -547,8 +547,8 @@ def kiwi_button(db: Session, settings: Any, tg_user_id: int) -> dict[str, str] |
         if not visible(settings, owner) or gw.member_of_tg(db, int(tg_user_id)) is not None:
             return None
         if gw.visible(settings, owner) and gw.activated(db):
-            return {"text": f"🥝 Claim your Kiwi +{int(gw.config(db)['amount'])} GUMMY", "url": gw.join_url("game")}
-        return {"text": "🥝 Claim your Kiwi", "url": f"{SITE}/join?via=telegram&src=game"}
+            return {"text": f"🎁 Claim your +{int(gw.config(db)['amount'])} GUMMY", "url": gw.join_url("game")}
+        return {"text": "🪪 Get your free Passport", "url": f"{SITE}/join?via=telegram&src=game"}
     except Exception:  # noqa: BLE001
         return None
 

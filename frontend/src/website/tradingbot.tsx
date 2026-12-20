@@ -98,7 +98,7 @@ function VipCard({ s }: { s: BotState }) {
       <div className="tb-card-top"><span className="tb-card-brand">PRICE CHAT</span><span className="tb-card-tag">{approved ? "VIP · ACTIVE" : "VIP · LOCKED"}</span></div>
       <div className="tb-card-chip" aria-hidden />
       <div className="tb-card-name">{s.member?.username ?? "Your name here"}</div>
-      <div className="tb-card-bottom"><span>Kiwi Trading Bot</span><span>{s.rank ? `Kiwi Rank ${s.rank.current.level}` : "Kiwi Passport"}</span></div>
+      <div className="tb-card-bottom"><span>Price Chat Trading Bot</span><span>{s.rank ? `Price Chat Rank ${s.rank.current.level}` : "Price Chat Passport"}</span></div>
     </div>
   );
 }
@@ -129,7 +129,7 @@ export function TradingBotPage() {
       const hit: [string, Sound, number] | null = next.stage === "APPROVED" && p.stage !== "APPROVED" ? ["🎉 You're in. Welcome to the bot group.", "chase", 4]
         : done("wallet") ? [`Wallet connected ✓${next.wallet_xp ? ` +${next.wallet_xp} XP` : ""}`, "coin", 3] : done("hyperliquid") ? ["Referral confirmed by Hyperliquid ✓", "shine", 2]
         : done("deposit") ? ["Deposit verified ✓", "cash", 3] : done("apply") ? ["Application sent ✓", "swish", 4]
-        : done("rank") ? [`Kiwi Rank ${next.rules.min_rank_level} reached ✓`, "levelup", 1]
+        : done("rank") ? [`Price Chat Rank ${next.rules.min_rank_level} reached ✓`, "levelup", 1]
         : next.tiers?.current && next.tiers.current !== p.tiers?.current ? [`${next.tiers.current} tier reached! +${next.tiers.tiers.find((t) => t.name === next.tiers!.current)?.xp ?? 0} XP`, "cash", 3]
         : null;
       if (hit) {
@@ -295,14 +295,14 @@ export function TradingBotPage() {
         {!waiting && !s?.access?.bot && <section className="tb-hero">
           <Particles />
           <div className="tb-hero-copy">
-            <span className="tb-kicker">{noRank ? "Free · Every Kiwi Passport member" : "🔒 Members only"}</span>
-            <h1>Meet the Kiwi <span>trading bot</span></h1>
+            <span className="tb-kicker">{noRank ? "Free · Every Price Chat Passport member" : "🔒 Members only"}</span>
+            <h1>Meet the Price Chat <span>trading bot</span></h1>
             <p>{noRank ? "Sign in, connect Hyperliquid and start in paper trading. Going live is always your choice."
-              : "Level up your Kiwi Passport, connect Hyperliquid and start in paper trading."}</p>
+              : "Level up your Price Chat Passport, connect Hyperliquid and start in paper trading."}</p>
             {usable ? (
               <button className="tb-cta" onClick={start}>{s?.signed_in ? "Get started" : "Sign in to start"}</button>
             ) : s && (
-              <p className="tb-soon" role="status">Opening soon. Keep leveling up your Kiwi in the meantime.</p>
+              <p className="tb-soon" role="status">Opening soon. Keep leveling up in the meantime.</p>
             )}
             {s?.preview && <p className="tb-preview" role="note">Owner preview: the funnel is closed to the public.</p>}
           </div>
@@ -336,7 +336,7 @@ export function TradingBotPage() {
           <div className="tb-steps" ref={stepsRef}>
             {s.signed_in && (
               <ul className="tb-done-row" aria-label="Done">
-                {s.rank?.ok && <li>{noRank ? "✓ Signed in" : `✓ Kiwi Rank ${s.rules.min_rank_level}`}</li>}
+                {s.rank?.ok && <li>{noRank ? "✓ Signed in" : `✓ Price Chat Rank ${s.rules.min_rank_level}`}</li>}
                 {s.flow?.hyperliquid && <li>✓ Hyperliquid</li>}
                 {s.access?.group && <li>✓ Telegram</li>}
                 {s.access?.bot && <li>✓ Bot connected</li>}
@@ -344,14 +344,14 @@ export function TradingBotPage() {
             )}
 
             {(!s.signed_in || !s.rank?.ok) && (
-              <StepCard n={1} flash={flash === 1} title={noRank ? "Sign in" : `🔒 ${s.rank?.required.name ?? "Scout Kiwi"} · Kiwi Rank ${s.rules.min_rank_level}`} state="todo">
+              <StepCard n={1} flash={flash === 1} title={noRank ? "Sign in" : `🔒 ${s.rank?.required.name ?? "Scout"} · Price Chat Rank ${s.rules.min_rank_level}`} state="todo">
                 {/* when the owner sets a rank above 1, the server refuses every Earn step below it; this only explains why */}
                 {noRank ? (
-                  <p className="tb-unlock"><b>Your Kiwi Trading Bot</b>
-                    <span>Free with a Kiwi Passport: onboarding, paper trading and connecting your Hyperliquid API wallet.</span></p>
+                  <p className="tb-unlock"><b>Your Price Chat Trading Bot</b>
+                    <span>Free with a Price Chat Passport: onboarding, paper trading and connecting your Hyperliquid API wallet.</span></p>
                 ) : (
-                  <p className="tb-unlock"><b>UNLOCK EARN — Your Kiwi Trading Bot</b>
-                    <span>Reaching {s.rank?.required.name ?? "Scout Kiwi"} unlocks the trading bot: onboarding, paper trading and connecting your Hyperliquid API wallet.</span></p>
+                  <p className="tb-unlock"><b>UNLOCK EARN — Your Price Chat Trading Bot</b>
+                    <span>Reaching {s.rank?.required.name ?? "Scout"} unlocks the trading bot: onboarding, paper trading and connecting your Hyperliquid API wallet.</span></p>
                 )}
                 {!s.signed_in ? (
                   <button className="tb-btn" onClick={() => { track("cta"); openLogin(); }}>Sign in</button>
@@ -363,7 +363,7 @@ export function TradingBotPage() {
                     </div>
                     <div className="tb-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(s.rank.progress * 100)}
                          aria-label="Rank progress"><i style={{ ["--p" as string]: s.rank.progress }} /></div>
-                    <a className="tb-btn" href="/passport">Level up my Kiwi</a>
+                    <a className="tb-btn" href="/passport">Level up</a>
                   </>
                 )}
               </StepCard>
@@ -393,7 +393,7 @@ export function TradingBotPage() {
                   </>
                 ) : (
                   <>
-                    <p className="tb-line">Open <b>@{s.bot?.username ?? "cryptopricechatbot"}</b> and press <b>Start</b>: it links the bot to your Kiwi Passport.</p>
+                    <p className="tb-line">Open <b>@{s.bot?.username ?? "cryptopricechatbot"}</b> and press <b>Start</b>: it links the bot to your Price Chat Passport.</p>
                     <a className="tb-cta" href={`https://t.me/${s.bot?.username ?? "cryptopricechatbot"}`} target="_blank" rel="noopener noreferrer"
                        onClick={() => { leaving(); setWatchBot(true); }}>
                       Connect the bot ↗</a>

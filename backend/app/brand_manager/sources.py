@@ -358,8 +358,8 @@ def community_week(db: Session, now: datetime) -> list[Any]:
         return []
     if new < 5:
         return []  # too small to be a story
-    facts = [{"text": f"{new:,} people joined the Price Chat community (Kiwi Passport) in the last 7 days.", "source": "Price Chat"},
-             {"text": f"Kiwi Passport members in total: {total:,}.", "source": "Price Chat"}]
+    facts = [{"text": f"{new:,} people joined the Price Chat community (new Passports) in the last 7 days.", "source": "Price Chat"},
+             {"text": f"Price Chat Passport members in total: {total:,}.", "source": "Price Chat"}]
     if actions:
         facts.append({"text": f"Members completed {actions:,} verified actions (missions, reads, check-ins) this week.", "source": "Price Chat"})
     return [Topic("pricechat_highlights", f"This week at Price Chat: {new:,} new members", _key("community", now.strftime("%G-W%V")), 0.75, {

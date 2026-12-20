@@ -15,14 +15,14 @@ const report = (): KiwiReport => ({
     tiers: { member: { name: "Member", active: true, entitlement: null } }, costs: { gpu_usd_per_hour: null }, vpn_cost_per_gb: null, rest_days: [6] },
   registered: { total: 3, in_group: 2, per_day: [{ day: "2026-12-17", new: 1, active: 2 }] },
   active: { dau: 2, wau: 3, mau: 3 },
-  services: TOOLS.map((k) => ({ service: k, name: k === "vpn" ? "KiwiVPN" : k === "ai" ? "AI Assistant" : k, users_30d: k === "vpn" ? 3 : 0, jobs_month: 0,
+  services: TOOLS.map((k) => ({ service: k, name: k === "vpn" ? "Vortex VPN" : k === "ai" ? "AI Assistant" : k, users_30d: k === "vpn" ? 3 : 0, jobs_month: 0,
     units_month: 0, cost_month: 0, unpriced_jobs: 0, gpu_seconds_month: 0, limited_14d: 0, failed_month: 0 })),
   vpn: { month_gb: 1.5, servers: [], cap_gb: 50, cost_per_gb: null, connected_now: 1 },
   cost: { days: [], gpu_seconds_14d: 0, has_data: false },
   limits: {},
   promo: { funnel: [{ slot: "vpn", posts: 2, clicks: 5, people: 4, registered: 2, first_use: 1 }, { slot: "services", posts: 1, clicks: 0, people: 0, registered: 0, first_use: 0 }], plus_interest: 0 },
   notify: { ai: { waiting: 4, sent: 0 } },
-  health: [{ service: "vpn", name: "KiwiVPN", status: "available", built: true, state: "up", up: 2, servers: 2 }],
+  health: [{ service: "vpn", name: "Vortex VPN", status: "available", built: true, state: "up", up: 2, servers: 2 }],
   vortex: { customer_token_set: false, customer_online: false, public_on_owner_token: true },
   jobs: [job()],
   worker: worker(),
@@ -71,9 +71,9 @@ function serve(handler: (key: string) => [number, unknown]) {
   }));
 }
 
-describe("Admin › Kiwi Services", () => {
+describe("Admin › Vortex AI Services", () => {
   it("is in the admin navigation", () => {
-    expect(locate("/kiwi-services").page.label).toBe("Kiwi Services");
+    expect(locate("/kiwi-services").page.label).toBe("Vortex AI Services");
   });
 
   it("shows real numbers, no-data states, demand and the funnel", async () => {
@@ -254,7 +254,7 @@ describe("Admin › Kiwi Services", () => {
     expect(screen.getAllByText("default").length).toBe(1);
   });
 
-  it("shows KiwiVPN data against the allowance", () => {
+  it("shows Vortex VPN data against the allowance", () => {
     const v = render(<VpnUsagePanel o={ops({ vpn: { ...ops().vpn, month_gb: 47, accounts_with_traffic: 2, median_gb: 2, top_gb: [45, 2], over_80pct: 1 } })} />);
     const t = v.container.textContent ?? "";
     expect(t).toMatch(/Allowance50 GB a month/);

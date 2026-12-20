@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.config.settings import get_settings
 from app.db.base import utcnow
 from app.models.members import LinkedIdentity, Member
@@ -200,21 +201,21 @@ def _day(d: datetime) -> str:
 
 def join_screen(db: Session) -> tuple[str, list[list[dict[str, str]]]]:
     url = community.join_url() or "https://t.me/thepricechat"
-    return ("🥝 <b>KiwiVPN</b> is for Price Chat members.\nJoin the group, then tap Check.",
+    return ("🛡️ <b>Vortex VPN</b> is for Price Chat members.\nJoin the group, then tap Check.",
             [[{"text": "Join Price Chat", "url": url}], [{"text": "✅ I've joined", "callback_data": "vpn:check"}]])
 
 
 def unknown_screen() -> tuple[str, list[list[dict[str, str]]]]:
-    return ("🥝 <b>KiwiVPN</b>\nI couldn't check your Price Chat membership just now. Please try again in a moment.",
+    return ("🛡️ <b>Vortex VPN</b>\nI couldn't check your Price Chat membership just now. Please try again in a moment.",
             [[{"text": "Try again", "callback_data": "vpn:check"}]])
 
 
 def pitch_screen(db: Session) -> tuple[str, list[list[dict[str, str]]]]:
     where = countries_line(db)
-    lines = ["🥝 <b>KiwiVPN for Price Chat members</b>", " · ".join(x for x in [f"{cap_gb(db)} GB every month", where] if x),
-             "Windows, Android and iPhone", "Your Telegram account becomes your Kiwi Passport.", "",
+    lines = ["🛡️ <b>Vortex VPN for Price Chat members</b>", " · ".join(x for x in [f"{cap_gb(db)} GB every month", where] if x),
+             "Windows, Android and iPhone", "Your Telegram account becomes your Price Chat Passport.", "",
              f"<a href=\"{SITE}/vpn/terms\">Terms</a> · <a href=\"{SITE}/vpn/privacy\">Privacy</a>"]
-    return "\n".join(lines), [[{"text": "🥝 Activate KiwiVPN", "callback_data": "vpn:activate"}]]
+    return "\n".join(lines), [[{"text": "🛡️ Activate Vortex VPN", "callback_data": "vpn:activate"}]]
 
 
 def dashboard_screen(db: Session, member: Member, acct: VpnAccount, preview: bool = False, now: datetime | None = None) -> tuple[str, list[list[dict[str, str]]]]:
@@ -240,7 +241,7 @@ def dashboard_screen(db: Session, member: Member, acct: VpnAccount, preview: boo
     last = max((d.last_handshake for d in devices if d.last_handshake is not None), default=None)
     max_dev = vpn.OWNER_MAX_DEVICES if acct.is_owner else s.max_devices
     dev_line = f"📱 Devices: {len(devices)} of {max_dev} · " + (ago(last, now) if devices else "set one up below")
-    text = "\n".join([f"🥝 <b>KiwiVPN</b> · {status}", f"📍 {place(location(db, acct))}",
+    text = "\n".join([f"🛡️ <b>Vortex VPN</b> · {status}", f"📍 {place(location(db, acct))}",
                       f"📊 This month: {used / GB:.1f} of {cap} GB", f"{bar(used / GB, cap)} · resets {_day(vpn.next_month(now))}", dev_line])
     kb = [[{"text": "📲 Set up a device", "callback_data": "vpn:setup"}, {"text": "📍 Location", "callback_data": "vpn:loc"}],
           [{"text": "📱 My devices", "callback_data": "vpn:devs"}, {"text": "❓ Help", "callback_data": "vpn:help"}]]
@@ -257,9 +258,9 @@ WINDOWS_APP = f"{SITE}/downloads/KiwiVPN-Setup.exe"  # the signed KiwiVPN for Wi
 
 
 def windows_screen() -> tuple[str, list[list[dict[str, str]]]]:
-    return ("🪟 <b>Windows</b>\n1. Download KiwiVPN for Windows (signed installer) and run it.\n2. Sign in with your Telegram account.\n"
+    return ("🪟 <b>Windows</b>\n1. Download Vortex VPN for Windows (signed installer) and run it.\n2. Sign in with your Telegram account.\n"
             "3. Press Connect.\nAlready use WireGuard? Get a config file instead.",
-            [[{"text": "⬇️ KiwiVPN for Windows", "url": WINDOWS_APP}],
+            [[{"text": "⬇️ Vortex VPN for Windows", "url": WINDOWS_APP}],
              [{"text": "Use WireGuard instead", "callback_data": "vpn:setup:wgwin"}], BACK])
 
 
@@ -315,7 +316,7 @@ def confirm_screen(dev: VpnDevice) -> tuple[str, list[list[dict[str, str]]]]:
 def help_screen(db: Session) -> tuple[str, list[list[dict[str, str]]]]:
     from app.vpn import service as vpn
 
-    text = ("❓ <b>KiwiVPN help</b>\n"
+    text = ("❓ <b>Vortex VPN help</b>\n"
             f"• Up to {vpn.settings(db).max_devices} devices and {cap_gb(db)} GB a month, reset on the 1st.\n"
             "• It's for Price Chat members: stay in @thepricechat to keep it.\n"
             "• A config link works once, for 15 minutes. Need another? Set up a device again.\n"
@@ -352,7 +353,7 @@ async def home(db: Session, client: Any, uid: int, force: bool = False) -> tuple
         out = dashboard_screen(db, member, acct, is_owner(db, uid))
         db.commit()
     if registry.open_for(db, uid):
-        out = (out[0], [*out[1], [{"text": "‹ Kiwi Services", "callback_data": "svc:menu"}]])
+        out = (out[0], [*out[1], [{"text": "‹ Vortex AI Services", "callback_data": "svc:menu"}]])
     return out
 
 
@@ -370,8 +371,13 @@ async def open_dashboard(db: Session, client: Any, chat_id: int, uid: int, src: 
 
 async def group_reply(db: Session, client: Any, chat_id: int, reply_to: int | None = None) -> None:
     """/vpn in a group: one short line and a button that opens the bot privately. Nothing is registered in the group."""
-    await client.send_message(chat_id, "🥝 <b>KiwiVPN</b> for Price Chat members: set it up in a private chat with me.",
-                              [[{"text": "🥝 Get VPN", "url": start_url(db, "group")}]], html=True, reply_to=reply_to)
+    await client.send_message(chat_id, "🛡️ <b>Vortex VPN</b> for Price Chat members: set it up in a private chat with me.",
+                              [[{"text": "🛡️ Get VPN", "url": start_url(db, "group")}]], html=True, reply_to=reply_to)
+
+
+def _has_button(screen: tuple[str, list[list[dict[str, str]]]], data: str) -> bool:
+    """Which screen this is, by its buttons: callback data never changes, names and emoji do."""
+    return any(b.get("callback_data") == data for row in screen[1] for b in row)
 
 
 async def _edit(client: Any, chat_id: int, message_id: int, screen: tuple[str, list[list[dict[str, str]]]]) -> None:
@@ -382,7 +388,7 @@ async def _edit(client: Any, chat_id: int, message_id: int, screen: tuple[str, l
             raise
 
 
-LINK_BROKEN = f"Your Telegram is linked to a Kiwi Passport that can't be used here. Open {SITE}/passport to check it."
+LINK_BROKEN = f"Your Telegram is linked to a Price Chat Passport that can't be used here. Open {SITE}/passport to check it."
 
 
 async def passport_for(db: Session, client: Any, uid: int, user: dict[str, Any]) -> Member | str | None:
@@ -438,7 +444,7 @@ async def make_link(db: Session, uid: int, platform: str) -> tuple[str, list[lis
         return pitch_screen(db)
     server = location(db, acct)
     if server is None:
-        return message_screen("No KiwiVPN location is online right now. Please try again in a few minutes.", "vpn:setup")
+        return message_screen("No Vortex VPN location is online right now. Please try again in a few minutes.", "vpn:setup")
     preview = is_owner(db, uid)
     name = setup.device_name(db, acct.id, platform)
     try:
@@ -477,7 +483,7 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
         return
     if parts[0] in ("home", "check"):
         screen = await home(db, client, uid, force=parts[0] == "check")
-        if parts[0] == "check" and screen[0].startswith("🥝 <b>KiwiVPN</b> is for"):
+        if parts[0] == "check" and screen == join_screen(db):  # what the screen is, never its brand text
             toast = "Not in the group yet."
     elif parts[0] == "activate":
         if LIMITS["vpn_tg_activate"].hit(str(uid)) is not None:
@@ -488,7 +494,7 @@ async def handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None:
             await client.answer_callback(cq.get("id"), got[:200], alert=True)
             return
         screen = got
-        toast = "✅ KiwiVPN is ready" if got[0].startswith("🥝 <b>KiwiVPN</b> ·") else ""
+        toast = f"✅ {brand.VPN} is ready" if _has_button(got, "vpn:setup") else ""  # the dashboard
     else:
         member = member_of(db, uid)
         acct = _account(db, member)

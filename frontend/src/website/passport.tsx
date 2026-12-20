@@ -163,7 +163,7 @@ function Passport() {
 
   if (!p)
     return (
-      <SitePage title="Kiwi Passport" description="Your Price Chat identity." path="/passport" noindex>
+      <SitePage title="Price Chat Passport" description="Your Price Chat identity." path="/passport" noindex>
         {error ? (
           <div className="site-empty" role="alert">
             <p className="site-error">{error}</p>
@@ -175,12 +175,12 @@ function Passport() {
 
   const { member, rank } = p;
   const roles = p.roles ?? [];
-  const tabs = [["passport", "🥝 Passport"], ...(predictions ? [["predictions", "🎯 Predictions"]] : []), ["realm", "⚔️ Realm"],
+  const tabs = [["passport", "Passport"], ...(predictions ? [["predictions", "🎯 Predictions"]] : []), ["realm", "⚔️ Realm"],
     ...(roles.includes("WORKER") ? [["worker", "👷 Worker"]] : []),
     ...(roles.includes("MANAGER") ? [["manager", "🧭 Manager"]] : [])] as [string, string][];
   const shownTab = tabs.some(([k]) => k === tab) ? tab : "passport";
   return (
-    <SitePage title="Kiwi Passport" description="Your Price Chat rank, XP and today's missions." path="/passport" noindex>
+    <SitePage title="Price Chat Passport" description="Your Price Chat rank, XP and today's missions." path="/passport" noindex>
       {welcome && !member.username_chosen && (
         <p className="site-banner" role="status">Welcome to Price Chat. Pick your name just below: it's how the community will see you.</p>
       )}
@@ -379,7 +379,7 @@ function WalletRow() {
       refreshSession();
       playSound(r.leveled_up ? "levelup" : "coin");  // wallet connected: coin, or the level-up fanfare
       if (row && !reducedMotion()) { row.classList.add("is-flash"); burst(row, r.leveled_up ? 24 : 14, 110, true); }
-      setMsg({ ok: true, text: r.leveled_up ? `Wallet connected ✓ +XP and a level up: you're now Kiwi Rank ${r.rank_level}!`
+      setMsg({ ok: true, text: r.leveled_up ? `Wallet connected ✓ +XP and a level up: you're now Price Chat Rank ${r.rank_level}!`
         : w && !w.free_level_claimed ? "Wallet connected ✓ Bonus XP added!" : "Wallet connected ✓" });
       window.setTimeout(() => location.reload(), 1800);  // fresh XP bar and rank
     } catch (e) {
@@ -692,7 +692,7 @@ export function PublicProfilePage() {
   const level = p?.rank.level ?? 0;
   const isMe = !!viewer && !!p && viewer.username.toLowerCase() === p.username.toLowerCase();
   return (
-    <SitePage {...(p ? profileHead(p) : { title: "Kiwi Passport", description: "A Price Chat member." })} path={`/u/${p?.username ?? username}`} noindex={p === null}>
+    <SitePage {...(p ? profileHead(p) : { title: "Price Chat Passport", description: "A Price Chat member." })} path={`/u/${p?.username ?? username}`} noindex={p === null}>
       {p === undefined ? (
         <p className="site-empty">Loading…</p>
       ) : p === null ? (
@@ -704,11 +704,11 @@ export function PublicProfilePage() {
         <GummyProfile p={p as GummyPublicProfile} onShare={() => void share()} shared={shared} />
       ) : (
         <>
-          <section className={`site-passport pub-card rkd-tint-${p.rank.key} site-reveal`} aria-label={`${p.username}'s Kiwi Passport`}>
-            <div className="site-passport-art"><RankKiwi art={p.rank.art} rankKey={p.rank.key} size={220} label={`${p.rank.name} Kiwi`}
+          <section className={`site-passport pub-card rkd-tint-${p.rank.key} site-reveal`} aria-label={`${p.username}'s Price Chat Passport`}>
+            <div className="site-passport-art"><RankKiwi art={p.rank.art} rankKey={p.rank.key} size={220} label={`${p.rank.name} rank`}
                                                          worker={(p.roles ?? []).includes("WORKER")} /></div>
             <div className="site-passport-body">
-              <p className="site-label">Kiwi Passport</p>
+              <p className="site-label">Price Chat Passport</p>
               <h1 className="site-display site-passport-name">{p.username}</h1>
               <p className="pub-rank"><span>{p.rank.name}</span>{ranks.length > 0 && <small>Rank {level} of {ranks.length}</small>}</p>
               {(p.roles ?? []).length > 0 && <div className="pub-roles">{p.roles!.includes("WORKER") && <WorkerBadge />}{p.roles!.includes("MANAGER") && <ManagerBadge />}</div>}
@@ -728,7 +728,7 @@ export function PublicProfilePage() {
 
           {ranks.length > 0 && (
             <section className="pp-section pub-journey site-reveal" aria-labelledby="pub-journey-title">
-              <h2 className="site-label" id="pub-journey-title">The Kiwi journey</h2>
+              <h2 className="site-label" id="pub-journey-title">The Price Chat journey</h2>
               <ol className="pub-steps">
                 {ranks.map((r) => (
                   <li key={r.level} className={r.level < level ? "is-done" : r.level === level ? "is-current" : "is-future"}>
@@ -742,8 +742,8 @@ export function PublicProfilePage() {
 
           {viewer === null && (
             <section className="pub-cta site-reveal">
-              <h2 className="site-display">Start your own Kiwi.</h2>
-              <p>Join Price Chat, take part and grow from an Egg to a Mythic Kiwi.</p>
+              <h2 className="site-display">Start your own Passport.</h2>
+              <p>Join Price Chat, take part and grow from The Egg to Mythic.</p>
               <a className="site-button" href="/join">Join Price Chat</a>
             </section>
           )}
@@ -771,7 +771,7 @@ function LinkedBanner({ platform, p }: { platform: string; p: Passport }) {
 
 
 const TREATMENT_LABEL: Record<string, string> = {
-  egg: "Egg shell", chick: "Young Kiwi", none: "Classic Kiwi", gold: "Gold finish", aura: "Legend aura", mythic: "Mythic ring",
+  egg: "Egg shell", chick: "Newcomer look", none: "Classic look", gold: "Gold finish", aura: "Legend aura", mythic: "Mythic ring",
 };
 
 /** Done ranks normal, the current one bright, the next one glowing a little more as you get closer, the rest dimmed.
