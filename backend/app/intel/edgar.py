@@ -184,12 +184,14 @@ def form4(text: str) -> dict[str, Any] | None:
             (buys if code == "P" else sells).append((d, n, n * p))
         if code == "P" and re.fullmatch(r"[\d.]+", left := _v(t, "sharesOwnedFollowingTransaction")):
             held = float(left)
-    owners = []
+    owners, raw = [], []
     for o in re.findall(r"<reportingOwner>.*?</reportingOwner>", x, re.S):
         yes = lambda tag, o=o: _v(o, tag).lower() in ("1", "true")
         role = _title(_v(o, "officerTitle")) if yes("isOfficer") else "director" if yes("isDirector") else "holder" if yes("isTenPercentOwner") else "other"
         owners.append((_person(_v(o, "rptOwnerName")), role))
-    return {"cik": int(_v(x, "issuerCik") or 0), "ticker": _v(x, "issuerTradingSymbol").upper(), "issuer": _v(x, "issuerName"), "owners": owners, "plan": _v(x, "aff10b5One").lower() in ("1", "true"), "buys": buys, "sells": sells, "held": held}
+        raw.append((_v(o, "rptOwnerName"), role))
+    entities = [p for (p, _), (r, _) in zip(owners, raw) if ENTITY.search(r)]
+    return {"cik": int(_v(x, "issuerCik") or 0), "ticker": _v(x, "issuerTradingSymbol").upper(), "issuer": _v(x, "issuerName"), "owners": owners, "plan": _v(x, "aff10b5One").lower() in ("1", "true"), "entities": entities, "firm": firm(raw), "buys": buys, "sells": sells, "held": held}
 
 
 def _title(t: str) -> str:
@@ -208,6 +210,38 @@ def _person(n: str) -> str:
     p = [w for w in n.replace(",", " ").split() if not re.fullmatch(r"(?i)[a-z]\.?|jr\.?|sr\.?|i{2,3}|iv|dr\.?|mr\.?", w)]
     p = p[1:2] + p[:1] if len(p) > 1 else p
     return " ".join(w if not (w.isupper() or w.islower()) else w.capitalize() for w in p)
+
+
+ENTITY = re.compile(r"(?i)\b(l\.?l?\.?p|l\.?l\.?c|inc|corp|trust|fund|partners|capital|holdings?|ltd|group|management|co|gp|aggregator|investors|associates)\b")
+
+
+def firm(owners: list[tuple[str, str]]) -> str:
+    """The firm behind a filing's entities, when the filing itself shows it: the leading name most of its reporting entities share, the
+    longer one on a tie ("Silver Lake Partners IV", "Silver Lake Group", "Silver Lake Technology Associates IV" -> "Silver Lake"). ""
+    when no two share one."""
+    stop = re.compile(r"[IVX]+,?|\(?gp\)?,?|l\.?l?\.?[pc]\.?,?|inc\.?,?", re.I)
+    count: dict[str, int] = {}
+    for n, _ in owners:
+        if not ENTITY.search(n):
+            continue
+        words = n.split()
+        for k in range(1, len(words) + 1):
+            if stop.fullmatch(words[k - 1]):
+                break
+            count[" ".join(words[:k]).rstrip(",").lower()] = count.get(" ".join(words[:k]).rstrip(",").lower(), 0) + 1
+    shared = [(c, len(p), p) for p, c in count.items() if c >= 2 and len(p) >= 4]
+    if not shared:
+        return ""
+    p = max(shared)[2]
+    original = next(" ".join(n.split()[: len(p.split())]).rstrip(",") for n, _ in owners if n.lower().startswith(p))
+    return original.title() if original.isupper() else original
+
+
+def named(who: str, f4: dict[str, Any]) -> str:
+    """An entity told by the firm its own filing shows behind it: "Silver Lake (through SLTA IV)". A person, or an entity whose name already
+    says the firm, as it is."""
+    f = f4.get("firm") or ""
+    return f"{f} (through {who})" if f and who in (f4.get("entities") or ()) and f.lower() not in who.lower() else who
 
 
 BUY_ONE, BUY_MANY, MANY, SOLD, BUY_HOLDER = 1_000_000, 500_000, 3, 100_000_000, 10_000_000
@@ -251,7 +285,7 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
         if run:
             text = f"{COUNT.get(len(people), len(people))} {name} insiders buy {usd_words(total)} of its shares within {WINDOW} days"
         else:
-            text = f"{name} {role} {who} buys {usd_words(usd)} of the company's shares" + (" under a plan set in advance" if f4["plan"] else "")
+            text = f"{name} {role} {named(who, f4)} buys {usd_words(usd)} of the company's shares" + (" under a plan set in advance" if f4["plan"] else "")
         hist = sorted([*[(d.isoformat(), v) for d, v in history if when - timedelta(days=5 * 365) <= d < when], (when.isoformat(), amount)])
         return {**base, "key": f"insider:{f4['cik']}:{'run' if run else who}", "size": amount, "text": text + rec + ".",
                 "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": f["at"].isoformat(),
@@ -269,7 +303,7 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
     if sold >= SOLD and inside:
         who, role = inside[0]
         plan = " under a plan set in advance" if f4["plan"] else ""
-        return {**base, "key": f"insider:{f4['cik']}:sale:{who}", "size": sold, "text": f"{name} {role} {who} sells {usd_words(sold)} of the company's shares{plan}.",
+        return {**base, "key": f"insider:{f4['cik']}:sale:{who}", "size": sold, "text": f"{name} {role} {named(who, f4)} sells {usd_words(sold)} of the company's shares{plan}.",
                 "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": f["at"].isoformat()}, "evidence": {"usd": sold, "role": role, "place": place, "plan": f4["plan"]}}
     return None
 

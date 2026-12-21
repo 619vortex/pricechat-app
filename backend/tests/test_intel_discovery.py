@@ -245,6 +245,21 @@ def test_a_result_close_to_zero_is_not_written_as_a_loss_of_nothing(monkeypatch:
         assert ("net loss" in line) == said and line.endswith(".")
 
 
+def test_an_entity_is_told_by_the_firm_its_own_filing_shows() -> None:
+    """Unity, 16 December: "director SLTA IV sells $207.0 million" named a general partner nobody knows; seven of the filing's eight
+    reporting owners are Silver Lake entities."""
+    owners = [("SLTA IV (GP), L.L.C.", "director"), ("Silver Lake Partners IV, L.P.", "director"), ("Silver Lake Technology Investors IV (Delaware II), L.P.", "director"),
+              ("SLP Union Aggregator, L.P.", "director"), ("Silver Lake Technology Associates IV, L.P.", "director"), ("Silver Lake Group, L.L.C.", "director"), ("Durban Egon", "director")]
+    who = "".join(f"<reportingOwner><reportingOwnerId><rptOwnerName>{n}</rptOwnerName></reportingOwnerId><reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship></reportingOwner>" for n, _ in owners)
+    f4 = E.form4(form(code="S", shares=4e6, price=51.75, who="").replace("<reportingOwner><rptOwnerName>DOE JANE Q</rptOwnerName></reportingOwner>", who).replace("<reportingOwner>", "<reportingOwner>", 1))
+    assert f4 and f4["firm"] == "Silver Lake"
+    assert E.named(f4["owners"][0][0], f4) == "Silver Lake (through SLTA IV)"
+    assert E.named("Silver Lake Partners IV", f4) == "Silver Lake Partners IV"            # the name already says it
+    assert E.named("Egon Durban", f4) == "Egon Durban"                                     # a person is a person
+    assert E.firm([("Alpha Capital LLC", "holder"), ("Beta Partners LP", "holder")]) == ""  # nothing shared, nothing made up
+    assert E.firm([("Jane Doe", "director")]) == ""
+
+
 def test_four_measures_say_what_kind_of_story_it_is(db: Session) -> None:
     relay = {**story(1, text="ACME names a new chief financial officer."), "kind": "official", "size": 6.0}
     record = {**story(2, text="ACME director Jo Bloggs buys $4.0 million of the company's shares, the most since at least May 2021."),
