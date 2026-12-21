@@ -16,7 +16,7 @@ from app.intel import newsvisuals as V
 from app.intel import official as OF
 from app.intel import positioning as P
 from app.intel import wire as W
-from app.models.investigations import InvDraft
+from app.models.investigations import InvCase, InvDraft
 
 NOW = datetime(2026, 12, 18, 20, 0, tzinfo=timezone.utc)
 UNI = {100: (300, "ACME", "ACME HOLDINGS INC"), 200: (2500, "SMOL", "Smol Corp"), 300: (5000, "TINY", "Tiny Co")}
@@ -285,6 +285,29 @@ def test_our_own_finding_outranks_the_same_weight_told_again(db: Session) -> Non
     told = {**story(4, text="ACME says its board approves a dividend."), "kind": "official", "size": 6.0}
     found = {**told, "text": "ACME pays its first dividend in at least 10 years.", "key": "x:5"}
     assert D.judge(db, found, NOW)["score"] > D.judge(db, told, NOW)["score"]
+
+
+def test_a_story_found_wrong_lowers_confidence_in_stories_like_it_not_their_interest(db: Session) -> None:
+    from app.intel import editorial as EDIT
+
+    before = D.judge(db, story(20, ticker="NEXT"), NOW)
+    d = W.store(db, story(21, ticker="WRONG"), None, NOW)
+    assert d
+    EDIT.mark_mistake(db, d.id, "the amount was the option grant, not a purchase", NOW)
+    after = D.judge(db, story(22, ticker="NEXT"), NOW + timedelta(minutes=1))
+    c0, c1 = before["measures"]["confidence"], after["measures"]["confidence"]
+    assert c1["value"] == c0["value"] - 10 and "1 mistake on stories like it" in c1["why"]
+    assert not any("learned" in w for w in after["why"])                                  # interest is untouched
+    assert D.progress(db, NOW + timedelta(minutes=2))["mistakes"] == 1
+
+
+def test_a_source_the_gate_often_refuses_starts_with_less_confidence(db: Session) -> None:
+    for i in range(5):
+        d = W.store(db, {**story(30 + i, ticker=f"R{i}"), "text": "ACME reports {revenue} for the quarter."}, None, NOW)
+        assert d and db.get(InvCase, d.case_id).status == "rejected"                    # an unfilled template: refused
+    later = D.judge(db, story(40, ticker="FRESH"), NOW + timedelta(minutes=1))
+    assert "refused by the gate" in later["measures"]["confidence"]["why"]
+    assert [r[0] for r in D.progress(db, NOW + timedelta(minutes=2))["refused"]] == ["sec_edgar"]
 
 
 def test_a_story_that_is_held_carries_no_label(db: Session) -> None:

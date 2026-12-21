@@ -105,6 +105,8 @@ def learned(db: Session) -> dict[str, dict[str, Any]]:
     nothing while verdicts are few."""
     out: dict[str, dict[str, Any]] = {}
     for r in _rows(db):
+        if r.review == "mistake":  # a story found wrong says nothing about whether readers wanted it: see record()
+            continue
         for f in _tags(r):
             x = out.setdefault(f, {"good": 0, "bad": 0})
             x["good" if r.review == "good" else "bad"] += 1
@@ -116,6 +118,29 @@ def learned(db: Session) -> dict[str, dict[str, Any]]:
         x.update(readers=round(lift, 2), posts=n)
         x["weight"] = max(-1.0, min(1.0, x["weight"] + 0.5 * math.tanh(lift) * n / (n + PRIOR)))
     return out
+
+
+MISTAKE_DAYS, REFUSED_DAYS = 90, 30
+
+
+def record(db: Session, now: datetime) -> dict[str, Any]:
+    """What went wrong lately, for confidence: {"mistakes": [tags of each story found wrong], "refused": {source: (refused, told)}}.
+    A mistake is a verified story found wrong afterwards (editorial.mark_mistake); a refusal is the editorial gate turning a find away."""
+    mistakes: list[set[str]] = []
+    q = select(InvDraft.review, InvDraft.chart_meta, InvDraft.headline, InvDraft.created_at, InvCase.trigger, InvCase.finding).join(InvCase, InvCase.id == InvDraft.case_id)
+    refused: dict[str, list[int]] = {}
+    for r in db.execute(q.where(InvDraft.created_at >= now - timedelta(days=MISTAKE_DAYS))):
+        tags = [t for t in _tags(r) if t.startswith(("kind:", "source:", "company:"))]
+        if r.review == "mistake":
+            mistakes.append(set(tags))
+        made = r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)
+        if made >= now - timedelta(days=REFUSED_DAYS):
+            gone = ((r.finding or {}).get("editorial") or {}).get("decision") == "reject"
+            for t in tags:
+                if t.startswith("source:"):
+                    x = refused.setdefault(t[7:], [0, 0])
+                    x[0], x[1] = x[0] + gone, x[1] + 1
+    return {"mistakes": mistakes, "refused": {k: tuple(v) for k, v in refused.items()}}
 
 
 # --- the decision ----------------------------------------------------------------------------------------------------------------------
@@ -196,7 +221,7 @@ def urgency(f: dict[str, Any], now: datetime) -> tuple[int, str]:
     return round(max(0.0, min(100.0, u))), f"{hours:.1f} hours old" + (", moves markets" if f.get("major") else "")
 
 
-def confidence(f: dict[str, Any], gate: dict[str, Any] | None) -> tuple[int, str]:
+def confidence(f: dict[str, Any], gate: dict[str, Any] | None, past: dict[str, Any] | None = None) -> tuple[int, str]:
     """What the figures rest on. Counted from a filing or an official data set: high. Written by a model from a document and checked
     against it: lower. Waiting for an independent source: low. Refused by the editorial gate: none."""
     g = (gate or {}).get("decision", "pass")
@@ -215,12 +240,22 @@ def confidence(f: dict[str, Any], gate: dict[str, Any] | None) -> tuple[int, str
         c, why = c - 5, why + f"; {len(ev['refused_drafts'])} earlier wording refused"
     if (ev.get("corroboration") or {}).get("ok"):
         c, why = min(100, c + 5), why + "; confirmed by a second source"
-    return c, why
+    if past:
+        tags = set(features(f["kind"], f.get("trigger") or {}, f.get("text") or "", f.get("licences")))
+        kind, sources, firm = {t for t in tags if t.startswith("kind:")}, {t for t in tags if t.startswith("source:")}, {t for t in tags if t.startswith("company:")}
+        wrong = sum(1 for m in past["mistakes"] if (kind & m and sources & m) or firm & m)  # like it: the same kind from the same source, or the same company
+        if wrong:
+            c, why = c - min(30, 10 * wrong), why + f"; {wrong} mistake{'s' * (wrong > 1)} on stories like it in {MISTAKE_DAYS} days"
+        for src in dict.fromkeys(f.get("licences") or []):
+            no, told = past["refused"].get(src, (0, 0))
+            if told >= 5 and no / told > 0.2:
+                c, why = c - 10, why + f"; {src}: {no} of {told} refused by the gate in {REFUSED_DAYS} days"
+    return max(0, c), why
 
 
-def measures(f: dict[str, Any], gate: dict[str, Any] | None, now: datetime) -> dict[str, dict[str, Any]]:
+def measures(f: dict[str, Any], gate: dict[str, Any] | None, now: datetime, past: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
     out = {}
-    for name, (v, why) in (("originality", originality(f)), ("importance", importance(f)), ("urgency", urgency(f, now)), ("confidence", confidence(f, gate))):
+    for name, (v, why) in (("originality", originality(f)), ("importance", importance(f)), ("urgency", urgency(f, now)), ("confidence", confidence(f, gate, past))):
         out[name] = {"value": int(v), "why": why}
     return out
 
@@ -230,7 +265,7 @@ LOW_CONFIDENCE = 60  # below it a story is never a lead: quality before volume
 
 def judge(db: Session, f: dict[str, Any], now: datetime, know: dict[str, dict[str, Any]] | None = None, gate: dict[str, Any] | None = None) -> dict[str, Any]:
     know = learned(db) if know is None else know
-    m = measures(f, gate, now)
+    m = measures(f, gate, now, record(db, now))
     tags = features(f["kind"], f["trigger"], f["text"], f.get("licences"))
     s, why = weigh(f)
     lift = (m["originality"]["value"] - 50) / 5  # -6 .. +10: a story of our own before a story told everywhere
@@ -288,7 +323,8 @@ def progress(db: Session, now: datetime | None = None) -> dict[str, Any]:
             n[d] += 1
     return {"verdicts": {"good": sum(r.review == "good" for r in _rows(db)), "rejected": sum(r.review == "rejected" for r in _rows(db))}, "agreement": pct(judged), "agreement_early": pct(judged[:half]) if half >= 5 else None,
             "agreement_late": pct(judged[half:]) if half >= 5 else None, "lessons": [{"about": k.split(":", 1)[1], "type": NAMES[k.split(":", 1)[0]], **{x: know[k].get(x) for x in ("good", "bad", "readers", "posts")}, "weight": round(know[k]["weight"], 2)} for k in top],
-            "readers": bool(readers(db)), "week": n}
+            "readers": bool(readers(db)), "week": n, "mistakes": sum(r.review == "mistake" for r in _rows(db)),
+            "refused": sorted(([k, *v] for k, v in record(db, now)["refused"].items() if v[0]), key=lambda x: -x[1] / x[2])[:10]}
 
 
 __all__ = ["features", "judge", "learned", "progress", "readers", "similar", "weigh"]
