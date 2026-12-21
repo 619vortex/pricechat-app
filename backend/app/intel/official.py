@@ -24,6 +24,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.intel import editorial as ED
+
 log = logging.getLogger(__name__)
 
 
@@ -358,8 +360,8 @@ def _money(v: float) -> str:
     return f"{'−' if v < 0 else ''}${a / 1e9:.1f} billion" if a >= 1e9 else f"{'−' if v < 0 else ''}${a / 1e6:.0f} million"
 
 
-def period_pair(facts: dict[str, Any], tags: tuple[str, ...], accn: str, form: str) -> tuple[float, float, str] | None:
-    """(this period, the same period a year earlier, its end) as THIS filing reports both: a quarter in a 10-Q, a year in a 10-K."""
+def period_pair(facts: dict[str, Any], tags: tuple[str, ...], accn: str, form: str) -> tuple[float, float, str, str] | None:
+    """(this period, the same period a year earlier, its end, its start) as THIS filing reports both: a quarter in a 10-Q, a year in a 10-K."""
     lo, hi = (80, 100) if form == "10-Q" else (350, 380)
     for tag in tags:
         rows = [r for r in (((facts.get("facts") or {}).get("us-gaap") or {}).get(tag) or {}).get("units", {}).get("USD", []) if r.get("accn") == accn and r.get("start")]
@@ -370,7 +372,7 @@ def period_pair(facts: dict[str, Any], tags: tuple[str, ...], accn: str, form: s
         e = date.fromisoformat(now_["end"])
         old = [r for r in rows if 350 <= (e - date.fromisoformat(r["end"])).days <= 380]
         if old:
-            return float(now_["val"]), float(old[0]["val"]), now_["end"]
+            return float(now_["val"]), float(old[0]["val"]), now_["end"], now_["start"]
     return None
 
 
@@ -443,8 +445,17 @@ def filings(fetch: Any, now: datetime, *, back: timedelta, watch: dict[str, int]
             f"{name} {what} revenue reaches {_money(rev[0])}, {'up from' if pct > 0 else 'against'} {_money(rev[1])} a year earlier"
         if net and net[2] == rev[2]:
             text += f". {'Net income' if net[0] >= 0 else 'Net loss'} {_money(abs(net[0]))}"
-        out.append({"at": datetime.fromisoformat(at.replace("Z", "+00:00")), "ticker": tick, "name": name, "form": form, "accession": accn, "text": text + ".", "period_end": rev[2],
-                    "numbers": {"revenue": rev[0], "revenue_year_ago": rev[1], "net_income": net[0] if net else None},
+        filed = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        nums: dict[str, Any] = {"revenue": rev[0], "revenue_year_ago": rev[1], "net_income": net[0] if net else None,
+                                "context": {"form": form, "unit": "USD", "days": (date.fromisoformat(rev[2]) - date.fromisoformat(rev[3])).days if len(rev) > 3 else None, "segment": False},
+                                "revenue_history": ED.history_of(facts, REVENUE, rev[2])}
+        nets = dict(ED.history_of(facts, ("NetIncomeLoss", "ProfitLoss"), rev[2]))
+        nums["margin_history"] = [nets[e] / v for e, v in nums["revenue_history"] if e in nets and v > 0]
+        if ED.extraordinary(nums):  # an unusual result is read again from the company's own release before it can be told
+            rel = ED.find_release(fetch, s, cik, rev[2], filed)
+            nums["corroboration"] = ED.corroborate(nums, rel[0], rel[1]) if rel else {"ok": False, "note": "no results release found yet"}
+        out.append({"at": filed, "ticker": tick, "name": name, "form": form, "accession": accn, "text": text + ".", "period_end": rev[2],
+                    "numbers": nums,
                     "url": f"https://www.sec.gov/Archives/edgar/data/{cik}/{accn.replace('-', '')}/{accn}-index.htm"})
     return out
 

@@ -1303,6 +1303,12 @@ def _draft(db: Session, case: InvCase, f: Finding, *, ctx: Any, fresh: Any, sett
     if tp:
         verified = False
         problems.append(tp)
+    from app.intel import editorial as ED
+
+    loose = ED.unfinished(res.get("text") or "")
+    if loose:  # the editorial gate: an unfilled template is never a story
+        verified = False
+        problems.append(f"unfilled template: {loose}")
     if not res.get("text"):
         problems = problems or ["no template passed the figures gate"]
     note = ("all figures recomputed from a fresh read" if verified else "; ".join(problems)) if res.get("text") else "; ".join(problems)

@@ -242,7 +242,7 @@ def test_a_feed_is_read_with_its_times_in_utc() -> None:
 def test_filing_figures_come_from_that_filing_and_the_same_quarter_a_year_earlier() -> None:
     row = lambda v, s, e, a="A1": {"val": v, "start": s, "end": e, "accn": a, "form": "10-Q"}  # noqa: E731
     facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [row(99, "2026-09-01", "2026-11-30", "OLD"), row(50, "2026-09-01", "2026-11-30"), row(140, "2026-03-01", "2026-11-30"), row(40, "2025-09-01", "2025-11-30")]}}}}}
-    assert OF.period_pair(facts, ("Revenues",), "A1", "10-Q") == (50.0, 40.0, "2026-11-30")
+    assert OF.period_pair(facts, ("Revenues",), "A1", "10-Q") == (50.0, 40.0, "2026-11-30", "2026-09-01")         # value, a year earlier, period end, period start
     assert OF.period_pair(facts, ("Revenues",), "A1", "10-K") is None
 
 

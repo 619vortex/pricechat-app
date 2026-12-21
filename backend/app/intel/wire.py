@@ -385,7 +385,7 @@ def filing_finds(fetch: Any, now: datetime, *, back: timedelta, subs: dict[str, 
     return [{"key": f"filing:{x['accession']}", "size": x["numbers"]["revenue"], "kind": "filing", "at": x["at"], "found": now, "fresh": False, "major": False, "text": x["text"],
              "sources": [f"{x['name']} {x['form']}, SEC"], "licences": ["sec_edgar"], "url": x["url"],
              "trigger": {"kind": "filing", "subject": x["ticker"], "ticker": x["ticker"], "name": x["name"], "cls": "stock", "at": x["at"].isoformat()},
-             "evidence": {**x["numbers"], "period_end": x["period_end"]}} for x in OF.filings(fetch, now, back=back, subs=subs)]  # never JUST IN: the company told it first
+             "evidence": {**x["numbers"], "period_end": x["period_end"], "cik": int(x["url"].split("/data/")[1].split("/")[0])}} for x in OF.filings(fetch, now, back=back, subs=subs)]  # never JUST IN: the company told it first
 
 
 # --- storing --------------------------------------------------------------------------------------------------------------------------
@@ -408,6 +408,7 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
     a break from then on: an event after it was found live, so its delay is a real one (wirejobs.latency)."""
     from app.datasources import licence
     from app.intel import desk, wirepic
+    from app.intel import editorial as ED
 
     if already(db, f, now):
         return None
@@ -417,18 +418,20 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
             if _same_news({"trigger": c.trigger, "text": c.question, "at": when}, f["trigger"]["subject"], f["text"], f["at"]):
                 return None
     f["trigger"] = {k: v for k, v in f["trigger"].items() if v is not None}
+    gate = ED.review(f)  # the editorial gate: nothing unfinished, unsupported or unchecked is ever a verified story
     verdict = desk.judge(db, f, now)
     lab = label(f["at"], now, f["major"], fresh=f["fresh"]) if verdict["decision"] in ("lead", "run") else ""
     text = f"{f['flag']} {f['text']}" if f.get("flag") else f["text"]
     c = InvCase(key=f"wire:{f['key']}:{now:%Y%m%d%H%M%S}"[:160], origin="wire", trigger={**f["trigger"], "size": f["size"]}, subject=str(f["trigger"].get("subject") or "")[:80],
-                asset_class=str(f["trigger"].get("cls") or "macro")[:16], question=f["text"][:300], status="verified", stage="publish",
+                asset_class=str(f["trigger"].get("cls") or "macro")[:16], question=f["text"][:300], status={"pass": "verified", "investigate": "corroborating"}.get(gate["decision"], "rejected"), stage="publish",
                 stages={"observe": {"at": now.isoformat(), "note": ", ".join(f["licences"])[:280]}, "publish": {"at": now.isoformat(), "note": "preview only"}},
-                hypotheses=[], catalyst={}, budget={}, finding={"evidence": f["evidence"], "url": f["url"]}, pending={}, opened_at=now, concluded_at=now)
+                hypotheses=[], catalyst={}, budget={}, finding={"evidence": f["evidence"], "url": f["url"], "editorial": gate}, pending={}, opened_at=now,
+                concluded_at=now, error="; ".join(gate["problems"])[:500])
     png, meta = wirepic.picture(db, c, f["text"], ctx, now)  # reads candles and photographs: before anything is written, so no lock is held meanwhile
     db.add(c)
     db.flush()
     missing = [x for x in dict.fromkeys(f["licences"]) if not licence.allowed(x, "publish", settings)]
-    d = InvDraft(case_id=c.id, headline=text[:300], body=caption(lab, f"{text}\n\n{f['context']}" if f.get("context") else text, f["sources"]), x_text="", writer="wire", numbers=[], verified=True, problems=[], originality=0, band="",
+    d = InvDraft(case_id=c.id, headline=text[:300], body=caption(lab, f"{text}\n\n{f['context']}" if f.get("context") else text, f["sources"]), x_text="", writer="wire", numbers=[], verified=gate["decision"] == "pass", problems=gate["problems"][:12], originality=0, band="",
                  licence="blocked" if missing else "publishable", blocked_by=missing, chart_png=png,
                  chart_meta={**meta, "label": lab, "sources": f["sources"], "url": f["url"], "event_at": f["at"].isoformat(), "found_at": (f.get("found") or now).isoformat(),
                              "drafted_at": datetime.now(timezone.utc).isoformat(), "live": bool(since and f.get("timed", True) and f["at"] >= since), "kind_of_news": f["kind"], "desk": verdict, **({"market": f["market"]} if f.get("market") else {})}, review="pending")
