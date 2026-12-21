@@ -308,6 +308,44 @@ def test_the_newsroom_shows_posts_what_was_left_out_and_why(db: Session, web: We
     assert newsroom.snapshot(db, ON)["posts"] == []  # a draft that failed its checks is never shown as a post
 
 
+
+def test_the_page_shows_what_a_story_rests_on_and_compares_only_when_asked(db: Session, web: Web, tmp_path: Any) -> None:
+    import json
+    import urllib.error
+    import urllib.request
+
+    web.items = [("https://b.example/5", T0, "Bank of Canada raises policy rate")]
+    go(db, web, T0 + timedelta(minutes=1), ask=answer)
+    p = newsroom.snapshot(db, ON)["posts"][0]
+    assert p["gate"] == "pass" and p["checks"] and all(set(c) == {"name", "ok", "note"} for c in p["checks"]) and "source_url" in p
+    m = _script()
+    for cmp, found in ((None, 404), ((tmp_path / "own.db", tmp_path / "other.db", T0), 200)):
+        for f in (cmp or ())[:2]:
+            import sqlite3
+
+            c = sqlite3.connect(f)
+            c.execute("create table inv_cases (id integer primary key, status text, trigger text)")
+            c.execute("create table inv_drafts (id integer primary key, case_id int, headline text, chart_meta text, licence text, chart_png blob)")
+            c.commit()
+        srv = m.page_server(0, cmp)
+        port = srv.server_address[1]
+        srv.server_close()
+        srv = m.page_server(port, cmp)
+        import threading
+
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            try:
+                r = urllib.request.urlopen(f"http://127.0.0.1:{port}/compare", timeout=10)
+                code, body = r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                code, body = e.code, None
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        assert code == found and (body is None or set(body) >= {"old", "new", "head_to_head"})
+
+
 def _script() -> Any:
     import importlib.util
     from pathlib import Path
