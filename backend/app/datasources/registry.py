@@ -28,7 +28,7 @@ AUTH_TYPES = ("none", "header", "query", "body")  # body: a key a code collector
 # growth.sources notes): never read, not even as private evidence in an investigation. Yahoo is never used by the engine at all.
 INTERNAL_BLOCKED = frozenset({"yahoo", "binance", "okx", "bybit", "kraken", "defillama", "coinmetrics", "coingecko"})
 # commercial_ok=False sources whose terms ask for a paid licence or written consent rather than banning commercial use outright
-NEEDS_LICENCE = frozenset({"coinbase", "coingecko", "bybit", "kraken", "defillama"})
+NEEDS_LICENCE = frozenset({"coinbase", "coingecko", "bybit", "kraken", "defillama", "gmx", "bitstamp", "deribit", "dydx", "bitfinex", "snb", "rbnz", "riksbank", "rbi", "hkma", "fca", "esma", "company_news"})
 
 
 @dataclass(frozen=True)
@@ -97,6 +97,41 @@ _DATA_META: dict[str, dict[str, Any]] = {
              "used_by": ("Originals discovery (growth.official.OecdCollector)",)},
     "cftc": {"kind": "official", "base_url": "https://publicreporting.cftc.gov/resource", "hosts": ("publicreporting.cftc.gov",),
              "used_by": ("Originals discovery (growth.official.CftcCollector)",)},
+    "gmx": {"kind": "market", "hosts": ("arbitrum-api.gmxinfra.io",), "used_by": ("wire detection, shadow (intel.markets)",)},
+    "bitstamp": {"kind": "market", "hosts": ("www.bitstamp.net",), "used_by": ("wire detection, shadow (intel.markets)",)},
+    "deribit": {"kind": "market", "hosts": ("www.deribit.com", "history.deribit.com"), "used_by": ("liquidations, shadow (intel.liquidations)",)},
+    "dydx": {"kind": "market", "hosts": ("indexer.dydx.trade",), "used_by": ("liquidations, shadow (intel.liquidations)",)},
+    "bitfinex": {"kind": "market", "hosts": ("api-pub.bitfinex.com",), "rate": 5, "used_by": ("liquidations, shadow (intel.liquidations)",)},
+    "bea": {"kind": "official", "hosts": ("apps.bea.gov", "www.bea.gov"), "used_by": ("announcements, shadow (intel.official)",)},
+    "census": {"kind": "official", "hosts": ("www.census.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "occ": {"kind": "official", "hosts": ("www.occ.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "ustr": {"kind": "official", "hosts": ("ustr.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "snb": {"kind": "official", "hosts": ("www.snb.ch",), "used_by": ("announcements, shadow (intel.official)",)},
+    "fdic": {"kind": "official", "hosts": ("public.govdelivery.com",), "used_by": ("announcements, shadow (intel.official)",)},
+    "fda": {"kind": "official", "hosts": ("www.fda.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "ftc": {"kind": "official", "hosts": ("www.ftc.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "doj": {"kind": "official", "hosts": ("www.justice.gov",), "used_by": ("announcements, shadow (intel.official)",)},
+    "ons": {"kind": "official", "hosts": ("www.ons.gov.uk",), "used_by": ("announcements, shadow (intel.official)",)},
+    "cma": {"kind": "official", "hosts": ("www.gov.uk",), "used_by": ("announcements, shadow (intel.official)",)},
+    "rbnz": {"kind": "official", "hosts": ("www.rbnz.govt.nz",), "used_by": ("announcements, shadow (intel.official)",)},
+    "riksbank": {"kind": "official", "hosts": ("www.riksbank.se",), "used_by": ("announcements, shadow (intel.official)",)},
+    "rbi": {"kind": "official", "hosts": ("www.rbi.org.in",), "used_by": ("announcements, shadow (intel.official)",)},
+    "hkma": {"kind": "official", "hosts": ("api.hkma.gov.hk",), "used_by": ("announcements, shadow (intel.official)",)},
+    "fca": {"kind": "official", "hosts": ("www.fca.org.uk",), "used_by": ("announcements, shadow (intel.official)",)},
+    "esma": {"kind": "official", "hosts": ("www.esma.europa.eu",), "used_by": ("announcements, shadow (intel.official)",)},
+    "company_news": {"kind": "official", "hosts": ("nvidianews.nvidia.com", "ir.amd.com", "www.apple.com", "investor.lilly.com"), "used_by": ("announcements, shadow (intel.official)",)},
+    "crypto_projects": {"kind": "official", "hosts": ("tether.io", "blog.ethereum.org", "bitcoincore.org", "www.getmonero.org", "blog.arbitrum.io", "blog.base.org", "aave.com", "polkadot.com", "hub.snapshot.org"), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "crypto_research": {"kind": "official", "hosts": ("blog.coinshares.com", "www.chainalysis.com", "www.trmlabs.com", "www.halborn.com"), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "ofac": {"kind": "official", "hosts": ("ofac.treasury.gov",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "federal_register": {"kind": "official", "hosts": ("www.federalregister.gov",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "fbi": {"kind": "official", "hosts": ("www.ic3.gov",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "europol": {"kind": "official", "hosts": ("www.europol.europa.eu",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "sfc": {"kind": "official", "hosts": ("www.sfc.hk",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "vara": {"kind": "official", "hosts": ("www.vara.ae",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "mas": {"kind": "official", "hosts": ("www.mas.gov.sg",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "bitcoin_chain": {"kind": "market", "hosts": ("mempool.space",), "used_by": ("crypto wire, shadow (intel.crypto)",)},
+    "federal_reserve": {"kind": "official", "hosts": (), "used_by": ("long history (growth.longhistory)",)},
+    "ec": {"kind": "official", "hosts": ("ec.europa.eu",), "used_by": ("announcements, shadow (intel.official)",)},
     "exchange_announcements": {"kind": "discovery", "used_by": ("Terminal narrative findings",)},
 }
 

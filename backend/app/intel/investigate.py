@@ -48,7 +48,7 @@ from app.models.investigations import STAGES, InvCase, InvDraft, InvEvidence, In
 log = logging.getLogger(__name__)
 NY = ZoneInfo("America/New_York")
 
-BUDGET = {"steps_max": 10, "tools_max": 8, "seconds_max": 240.0, "tokens_max": 60_000}
+BUDGET = {"steps_max": 11, "tools_max": 9, "seconds_max": 240.0, "tokens_max": 60_000}
 NO_CATALYST = "no confirmed catalyst"
 # the owner's editorial priorities (2026-12-17), in order: added to the originality score for RANK
 PRIORITY = {"catalyst_move": 40, "move": 30, "record": 25, "comparison": 18, "cross_market": 15, "institutional": 12, "filing": 10,
@@ -67,6 +67,27 @@ RELATED = {"SPX": "xyz:GOLD", "BTC": "ETH", "ETH": "BTC", "SOL": "BTC", "XRP": "
            "WTI": "xyz:BRENTOIL", "BRENT": "xyz:CL", "NATGAS": "xyz:CL", "EURUSD": "xyz:GBP", "GBPUSD": "xyz:EUR", "USDJPY": "xyz:EUR"}
 CAL_NAMES = {"fed": "the Federal Reserve's FOMC statement", "ecb": "the ECB's monetary policy decision", "bls": "the BLS release",
              "eia_wpsr": "the EIA's weekly petroleum report", "eia_wngsr": "the EIA's weekly gas storage report"}
+
+
+# CONNECT: the markets each class is read against over the same window (calc.related_moves / related_windows). The tool drops any series
+# whose terms are not cleared, that did not trade at both ends, or (for a release) that was not observed before and after it.
+RELATED_SERIES = {
+    "fx_eur": ("fred:DGS2", "fred:DTWEXBGS", "px:XYZ-GOLD:close", "px:BTC:close"),
+    "fx_usd": ("fred:DGS2", "ecb:EXR.D.USD.EUR.SP00.A", "px:XYZ-GOLD:close", "px:XYZ-SPX:close"),
+    "rates_us": ("fred:DGS2", "px:XYZ-GOLD:close", "px:XYZ-SPX:close", "px:BTC:close", "fred:DTWEXBGS"),
+    "oil": ("fred:DCOILWTICO", "fred:DCOILBRENTEU", "fred:DHHNGSP", "fred:DGS10", "px:XYZ-SPX:close"),
+    "gas": ("fred:DCOILWTICO", "fred:DCOILBRENTEU"),
+    "metals": ("px:XYZ-SILVER:close", "px:XYZ-GOLD:close", "fred:DGS10", "fred:DTWEXBGS"),
+    "crypto": ("px:BTC:close", "px:ETH:close", "px:XYZ-SPX:close", "px:XYZ-GOLD:close"),
+    "macro": ("px:XYZ-SPX:close", "fred:DGS2", "px:XYZ-GOLD:close", "px:BTC:close")}
+RELATED_COINS = {
+    "crypto": ("BTC", "ETH", "xyz:SP500", "xyz:GOLD"), "metals": ("xyz:GOLD", "xyz:SILVER", "xyz:COPPER", "xyz:EUR"),
+    "oil": ("xyz:CL", "xyz:BRENTOIL", "xyz:NATGAS", "xyz:SP500"), "gas": ("xyz:CL", "xyz:BRENTOIL"),
+    "stock": ("xyz:SP500", "xyz:XYZ100"), "fx_eur": ("xyz:EUR", "xyz:GBP", "xyz:JPY", "xyz:GOLD"),
+    "fx_usd": ("xyz:JPY", "xyz:EUR", "xyz:GBP", "xyz:GOLD"), "macro": ("xyz:SP500", "xyz:GOLD", "xyz:EUR", "BTC")}
+REL_WORDS = {"together": "moved together as usual", "opposite": "moved opposite ways as usual", "diverged": "diverged from the usual pattern",
+             "unlinked": "no stable link", "quiet": "barely moved",
+             "main_quiet": "moved, while the market in question barely did"}
 
 
 def _utc(t: Any) -> datetime:
@@ -120,6 +141,12 @@ def case_key(t: dict[str, Any]) -> str:
         return f"move:{asset_key(t['subject'])}:{_utc(t['t_move']).date().isoformat()}:{t['direction']}"
     if t["kind"] == "release":
         return f"release:{t['cal']}:{_utc(t['at']).isoformat()[:16]}"
+    if t["kind"] == "crowding":
+        return f"crowd:{asset_key(t['subject'])}:{t['day']}:{t['detector']}"
+    if t["kind"] == "filing":
+        return f"filing:{t['accession']}"[:160]
+    if t["kind"] == "cross":
+        return f"cross:{t.get('pattern')}:{t.get('window')}:{_utc(t['at']).strftime('%Y%m%d%H')}"
     if t.get("family") == "market" and t["detector"] == "abnormal_move":
         return f"move:{asset_key(t['subject'])}:{t['day']}:{t.get('direction', 'up')}"
     return f"finding:{t['ref']}"[:160]
@@ -131,6 +158,14 @@ def question_of(t: dict[str, Any]) -> str:
                 f"{_utc(t['t_move']):%Y-%m-%d %H:%M} UTC, and how unusual is it?")[:300]
     if t["kind"] == "release":
         return f"What did {t['title']} ({_utc(t['at']):%Y-%m-%d %H:%M} UTC) change in the markets it moves?"[:300]
+    if t["kind"] == "crowding":
+        what = {"funding_extreme": "funding at an annualised extreme", "oi_jump": "open interest jumping within a day",
+                "volume_spike": "trading volume far above normal"}.get(t["detector"], t["detector"])
+        return f"{t['name']}: {what}. Who is crowding in, why now, and what usually follows?"[:300]
+    if t["kind"] == "filing":
+        return f"{t['name']} filed an {t.get('form', '8-K')} ({', '.join(sorted(t.get('items') or {}))}): what changed, and did the stock react?"[:300]
+    if t["kind"] == "cross":
+        return f"{t.get('title') or 'A move across markets'}: one cause, or several?"[:300]
     if t.get("family") == "market":
         return f"Why: {t['headline']}?"[:300]
     return f"Is it true, how unusual is it, and what does it connect to: {t['headline']}?"[:300]
@@ -140,6 +175,13 @@ def hypotheses_for(t: dict[str, Any]) -> list[dict[str, Any]]:
     cls = t.get("cls", "macro")
     if t["kind"] == "release":
         return [{"n": 1, "text": "the release moved its markets that day", "status": "open", "evidence": []}]
+    if t["kind"] in ("crowding", "filing", "cross"):
+        hs = {"crowding": ["positioning built up before a price move", "a company or protocol event (filing, listing) explains it",
+                           "it is unusual against the market's own history", "no confirmed catalyst"],
+              "filing": ["the filing is material (a deal, a result, a change at the top)", "the stock moved after the filing was accepted",
+                         "it is unusual against the company's own history"],
+              "cross": ["a scheduled official release just before the move", "a cross-market move (the whole class moved)", "no confirmed catalyst"]}[t["kind"]]
+        return [{"n": i + 1, "text": h, "status": "open", "evidence": []} for i, h in enumerate(hs)]
     if t.get("family") not in ("market", None) and t["kind"] != "move":
         return [{"n": 1, "text": "the figure is what the primary source reports", "status": "open", "evidence": []},
                 {"n": 2, "text": "it is unusual against the series' own history", "status": "open", "evidence": []}]
@@ -235,6 +277,10 @@ RELEASE_SERIES = {"fed": [("fred.series", {"series_id": "DFEDTARU"}), ("calc.mov
                   "eia_wngsr": [("calc.move_history", "fred:DHHNGSP"), ("cftc.cot", {"market_code": "023651"})]}
 
 
+def _others(keys: Any, main: str) -> list[str]:
+    return list(dict.fromkeys(k for k in keys if k != main))[:TA.MAX_RELATED]
+
+
 def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
     """The deterministic planner: which tools, by anomaly type (an FX move -> ECB/FRED rates + the calendars; energy -> EIA + the calendar;
     a stock -> SEC filings + EDGAR full text + the calendar; crypto -> Market Memory + cross-market + the calendar)."""
@@ -249,6 +295,9 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
                     ("edgar.search", {"query": t["name"], "start": t["start"], "end": t["t_move"]})]
         rel = RELATED.get(t["subject"], "xyz:SP500" if cls == "stock" else "BTC")
         out.append(("market_memory.candles", {"coin": rel, "interval": "1h", "start": t["start"], "end": t["t_move"]}))
+        coins = _others([*(t.get("peers") or []), *RELATED_COINS.get(cls, RELATED_COINS["macro"])], t["coin"])
+        out.append(("calc.related_windows", {"coin": t["coin"], "end": _utc(t.get("t_end") or t["t_move"]).isoformat(), "hours": int(t["hours"]),
+                                             "related": ",".join(coins)}))
         if cls == "oil":
             out.append(("fred.series", {"series_id": "DCOILWTICO"}))
         if cls.startswith("fx"):
@@ -259,6 +308,38 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
         if t["subject"] in COT:
             out.append(("cftc.cot", {"market_code": COT[t["subject"]]}))
         return out
+    if t.get("kind") == "crowding":
+        at = _utc(t["at"])
+        a, b = (at - timedelta(hours=48)).isoformat(), at.isoformat()
+        out.append(("calc.window_history", {"coin": t["coin"], "end": (at.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)).isoformat(),
+                                            "hours": 24}))
+        out.append(("market_memory.candles", {"coin": t["coin"], "interval": "1h", "start": a, "end": b}))
+        if cls == "stock":
+            out += [("sec.filings", {"ticker": t["subject"], "start": (at - timedelta(days=3)).isoformat(), "end": b})]
+        out.append(("market_memory.candles", {"coin": RELATED.get(t["subject"], "BTC" if cls == "crypto" else "xyz:SP500"), "interval": "1h", "start": a, "end": b}))
+        out += _cal_steps(cls, a, b)
+        return out
+    if t.get("kind") == "filing":
+        at = _utc(t["at"])
+        if t.get("ticker"):
+            out.append(("sec.filings", {"ticker": t["ticker"], "start": (at - timedelta(days=1)).isoformat(), "end": (at + timedelta(hours=1)).isoformat()}))
+            out.append(("market_memory.candles", {"coin": f"xyz:{t['ticker']}", "interval": "1h", "start": (at - timedelta(hours=24)).isoformat(),
+                                                  "end": (at + timedelta(hours=12)).isoformat()}))
+            out.append(("sec.companyfacts", {"ticker": t["ticker"], "concept": "Revenues"}))
+        out.append(("edgar.search", {"query": str(t.get("name") or "")[:60], "start": (at - timedelta(days=14)).isoformat(), "end": at.isoformat()}))
+        return out
+    if t.get("kind") == "cross":
+        at = _utc(t["at"])
+        hours = 1 if t.get("window") == "1h" else 24
+        a, b = (at - timedelta(hours=hours + 12)).isoformat(), at.isoformat()
+        from app.newsdesk import marketlane as ml
+
+        for x in (t.get("assets") or [])[:4]:
+            inst = ml.INSTRUMENTS.get(x.get("asset"))
+            if inst is not None:
+                out.append(("market_memory.candles", {"coin": inst.coin, "interval": "1h", "start": a, "end": b}))
+        out += _cal_steps("macro", (at - timedelta(hours=hours + 12)).isoformat(), b)
+        return out
     if t.get("kind") == "release":
         at = _utc(t["at"])
         for tool, arg in RELEASE_SERIES.get(t["cal"], []):
@@ -266,6 +347,10 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
                 out.append((tool, {"series": arg, "day": release_day(arg, at).isoformat()}))
             else:
                 out.append((tool, arg))
+        main = next((a for tl, a in RELEASE_SERIES.get(t["cal"], []) if tl == "calc.move_history" and isinstance(a, str)), None)
+        if main:
+            out.append(("calc.related_moves", {"series": main, "day": release_day(main, at).isoformat(), "at": at.isoformat(),
+                                               "related": ",".join(_others(RELATED_SERIES.get(cls, RELATED_SERIES["macro"]), main))}))
         return out
     # a discovery Finding
     det, subj = t.get("detector", ""), t.get("subject", "")
@@ -275,6 +360,8 @@ def plan(case: InvCase) -> list[tuple[str, dict[str, Any]]]:
         key = series[0] if series else subj
         if key.startswith(("fred:", "ecb:", "px:")):
             out.append(("calc.move_history", {"series": key, "day": day}))
+            out.append(("calc.related_moves", {"series": key, "day": day,
+                                               "related": ",".join(_others(RELATED_SERIES.get(cls, RELATED_SERIES["macro"]), key))}))
         if key.startswith("ecb:EXR"):
             out.append(("ecb.rates", {"rate": "DFR"}))
             out.append(("calc.cross_move", {"series": "fred:DEXUSEU", "day": day}))
@@ -372,16 +459,18 @@ def evidence_from(db: Session, case: InvCase, step: InvStep, res: dict[str, Any]
         out.append(InvEvidence(case_id=case.id, step_id=step.id, kind="filing" if e.get("kind") in ("sec", "efts") else "release", role=role,
                                claim=f"{e.get('title')}"[:400], source_key=TA.CAL_SOURCE.get(e.get("kind", ""), sk), url=str(e.get("url") or "")[:600],
                                at=at, fetched_at=fetched, recipe={"event": e}, why=why[:300], licence_class=lic))
-    for name, num in (data.get("numbers") or {}).items():
+    reads = [(data, sk, lic)] + [(r, r.get("source") or "", r.get("licence_class") or "") for r in data.get("related") or []]
+    for data, sk, lic, name, num in [(d, s, lc, nm, v) for d, s, lc in reads for nm, v in (d.get("numbers") or {}).items()]:
         if num.get("value") is None:
             continue
         label = {"last": "latest value", "change_pct": "change", "pct": "move", "level": "level", "z": "size against 90 days", "share":
-                 "share of days with a bigger move", "price": "price"}.get(name, name)
+                 "share of days with a bigger move", "price": "price", "bp": "change in basis points",
+                 "same": "share of recent windows moving the same way"}.get(name, name)
         what = data.get("series") or data.get("coin") or step.tool
         out.append(InvEvidence(case_id=case.id, step_id=step.id, kind="number", role="supports" if step.tool.startswith("calc.") else "context",
                                claim=f"{what}: {label} = {num['value']:.6g}"[:400], source_key=data.get("source") or sk, url=str(res.get("url") or "")[:600],
                                at=None, fetched_at=fetched, value=float(num["value"]), recipe=num.get("recipe") or {}, licence_class=lic,
-                               why=json.dumps({"tool": step.tool, "name": name, "stats": data.get("stats")}, default=str)[:300]))
+                               why=TA.ev_why(step.tool, name, data.get("stats"))))
     for e in out:
         db.add(e)
     db.flush()
@@ -395,6 +484,8 @@ def _summary(tool: str, res: dict[str, Any]) -> str:
     if "events" in d:
         evs = d["events"]
         return (f"{len(evs)} releases/filings" + (f"; latest: {evs[-1]['title']} at {evs[-1]['at']}" if evs else ""))[:500]
+    if "related" in d:
+        return connections_note([(r["series"], r["stats"]["rel"]) for r in d["related"]])[:500]
     if "stats" in d:
         st = d["stats"]
         return ("move {:+.2f}%".format(st["pct"]) + (f", z {st['z']:.1f}" if st.get("z") else "") + (f", last as big {st['since']}" if st.get("since") else ", biggest in the history read")
@@ -448,6 +539,26 @@ def _add_step(db: Session, case: InvCase, n_: int, kind: str, actor: str, *, too
     return s
 
 
+AI_SCOPES = ("events", "all", "off")
+
+
+def ai_skip_reason(case: InvCase, settings: Any = None) -> str:
+    """"" when a model may plan this case, else why not (settings.intel_ai_scope, default "events"). The owner's rule (2026-12-18):
+    deterministic detection and verification; the model investigates high-value EVENTS (a release, a market move: a "why?" with evidence
+    to gather) and adds evidence; a statistic from a primary source is written from that source alone."""
+    scope = str(getattr(settings, "intel_ai_scope", None) or "events")
+    if scope not in AI_SCOPES:
+        scope = "events"
+    if scope == "all":
+        return ""
+    if scope == "off":
+        return "AI planning is off (intel_ai_scope=off)"
+    t = case.trigger or {}
+    if t.get("kind") in ("release", "move") or t.get("family") == "market":
+        return ""
+    return "a statistic from its primary source: nothing to investigate beyond the deterministic checks"
+
+
 def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None = None, model: str = "", fresh: Any = None,
              settings: Any = None, now: datetime | None = None, tools: Any = None, polish: Callable[[str, str], str | None] | None = None) -> InvCase:
     """Advance one case until it concludes, waits for a worker, or runs out of budget. Resumes from its last step."""
@@ -464,6 +575,12 @@ def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None
         specs = tools.list_tools(use="investigate")
     steps = _steps(db, case)
     n_ = (steps[-1].n if steps else 0)
+    skip = ai_skip_reason(case, settings) if thinker is not None else ""
+    if skip:
+        thinker = None
+        if not any(s.kind == "rule" and s.actor == "policy" for s in steps):
+            n_ += 1
+            _add_step(db, case, n_, "rule", "policy", summary=f"deterministic only: {skip}"[:500])
     done = {_sig(s.tool, s.args) for s in steps if s.kind == "tool"}
     llm_failures = sum(1 for s in steps if s.kind == "think" and not s.ok)
     planner_used = set(filter(None, (case.planner or "").split("+")))
@@ -500,6 +617,7 @@ def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None
                 budget.tokens += toks
                 try:
                     action = TH.validate(raw, specs, done=done, candidates={e.id for e in ev if e.role == "catalyst"})
+                    action["_by"] = "llm"  # who chose it: recorded on the tool step, whatever the model wrote as its "why"
                     n_ += 1
                     _add_step(db, case, n_, "think", f"llm:{model}", tool=action.get("tool", "conclude") if action["action"] == "call" else "conclude",
                               args=action.get("args") or {}, summary=(action.get("why") or action.get("summary") or "")[:500], ms=ms, tokens=toks,
@@ -538,7 +656,7 @@ def run_case(db: Session, case: InvCase, *, ctx: TA.Ctx, thinker: Thinker | None
         budget.tools += 1
         done.add(_sig(tool, args))
         n_ += 1
-        st = _add_step(db, case, n_, "tool", "llm" if action.get("why") and action["why"] != "planned for this anomaly type" and "required" not in action["why"] else "deterministic",
+        st = _add_step(db, case, n_, "tool", "llm" if action.get("_by") == "llm" else "deterministic",
                        tool=tool, args=args, ok=bool(res.get("ok")), summary=_summary(tool, res), result=compact(res), ms=ms, error=res.get("error") or None)
         if res.get("ok"):
             evidence_from(db, case, st, res, now)
@@ -593,20 +711,14 @@ def _num_by(ev: list[InvEvidence], tool: str, name: str, series: str | None = No
     for e in ev:
         if e.kind != "number" or not e.recipe:
             continue
-        try:
-            meta = json.loads(e.why or "{}")
-        except json.JSONDecodeError:
-            continue
+        meta = TA.ev_meta(e)
         if meta.get("tool") == tool and meta.get("name") == name and (series is None or series in e.claim):
             return e
     return None
 
 
 def _stats_of(e: InvEvidence) -> dict[str, Any]:
-    try:
-        return json.loads(e.why or "{}").get("stats") or {}
-    except json.JSONDecodeError:
-        return {}
+    return TA.ev_meta(e).get("stats") or {}
 
 
 LEVEL_FMT = {"fred:DGS2": lambda v: f"{v:.2f}%", "fred:DGS10": lambda v: f"{v:.2f}%", "fred:DTWEXBGS": lambda v: f"{v:.2f}",
@@ -615,6 +727,67 @@ LEVEL_FMT = {"fred:DGS2": lambda v: f"{v:.2f}%", "fred:DGS10": lambda v: f"{v:.2
 SERIES_NAME = {"fred:DGS2": "the two-year Treasury yield", "fred:DGS10": "the ten-year Treasury yield", "fred:DTWEXBGS": "the Fed's broad dollar index",
                "ecb:EXR.D.USD.EUR.SP00.A": "the euro's ECB reference rate", "fred:DCOILWTICO": "WTI crude", "fred:DCOILBRENTEU": "Brent crude",
                "fred:DHHNGSP": "U.S. natural gas", "fred:DEXUSEU": "the Fed's euro noon rate"}
+
+
+COIN_NAME = {"BTC": "Bitcoin", "ETH": "Ether", "xyz:SP500": "the S&P 500 perpetual", "xyz:XYZ100": "the Nasdaq-100 perpetual", "xyz:GOLD": "gold",
+             "xyz:SILVER": "silver", "xyz:COPPER": "copper", "xyz:CL": "WTI crude", "xyz:BRENTOIL": "Brent crude", "xyz:NATGAS": "natural gas",
+             "xyz:EUR": "the euro", "xyz:GBP": "the pound", "xyz:JPY": "the yen",
+             "px:BTC:close": "Bitcoin", "px:ETH:close": "Ether", "px:XYZ-GOLD:close": "gold", "px:XYZ-SILVER:close": "silver",
+             "px:XYZ-SPX:close": "the S&P 500 perpetual", "px:XYZ-NDX:close": "the Nasdaq-100 perpetual"}
+
+
+def related_name(key: str) -> str:
+    """What a reader calls a series key or a Hyperliquid coin."""
+    got = SERIES_NAME.get(key) or COIN_NAME.get(key)
+    if got or not key.startswith("xyz:"):
+        return got or key
+    from app.intel import watch as W
+    from app.intel import writer as WR
+
+    return WR.known_names().get(key[4:]) or W.market_of(key)["name"]
+
+
+def connections(ev: list[InvEvidence]) -> list[dict[str, Any]]:
+    """Every related market read over the same window: {key, rel, move (evidence row), same (evidence row or None), w}. The strongest first:
+    a divergence from a tight link, then a usual relation that held, then the rest."""
+    got: dict[tuple[Any, str], dict[str, Any]] = {}
+    for e in ev:
+        if e.kind != "number" or not e.recipe:
+            continue
+        m = TA.ev_meta(e)
+        if m.get("tool") not in ("calc.related_moves", "calc.related_windows"):
+            continue
+        key, st = e.claim.split(": ")[0], m.get("stats") or {}
+        c = got.setdefault((e.step_id, key), {"key": key, "rel": st.get("rel") or "unlinked", "w": st.get("w") or "d", "move": None, "same": None})
+        c["same" if m.get("name") == "same" else "move"] = e
+    order = {"diverged": 0, "together": 1, "opposite": 1}
+    return sorted((c for c in got.values() if c["move"] is not None),
+                  key=lambda c: (order.get(c["rel"], 2), -abs((c["same"].value if c["same"] is not None else 50) - 50)))
+
+
+def connections_note(pairs: list[tuple[str, str]]) -> str:
+    return "; ".join(f"{related_name(k)}: {REL_WORDS.get(r, r)}" for k, r in pairs)
+
+
+def connection_sentence(ev: list[InvEvidence], nums: dict[str, Any], words: dict[str, str]) -> tuple[str, str]:
+    """(one sentence on the strongest measured relation, its source key) or ("", ""): what the other market did over the same window and how
+    often the two move the same way. Never why."""
+    c = next((c for c in connections(ev) if c["rel"] in ("diverged", "together", "opposite") and c["same"] is not None), None)
+    if c is None:
+        return "", ""
+    from app.intel import writer as WR
+
+    e, s = c["move"], c["same"]
+    name = TA.ev_meta(e).get("name") or "pct"
+    txt = WR._written("bp", abs(e.value), "").lstrip("+") if name == "bp" else fmt.pct(abs(e.value), signed=False)
+    nums["cpct"] = {**FC.checked(n(e.value, txt, "the related market's change over the same window"), e.recipe), "relation": c["rel"], "source": e.source_key}
+    nums["csame"] = {**FC.checked(n(s.value, f"{s.value:.0f}%", "share of recent windows in which the two moved the same way"), s.recipe), "source": s.source_key}
+    nm = related_name(c["key"])
+    words["cname"] = nm[:1].upper() + nm[1:]
+    span, hist = ("over the same hours", "recent windows of that length") if c["w"] == "h" else ("the same day", "recent shared trading days")
+    verb = "rose" if e.value > 0 else "fell"
+    link = "though the two moved" if c["rel"] == "diverged" else "and the two moved"
+    return f" {{cname}} {verb} {{cpct}} {span}, {link} the same way on {{csame}} of {hist}.".replace("on {csame} of recent windows", "in {csame} of recent windows"), e.source_key
 
 
 def _strip_tail(t: str) -> str:
@@ -650,6 +823,8 @@ def build_finding(db: Session, case: InvCase, ev: list[InvEvidence], cat: dict[s
         return _lane_finding(case, ev, cat)
     if t.get("kind") == "release":
         return _release_finding(case, ev, cat)
+    if t.get("kind") in ("crowding", "filing", "cross"):
+        return None, f"awaiting the evidence writer ({t['kind']})"
     if not case.finding:
         return None, "no finding"
     f = Finding.from_dict(case.finding)
@@ -663,18 +838,22 @@ def build_finding(db: Session, case: InvCase, ev: list[InvEvidence], cat: dict[s
         cross = ""
         e_x = _num_by(ev, "calc.cross_move", "pct")
         if e_x is not None:
-            xs = json.loads(e_x.why).get("stats") or {}
+            xs = _stats_of(e_x)
             skey = e_x.claim.split(":")[0] + ":" + e_x.claim.split(":")[1] if e_x.claim.count(":") >= 2 else ""
             p_main = _stats_of(e_pct).get("prev_day") if e_pct is not None else None
             if skey in SERIES_NAME and abs(e_x.value or 0) >= 0.05 and xs and (p_main is None or xs.get("prev_day") == p_main):
                 nums["xpct"] = FC.checked(n(e_x.value, fmt.pct(abs(e_x.value), signed=False), "the related market's change that day"), e_x.recipe)
                 words["xname"] = SERIES_NAME[skey][0].upper() + SERIES_NAME[skey][1:]
                 cross = " {xname} " + ("rose" if e_x.value > 0 else "fell") + " {xpct} the same day."
-        tpls2, nums, words = M.with_catalyst([x + hist + cross for x in tpls] + [x + hist for x in tpls] + list(tpls), nums, words, cat)
+        conn, csrc = connection_sentence(ev, nums, words)
+        more = [src.canonical(s) for s in ([e_x.source_key] if cross and e_x is not None else []) + ([csrc] if conn else []) if s]
+        tpls2, nums, words = M.with_catalyst(([x + hist + conn for x in tpls] + [x + conn for x in tpls] if conn else []) + [x + hist + cross for x in tpls]
+                                             + [x + hist for x in tpls] + list(tpls), nums, words, cat)
         if "biggest" not in comps:
             comps.append("biggest")
         comps += ["only"]
-        f = dataclasses.replace(f, templates=tpls2, numbers=nums, words=words, catalyst=cat, comparatives=comps)
+        f = dataclasses.replace(f, templates=tpls2, numbers=nums, words=words, catalyst=cat, comparatives=comps,
+                                sources=list(dict.fromkeys([*f.sources, *more])))
         return f, ""
     return dataclasses.replace(f, templates=tpls or f.templates), ""
 
@@ -729,7 +908,8 @@ def _lane_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) -> 
             nums["xpct"] = FC.checked(n(e_x.value, fmt.pct(abs(e_x.value), signed=False), "related market over the same hours"), e_x.recipe)
             words["xname"] = rel_name[0].upper() + rel_name[1:]
             cross = " {xname} " + ("rose" if e_x.value > 0 else "fell") + " {xpct} over the same hours."
-    tail_tpls, nums, words = M.with_catalyst([base + hist, base + hist + cross, base], nums, words, cat)
+    conn, _ = connection_sentence(ev, nums, words)
+    tail_tpls, nums, words = M.with_catalyst(([base + hist + conn, base + conn] if conn else []) + [base + hist, base + hist + cross, base], nums, words, cat)
     day1 = end.date()
     f = Finding(key=f"lane:{case.key}", format="extremes", detector="market_lane", subject=t["subject"], headline=question_of(t)[:200],
                 numbers=nums, words=words, templates=tail_tpls, window=f"{t['start']}..{t['t_move']}", series=[f"hl1h:{t['coin']}"],
@@ -742,14 +922,124 @@ def _lane_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) -> 
     return f, ""
 
 
+def _leaf_day(leaf: Any, key: str) -> date | None:
+    """The day of `key` that one recipe leaf reads (fred/obs/tsy/hl, whatever the prefix: FC.recipe_for is the one mapping), else None."""
+    if not isinstance(leaf, dict) or "date" not in leaf or "args" in leaf:
+        return None
+    try:
+        d = date.fromisoformat(str(leaf["date"])[:10])
+    except ValueError:
+        return None
+    return d if FC.recipe_for(key, d) == leaf else None
+
+
+def _obs_dates(e: InvEvidence) -> tuple[date, date] | None:
+    """(day, previous day) of a move read: the two observations its % change is computed from (recipe pct(read day, read prev))."""
+    r = e.recipe or {}
+    args = r.get("args") or []
+    key = ":".join(e.claim.split(":")[:2])
+    if r.get("op") != "pct" or len(args) != 2:
+        return None
+    d1, d0 = _leaf_day(args[0], key), _leaf_day(args[1], key)
+    return (d1, d0) if d1 and d0 else None
+
+
+def spans_release(e_pct: InvEvidence, at: datetime) -> str:
+    """"" when the move read starts on an observation taken BEFORE the release and ends on one taken at or after it, so "after the
+    release, X moved" is true in time; else why not. An ECB reference rate is set at 14:10 CET, so the rate of the day of a 14:15 CET
+    decision is NOT after it (case 69, 2026-12-18 AI shadow run: "rose 0.1% after the ECB decision" from a fix taken before it)."""
+    from app.growth.detectors import market as M
+
+    days = _obs_dates(e_pct)
+    if days is None:
+        return "the move read does not say which two observations it compares"
+    key = ":".join(e_pct.claim.split(":")[:2])
+    end, start = (M.observed(key, d) for d in days)
+    if end < at:
+        return f"{key} on {days[0]} was observed at {end:%Y-%m-%d %H:%M} UTC, before the release at {at:%Y-%m-%d %H:%M} UTC"
+    if start >= at:
+        return f"{key} on {days[1]} was already observed after the release: the move does not span it"
+    return ""
+
+
+def _obs_in(recipe: Any, key: str) -> list[date]:
+    """Every day of `key` a figure's recipe reads (walks nested ops)."""
+    out: list[date] = []
+    if isinstance(recipe, dict):
+        d = _leaf_day(recipe, key)
+        if d:
+            out.append(d)
+        for a in recipe.get("args") or []:
+            out += _obs_in(a, key)
+    return out
+
+
+def release_window_problem(f: Finding) -> str:
+    """The verifier's own temporal check of a release-reaction draft, from the draft's figures alone (not from how the writer chose
+    them): the reaction figure ("chg") must compare an observation taken before the release with one taken at or after it."""
+    from app.growth.detectors import market as M
+
+    if f.detector != "release_reaction":
+        return ""
+    try:
+        at = _utc(f.window)
+    except (TypeError, ValueError):
+        return "release draft without the release time"
+    key = (f.series or [""])[0]
+    days = sorted(set(_obs_in((f.numbers.get("chg") or {}).get("check"), key)))
+    if len(days) < 2:
+        return f"the reaction figure does not compare two observations of {key}"
+    if M.observed(key, days[-1]) < at:
+        return f"temporal: {key} on {days[-1]} was observed before the release ({f.window})"
+    if M.observed(key, days[0]) >= at:
+        return f"temporal: {key} on {days[0]} was observed after the release, so the move does not span it"
+    return ""
+
+
+def _move_read(ev: list[InvEvidence], name: str, key: str, day: date) -> InvEvidence | None:
+    """The calc.move_history read `name` (level, share, z...) of `key` on `day`: the same read as the move, never another day's."""
+    for e in ev:
+        if e.kind != "number" or not e.recipe:
+            continue
+        meta = TA.ev_meta(e)
+        r = e.recipe or {}
+        same = _leaf_day(r, key) == day or (r.get("key") == key and str(r.get("date")) == str(day))
+        if meta.get("tool") == "calc.move_history" and meta.get("name") == name and same:
+            return e
+    return None
+
+
+def _release_move(ev: list[InvEvidence], at: datetime) -> tuple[InvEvidence | None, InvEvidence | None, str]:
+    """The move read (pct) and its level that span the release, from every calc.move_history read of the case (a planner may have
+    read the wrong day; the right one may be there too). Returns (pct, level, "") or (None, None, why not)."""
+    why = "no market reaction data after the release yet"
+    for e in ev:
+        if e.kind != "number" or not e.recipe:
+            continue
+        meta = TA.ev_meta(e)
+        if meta.get("tool") != "calc.move_history" or meta.get("name") != "pct":
+            continue
+        bad = spans_release(e, at)
+        if bad:
+            why = bad
+            continue
+        day = _obs_dates(e)[0]  # type: ignore[index]  # spans_release checked it
+        key = ":".join(e.claim.split(":")[:2])
+        lvl = _move_read(ev, "level", key, day)
+        if lvl is not None:
+            return e, lvl, ""
+        why = f"no level read for {key} on {day}"
+    return None, None, why
+
+
 def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) -> tuple[Finding | None, str]:
     from app.growth.detectors import market as M
 
     t = case.trigger
-    e_pct = _num_by(ev, "calc.move_history", "pct")
-    e_lvl = _num_by(ev, "calc.move_history", "level")
+    # TEMPORAL_EVIDENCE_V1: only a move that spans the release may be written as "after the release"
+    e_pct, e_lvl, why = _release_move(ev, _utc(t["at"]))
     if e_pct is None or e_lvl is None:
-        return None, "no market reaction data after the release yet"
+        return None, why
     key = e_pct.claim.split(":")[0] + ":" + e_pct.claim.split(":")[1]
     st = _stats_of(e_pct)
     name = SERIES_NAME.get(key, key)
@@ -759,7 +1049,7 @@ def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) 
     if key.startswith("fred:DGS") and (e_pct.recipe or {}).get("op") == "pct":  # a yield: basis points, not % (from the same two reads)
         e_prev = e_lvl.value / (1 + e_pct.value / 100)
         bp = (e_lvl.value - e_prev) * 100
-        nums["chg"] = FC.checked(n(bp, f"{abs(bp):.0f} basis points", "change in the yield"), FC.op("sub", e_lvl.recipe, _prev_recipe(e_pct.recipe), k=100))
+        nums["chg"] = FC.checked(n(bp, f"{abs(bp):.0f} basis point" + ("" if round(abs(bp)) == 1 else "s"), "change in the yield"), FC.op("sub", e_lvl.recipe, _prev_recipe(e_pct.recipe), k=100))
         move = ("rose" if bp > 0 else "fell") + " {chg}"
         if abs(bp) < 0.5:
             move = "was little changed"
@@ -768,7 +1058,7 @@ def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) 
         move = ("rose" if e_pct.value > 0 else "fell") + " {chg}"
     nums["lvl"] = FC.checked(n(e_lvl.value, lf(e_lvl.value), "level"), e_lvl.recipe)
     numbers_extra: dict[str, Any] = {}
-    hist = _history_sentence(_num_by(ev, "calc.move_history", "share"), e_pct, numbers_extra, words)
+    hist = _history_sentence(_move_read(ev, "share", key, _obs_dates(e_pct)[0]), e_pct, numbers_extra, words)  # type: ignore[index]
     nums.update(numbers_extra)
     to = " at " if move == "was little changed" else " to "
     head = "After {rel} on {rday}, {name} " + move + to + "{lvl}." + hist
@@ -782,9 +1072,11 @@ def _release_finding(case: InvCase, ev: list[InvEvidence], cat: dict[str, Any]) 
             xn = SERIES_NAME[xkey]
             words["xname"] = xn[0].upper() + xn[1:]
             extra = " {xname} " + ("rose" if e_x.value > 0 else "fell") + " {xpct}."
-    tpls = [head + extra, head, "After {rel} on {rday}, {name} " + move + to + "{lvl}."]
+    conn, csrc = connection_sentence(ev, nums, words)
+    tpls = ([head + conn] if conn else []) + [head + extra, head, "After {rel} on {rday}, {name} " + move + to + "{lvl}."]
     tpls, nums, words = M.with_catalyst(tpls, nums, words, cat, say_verified=False)
-    srcs = sorted({e_pct.source_key or "fred"} | ({e_x.source_key} if extra and e_x is not None and e_x.source_key else set()))
+    srcs = sorted({e_pct.source_key or "fred"} | ({e_x.source_key} if extra and e_x is not None and e_x.source_key else set())
+                  | ({csrc} if conn and csrc else set()))
     f = Finding(key=f"release:{case.key}", format="macro", detector="release_reaction", subject=t["cal"], headline=t["title"][:200],
                 numbers=nums, words=words, templates=tpls, window=t["at"], series=[key], sources=srcs, as_of=_utc(t["at"]).date(),
                 calculation=f"{key} on the first observation after {t['at']}: {e_pct.value:.4f}%", rarity=0.5 + min(0.4, (st.get("z") or 0) / 10),
@@ -799,10 +1091,53 @@ def _prev_recipe(pct_recipe: dict[str, Any]) -> dict[str, Any]:
     return (pct_recipe.get("args") or [{}, {}])[1]
 
 
+CANDLE_HOURS = 72
+
+
+def candle_chart(ctx: TA.Ctx, coin: str, end: datetime, *, window: tuple[datetime, datetime] | None = None, base: dict[str, Any] | None = None,
+                 kicker: str = "", name: str = "", hours: int = CANDLE_HOURS, band_label: str = "") -> dict[str, Any] | None:
+    """Real hourly OHLC candles for a significant move (owner, 2026-12-18: "actual candlestick charts for significant market movements"):
+    the `hours` before `end` from Hyperliquid, the move's window shaded, the price before it dashed, volume underneath. Built on `base`
+    (the Finding's own chart: its hero, headline and dek templates) when given. None when the candles can't be read: the caller keeps its
+    line chart."""
+    try:
+        rows = ctx.candles(coin, "1h", end - timedelta(hours=hours + 1), end)
+    except Exception:  # noqa: BLE001
+        return None
+    endms = int(end.timestamp() * 1000)
+    rows = [r for r in rows if r.get("n", 1) > 0 and r["t"] < endms and r["h"] >= max(r["o"], r["c"]) and r["l"] <= min(r["o"], r["c"])][-hours:]
+    if len(rows) < 12:
+        return None
+    xs = [datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc).isoformat() for r in rows]
+    anns: list[dict[str, Any]] = []
+    if window is not None:
+        t0, t1 = int(window[0].timestamp() * 1000), int(window[1].timestamp() * 1000)
+        inside = [i for i, r in enumerate(rows) if t0 <= r["t"] < t1]
+        if inside:
+            anns.append({"type": "xband", "x": xs[inside[0]], "x2": xs[inside[-1]], "label": band_label, "role": "highlight"})
+            if inside[0] > 0:
+                anns.append({"type": "hline", "y": rows[inside[0] - 1]["c"], "label": "before the move", "role": "highlight"})
+    day = _utc(end).date()
+    out = dict(base or chart("candles", name or coin, kicker, [], sources=["hyperliquid"], as_of=day))
+    out.update({"kind": "candles", "series": [{"name": name or out.get("title") or coin, "points": [[x, r["c"]] for x, r in zip(xs, rows)],
+                                               "role": "highlight", "label": ""}],
+                "annotations": anns, "y_format": "price",
+                "options": {"ohlc": [[r["o"], r["h"], r["l"], r["c"]] for r in rows], "volume": [r.get("v", 0) for r in rows], "interval": "1h"}})
+    out["dek"] = f"Hyperliquid {name or coin} perpetual, hourly candles" if not base else str(out.get("dek") or "").replace("hourly", "hourly candles")
+    out.setdefault("as_of_label", f"to {_utc(end):%H:%M} UTC, {fmt.day(day)}")
+    return out
+
+
 def _chart_points(ctx: TA.Ctx, f: Finding, case: InvCase) -> Finding:
     """Fill the chart of an investigator-built Finding with real points (the daily series of the release, or the hourly Hyperliquid closes
     shown as daily closes for the last 120 days, so the chart's x is a date) and mark the day."""
     t = case.trigger or {}
+    if t.get("kind") == "move" and t.get("coin") and t.get("start") and t.get("t_move"):
+        hrs = int(t.get("hours") or 1)
+        c = candle_chart(ctx, t["coin"], _utc(t["t_move"]), window=(_utc(t["start"]), _utc(t["t_move"])), base=f.chart, name=t.get("name") or "",
+                         band_label="{hrs} hours" if hrs > 1 else "the hour", hours=max(CANDLE_HOURS, hrs * 4))
+        if c is not None:
+            return dataclasses.replace(f, chart=c)
     try:
         if t.get("kind") == "move":
             from app.growth.collectors import XYZ_COIN
@@ -889,7 +1224,12 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
                 h["evidence"] = [cat["evidence_id"]]
         elif cat.get("status") == "none confirmed":
             h["status"] = "supported" if txt == NO_CATALYST else ("refuted" if ("filing" in txt or "release" in txt or "central bank" in txt or "EIA" in txt) else "unknown")
-        if "cross-market" in txt:
+        linked = [c for c in connections(ev) if c["rel"] in ("together", "opposite", "diverged")]
+        if "cross-market" in txt and linked:  # measured against each pair's own history, not a fixed size
+            held = [c for c in linked if c["rel"] != "diverged"]
+            h["status"] = "supported" if len(held) * 2 > len(linked) else "refuted"
+            h["evidence"] = [c["move"].id for c in linked]
+        elif "cross-market" in txt:
             x = _num_by(ev, "market_memory.candles", "change_pct") or _num_by(ev, "calc.cross_move", "pct")
             if x is not None and x.value is not None:
                 same = (x.value > 0) == ((case.trigger or {}).get("direction", "up") == "up")
@@ -907,17 +1247,45 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
     case.status = "concluded"
     case.concluded_at = now
     case.pending = {}
-    _stage(case, "connect", "history and related markets checked" if any(e.kind == "number" for e in ev) else "nothing connected", now)
+    cons = connections(ev)
+    _stage(case, "connect", connections_note([(c["key"], c["rel"]) for c in cons]) if cons else
+           "history checked; no related market read over the same window" if any(e.kind == "number" for e in ev) else "nothing connected", now)
     db.commit()
-    # VERIFY + CREATE
-    f, why = build_finding(db, case, ev, cat)
+    # VERIFY + CREATE. The deterministic planner's reads come first: a model's reads add evidence where the plan has none, never replace
+    # the planned series (the 2026-12-18 shadow run wrote a BLS release up with the ten-year yield the model happened to read first).
+    f, why = build_finding(db, case, planned_first(steps, ev), cat)
     if f is None:
+        if why.startswith("awaiting the evidence writer"):  # a new case kind: only the evidence writer can tell it (write_pass)
+            case.pending = {"write": True}
+            _stage(case, "create", why, now)
+            db.commit()
+            return case
         case.status = "rejected"
         case.error = why
         _stage(case, "verify", f"no draft: {why}", now)
         db.commit()
         return case
     f = _chart_points(ctx, f, case)
+    _draft(db, case, f, ctx=ctx, fresh=fresh, settings=settings, now=now, writer="template", polish=polish)
+    case.pending = {"write": True}
+    db.commit()
+    return case
+
+
+def planned_first(steps: list[InvStep], ev: list[InvEvidence]) -> list[InvEvidence]:
+    planned = {s.id for s in steps if s.kind == "tool" and s.actor == "deterministic"}
+    return sorted(ev, key=lambda e: 0 if e.step_id in planned else 1)
+
+
+def _draft(db: Session, case: InvCase, f: Finding, *, ctx: Any, fresh: Any, settings: Any, now: datetime, writer: str,
+           polish: Callable[[str, str], str | None] | None = None) -> InvDraft:
+    """VERIFY + CREATE + RANK for one Finding (the template writer's or the evidence writer's): the figures gate and the fresh-read fact
+    check (discovery.evaluate), the release-timing check, the picture (wirepic), the licence gate, the rank. The case's status follows its best draft."""
+    from app.growth import discovery
+    from app.intel import wirepic
+
+    ev = _evidence(db, case)
+    cat = case.catalyst or {}
     res = discovery.evaluate(f, now=now, settings=settings, factcheck=fresh)
     fc = res.get("fact_check") or {"ok": False, "numbers": []}
     rows = fc.get("numbers") or []
@@ -927,48 +1295,217 @@ def conclude(db: Session, case: InvCase, action: dict[str, Any], *, ctx: TA.Ctx,
         if e is not None and r.get("method") == "recipe":
             e.verified = bool(r.get("ok"))
             e.recomputed = r.get("recomputed")
-            e.why = (e.why or "")[:200] if r.get("ok") else str(r.get("why") or "")[:300]
+            if not r.get("ok"):  # a figure that recomputes keeps its read's record whole: the evidence writer needs its name and unit
+                e.why = str(r.get("why") or "")[:300]
     verified = res["fact_gate"] == "pass" and bool(fc.get("ok"))
     problems = list(res.get("fact_problems") or [])
+    tp = release_window_problem(f)  # TEMPORAL_EVIDENCE_V1, at the verifier: whatever wrote the draft
+    if tp:
+        verified = False
+        problems.append(tp)
     if not res.get("text"):
         problems = problems or ["no template passed the figures gate"]
-    _stage(case, "verify", ("all figures recomputed from a fresh read" if verified else "; ".join(problems)[:280]) if res.get("text") else "; ".join(problems)[:280], now)
+    note = ("all figures recomputed from a fresh read" if verified else "; ".join(problems)) if res.get("text") else "; ".join(problems)
+    _stage(case, "verify", (note if writer == "template" else f"{writer}: {note}")[:280], now)
     text = res.get("text") or ""
     headline = _first_sentence(text)
-    writer = "template"
     if polish is not None and verified and headline:
         try:
             pol = polish(headline, text)
         except Exception:  # noqa: BLE001
             pol = None
         if pol and not TH.new_numbers(pol, text) and len(pol) <= 120 and not discovery.gate.problems(pol, f):
-            headline, writer = pol.strip(), "template+llm"
+            headline, writer = pol.strip(), writer + "+llm"
     png, meta = None, {}
     if text:
         try:
-            png, meta = graphics.render_graphic(f.chart, "x", f)
-            meta = {k: meta.get(k) for k in ("kind", "size", "label_overlaps")}
-        except Exception as e:  # noqa: BLE001 - no chart = the draft can't go out (no picture, no post)
-            meta = {"error": f"{type(e).__name__}: {e}"[:300]}
-            problems.append("chart: " + meta["error"])
-            verified = False
+            png, meta = wirepic.picture(db, case, headline, ctx, now)
+        except Exception as e:  # noqa: BLE001 - text only is a normal answer (owner-approved wire style, 2026-12-19)
+            meta = {"kind": "none", "error": f"{type(e).__name__}: {e}"[:300]}
     missing = res.get("rights_missing") or []
     kind = rank_kind(case, cat)
-    score = float(res.get("score") or 0) + (PRIORITY.get(kind, 0) if verified else 0)
-    case.score = round(score, 1)
+    score = round(float(res.get("score") or 0) + (PRIORITY.get(kind, 0) if verified else 0), 1)
+    if case.status == "verified":
+        case.score = max(float(case.score or 0), score) if verified else case.score
+    else:
+        case.score = score
     _stage(case, "rank", f"{kind}: originality {res.get('score')} + priority {PRIORITY.get(kind, 0)}", now)
     d = InvDraft(case_id=case.id, headline=headline[:300], body=text, x_text=res.get("x_text") or "", writer=writer, numbers=rows, verified=verified,
                  problems=problems[:12], originality=float(res.get("score") or 0), band=str(res.get("band") or ""), licence=res.get("licence") or "blocked",
                  blocked_by=missing, chart_png=png, chart_meta={**meta, "finding": f.key, "rank_kind": kind}, review="pending")
     db.add(d)
-    _stage(case, "create", "headline, text and chart" if png else "text only (no chart)", now)
+    shown = f"headline, text and {meta.get('kind')}" if png else "text only"
+    _stage(case, "create", shown if writer.startswith("template") else f"{writer}: {shown}", now)
     _stage(case, "publish", "preview only: would be publishable" if (verified and not missing) else
            ("preview only: blocked by " + ", ".join(missing) if missing else "preview only: not verified"), now)
-    case.status = "verified" if verified else "rejected"
-    if not verified:
+    if verified:
+        case.status, case.error = "verified", ""
+    elif case.status != "verified":
+        case.status = "rejected"
         case.error = "; ".join(problems)[:500]
+    select_draft(db, case, now)
     db.commit()
-    return case
+    return d
+
+
+def select_draft(db: Session, case: InvCase, now: datetime) -> InvDraft | None:
+    """Which of the case's drafts is its post: the latest template draft against the latest AI draft, by writer.choose's fixed rules. The
+    choice and its reason are recorded on every draft compared (chart_meta.chosen / chosen_why) and on the case's create stage."""
+    from app.intel import writer as WR
+
+    db.flush()  # the draft just added is one of the two compared, whatever the session's autoflush
+    drafts = list(db.scalars(select(InvDraft).where(InvDraft.case_id == case.id).order_by(InvDraft.id)))
+
+    def last(ai: bool) -> InvDraft | None:
+        mine = [d for d in drafts if d.writer.startswith("llm") == ai]
+        return next((d for d in reversed(mine) if d.verified), mine[-1] if mine else None)
+    tmpl, ai = last(False), last(True)
+    which, why = WR.choose(tmpl, ai)
+    pick = {"template": tmpl, "ai": ai}.get(which)
+    for d in drafts:
+        d.chart_meta = {**{k: v for k, v in (d.chart_meta or {}).items() if k not in ("chosen", "chosen_why")},
+                        **({"chosen": d is pick, "chosen_why": why} if d in (tmpl, ai) else {})}
+    if pick is not None and tmpl is not None and ai is not None:
+        _stage(case, "create", f"post: the {'AI' if which == 'ai' else 'template'} draft ({why})", now)
+    return pick
+
+
+def chosen_draft(db: Session, case_id: int) -> InvDraft | None:
+    """The case's post (select_draft), else its latest draft (cases drafted before the choice existed)."""
+    drafts = list(db.scalars(select(InvDraft).where(InvDraft.case_id == case_id).order_by(InvDraft.id.desc())))
+    return next((d for d in drafts if (d.chart_meta or {}).get("chosen")), drafts[0] if drafts else None)
+
+
+WRITE_WINDOW = timedelta(days=2)
+CAL_WORDS = {"fed": "the Fed's FOMC statement", "ecb": "the ECB's decision", "bls": "the BLS release", "bea": "the BEA release",
+             "treasury": "the Treasury release", "eia_wpsr": "the EIA's weekly petroleum report", "eia_wngsr": "the EIA's weekly gas report",
+             "sec": "the company's own SEC filing", "efts": "an SEC filing"}
+
+
+def write_pass(db: Session, writer: Callable[[dict[str, Any]], Any] | None, *, ctx: TA.Ctx, fresh: Any, settings: Any = None,
+               now: datetime | None = None, max_cases: int = 4, model: str = "") -> list[int]:
+    """The evidence writer (app.intel.writer) over concluded cases waiting for it (pending.write), most newsworthy first. writer(payload)
+    -> the model's JSON, "pending" (asked, not answered yet: next pass), or None (no answer: the case keeps its template draft). Each answer
+    becomes a second draft, verified exactly like the template's (_draft); a refused answer is kept as an unverified draft with its reasons."""
+    from app.intel import writer as WR
+
+    if writer is None:
+        return []
+    now = now or datetime.now(timezone.utc)
+    done: list[int] = []
+    rows = [c for c in db.scalars(select(InvCase).where(InvCase.status.in_(("verified", "rejected", "concluded")),
+                                                        InvCase.concluded_at >= now - WRITE_WINDOW).order_by(InvCase.concluded_at.desc()).limit(80))
+            if (c.pending or {}).get("write")]
+    rows.sort(key=lambda c: -float((c.trigger or {}).get("score") or c.score or 0))
+    holder = getattr(writer, "case_holder", None)
+    for c in rows[:max_cases]:
+        if holder is not None:
+            holder["case"] = c
+        ev = planned_first(_steps(db, c), _evidence(db, c))
+        cat = dict(c.catalyst or {})
+        base, _ = build_finding(db, c, ev, cat)
+        if base is not None:
+            base = _chart_points(ctx, base, c)
+        tmpl = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id, InvDraft.writer.like("template%")).order_by(InvDraft.id.desc()))
+        retry = (c.pending or {}).get("retry")
+        pay = WR.payload(c, ev, base, tmpl.body if tmpl is not None else "", retry=retry, lessons=lessons(db, rank_kind(c, cat)))
+        try:
+            out = writer(pay)
+        except Exception as e:  # noqa: BLE001
+            out = None
+            log.warning("investigations: writer failed for case %s: %s", c.id, type(e).__name__)
+        if out == "pending":
+            continue
+        c.pending = {}
+        if out is None:
+            _stage(c, "create", "evidence writer: no answer (the template draft stands)", now)
+            if c.status == "concluded":
+                c.status, c.error = "rejected", "no writer answered for a case only the evidence writer can tell"
+            db.commit()
+            continue
+        numbers, words, _ = WR.facts(c.trigger or {}, ev, base)
+        verified_cat = cat.get("status") == "verified"
+        if verified_cat:
+            words["catalyst"] = CAL_WORDS.get(str(cat.get("kind") or ""), "the official release")
+        comps = WR.allowed_comparatives(base, ev)
+        event = WR.is_event(c.trigger or {}, cat)
+        base_text = " ".join(base.fill(x) for x in base.templates) if base is not None else ""
+        unconf = WR.must_say_unconfirmed(base, cat)
+        _, tpl, probs = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text, say_unconfirmed=unconf)
+        label = f"llm:{model}" if model else "llm"
+        if probs:
+            _stage(c, "create", (f"{label} refused: " + "; ".join(probs))[:280], now)
+            db.add(InvDraft(case_id=c.id, headline=WR.filled(str(out.get("headline") or ""), numbers, words)[:300] if isinstance(out, dict) else "", body=WR.filled(tpl, numbers, words), x_text="",
+                            writer=label, numbers=[], verified=False, problems=probs[:12], originality=0, band="", licence="blocked", blocked_by=[],
+                            chart_png=None, chart_meta={"refused": True}, review="pending"))
+            db.flush()
+            select_draft(db, c, now)
+            if not retry:  # one repair round: the model sees exactly why (the next pass; a channel writer gets a new job)
+                c.pending = {"write": True, "retry": {"problems": probs[:8], "text": tpl[:600]}}
+            elif c.status == "concluded":
+                c.status, c.error = "rejected", "; ".join(probs)[:500]
+            db.commit()
+            continue
+        head, _, _ = WR.validate(out, numbers, words, comps, verified_cat, event, base_text=base_text, say_unconfirmed=unconf)
+        cs = _case_chart(ctx, c)
+        if cs is not None:  # the picture says what the validated headline says, its hero the headline's first figure
+            cs["headline"] = head
+            hero = next((k for k in WR.PLACE.findall(head) if k in numbers and not FC.is_label(numbers[k])), None)
+            if hero:
+                cs["hero"] = hero
+        f = WR.finding(c, base, numbers, words, tpl, comps, chart_spec=cs, as_of=_utc(c.concluded_at or now).date(),
+                       sources=sorted({src.canonical(e.source_key) for e in ev if e.source_key and src.get(e.source_key)} | set((c.trigger or {}).get("sources") or [])))
+        _draft(db, c, f, ctx=ctx, fresh=fresh, settings=settings, now=now, writer=label)
+        done.append(c.id)
+    return done
+
+
+LESSONS = 8
+
+
+def lessons(db: Session, kind: str, n: int = LESSONS) -> list[dict[str, str]]:
+    """The owner's most recent reviews (Admin › Investigations: good / rejected, with a reason), the same kind of post first, as the
+    evidence writer's examples. Rejections carry the owner's reason; nothing here is a figure the model may use (validate still refuses
+    every typed figure)."""
+    rows = list(db.scalars(select(InvDraft).where(InvDraft.review.in_(("good", "rejected")), InvDraft.body != "")
+                           .order_by(InvDraft.reviewed_at.desc()).limit(60)))
+    rows.sort(key=lambda d: 0 if (d.chart_meta or {}).get("rank_kind") == kind else 1)  # stable: newest first within each group
+    return [{"verdict": d.review, "text": d.body, "reason": d.review_reason or ""} for d in rows[:n]]
+
+
+def _case_chart(ctx: TA.Ctx, case: InvCase) -> dict[str, Any] | None:
+    """A chart for a case kind with no detector Finding (filing, crowding, cross): the market's daily closes, the day marked. None for a
+    kind that has its own (the detector Finding's chart is used)."""
+    t = case.trigger or {}
+    if t.get("kind") not in ("filing", "crowding", "cross"):
+        return None
+    coin = t.get("coin") or (f"xyz:{t['ticker']}" if t.get("ticker") else None)
+    if t.get("kind") == "cross":
+        from app.newsdesk import marketlane as ml
+
+        a = next((ml.INSTRUMENTS[x["asset"]] for x in t.get("assets") or [] if x.get("asset") in ml.INSTRUMENTS), None)
+        coin = a.coin if a else None
+    if not coin:
+        return None
+    end = _utc(t.get("at") or t.get("t_move") or datetime.now(timezone.utc))
+    name = str(t.get("name") or t.get("subject") or coin)
+    kick = {"crowding": "Positioning", "filing": "SEC filing", "cross": "Across markets"}[t["kind"]]
+    c = candle_chart(ctx, coin, end + timedelta(hours=1), name=name, kicker=kick)
+    if c is not None:
+        c["headline"] = name  # write_pass replaces it with the validated headline
+        return c
+    try:
+        rows = ctx.candles(coin, "1d", end - timedelta(days=150), end)
+    except Exception:  # noqa: BLE001
+        return None
+    p = [(datetime.fromtimestamp(r["t"] / 1000, tz=timezone.utc).date(), r["c"]) for r in rows if r.get("n", 1) > 0]
+    if len(p) < 5:
+        return None
+    name = str(t.get("name") or t.get("subject") or coin)
+    return chart("series_with_marker", name, {"crowding": "Positioning", "filing": "SEC filing", "cross": "Across markets"}[t["kind"]],
+                 [{"name": name, "points": pts(p, 4), "role": "highlight", "label": ""}], sources=["hyperliquid"], as_of=p[-1][0],
+                 annotations=[{"type": "marker", "x": p[-1][0].isoformat(), "label": ""}], dek=f"Hyperliquid {name} perpetual, daily closes",
+                 y_format="num", options={"end_labels": False})
 
 
 # --- the market lane hook and the release calendar (DETECT) -------------------------------------------------------------------------
@@ -1074,45 +1611,110 @@ def channel_thinker(db: Session, case_holder: dict[str, Any], settings: Any) -> 
     return think
 
 
-def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: int = 6) -> dict[str, Any]:
-    """intel.investigate (OFF by default: registered only when settings.intel_investigate != off; production needs the owner's OK).
-    Opens cases from today's releases and discovery findings (once a day), then advances up to max_cases open cases. Never publishes."""
-    from app.growth import discovery, primary
-    from app.growth.memory import Memory
+WRITE_WAIT = timedelta(minutes=30)
+
+
+def channel_writer(db: Session, settings: Any) -> Callable[[dict[str, Any]], Any] | None:
+    """The evidence writer over the intel channel: an intel.think job with the writer's prompt and schema and no tools (the Spark worker
+    answers it with its JSON). Returns the answer, "pending", or None (no worker online, or no answer within WRITE_WAIT: the template draft
+    stands). The case being written is set on .case_holder by write_pass."""
+    if not bool(getattr(settings, "intel_enabled", False)):
+        return None
+    from sqlalchemy import update
+
+    from app.intel import router
+    from app.models.intel import IntelJob
+
+    holder: dict[str, Any] = {}
+
+    def write(pay: dict[str, Any]) -> Any:
+        case = holder["case"]
+        now = datetime.now(timezone.utc)
+        jid = (case.pending or {}).get("write_job")
+        if jid:
+            job = db.get(IntelJob, jid)
+            if job is None:
+                return None
+            if job.status not in ("done", "failed", "expired"):
+                held = job.status == "leased" and job.lease_until is not None and _utc(job.lease_until) > now
+                if held or now - _utc(job.created_at) <= WRITE_WAIT:
+                    return "pending"
+                db.execute(update(IntelJob).where(IntelJob.id == jid, IntelJob.status.in_(("queued", "leased")))
+                           .values(status="expired", nonce=None, finished_at=now, error="unanswered: the template draft stands")
+                           .execution_options(synchronize_session=False))
+                db.commit()
+                return None
+            return dict(job.result.get("output") or {}) if job.result_by == "pc" and job.result else None
+        if not think_worker_online(db, now, settings):
+            return None
+        job = router.enqueue(db, "intel.think", pay, "bulk", key=f"write:{case.id}", settings=settings)
+        if job is None:
+            return None
+        case.pending = {"write": True, "write_job": job.id}
+        db.commit()
+        return "pending"
+
+    write.case_holder = holder  # type: ignore[attr-defined]
+    return write
+
+
+def tick(db: Session, settings: Any, now: datetime | None = None, *, max_cases: int = 6, fetch: Any = None, thinker: Thinker | None = None,
+         writer: Callable[[dict[str, Any]], Any] | None = None, model: str = "worker") -> dict[str, Any]:
+    """intel.investigate (OFF by default: registered only when settings.intel_investigate != off; production needs the owner's OK). Every
+    pass (2026-12-18, the continuous loop): DETECT with intel.watch (the live Hyperliquid sweep, the Terminal's real-time signals, releases
+    the same day, discovery's families whenever Market Memory has new data), then advance the max_cases most NEWSWORTHY open cases
+    (trigger score, then age). Never publishes. The local shadow newsroom passes its own fetch, thinker and writer; production passes none."""
+    from app.growth import primary
+    from app.intel import watch as W
 
     now = now or datetime.now(timezone.utc)
     if str(getattr(settings, "intel_investigate", "off") or "off") == "off":
         return {"skipped": "intel_investigate off"}
-    ctx = TA.Ctx(primary.Fetch(), now=now, settings=settings)
-    opened = 0
-    day = now.date().isoformat()
-    if LAST_DETECT.get("day") != day and now.hour >= 4:
-        LAST_DETECT["day"] = day
-        for trig in release_triggers(ctx, now - timedelta(days=3), now):
-            opened += open_case(db, trig, origin="calendar", now=now)[1]
-        try:
-            res = discovery.discover(Memory.from_db(db), None, now.date(), settings=settings, now=now, fetch=ctx.fetch, resolver=ctx.resolver, db=db)
-            for f in res["slate"][:12]:
-                fd = res["all_findings"][f["key"]]
-                opened += open_case(db, trigger_from_finding(fd), finding=fd, now=now)[1]
-        except Exception as e:  # noqa: BLE001
-            log.warning("investigations: detection failed: %s", e)
-    fresh = FC.Memo(primary.Fetch())
+    ctx = TA.Ctx(fetch or primary.Fetch(), now=now, settings=settings)
+    detected = W.watch(db, ctx, settings, now, discover=lambda t: batch_findings(db, ctx, settings, t))
+    fresh = FC.Memo(fetch or primary.Fetch())
     advanced = []
-    for c in db.scalars(select(InvCase).where(InvCase.status.in_(("open", "investigating"))).order_by(InvCase.opened_at).limit(max_cases)):
+    for c in next_cases(db, max_cases):
         holder = {"case": c}
         try:
-            run_case(db, c, ctx=ctx, thinker=channel_thinker(db, holder, settings), model="worker", fresh=fresh, settings=settings, now=now)
+            run_case(db, c, ctx=ctx, thinker=thinker or channel_thinker(db, holder, settings), model=model, fresh=fresh, settings=settings, now=now)
         except Exception as e:  # noqa: BLE001 - one case failing never stops the rest
             db.rollback()
             c.error = f"{type(e).__name__}: {e}"[:500]
             c.status = "stale" if (now - _utc(c.opened_at)) > timedelta(days=2) else c.status
             db.commit()
         advanced.append({"id": c.id, "status": c.status})
-    return {"opened": opened, "advanced": advanced}
+    try:
+        written = write_pass(db, writer or channel_writer(db, settings), ctx=ctx, fresh=fresh, settings=settings, now=now, model=model)
+    except Exception as e:  # noqa: BLE001 - the writer never stops the loop
+        db.rollback()
+        written = []
+        log.warning("investigations: write pass failed: %s", type(e).__name__)
+    return {"detected": detected, "opened": len(detected.get("opened") or []), "advanced": advanced, "written": written}
 
 
-LAST_DETECT: dict[str, str] = {}
+def batch_findings(db: Session, ctx: Any, settings: Any, now: datetime, top: int = 12) -> list[tuple[dict[str, Any], Finding]]:
+    """discovery's detector families over Market Memory: the best `top` of its slate, as (trigger, finding)."""
+    from app.growth import discovery
+    from app.growth.memory import Memory
+
+    res = discovery.discover(Memory.from_db(db), None, now.date(), settings=settings, now=now, fetch=ctx.fetch, resolver=ctx.resolver, db=db)
+    out = []
+    for f in res["slate"][:top]:
+        fd = res["all_findings"][f["key"]]
+        t = trigger_from_finding(fd)
+        t["score"] = round(min(100.0, float(f.get("score") or 50) * 0.8), 1)
+        out.append((t, fd))
+    return out
+
+
+def next_cases(db: Session, n: int, pool: int = 60) -> list[InvCase]:
+    """The open cases to advance this pass: the highest trigger score first (newsworthiness), then the oldest."""
+    rows = list(db.scalars(select(InvCase).where(InvCase.status.in_(("open", "investigating"))).order_by(InvCase.opened_at).limit(pool)))
+    rows.sort(key=lambda c: (-float((c.trigger or {}).get("score") or 0), _utc(c.opened_at)))
+    return rows[:n]
+
+
 
 
 # --- reads for Admin ------------------------------------------------------------------------------------------------------------------
@@ -1124,7 +1726,7 @@ def case_row(db: Session, c: InvCase) -> dict[str, Any]:
     ver = [e for e in nums if e.verified]
     checked = [e for e in nums if e.verified is not None]
     steps = _steps(db, c)
-    d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id).order_by(InvDraft.id.desc()))
+    d = chosen_draft(db, c.id)
     return {"id": c.id, "key": c.key, "origin": c.origin, "question": c.question, "subject": c.subject, "asset_class": c.asset_class,
             "trigger": {k: v for k, v in (c.trigger or {}).items() if k not in ("seen",)}, "status": c.status, "stage": c.stage, "planner": c.planner,
             "sources_queried": sorted({s.tool for s in steps if s.kind == "tool"}), "tool_calls": sum(1 for s in steps if s.kind == "tool"),

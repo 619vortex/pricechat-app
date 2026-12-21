@@ -34,7 +34,7 @@ from typing import Any, Callable
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from app.growth.chart_spec import FORMATS, Annotation, ChartSpec, Row, Series, SpecError, parse_date, validate
+from app.growth.chart_spec import FORMATS, Annotation, ChartSpec, Row, Series, SpecError, parse_date, parse_time, validate
 
 RENDERER_VERSION = "pc-intel-render-1"
 ASSETS = Path(__file__).resolve().parent.parent / "newsdesk" / "assets"
@@ -1297,6 +1297,127 @@ def _draw_move(c: Canvas, spec: ChartSpec, L: Layout, box: Box) -> None:
         c.text((bx[0], bx[1] + L.label * 0.86), t, lf, p.text2)
 
 
+def _draw_candles(c: Canvas, spec: ChartSpec, L: Layout, box: Box) -> None:
+    """Real candlesticks (options.ohlc), evenly spaced by candle (no weekend gaps), the move's window shaded (xband), a reference price
+    (hline) dashed, the last close tagged at the right edge, and an optional volume strip under the candles."""
+    p = c.p
+    s = spec.series[0]
+    ohlc = [tuple(float(v) for v in row) for row in spec.options["ohlc"]]
+    times = [parse_time(x) for x in s.x]
+    vol = spec.options.get("volume")
+    n = len(ohlc)
+    lo = min(r[2] for r in ohlc)
+    hi = max(r[1] for r in ohlc)
+    for a in spec.annotations:
+        if a.kind == "hline" and a.y is not None:
+            lo, hi = min(lo, float(a.y)), max(hi, float(a.y))
+    pad = (hi - lo) * 0.04 or abs(hi) * 0.01 or 1
+    ticks, step = cover_ticks(lo - pad, hi + pad, 5)  # every wick inside the scale: nothing spills into the header or the volume strip
+    yf = spec.y_format if spec.y_format in ("price", "num", "index") else "price"
+    ylw = _y_label_w(c, L, ticks, step, yf)
+    tag_f = c.font(L.label * 0.92, "Bold")
+    tag_w = c.tw(fmt_value(ohlc[-1][3], yf), tag_f) + 26
+    x0, x1 = box[0] + ylw, box[2] - tag_w - 6
+    vol_h = (box[3] - box[1]) * 0.16 if vol else 0
+    band_lab = any(a.kind == "xband" and a.text for a in spec.annotations)
+    y0, y1 = box[1] + 10 + (L.label * 1.3 if band_lab else 0), box[3] - L.axis - 22
+    cy1 = y1 - vol_h - (12 if vol else 0)
+    ys = Scale(ticks[0], ticks[-1], cy1, y0)
+    slot = (x1 - x0) / n
+    cx = lambda i: x0 + (i + 0.5) * slot  # noqa: E731
+    keys = {t: i for i, t in enumerate(times)}
+    # the window of the move, behind everything
+    for a in spec.annotations:
+        if a.kind == "xband":
+            i0, i1 = keys.get(parse_time(a.x)), keys.get(parse_time(a.x2))
+            if i0 is None or i1 is None:
+                continue
+            bx = (cx(min(i0, i1)) - slot / 2, y0 - 4, cx(max(i0, i1)) + slot / 2, y1)
+            c.rect_alpha(bx, p.role(a.role), 34)
+            if a.text:  # above the plot, centred on the band
+                f = c.font(L.label * 0.9, "Bold")
+                w = c.tw(a.text, f)
+                tx = min(max((bx[0] + bx[2]) / 2 - w / 2, x0), x1 - w)  # never over the last-price tag's column
+                c.text((tx, y0 - 14), a.text, f, p.role(a.role))
+                c.labels.append((tx, y0 - 14 - L.label * 0.9, tx + w, y0 - 10))
+    ys_ticks = ticks
+    for v in ys_ticks:
+        y = ys(v)
+        c.line([(x0, y), (x1, y)], p.grid, 1.4, caps=False)
+        c.text((x0 - 14, y + L.axis * 0.36), fmt_tick(v, yf, step), c.font(L.axis, "Medium", note=True), p.muted, anchor="rs")
+    for a in spec.annotations:
+        if a.kind == "hline" and a.y is not None:
+            yy = ys(float(a.y))
+            c.dashed((x0, yy), (x1, yy), p.muted, 2)
+    body_w = max(2.0, min(slot * 0.64, 26))
+    win = set()
+    for a in spec.annotations:
+        if a.kind == "xband":
+            i0, i1 = keys.get(parse_time(a.x)), keys.get(parse_time(a.x2))
+            if i0 is not None and i1 is not None:
+                win |= set(range(min(i0, i1), max(i0, i1) + 1))
+    for i, (o, h, l_, cl) in enumerate(ohlc):
+        col = p.pos if cl >= o else p.neg
+        if win and i not in win:
+            col = mix(col, p.bg, 0.45)
+        x = cx(i)
+        c.line([(x, ys(h)), (x, ys(l_))], col, max(1.6, min(body_w * 0.16, 3.0)), caps=False)
+        top, bot = ys(max(o, cl)), ys(min(o, cl))
+        c.rect((x - body_w / 2, top, x + body_w / 2, max(bot, top + 2)), col)
+        c.paths.append([(x, ys(h)), (x, ys(l_))])
+    for a in spec.annotations:  # reference labels after the candles, placed clear of them
+        if a.kind == "hline" and a.y is not None and a.text:
+            f = c.font(L.label * 0.85, "SemiBold")
+            w, h = c.tw(a.text, f), L.label * 0.95
+            yy = ys(float(a.y))
+            cands = [(x0 + 8 + k * (x1 - x0 - w - 16) / 6, yy + dy) for dy in (-h - 6, 6, -h - 24, 24) for k in range(7)]
+            bx = c.place(w, h, cands, (x0, y0, x1, cy1))
+            c.text((bx[0], bx[1] + h * 0.82), a.text, f, p.text2)
+            c.labels.append(bx)
+    if vol:
+        vmax = max(float(v) for v in vol) or 1
+        vb = y1
+        for i, v in enumerate(vol):
+            hh = (vol_h - 4) * float(v) / vmax
+            col = p.context if (not win or i in win) else p.faint
+            c.rect((cx(i) - body_w / 2, vb - hh, cx(i) + body_w / 2, vb), col)
+        c.text((x0 - 14, vb - 4), "vol", c.font(L.axis, "Medium", note=True), p.muted, anchor="rs")
+    # last close: a tag at the right edge
+    last = ohlc[-1][3]
+    ly = ys(last)
+    c.dashed((cx(n - 1), ly), (x1 + 4, ly), p.text2, 1.4, dash=5, gap=5)
+    lab = fmt_value(last, yf)
+    tcol = p.pos if last >= ohlc[-1][0] else p.neg
+    c.rect((x1 + 6, ly - L.label * 0.72, x1 + 6 + tag_w, ly + L.label * 0.72), tcol, radius=6)
+    c.text((x1 + 6 + tag_w / 2, ly + L.label * 0.33), lab, tag_f, p.bg, anchor="ms")
+    for a in spec.annotations:
+        if a.kind in ("marker", "point_label"):
+            i = keys.get(parse_time(a.x))
+            if i is not None:
+                _marker(c, L, a, cx(i), ys(ohlc[i][3]), (x0, y0, x1, cy1), big=a.kind == "marker")
+    # time axis: day boundaries for hourly candles, month starts for daily ones
+    f = c.font(L.axis, "Medium", note=True)
+    daily = spec.options.get("interval") == "1d"
+    marks = []
+    for i, t in enumerate(times):
+        prev = times[i - 1] if i else None
+        if prev is None:
+            continue
+        if (daily and t.month != prev.month) or (not daily and t.date() != prev.date()):
+            marks.append((cx(i), f"{t:%b} {t.year}" if daily and t.month == 1 else f"{t:%b}" if daily else f"{t:%b} {t.day}"))
+    if not marks:
+        marks = [(cx(0), f"{times[0]:%b} {times[0].day} {times[0]:%H:%M}"), (cx(n - 1), f"{times[-1]:%H:%M} UTC")]
+    for k in range(1, 30):
+        sel = marks[::k]
+        if all(b[0] - a[0] > c.tw(a[1], f) + 28 for a, b in zip(sel, sel[1:])):
+            marks = sel
+            break
+    for x, lab in marks:
+        c.line([(x, y1), (x, y1 + 8)], p.faint, 1.5, caps=False)
+        c.text((x, y1 + 12 + L.axis), lab, f, p.muted, anchor="ms")
+    c.line([(x0, y1), (x1, y1)], p.zero, 1.6, caps=False)
+
+
 # ------------------------------------------------------------------------------------------------------------------ entry
 DRAW: dict[str, Callable[[Canvas, ChartSpec, Layout, Box], None]] = {
     "rank_table": _draw_rank,
@@ -1310,6 +1431,7 @@ DRAW: dict[str, Callable[[Canvas, ChartSpec, Layout, Box], None]] = {
     "seasonality_bars": _draw_bars,
     "heat_grid": _draw_heat,
     "move_card": _draw_move,
+    "candles": _draw_candles,
 }
 
 

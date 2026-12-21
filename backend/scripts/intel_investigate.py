@@ -133,6 +133,83 @@ def make_thinker(llm: str, model_want: str) -> tuple[Any, str, Any]:
     return (lambda pay: W.think_once(pay, base=base, model=m)), m, (lambda h, t: W.polish_once(h, t, base=base, model=m))
 
 
+class LiveThenCache:
+    """The verifier's read for --write on stored cases: a live read of each source; when the source cannot be reached from here (Hyperliquid,
+    blocked by this network's DNS since 2026-12-18 19:28 UTC), the run's own stored read of the SAME URL, and the URL is listed in
+    FROM_CACHE so the gallery says which figures were checked against the morning read rather than a fresh one."""
+
+    def __init__(self, live: Any, cached: Any) -> None:
+        self.live, self.cached = live, cached
+
+    def _get(self, kind: str, *a: Any) -> Any:
+        try:
+            return getattr(self.live, kind)(*a)
+        except Exception:  # noqa: BLE001
+            got = getattr(self.cached, kind)(*a)  # raises if it was never read
+            FROM_CACHE.add(a[0].split("?")[0])
+            return got
+
+    def json(self, url: str) -> Any:
+        return self._get("json", url)
+
+    def text(self, url: str) -> str:
+        return self._get("text", url)
+
+    def bytes(self, url: str) -> bytes:
+        return self._get("bytes", url)
+
+    def post(self, url: str, body: dict[str, Any]) -> Any:
+        return self._get("post", url, body)
+
+
+FROM_CACHE: set[str] = set()
+
+
+class _CacheOnly:
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    def __getattr__(self, kind: str) -> Any:
+        def go(url: str, *a: Any) -> Any:
+            p = self.inner.cache / __import__("hashlib").sha1(url.encode()).hexdigest()
+            if not p.exists():
+                raise FileNotFoundError(url)
+            return getattr(self.inner, kind)(url, *a)
+        return go
+
+
+def write_all(db: Session, ctx: TA.Ctx, out: Path, model_want: str, max_cases: int) -> dict[str, Any]:
+    """The evidence writer (app.intel.writer) over every verified case of this run: a second draft per case, verified like the first."""
+    import intel_think_worker as W
+
+    from app.config.settings import get_settings
+
+    base = os.environ.get("OLLAMA", "http://127.0.0.1:11434")
+    m = ollama_model(base, model_want)
+    if not m:
+        return {"skipped": "no Ollama model"}
+    seen = {d.case_id for d in db.scalars(select(InvDraft).where(InvDraft.writer.like("llm%")))}
+    for c in db.scalars(select(InvCase).where(InvCase.status.in_(("verified", "concluded")))):
+        if c.id not in seen:
+            c.pending = {"write": True}
+            c.concluded_at = datetime.now(timezone.utc)  # inside the write window: these are stored cases written now
+    db.commit()
+    fresh = FC.Memo(LiveThenCache(primary.Fetch(ua=UA, per_second=3), _CacheOnly(ctx.fetch)))
+    t0, done = time.time(), []
+
+    def writer(pay: dict[str, Any]) -> Any:
+        t = time.time()
+        got = W.think_once(pay, base=base, model=m, timeout=240)
+        log.warning("  wrote in %.0f s: %s", time.time() - t, str(got.get("headline"))[:100])
+        return got
+
+    tried = 0
+    while tried < max_cases and any((c.pending or {}).get("write") for c in db.scalars(select(InvCase))):
+        done += INV.write_pass(db, writer, ctx=ctx, fresh=fresh, settings=get_settings(), max_cases=4, model=m)  # each pass clears what it tried
+        tried += 4
+    return {"model": m, "written": len(done), "seconds": round(time.time() - t0), "checked_against_stored_read": sorted(FROM_CACHE)}
+
+
 def run_all(db: Session, ctx: TA.Ctx, thinker: Any, model: str, polish: Any, max_cases: int) -> None:
     from app.config.settings import get_settings
 
@@ -162,7 +239,8 @@ def export(db: Session, out: Path, n_posts: int = 20) -> dict[str, Any]:
     # the 20: verified drafts by the loop's own score, one per subject, at most 5 of one kind (variety), never hand-picked
     cand = []
     for c in cases:
-        d = db.scalar(select(InvDraft).where(InvDraft.case_id == c.id, InvDraft.verified.is_(True)).order_by(InvDraft.id.desc()))
+        d = INV.chosen_draft(db, c.id)
+        d = d if d is not None and d.verified else None
         if d is not None and d.chart_png:
             cand.append((c, d))
     cand.sort(key=lambda x: -x[0].score)
@@ -182,7 +260,9 @@ def export(db: Session, out: Path, n_posts: int = 20) -> dict[str, Any]:
         stem = f"{rank:02d}_case{c.id}"
         (posts_dir / f"{stem}.png").write_bytes(d.chart_png or b"")
         det = INV.case_detail(db, c)
-        rec = {"rank": rank, "case": c.id, "kind": (d.chart_meta or {}).get("rank_kind"), "score": c.score, "headline": d.headline, "text": d.body,
+        others = [{"writer": o.writer, "text": o.body, "verified": o.verified, "problems": o.problems}
+                  for o in db.scalars(select(InvDraft).where(InvDraft.case_id == c.id, InvDraft.id != d.id).order_by(InvDraft.id))]
+        rec = {"rank": rank, "others": others, "case": c.id, "kind": (d.chart_meta or {}).get("rank_kind"), "score": c.score, "headline": d.headline, "text": d.body,
                "x_text": d.x_text, "writer": d.writer, "planner": c.planner, "catalyst": c.catalyst, "licence": d.licence, "blocked_by": d.blocked_by,
                "figures": d.numbers, "evidence": [e for e in det["evidence"] if e["kind"] in ("number",) or e["role"] in ("catalyst", "lead")],
                "steps": det["steps"], "chart": f"{stem}.png"}
@@ -214,7 +294,9 @@ def _gallery(d: Path, cards: list[dict[str, Any]], cases: list[InvCase]) -> None
         parts.append(f"<div class=c><div class=m>#{c['rank']} · case {c['case']} · {e(str(c['kind']))} · score {c['score']} · planner {e(c['planner'])} · "
                      f"writer {e(c['writer'])}</div><h2>{e(c['headline'])}</h2><pre>{e(c['x_text'])}</pre><img src='{e(c['chart'])}'>"
                      f"<p>{lic}<span class='b n'>catalyst: {cl}</span></p><p class=m>figures recomputed: {figs}</p>"
-                     f"<p class=m>tool calls: {e(' → '.join(s['tool'] for s in c['steps'] if s['kind'] == 'tool'))}</p></div>")
+                     + "".join(f"<p class=m>other draft · writer {e(o['writer'])} · {'verified' if o['verified'] else 'refused: ' + e('; '.join(o['problems']))}</p>"
+                               f"<pre class=m>{e(o['text'])}</pre>" for o in c.get("others") or [])
+                     + f"<p class=m>tool calls: {e(' → '.join(s['tool'] for s in c['steps'] if s['kind'] == 'tool'))}</p></div>")
     (d / "index.html").write_text("".join(parts), encoding="utf-8")
 
 
@@ -278,6 +360,7 @@ def main() -> int:
     ap.add_argument("--replay", action="store_true")
     ap.add_argument("--replay-only", action="store_true")
     ap.add_argument("--export-only", action="store_true")
+    ap.add_argument("--write", action="store_true", help="the evidence writer over this run's stored verified cases (no new detection)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
     out = Path(a.out)
@@ -285,6 +368,12 @@ def main() -> int:
     db = db_for(out / "m1.db")
     now = datetime.now(timezone.utc)
     ctx = TA.Ctx(primary.Fetch(cache_dir=out / "cache", ua=UA, per_second=4), now=now)
+    if a.write:
+        summary = {"run_at": now.isoformat(), "write": write_all(db, ctx, out, a.model, a.max_cases)}
+        summary["export"] = export(db, out)
+        (out / "summary-write.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
+        print(json.dumps(summary, indent=1, default=str))
+        return 0
     thinker, model, polish = make_thinker(a.llm, a.model)
     summary: dict[str, Any] = {"run_at": now.isoformat(), "llm_model": model or None, **PROBE}
     if not a.export_only:

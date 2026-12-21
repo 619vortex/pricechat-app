@@ -13,7 +13,7 @@ FORMATS = ("extremes", "history", "breadth", "crowded", "relative", "everyday", 
 FORMAT_LABEL = {"extremes": "Market extremes", "history": "Historical comparison", "breadth": "Market breadth", "crowded": "Crowded trades",
                 "relative": "Relative performance", "everyday": "Everyday prices", "filings": "SEC filings", "macro": "Public finances"}
 CHART_KINDS = ("rank_table", "rebased_lines", "spread_lines", "histogram_marker", "seasonality_bars", "drawdown_overlay", "rolling_line",
-               "heat_grid", "ratio_line", "move_card", "series_with_marker")
+               "heat_grid", "ratio_line", "move_card", "series_with_marker", "candles")
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 
 

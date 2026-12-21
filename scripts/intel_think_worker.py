@@ -24,7 +24,16 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-VERSION = "think-worker 0.1.0"
+VERSION = "think-worker 0.1.1"  # 0.1.1: one context size for every call (no Ollama reload between think and polish)
+
+# ONE context size for every call this worker makes: Ollama reloads a model whose num_ctx changes ("runner options changed"), and the
+# 2026-12-18 shadow run alternated 8192 (think) and 4096 (polish): 134 reloads of qwen3.8:27b in 45 minutes. INTEL_NUM_CTX=0 sends none, so
+# the server's OLLAMA_CONTEXT_LENGTH applies: on the Spark that is the size every other caller of the shared model gets too (32768).
+NUM_CTX = int(os.environ.get("INTEL_NUM_CTX", "8192"))
+
+
+def _options(temperature: float) -> dict[str, Any]:
+    return {"temperature": temperature, **({"num_ctx": NUM_CTX} if NUM_CTX > 0 else {})}
 
 
 def _post(url: str, body: dict[str, Any], headers: dict[str, str] | None = None, timeout: float = 120.0) -> tuple[int, Any]:
@@ -42,7 +51,7 @@ def think_once(job: dict[str, Any], *, base: str = "http://127.0.0.1:11434", mod
     action ({"name", "arguments"} for a tool call, or {"action": ...}); Railway validates it (app.intel.think.validate)."""
     messages = job.get("messages") or [{"role": "system", "content": job.get("system", "")}, {"role": "user", "content": job.get("user", "")}]
     body: dict[str, Any] = {"model": model, "messages": messages, "tools": job.get("tools") or [], "stream": False, "think": False,
-                            "options": {"temperature": 0, "num_ctx": 8192}, "keep_alive": "10m"}
+                            "options": _options(0), "keep_alive": "10m"}
     status, data = _post(base.rstrip("/") + "/api/chat", body, timeout=timeout)
     if status != 200 or not isinstance(data, dict):
         raise RuntimeError(f"ollama /api/chat HTTP {status}")
@@ -67,7 +76,7 @@ def think_once(job: dict[str, Any], *, base: str = "http://127.0.0.1:11434", mod
         out["_tokens"] = tokens
         return out
     if job.get("schema"):  # structured output with the job's schema
-        body2 = {"model": model, "messages": messages, "format": job["schema"], "stream": False, "think": False, "options": {"temperature": 0, "num_ctx": 8192}}
+        body2 = {"model": model, "messages": messages, "format": job["schema"], "stream": False, "think": False, "options": _options(0)}
         status, data = _post(base.rstrip("/") + "/api/chat", body2, timeout=timeout)
         if status == 200 and isinstance(data, dict):
             try:
@@ -85,7 +94,7 @@ def polish_once(headline: str, text: str, *, base: str = "http://127.0.0.1:11434
     prompt = ("Rewrite this market headline to be sharper and plainer, at most 100 characters. Keep every number exactly as written; add no "
               "number, no new fact, no cause and no prediction. Answer with the headline only.\n\nHeadline: " + headline + "\n\nFull text: " + text)
     status, data = _post(base.rstrip("/") + "/api/chat", {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False, "think": False,
-                                                          "options": {"temperature": 0.2, "num_ctx": 4096}}, timeout=timeout)
+                                                          "options": _options(0.2)}, timeout=timeout)
     if status != 200 or not isinstance(data, dict):
         return None
     out = ((data.get("message") or {}).get("content") or "").strip().strip('"').splitlines()

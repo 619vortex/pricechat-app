@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { request } from "../api/client";
 import { useApi } from "../api/useApi";
+import { NewsroomCard } from "./NewsroomCard";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, Stat, relativeTime, type Tone } from "../components/ui";
 
 /** Admin › Intelligence › Investigations: the live intelligence dashboard (Milestone 1, shadow). One read of
@@ -162,6 +163,7 @@ export function InvestigationsAdminPage() {
         <div className="row small">{data.stages.map((s) => <Badge key={s} tone="info">{s.toUpperCase()}</Badge>)}</div>
         <p className="muted small">PUBLISH is private preview only; LEARN is your review below.</p>
       </Card>
+      <NewsroomCard />
       {open != null && <CaseView id={open} stages={data.stages} onClose={() => setOpen(null)} />}
       <Card title="Connected sources">
         <Table head={["Tool", "Source", "Licence", "Calls", "Health", "Median", "Last error"]}>

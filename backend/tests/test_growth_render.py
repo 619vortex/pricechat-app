@@ -58,6 +58,14 @@ def make(kind: str) -> ChartSpec:
         ev = _dates(10)
         return ChartSpec(**common, series=[Series("events", [-4.0 - i * 0.3 for i in range(10)], ev)],
                          annotations=[Annotation("marker", "Today", x=ev[-1], role="neg")], options={"threshold": -4.0})
+    if base == "candles":
+        hrs = [f"2026-11-25T{h:02d}:00:00+00:00" for h in range(24)] + [f"2026-11-26T{h:02d}:00:00+00:00" for h in range(24)]
+        closes = _wave(48, 100, 3)
+        ohlc = [[(closes[i - 1] if i else 100.0), max(closes[i], closes[i - 1] if i else 100.0) + 0.4, min(closes[i], closes[i - 1] if i else 100.0) - 0.4,
+                 closes[i]] for i in range(48)]
+        return ChartSpec(**common, series=[Series("S", closes, hrs, role="highlight")], y_format="price",
+                         annotations=[Annotation("xband", "4 hours", x=hrs[40], x2=hrs[43]), Annotation("hline", "before the move", y=closes[39])],
+                         options={"ohlc": ohlc, "volume": [float(i % 9 + 1) for i in range(48)], "interval": "1h"})
     raise AssertionError(kind)
 
 

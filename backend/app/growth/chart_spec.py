@@ -25,6 +25,11 @@ Kinds (`KINDS`) and the data each one reads:
 - seasonality_bars    series[0]: x = category labels (years), values = returns; options.partial = labels still in progress.
   (seasonality_heatmap is an alias.)
 - heat_grid           rows: one tile per asset, coloured by value; options.columns.
+- candles             real OHLC candlesticks (2026-12-18): series[0] = closes with x = ISO date-times (hourly or daily candles),
+                      options.ohlc = [[open, high, low, close], ...] one per point (close must equal the plotted value),
+                      options.volume (optional) = one non-negative volume per candle, drawn as a strip under the candles,
+                      options.interval = "1h" | "1d". Annotations: xband (the move's window), hline (a reference price),
+                      marker (a candle's close).
 - move_card           the hero move, series[0] = recent closes (date series) for a sparkline, series[1] (optional) =
                       the dates/values of every comparable event (a dot strip), annotations mark today.
 
@@ -38,7 +43,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 
 SPEC_VERSION = "pc-intel-1"
@@ -56,6 +61,7 @@ KINDS = (
     "seasonality_bars",
     "heat_grid",
     "move_card",
+    "candles",
 )
 ALIASES = {"gauge_history": "series_with_marker", "seasonality_heatmap": "seasonality_bars"}
 ROLES = ("highlight", "context", "pos", "neg", "accent", "blue", "auto")
@@ -172,8 +178,20 @@ def parse_date(v: Any) -> date:
         raise SpecError(f"not an ISO date: {v!r}") from None
 
 
+def parse_time(v: Any) -> datetime:
+    if isinstance(v, datetime):
+        return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
+    try:
+        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        raise SpecError(f"not an ISO date-time: {v!r}") from None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
 def _x_key(spec: ChartSpec, v: Any) -> Any:
     """Comparable form of an x value for this spec's series."""
+    if spec.base_kind == "candles":
+        return parse_time(v)
     if spec.base_kind in DATE_KINDS or (spec.base_kind == "drawdown_overlay" and spec.options.get("x_dates")):
         return parse_date(v)
     if spec.base_kind == "seasonality_bars":
@@ -235,12 +253,41 @@ def validate(spec: ChartSpec) -> ChartSpec:
             raise SpecError("cannot rebase a series that starts at 0")
         if kind == "histogram_marker" and len(spec.series[0].values) < 20:
             raise SpecError("a histogram needs at least 20 observations")
+        if kind == "candles":
+            _check_candles(spec)
         if kind == "histogram_marker" and _finite(spec.options.get("bin_width", 0) or 0, "bin_width") <= 0:
             raise SpecError("histogram_marker needs options.bin_width > 0")
 
     for a in spec.annotations:
         _check_annotation(spec, a)
     return spec
+
+
+def _check_candles(spec: ChartSpec) -> None:
+    """Every candle is a real one: four finite prices, low <= open, close <= high, the close is the plotted value."""
+    s = spec.series[0]
+    ohlc = spec.options.get("ohlc")
+    if not isinstance(ohlc, list) or len(ohlc) != len(s.values):
+        raise SpecError("candles needs options.ohlc: one [open, high, low, close] per point")
+    if len(ohlc) < 5:
+        raise SpecError("candles needs at least 5 candles")
+    for i, row in enumerate(ohlc):
+        if not isinstance(row, (list, tuple)) or len(row) != 4:
+            raise SpecError(f"candle {i}: not [open, high, low, close]")
+        o, h, lo, c = (_finite(v, f"candle {i}") for v in row)
+        if not (lo <= min(o, c) and max(o, c) <= h):
+            raise SpecError(f"candle {i}: low/high do not contain open and close")
+        if abs(c - float(s.values[i])) > 1e-9 * max(1.0, abs(c)):
+            raise SpecError(f"candle {i}: close {c} is not the plotted value {s.values[i]}")
+    vol = spec.options.get("volume")
+    if vol is not None:
+        if not isinstance(vol, list) or len(vol) != len(ohlc):
+            raise SpecError("options.volume: one value per candle")
+        for i, v in enumerate(vol):
+            if _finite(v, f"volume {i}") < 0:
+                raise SpecError(f"volume {i} is negative")
+    if spec.options.get("interval", "1h") not in ("1h", "4h", "1d"):
+        raise SpecError("options.interval is 1h, 4h or 1d")
 
 
 def _check_annotation(spec: ChartSpec, a: Annotation) -> None:

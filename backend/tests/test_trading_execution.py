@@ -832,7 +832,7 @@ def test_api_key_connection_without_the_referral_goes_live(db: Session, monkeypa
     monkeypatch.setattr(xch, "agent_record", lambda *a, **k: {"name": "PriceChat", "address": api.address, "validUntil": None})
     monkeypatch.setattr(xch, "user_role", lambda *a, **k: {"role": "agent", "data": {"user": owner.address.lower()}})
     execution._agent_seen.clear()
-    c = accounts.connect_api_key(db, m, None, api.key.hex(), True, _HL("SOMEONEELSE", 50))
+    c = accounts.connect_api_key(db, m, None, api.key.hex(), True, _HL("SOMEONEELSE", 50), FakeExchange(equity=200))  # never the real exchange
     assert c["referral"]["status"] == "EXISTING_ACCOUNT" and c["authorization"]["status"] == "ACTIVE" and c["connected"]
     assert execution.account(db, m).mode == "LIVE"  # the referral isn't required any more (0072)
 

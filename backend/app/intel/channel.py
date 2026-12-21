@@ -276,8 +276,10 @@ def validate_output(kind: str, output: Any, settings: Any = None) -> Any:
     if kind == "intel.think":  # the investigator's next action: shape only here; app.intel.think.validate checks tools, args and evidence ids
         if not isinstance(output, dict) or len(json.dumps(output, default=str)) > 8000:
             raise ChannelError(422, "intel.think output must be one JSON object (a tool call or a conclusion)")
+        if isinstance(output.get("headline"), str) and isinstance(output.get("body"), str):  # the evidence writer (app.intel.writer validates it)
+            return output
         if output.get("action") not in ("call", "conclude") and "name" not in output:
-            raise ChannelError(422, "intel.think output must be {\"action\": \"call\"|\"conclude\", ...} or a tool call")
+            raise ChannelError(422, "intel.think output must be {\"action\": \"call\"|\"conclude\", ...}, a tool call or a written draft")
         return output
     if kind == "radar.think":  # the Intelligence Radar: a narrative's name or a contradiction's verdict (app.radar.pc.validate)
         from app.radar import pc
