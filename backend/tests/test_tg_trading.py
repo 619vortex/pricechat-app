@@ -63,6 +63,8 @@ def _no_hyperliquid(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(xch, "user_fees", lambda mode, a, transport=None: {"taker": 0.00045, "maker": 0.00015, "referral_discount": 0.04})
     monkeypatch.setattr(xch, "agent_record", lambda mode, master, agent, transport=None: {"address": agent, "validUntil": None})
     monkeypatch.setattr(xch, "balances", lambda mode, a, transport=None: {"perps": 1000.0, "spot_usdc": 0.0, "unified": False, "trading": 1000.0})
+    from app.tradingbot import hyperliquid as _hl
+    monkeypatch.setattr(_hl.InfoClient, "portfolio", lambda self, address: {})  # /pnl reads Hyperliquid's own P&L history
 
 
 class TG(FakeTG):
