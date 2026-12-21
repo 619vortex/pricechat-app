@@ -161,6 +161,26 @@ def test_a_firms_own_finding_must_be_told_as_its_own() -> None:
     assert got["text"].endswith("Halborn says.") and any("must say" in p for p in got["problems"]) and "crypto news" in said[0]
 
 
+def test_a_page_drawn_by_script_is_judged_from_its_feed_summary_and_never_called_unimportant_unread() -> None:
+    """Chainalysis, 17 December: its page gave 116 characters, the model was never asked, and the record theft of $10 billion
+    was left out as "not important enough"."""
+    f = OF.Feed("chainalysis", "Chainalysis", "https://c.example/feed", "crypto_research", "", topic="crypto", says=True)
+    summary = "Crypto theft hit a record $10 billion in 2026. Losses more than doubled year over year, fueled by major nation-state hacks. " * 2
+    it = {"feed": f, "at": NOW, "title": "Crypto Theft Tops $10 Billion", "url": "https://c.example/1", "summary": summary}
+    asked: list[str] = []
+
+    def ask(system: str, user: str, schema: dict[str, Any]) -> Any:
+        asked.append(user)
+        if "supported" in schema["properties"]:
+            return {"supported": True, "why": ""}
+        return {"caption": "Crypto theft hit a record $10 billion in 2026, Chainalysis says.", "importance": 7}
+
+    got = OF.caption(it, "Chainalysis in Action: a sidebar teaser.", ask)
+    assert asked and got["importance"] == 7 and got["text"].endswith("Chainalysis says.")
+    bare = OF.caption({**it, "summary": ""}, "Chainalysis in Action: a sidebar teaser.", ask)
+    assert bare["importance"] is None and bare["problems"] == ["the document could not be read: 40 characters"]
+
+
 class Router:
     def change(self, coin: str, start: datetime, end: datetime, **k: Any) -> dict[str, Any] | None:
         return {"venue": "gmx", "pct": 1.234} if coin == "BTC" else None

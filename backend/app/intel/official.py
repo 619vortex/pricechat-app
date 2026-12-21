@@ -310,7 +310,10 @@ def caption(it: dict[str, Any], text: str, ask: Callable[[str, str, dict[str, An
         from app.intel.edgar import IMPORTANCE as COMPANY
 
         system += COMPANY
-    if ask is not None and len(text) > 200:
+    readable = len(text) + len(it.get("summary") or "")  # a page drawn by script gives little; the feed's own summary may carry the finding
+    if ask is not None and readable <= 200:
+        tried.append(f"the document could not be read: {readable} characters")
+    if ask is not None and readable > 200:
         note, summary = "", f"{it['summary']}\n" if it.get("summary") else ""  # some feeds (Census) give the figures there and link to a landing page
         for _ in range(2):
             try:
