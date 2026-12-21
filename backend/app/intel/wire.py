@@ -419,7 +419,7 @@ def store(db: Session, f: dict[str, Any], ctx: Any, now: datetime, settings: Any
                 return None
     f["trigger"] = {k: v for k, v in f["trigger"].items() if v is not None}
     gate = ED.review(f)  # the editorial gate: nothing unfinished, unsupported or unchecked is ever a verified story
-    verdict = desk.judge(db, f, now)
+    verdict = desk.judge(db, f, now, gate=gate)
     lab = label(f["at"], now, f["major"], fresh=f["fresh"]) if verdict["decision"] in ("lead", "run") else ""
     text = f"{f['flag']} {f['text']}" if f.get("flag") else f["text"]
     c = InvCase(key=f"wire:{f['key']}:{now:%Y%m%d%H%M%S}"[:160], origin="wire", trigger={**f["trigger"], "size": f["size"]}, subject=str(f["trigger"].get("subject") or "")[:80],

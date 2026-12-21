@@ -163,10 +163,79 @@ def weigh(f: dict[str, Any]) -> tuple[float, list[str]]:
     return s, why
 
 
-def judge(db: Session, f: dict[str, Any], now: datetime, know: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+# --- four measures, each 0 to 100, with the reason in words (owner, 2026-12-21) ---------------------------------------------------------
+
+FOUND = {"quarter": 85, "positioning": 85, "record": 80, "finding": 85, "move": 45, "liquidation": 45, "stake": 40, "insider": 55, "board": 35}
+DISCOVERED = re.compile(r"\b(the most since|the largest .{0,40}since|first (?:since|in at least)|fastest .{0,20}since|least bullish|most bearish|"
+                        r"since at least|in at least \d+ years|within \d+ days)\b", re.I)
+COUNTED = {"insider", "stake", "quarter", "positioning", "record", "liquidation", "move", "board", "filing"}  # figures read from the data itself
+
+
+def originality(f: dict[str, Any]) -> tuple[int, str]:
+    """How far the story is ours: a pattern found in the data that nobody announced (high), or somebody's announcement told again (low)."""
+    ev = f.get("evidence") or {}
+    base = FOUND.get(f["kind"], 20)
+    if f["kind"] == "insider" and ev.get("record_since"):
+        base = 80
+    if DISCOVERED.search(f["text"]) and base < 75:
+        base = 75
+    why = {True: "found in the data, announced by nobody", False: "an announcement told again"}[base >= 60]
+    return base, why
+
+
+def importance(f: dict[str, Any]) -> tuple[int, str]:
+    s, why = weigh(f)
+    return round(max(0.0, min(100.0, s))), "; ".join(why[:2]) or f["kind"]
+
+
+def urgency(f: dict[str, Any], now: datetime) -> tuple[int, str]:
+    """How much a reader loses by hearing it later: halves about every four hours, more for a decision that moves markets."""
+    at = f.get("at") if isinstance(f.get("at"), datetime) else now
+    hours = max(0.0, (now - at).total_seconds() / 3600)
+    u = 100 * math.exp(-hours / 6) + (20 if f.get("major") else 0)
+    return round(max(0.0, min(100.0, u))), f"{hours:.1f} hours old" + (", moves markets" if f.get("major") else "")
+
+
+def confidence(f: dict[str, Any], gate: dict[str, Any] | None) -> tuple[int, str]:
+    """What the figures rest on. Counted from a filing or an official data set: high. Written by a model from a document and checked
+    against it: lower. Waiting for an independent source: low. Refused by the editorial gate: none."""
+    g = (gate or {}).get("decision", "pass")
+    if g == "reject":
+        return 0, "refused by the editorial gate"
+    if g == "investigate":
+        return 35, "waiting for an independent source"
+    ev = f.get("evidence") or {}
+    if f["kind"] in COUNTED:
+        c, why = 92, "counted from the filing or data set itself"
+    elif ev.get("written_by"):
+        c, why = 72, "written by a model, checked against the document"
+    else:
+        c, why = 80, "taken from the issuer's own document"
+    if ev.get("refused_drafts"):
+        c, why = c - 5, why + f"; {len(ev['refused_drafts'])} earlier wording refused"
+    if (ev.get("corroboration") or {}).get("ok"):
+        c, why = min(100, c + 5), why + "; confirmed by a second source"
+    return c, why
+
+
+def measures(f: dict[str, Any], gate: dict[str, Any] | None, now: datetime) -> dict[str, dict[str, Any]]:
+    out = {}
+    for name, (v, why) in (("originality", originality(f)), ("importance", importance(f)), ("urgency", urgency(f, now)), ("confidence", confidence(f, gate))):
+        out[name] = {"value": int(v), "why": why}
+    return out
+
+
+LOW_CONFIDENCE = 60  # below it a story is never a lead: quality before volume
+
+
+def judge(db: Session, f: dict[str, Any], now: datetime, know: dict[str, dict[str, Any]] | None = None, gate: dict[str, Any] | None = None) -> dict[str, Any]:
     know = learned(db) if know is None else know
+    m = measures(f, gate, now)
     tags = features(f["kind"], f["trigger"], f["text"], f.get("licences"))
     s, why = weigh(f)
+    lift = (m["originality"]["value"] - 50) / 5  # -6 .. +10: a story of our own before a story told everywhere
+    if abs(lift) >= 1:
+        s, _ = s + lift, why.append(f"{lift:+.0f} originality: {m['originality']['why']}")
     taught = [(t, know[t]) for t in tags if t in know and know[t]["weight"]]
     if taught:
         pull = PULL * sum(x["weight"] for _, x in taught) / math.sqrt(len(taught))
@@ -190,9 +259,11 @@ def judge(db: Session, f: dict[str, Any], now: datetime, know: dict[str, dict[st
         s, _ = s - 7 * min(same, 4), why.append(f"{same} stories on it in three days already")
     s = max(0.0, min(100.0, s))
     d = "lead" if s >= LEAD else "run" if s >= RUN else "hold" if s >= HOLD else "reject"
+    if d == "lead" and m["confidence"]["value"] < LOW_CONFIDENCE:
+        d, _ = "run", why.append(f"not a lead: confidence {m['confidence']['value']} ({m['confidence']['why']})")
     if copy:
         d, why = "reject", [f"told already in story {copy}", *why]
-    return {"decision": d, "score": round(s), "why": why, "features": tags, **({"copy_of": copy} if copy else {})}
+    return {"decision": d, "score": round(s), "why": why, "features": tags, "measures": m, **({"copy_of": copy} if copy else {})}
 
 
 # --- progress --------------------------------------------------------------------------------------------------------------------------

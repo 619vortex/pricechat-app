@@ -245,6 +245,33 @@ def test_a_result_close_to_zero_is_not_written_as_a_loss_of_nothing(monkeypatch:
         assert ("net loss" in line) == said and line.endswith(".")
 
 
+def test_four_measures_say_what_kind_of_story_it_is(db: Session) -> None:
+    relay = {**story(1, text="ACME names a new chief financial officer."), "kind": "official", "size": 6.0}
+    record = {**story(2, text="ACME director Jo Bloggs buys $4.0 million of the company's shares, the most since at least May 2021."),
+              "evidence": {"usd": 4e6, "role": "director", "place": 300, "record_since": "2021-05-01"}}
+    a, b = D.measures(relay, {"decision": "pass"}, NOW), D.measures(record, {"decision": "pass"}, NOW)
+    assert b["originality"]["value"] > a["originality"]["value"] and "announced by nobody" in b["originality"]["why"]
+    assert b["confidence"]["value"] > a["confidence"]["value"]                           # counted from the filing, not read from a page
+    assert D.measures(record, {"decision": "investigate"}, NOW)["confidence"]["value"] < D.LOW_CONFIDENCE
+    assert D.measures(record, {"decision": "reject"}, NOW)["confidence"]["value"] == 0
+    old = D.measures({**record, "at": NOW - timedelta(hours=12)}, None, NOW)["urgency"]["value"]
+    assert b["urgency"]["value"] == 100 and 10 <= old <= 16                               # halves about every four hours
+    d = W.store(db, record, None, NOW)
+    assert d and set(d.chart_meta["desk"]["measures"]) == {"originality", "importance", "urgency", "confidence"}
+
+
+def test_a_story_waiting_for_a_second_source_is_never_a_lead(db: Session) -> None:
+    big = {**story(3, usd=5e8), "major": True}
+    sure, unsure = D.judge(db, big, NOW, gate={"decision": "pass"}), D.judge(db, big, NOW, gate={"decision": "investigate"})
+    assert sure["decision"] == "lead" and unsure["decision"] == "run" and any("not a lead: confidence" in w for w in unsure["why"])
+
+
+def test_our_own_finding_outranks_the_same_weight_told_again(db: Session) -> None:
+    told = {**story(4, text="ACME says its board approves a dividend."), "kind": "official", "size": 6.0}
+    found = {**told, "text": "ACME pays its first dividend in at least 10 years.", "key": "x:5"}
+    assert D.judge(db, found, NOW)["score"] > D.judge(db, told, NOW)["score"]
+
+
 def test_a_story_that_is_held_carries_no_label(db: Session) -> None:
     f = {**story(1, usd=1e4), "fresh": True}
     d = W.store(db, f, None, NOW)
