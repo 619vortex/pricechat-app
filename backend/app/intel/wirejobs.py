@@ -221,6 +221,16 @@ def _companies(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -
         yield _with_background(t, f, tick.get(f["trigger"].get("ticker") or ""))
 
 
+def current(chart: dict[str, Any], at: datetime, days: int = 60) -> bool:
+    """Whether a chart's last figure is recent enough to stand beside news of `at`: its period ended no more than `days` before."""
+    rows = chart.get("rows") or []
+    try:
+        last = datetime.fromisoformat(str(rows[-1][0])[:10]).date()
+    except (IndexError, ValueError):
+        return False
+    return 0 <= (at.date() - last).days <= days
+
+
 def _with_background(t: dict[str, Any], f: dict[str, Any], cik: int | None) -> dict[str, Any]:
     """The company's own figures beside its news: a line of context, and a chart where no photograph or logo shows the company."""
     if cik and f["trigger"].get("kind") == "filing":
@@ -235,8 +245,11 @@ def _with_background(t: dict[str, Any], f: dict[str, Any], cik: int | None) -> d
             name = f["trigger"].get("name") or ""
             said = re.search(rf"(?i)\b{re.escape(name)}\b", f.get("text") or "") if name else None  # BlackBerry, as it writes itself
             f["context"] = b["line"].replace(name, said[0], 1) if said else b["line"]
-            if not f["trigger"].get("chart"):
-                f["trigger"] = {**f["trigger"], "chart": {**b["chart"], "spare": not any(w in f["evidence"].get("title", "") for w in ("results", "acquisition"))}}
+            about = any(w in f["evidence"].get("title", "") for w in ("results", "acquisition"))
+            if not f["trigger"].get("chart") and about and current(b["chart"], f["at"]):
+                # Only beside news about the figures, and only when it holds them: a revenue chart beside a chief executive's departure said
+                # nothing, and one ending a quarter before the results told showed $10.6 billion beside a headline of $12.5 billion.
+                f["trigger"] = {**f["trigger"], "chart": {**b["chart"], "spare": False}}
     return f
 
 

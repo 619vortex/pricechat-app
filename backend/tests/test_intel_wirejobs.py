@@ -355,3 +355,20 @@ def test_the_newsroom_route_reads_only_and_is_not_public() -> None:
     c = TestClient(create_app())
     assert c.get(route).status_code == 200 and c.post(route).status_code == 405  # tests run without an owner login configured
     assert not admin_auth.is_public("GET", route)
+
+
+def test_a_company_chart_stands_only_beside_news_about_its_figures_and_only_when_current(monkeypatch: pytest.MonkeyPatch) -> None:
+    """21 December: Jabil's results ($12.5 billion) beside a chart ending the quarter before ($10.6 billion); Dropbox's new chief executive
+    beside its revenue chart."""
+    from app.intel import wirejobs as WJ
+
+    at = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
+    chart = lambda end: {"type": "bars", "title": "x", "rows": [("2026-05-31", 1.0), (end, 2.0)]}  # noqa: E731
+    assert WJ.current(chart("2026-11-30"), at) and not WJ.current(chart("2026-08-31"), at) and not WJ.current({"rows": []}, at)
+    t = {"fetch": None}
+    monkeypatch.setattr(WJ, "_universe", lambda t: {7: (100, "JBL", "JABIL INC")})
+    for title, end, drawn in (("Jabil 8-K: results", "2026-11-30", True), ("Jabil 8-K: results", "2026-08-31", False), ("Jabil 8-K: officers", "2026-11-30", False)):
+        monkeypatch.setattr(WJ.ED, "background", lambda fetch, cik, name, end=end: {"line": "Jabil had revenue.", "chart": chart(end)})
+        f = WJ._with_background(t, {"at": at, "text": "Jabil reports.", "evidence": {"title": title}, "trigger": {"kind": "filing", "name": "Jabil"}}, 7)
+        assert bool(f["trigger"].get("chart")) == drawn, title + " " + end
+        assert f["context"] == "Jabil had revenue."                                    # the line of context stays either way

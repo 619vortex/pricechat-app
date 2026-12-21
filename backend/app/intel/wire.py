@@ -49,6 +49,7 @@ POLITICAL = ("whitehouse", "ustr", "ec")  # institutions that speak about everyt
 RATES = re.compile(r"\b(raises?|cuts?|lowers?|holds?|keeps?|maintains?|leaves?)\b.*\b(rates?|bank rate|basis points)\b|\binterest rates? (unchanged|at)\b", re.I)
 NY = ZoneInfo("America/New_York")
 VENUE = {"hyperliquid": "Hyperliquid", "gmx": "GMX", "coinbase": "Coinbase", "bitstamp": "Bitstamp"}
+PERPETUAL = {"hyperliquid", "gmx", "coinbase"}  # perpetual contracts and oracle prices: for anything but a crypto-asset, never the market's own price
 
 
 def label(at: datetime, now: datetime, major: bool, *, fresh: bool = True) -> str:
@@ -280,8 +281,7 @@ def record_finds(router: MK.Router, now: datetime, keys: tuple[str, ...] = ("BTC
         r = RC.price_record(router, inst.coin, mv[1]["price"], now) if mv else None
         if not r or r["venue"] != venue and venue != "coinbase" and not _same_market(router, inst.coin, r["venue"], mv[1]["price"], now):
             continue
-        tracker = MK.TRACKER.get((venue, inst.coin), "")
-        name = f"{inst.name} tracker {tracker}" if tracker else inst.name
+        name = market_name(inst.name, inst.cls, venue, inst.coin)
         old = [x["h"] if r["high"] else x["l"] for x in rows if x["T"] <= (now - timedelta(minutes=30)).timestamp() * 1000 and x["t"] >= now.replace(hour=0, minute=0, second=0).timestamp() * 1000]
         fresh = bool(old) and (mv[1]["price"] > max(old) if r["high"] else mv[1]["price"] < min(old))
         out.append({"key": f"record:{key}:{'high' if r['high'] else 'low'}", "size": r["back"], "kind": "record", "at": now, "timed": False, "fresh": fresh, "major": False,
@@ -290,6 +290,13 @@ def record_finds(router: MK.Router, now: datetime, keys: tuple[str, ...] = ("BTC
                                 "start": (now - timedelta(days=min(80, r["back"]))).isoformat(), "t_move": now.isoformat()},
                     "evidence": {"record": {**r, "since": str(r["since"]), "first": str(r["first"])}, "price": mv[1]["price"]}})
     return out
+
+
+def market_name(name: str, cls: str, venue: str, coin: str) -> str:
+    """What a price is called in a story. A crypto venue's contract on gas or an index is not that market's own price: it says where."""
+    tracker = MK.TRACKER.get((venue, coin), "")
+    told = f"{name} tracker {tracker}" if tracker else name
+    return f"{told} on {VENUE[venue]}" if cls != "crypto" and venue in PERPETUAL else told
 
 
 def _same_market(router: MK.Router, coin: str, venue: str, price: float, now: datetime) -> bool:

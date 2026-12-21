@@ -288,3 +288,11 @@ def test_the_wire_cannot_publish_and_market_data_never_reaches_a_model() -> None
     for f in (W.market_finds, W.board_finds, W.us_close_find, W.liquidation_finds, W.record_finds, W.filing_finds, W.official_record_finds):
         assert "ask" not in inspect.signature(f).parameters  # only official text has a way to the caption model
     assert "coinbase" in MK.NO_AI and ml.INSTRUMENTS["BTC"].coin == "BTC"
+
+
+def test_a_crypto_venues_price_of_gas_or_an_index_says_where_it_comes_from() -> None:
+    """21 December: "Natural gas falls to $3.06" was GMX's perpetual contract, told and charted as natural gas itself."""
+    assert W.market_name("Natural gas", "commodity", "gmx", "xyz:NATGAS") == "Natural gas on GMX"
+    assert W.market_name("Bitcoin", "crypto", "gmx", "BTC") == "Bitcoin"                  # a crypto-asset trades there for real
+    assert W.market_name("Gold", "commodity", "bitstamp", "PAXG") == "Gold"                  # a spot venue is not a perpetual one
+    assert W.market_name("S&P 500", "index", "gmx", "xyz:SP500").endswith(" on GMX")
