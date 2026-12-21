@@ -251,7 +251,7 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
         if run:
             text = f"{COUNT.get(len(people), len(people))} {name} insiders buy {usd_words(total)} of its shares within {WINDOW} days"
         else:
-            text = f"{name} {role} {who} buys {usd_words(usd)} of the company's shares"
+            text = f"{name} {role} {who} buys {usd_words(usd)} of the company's shares" + (" under a plan set in advance" if f4["plan"] else "")
         hist = sorted([*[(d.isoformat(), v) for d, v in history if when - timedelta(days=5 * 365) <= d < when], (when.isoformat(), amount)])
         return {**base, "key": f"insider:{f4['cik']}:{'run' if run else who}", "size": amount, "text": text + rec + ".",
                 "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": f["at"].isoformat(),

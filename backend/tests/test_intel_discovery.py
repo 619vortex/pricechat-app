@@ -43,6 +43,9 @@ def test_an_insiders_purchase_is_told_with_how_rare_it_is() -> None:
     f = find(form(), history=[(date(2025, 1, 6), 5e5)], first=date(2021, 10, 1))
     assert f["text"].endswith("the most since at least October 2021.")
     assert "since" not in find(form(), history=[(date(2026, 11, 2), 9e6)], first=date(2021, 10, 1))["text"]
+    planned = form().replace("<aff10b5One>0</aff10b5One>", "<aff10b5One>true</aff10b5One>")       # a purchase set up months before says so
+    assert find(planned, history=[(date(2025, 1, 6), 5e5)], first=date(2021, 10, 1))["text"] == (
+        "Acme Holdings chief executive Jane Doe buys $2.0 million of the company's shares under a plan set in advance, the most since at least October 2021.")
 
 
 def test_what_is_not_a_purchase_by_an_insider_is_left_out() -> None:
