@@ -288,6 +288,15 @@ def _stakes(t: dict[str, Any], st: dict[str, Any], now: datetime) -> Iterator[di
             cik = next((c for c, x in _universe(t).items() if x[1] == f["trigger"]["ticker"]), None)
             yield _with_background(t, f, cik)
     st["upto"]["SCHEDULE 13D"] = now.isoformat()
+    uni = _universe(t)
+    for r in reversed(_new(t, st, "SCHEDULE 13D/A", now, lambda r: r["role"] == "Subject" and uni.get(r["cik"], (10**6,))[0] <= ED.MIDDLE)):
+        text = ED.submission(t["fetch"], r)
+        each = ED.holdings(text)
+        before = ED.earlier(t["fetch"], r["cik"], r["accn"], ED.holder_name(max(each)[1])) if each else None
+        _handled(st, r["accn"])
+        if (f := ED.moved(text, r, uni, before)):
+            yield _with_background(t, f, r["cik"])
+    st["upto"]["SCHEDULE 13D/A"] = now.isoformat()
 
 
 def _quarters(t: dict[str, Any], st: dict[str, Any], now: datetime) -> Iterator[dict[str, Any]]:

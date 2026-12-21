@@ -41,7 +41,7 @@ def company_name(sec_name: str) -> str:
     if own and not own.isupper():  # the company's own capitals
         return re.sub(r"(\s+&|[,.])+$", "", own)
     out = re.sub(r"\s+&$", "", out)
-    common = {"NEW", "OLD", "THE", "AND", "OF", "SUN", "AIR", "BIG", "RED", "ONE", "OIL", "GAS", "SEA", "KEY", "CAR", "ART", "BAY"}
+    common = {"NEW", "OLD", "THE", "AND", "OF", "SUN", "AIR", "BIG", "RED", "ONE", "OIL", "GAS", "SEA", "KEY", "CAR", "ART", "BAY", "LAS", "LOS", "SAN"}
     return " ".join(w.upper() if w.upper() not in common and (len(w) <= 3 and w.isalpha() and i == 0 or len(w) <= 4 and w.isalpha() and not re.search(r"[aeiouy]", w, re.I)) else w for i, w in enumerate(out.split()))
 
 
@@ -349,22 +349,86 @@ def past_purchases(fetch: Any, quarter: str) -> tuple[list[tuple[str, date, floa
 # --- a new large holder (Schedule 13D) --------------------------------------------------------------------------------------------------
 
 
-def stake(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]]) -> dict[str, Any] | None:
-    issuer = int(_v(text, "issuerCIK") or _v(text, "issuerCik") or 0)
-    place, tick, title = uni.get(issuer, (10**6, "", ""))
-    # every person in the filing has a share of their own: one that has just passed its shares on stands there with 0%
-    each = [(float(p[1]), w[1]) for b in re.findall(r"<reportingPersonInfo>.*?</reportingPersonInfo>", text, re.S)
+def _issuer(text: str) -> int:
+    return int(_v(text, "issuerCIK") or _v(text, "issuerCik") or 0)
+
+
+def holdings(text: str) -> list[tuple[float, str]]:
+    """(percent, name) of every person in a Schedule 13D: one that has just passed its shares on stands there with 0%."""
+    return [(float(p[1]), html.unescape(w[1])) for b in re.findall(r"<reportingPersonInfo>.*?</reportingPersonInfo>", text, re.S)
             if (p := re.search(r"<percentOfClass>\s*([\d.]+)", b)) and (w := re.search(r"<reportingPersonName>\s*([^<]+?)\s*<", b))]
+
+
+def holder_name(raw: str) -> str:
+    return re.sub(r"(?i)[,.]?\s+(limited|ltd|l\.?l?\.?p|llc|inc|corp(oration)?|s\.?\s?[aà]\s?\.?r\.?\s?l|s\.a|n\.v|b\.v)\.?$", "", raw.title() if raw.isupper() else raw)
+
+
+def stake(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]]) -> dict[str, Any] | None:
+    issuer = _issuer(text)
+    place, tick, title = uni.get(issuer, (10**6, "", ""))
+    each = holdings(text)
     pct = [p for p, _ in each]
     if place > MIDDLE or not pct or not 5 <= max(pct) <= 100:
         return None
-    name, holder = company_name(title), html.unescape(next(w for p, w in each if p == max(pct)))
+    name, holder = company_name(title), next(w for p, w in each if p == max(pct))
     merger = re.search(r"(?i)agreement and plan of merger|merger agreement|merger consideration", _v(text, "fundsSource"))
-    holder = re.sub(r"(?i)[,.]?\s+(limited|ltd|l\.?l?\.?p|llc|inc|corp(oration)?|s\.?\s?[aà]\s?\.?r\.?\s?l|s\.a|n\.v|b\.v)\.?$", "", holder.title() if holder.isupper() else holder)
+    holder = holder_name(holder)
     at = f["at"] or accepted(text)
     return {"key": f"stake:{issuer}:{holder[:40]}", "size": max(pct), "kind": "stake", "at": at, "fresh": True, "major": False, "flag": "", "text": f"{holder} reports {'an' if re.match(r"8|1[18](\D|$)", f"{max(pct):g}") else 'a'} {max(pct):g}% stake in {name}{', received through a merger' if merger else ''}.",
             "sources": [f"{name} Schedule 13D, SEC"], "licences": ["sec_edgar"], "url": f["folder"] + f["accn"] + "-index.htm",
             "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": at.isoformat()}, "evidence": {"percent": max(pct), "holder": holder, "place": place, "event": _v(text, "dateOfEvent"), "merger": bool(merger)}}
+
+
+# --- a large holder's stake moves (Schedule 13D/A) ------------------------------------------------------------------------------------------
+# An amendment states only the stake as it is now. What it was comes from the same holder's filing before it on the same company.
+
+EARLIER = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik:010d}&type=SCHEDULE+13D&dateb=&owner=include&count=40&output=atom"
+STEPS = (5, 10, 15, 20, 25, 50)  # a stake passing one of these is news whatever the size of the step
+MOVE = 2.0  # points: a smaller move that crosses no step is housekeeping
+
+
+def earlier(fetch: Any, issuer: int, accn: str, holder: str, *, tries: int = 4) -> tuple[float, str] | None:
+    """(percent, accession) of `holder` in the newest Schedule 13D or 13D/A on this company filed before `accn`, or None."""
+    rows = [(m[1], d[1]) for e in _ENTRY.findall(fetch.text(EARLIER.format(cik=issuer)))
+            if (m := re.search(r"accession-n[a-z]*>\s*([\d-]+)", e)) and (d := re.search(r"<filing-date>([^<]+)", e))]
+    order = [a for a, _ in rows]
+    older = order[order.index(accn) + 1:] if accn in order else [a for a, _ in rows if a < accn]
+    for a in older[:tries]:
+        try:
+            text = fetch.text(f"https://www.sec.gov/Archives/edgar/data/{issuer}/{a.replace('-', '')}/{a}.txt")
+        except Exception as e:  # noqa: BLE001 - not this one: no story rather than a guessed one
+            log.info("edgar: earlier 13D %s: %s", a, type(e).__name__)
+            return None
+        mine = [p for p, w in holdings(str(text)) if holder_name(w).casefold() == holder.casefold()]
+        if mine:
+            return max(mine), a
+    return None
+
+
+def moved(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]], before: tuple[float, str] | None) -> dict[str, Any] | None:
+    """A 13D/A whose holder crossed a step (5, 10, 15, 20, 25, 50%) or moved by MOVE points since their last filing: told with both figures."""
+    issuer = _issuer(text)
+    place, tick, title = uni.get(issuer, (10**6, "", ""))
+    each = holdings(text)
+    if place > MIDDLE or not each or before is None:
+        return None
+    now_pct, raw = max(each)
+    was, earlier_accn = before
+    lo, hi = sorted((was, now_pct))
+    crossed = [x for x in STEPS if lo < x <= hi]
+    if not crossed and abs(now_pct - was) < MOVE or not 0 <= now_pct <= 100:
+        return None
+    name, holder = company_name(title), holder_name(raw)
+    # "rises", not "raises": a buyback or a new issue moves a stake as surely as a trade does, and a person and a firm read alike
+    if now_pct < 5:
+        line = f"{holder}'s stake in {name} falls below 5%, to {now_pct:g}% from {was:g}%."
+    else:
+        line = f"{holder}'s stake in {name} {'rises' if now_pct > was else 'falls'} to {now_pct:g}%, from {was:g}%."
+    at = f["at"] or accepted(text)
+    return {"key": f"stake:{issuer}:{holder[:40]}:{now_pct:g}", "size": max(now_pct, was), "kind": "stake", "at": at, "fresh": True, "major": False, "flag": "",
+            "text": line, "sources": [f"{name} Schedule 13D/A, SEC"], "licences": ["sec_edgar"], "url": f["folder"] + f["accn"] + "-index.htm",
+            "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": at.isoformat()},
+            "evidence": {"percent": now_pct, "before": was, "earlier_filing": earlier_accn, "crossed": crossed, "holder": holder, "place": place, "event": _v(text, "dateOfEvent")}}
 
 
 # --- a quarter against the company's own history ----------------------------------------------------------------------------------------
@@ -482,4 +546,4 @@ def background(fetch: Any, cik: int, name: str) -> dict[str, Any] | None:
                                                         "rows": [(d.isoformat(), v) for d, v in rev[-20:]]}}
 
 
-__all__ = ["BIG", "background", "complete", "since_outage", "IMPORTANCE", "MIDDLE", "accepted", "day", "form4", "insider_find", "insider_series", "items", "past_purchases", "quarter_find", "quarter_story", "quarterly", "recent", "stake", "submission", "universe", "wanted"]
+__all__ = ["BIG", "background", "complete", "since_outage", "IMPORTANCE", "MIDDLE", "accepted", "day", "earlier", "form4", "holder_name", "holdings", "moved", "insider_find", "insider_series", "items", "past_purchases", "quarter_find", "quarter_story", "quarterly", "recent", "stake", "submission", "universe", "wanted"]
