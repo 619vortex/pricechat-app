@@ -109,6 +109,22 @@ def test_the_fourth_quarter_is_the_year_less_nine_months() -> None:
     assert [v for _, v in E.quarterly(facts, ("Revenues",))] == [9, 11, 12, 17]
 
 
+def test_a_52_week_year_keeps_its_12_and_16_week_quarters() -> None:
+    """Costco reports 12, 12, 12 and 16 weeks: its first nine months are 252 days and its fourth quarter 112. Both were once dropped, and
+    the hole left cut the company's history short."""
+    def row(a: str, b: str, v: float) -> dict[str, Any]:
+        return {"start": a, "end": b, "val": v, "filed": "2026-12-16"}
+
+    rows = [row("2024-09-02", "2024-11-24", 62), row("2024-11-25", "2025-02-16", 63), row("2025-02-17", "2025-05-11", 63),
+            row("2024-09-02", "2025-05-11", 188), row("2024-09-02", "2025-08-31", 275),            # 36 weeks, then the 52-week year
+            row("2025-09-01", "2025-11-23", 67), row("2025-11-24", "2026-02-15", 70), row("2026-02-16", "2026-05-10", 71),
+            row("2025-09-01", "2026-05-10", 208), row("2025-09-01", "2026-08-30", 302), row("2026-08-31", "2026-11-22", 76)]
+    q = E.quarterly({"facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}}, ("Revenues",))
+    assert [v for _, v in q] == [62, 63, 63, 87, 67, 70, 71, 94, 76]
+    assert E._unbroken(q) == q                                                   # 84- and 112-day steps are not holes
+    assert E._unbroken(q[:3] + q[5:]) == q[5:]                                   # a missing quarter still is
+
+
 def test_names_are_written_as_people_write_them() -> None:
     assert E.company_name("KLA CORP") == "KLA" and E.company_name("DELTA AIR LINES, INC.") == "Delta Air Lines" and E.company_name("JPMorgan Chase & Co") == "JPMorgan Chase"
     assert E._person("MUSK ELON R") == "Elon Musk" and E._person("Berkshire Hathaway Inc") == "Berkshire Hathaway Inc"

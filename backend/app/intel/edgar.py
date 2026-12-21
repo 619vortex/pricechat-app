@@ -336,6 +336,13 @@ def stake(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]]) ->
 # --- a quarter against the company's own history ----------------------------------------------------------------------------------------
 
 
+# Days a reported period spans. Calendar quarters run 90 days; a 52/53-week year has 12- and 16-week quarters (Costco: 12, 12, 12 and 16
+# weeks, so its first nine months are 36 weeks, 252 days; Kroger: 16, 12, 12, 12). Narrower spans dropped those quarters, and the hole
+# they left cut such a company's history short. A 53-week year's 17-week quarter (119 days) stays a hole: wider, and the four-month
+# periods some companies report would pass for quarters.
+SPANS = {3: (80, 115), 9: (245, 290), 12: (350, 380)}
+
+
 def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, float]]:
     """Every quarter's figure, oldest first. A fourth quarter is the year less its first nine months, unless the year was restated: a company that
     sold a business gives the year without it, and the nine months on the old basis then leave a wrong, even negative, quarter. That quarter stays
@@ -347,7 +354,7 @@ def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, 
         changed = set()
         for r in sorted((r for r in rows if r.get("start")), key=lambda r: r.get("filed") or ""):  # a later filing corrects an earlier one
             a, b = date.fromisoformat(r["start"]), date.fromisoformat(r["end"])
-            n = next((k for k, (lo, hi) in {3: (80, 100), 9: (260, 285), 12: (350, 380)}.items() if lo <= (b - a).days <= hi), None)
+            n = next((k for k, (lo, hi) in SPANS.items() if lo <= (b - a).days <= hi), None)
             if n:
                 v = float(r["val"])
                 if n == 12 and abs(by[12].get((a, b), v) - v) > 0.005 * abs(v):
@@ -355,7 +362,7 @@ def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, 
                 by[n][(a, b)] = v
         q = {b: v for (_, b), v in by[3].items()}
         for (a, b), v in by[12].items():
-            nine = next((w for (a9, b9), w in by[9].items() if abs((a9 - a).days) <= 5 and 80 <= (b - b9).days <= 100), None)
+            nine = next((w for (a9, b9), w in by[9].items() if abs((a9 - a).days) <= 5 and SPANS[3][0] <= (b - b9).days <= SPANS[3][1]), None)
             if nine is not None and (a, b) not in changed and not (tag in REVENUE and v <= nine) and not any(abs((b - x).days) <= 5 for x in q):
                 q[b] = v - nine
         s = sorted(q.items())
@@ -367,7 +374,7 @@ def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, 
 def _unbroken(s: list[tuple[date, float]]) -> list[tuple[date, float]]:
     """The newest run of quarters without a hole."""
     i = len(s) - 1
-    while i > 0 and 80 <= (s[i][0] - s[i - 1][0]).days <= 101:
+    while i > 0 and SPANS[3][0] <= (s[i][0] - s[i - 1][0]).days <= SPANS[3][1]:
         i -= 1
     return s[i:]
 
