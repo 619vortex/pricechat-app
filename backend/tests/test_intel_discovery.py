@@ -16,7 +16,7 @@ from app.intel import newsvisuals as V
 from app.intel import official as OF
 from app.intel import positioning as P
 from app.intel import wire as W
-from app.models.investigations import InvDraft
+from app.models.investigations import InvCase, InvDraft
 
 NOW = datetime(2026, 12, 18, 20, 0, tzinfo=timezone.utc)
 UNI = {100: (300, "ACME", "ACME HOLDINGS INC"), 200: (2500, "SMOL", "Smol Corp"), 300: (5000, "TINY", "Tiny Co")}
@@ -43,6 +43,9 @@ def test_an_insiders_purchase_is_told_with_how_rare_it_is() -> None:
     f = find(form(), history=[(date(2025, 1, 6), 5e5)], first=date(2021, 10, 1))
     assert f["text"].endswith("the most since at least October 2021.")
     assert "since" not in find(form(), history=[(date(2026, 11, 2), 9e6)], first=date(2021, 10, 1))["text"]
+    planned = form().replace("<aff10b5One>0</aff10b5One>", "<aff10b5One>true</aff10b5One>")       # a purchase set up months before says so
+    assert find(planned, history=[(date(2025, 1, 6), 5e5)], first=date(2021, 10, 1))["text"] == (
+        "Acme Holdings chief executive Jane Doe buys $2.0 million of the company's shares under a plan set in advance, the most since at least October 2021.")
 
 
 def test_what_is_not_a_purchase_by_an_insider_is_left_out() -> None:
@@ -73,6 +76,31 @@ def test_a_stake_belongs_to_the_one_who_has_it_not_to_the_first_name() -> None:
     got = E.stake(text + "<fundsSource>shares issued under the Agreement and Plan of Merger</fundsSource>", FILED, UNI)
     assert got["text"] == "Cherry Investments reports an 11.4% stake in Acme Holdings, received through a merger."
     assert E.stake("<issuerCIK>0000000100</issuerCIK>" + person("X", 3), FILED, UNI) is None
+
+
+def test_a_stake_that_moves_is_told_with_both_figures_and_housekeeping_is_not() -> None:
+    def filing(*people: tuple[str, float]) -> str:
+        return "<issuerCIK>0000000100</issuerCIK>" + "".join(
+            f"<reportingPersonInfo><reportingPersonName>{n}</reportingPersonName><percentOfClass>{p}</percentOfClass></reportingPersonInfo>" for n, p in people)
+
+    class Fetch:  # EDGAR: the company's 13D list, newest first, and each filing
+        files = {"0001-26-3": filing(("ICAHN ENTERPRISES L.P.", 4.53)), "0001-26-2": filing(("Someone Else LLC", 9.0)), "0001-26-1": filing(("Icahn Enterprises L.P.", 6.28))}
+
+        def text(self, url: str) -> str:
+            if "browse-edgar" in url:
+                return "".join(f"<entry><accession-number>{a}</accession-number><filing-date>2026-12-1{i}</filing-date></entry>" for i, a in enumerate(self.files))
+            return self.files[url.rsplit("/", 1)[1].removesuffix(".txt")]
+
+    f = Fetch()
+    now = f.files["0001-26-3"]
+    before = E.earlier(f, 100, "0001-26-3", E.holder_name(max(E.holdings(now))[1]))
+    assert before == (6.28, "0001-26-1")                                                              # the same holder, not the filing just before
+    got = E.moved(now, FILED, UNI, before)
+    assert got["text"] == "Icahn Enterprises's stake in Acme Holdings falls below 5%, to 4.53% from 6.28%." and got["evidence"]["crossed"] == [5]
+    assert E.moved(filing(("Icahn Enterprises", 7.0)), FILED, UNI, (6.28, "0001-26-1")) is None     # under 2 points, no step crossed
+    assert E.moved(filing(("Icahn Enterprises", 9.9)), FILED, UNI, (10.1, "0001-26-1"))["text"].endswith("falls to 9.9%, from 10.1%.")
+    assert E.moved(now, FILED, UNI, None) is None                                               # no earlier figure: no story
+    assert E.company_name("LAS VEGAS SANDS CORP") == "Las Vegas Sands" and E.company_name("IES HOLDINGS, INC.") == "IES Holdings"
 
 
 def q(vals: list[float], end: date = date(2026, 9, 30)) -> list[tuple[date, float]]:
@@ -107,6 +135,22 @@ def test_the_fourth_quarter_is_the_year_less_nine_months() -> None:
     facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [row("2025-01-01", "2025-03-31", 10), row("2025-04-01", "2025-06-30", 11), row("2025-07-01", "2025-09-30", 12), row("2025-01-01", "2025-09-30", 33),
                                                                    row("2025-01-01", "2025-12-31", 50), row("2025-01-01", "2025-03-31", 9, "2026-04-01")]}}}}}
     assert [v for _, v in E.quarterly(facts, ("Revenues",))] == [9, 11, 12, 17]
+
+
+def test_a_52_week_year_keeps_its_12_and_16_week_quarters() -> None:
+    """Costco reports 12, 12, 12 and 16 weeks: its first nine months are 252 days and its fourth quarter 112. Both were once dropped, and
+    the hole left cut the company's history short."""
+    def row(a: str, b: str, v: float) -> dict[str, Any]:
+        return {"start": a, "end": b, "val": v, "filed": "2026-12-16"}
+
+    rows = [row("2024-09-02", "2024-11-24", 62), row("2024-11-25", "2025-02-16", 63), row("2025-02-17", "2025-05-11", 63),
+            row("2024-09-02", "2025-05-11", 188), row("2024-09-02", "2025-08-31", 275),            # 36 weeks, then the 52-week year
+            row("2025-09-01", "2025-11-23", 67), row("2025-11-24", "2026-02-15", 70), row("2026-02-16", "2026-05-10", 71),
+            row("2025-09-01", "2026-05-10", 208), row("2025-09-01", "2026-08-30", 302), row("2026-08-31", "2026-11-22", 76)]
+    q = E.quarterly({"facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}}, ("Revenues",))
+    assert [v for _, v in q] == [62, 63, 63, 87, 67, 70, 71, 94, 76]
+    assert E._unbroken(q) == q                                                   # 84- and 112-day steps are not holes
+    assert E._unbroken(q[:3] + q[5:]) == q[5:]                                   # a missing quarter still is
 
 
 def test_names_are_written_as_people_write_them() -> None:
@@ -224,6 +268,71 @@ def test_a_result_close_to_zero_is_not_written_as_a_loss_of_nothing(monkeypatch:
         monkeypatch.setattr(E, "_unbroken", lambda x: x)
         line = E.background(type("F", (), {"json": lambda self, u: {}})(), 1, "Alkermes")["line"]
         assert ("net loss" in line) == said and line.endswith(".")
+
+
+def test_an_entity_is_told_by_the_firm_its_own_filing_shows() -> None:
+    """Unity, 16 December: "director SLTA IV sells $207.0 million" named a general partner nobody knows; seven of the filing's eight
+    reporting owners are Silver Lake entities."""
+    owners = [("SLTA IV (GP), L.L.C.", "director"), ("Silver Lake Partners IV, L.P.", "director"), ("Silver Lake Technology Investors IV (Delaware II), L.P.", "director"),
+              ("SLP Union Aggregator, L.P.", "director"), ("Silver Lake Technology Associates IV, L.P.", "director"), ("Silver Lake Group, L.L.C.", "director"), ("Durban Egon", "director")]
+    who = "".join(f"<reportingOwner><reportingOwnerId><rptOwnerName>{n}</rptOwnerName></reportingOwnerId><reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship></reportingOwner>" for n, _ in owners)
+    f4 = E.form4(form(code="S", shares=4e6, price=51.75, who="").replace("<reportingOwner><rptOwnerName>DOE JANE Q</rptOwnerName></reportingOwner>", who).replace("<reportingOwner>", "<reportingOwner>", 1))
+    assert f4 and f4["firm"] == "Silver Lake"
+    assert E.named(f4["owners"][0][0], f4) == "Silver Lake (through SLTA IV)"
+    assert E.named("Silver Lake Partners IV", f4) == "Silver Lake Partners IV"            # the name already says it
+    assert E.named("Egon Durban", f4) == "Egon Durban"                                     # a person is a person
+    assert E.firm([("Alpha Capital LLC", "holder"), ("Beta Partners LP", "holder")]) == ""  # nothing shared, nothing made up
+    assert E.firm([("Jane Doe", "director")]) == ""
+
+
+def test_four_measures_say_what_kind_of_story_it_is(db: Session) -> None:
+    relay = {**story(1, text="ACME names a new chief financial officer."), "kind": "official", "size": 6.0}
+    record = {**story(2, text="ACME director Jo Bloggs buys $4.0 million of the company's shares, the most since at least May 2021."),
+              "evidence": {"usd": 4e6, "role": "director", "place": 300, "record_since": "2021-05-01"}}
+    a, b = D.measures(relay, {"decision": "pass"}, NOW), D.measures(record, {"decision": "pass"}, NOW)
+    assert b["originality"]["value"] > a["originality"]["value"] and "announced by nobody" in b["originality"]["why"]
+    assert b["confidence"]["value"] > a["confidence"]["value"]                           # counted from the filing, not read from a page
+    assert D.measures(record, {"decision": "investigate"}, NOW)["confidence"]["value"] < D.LOW_CONFIDENCE
+    assert D.measures(record, {"decision": "reject"}, NOW)["confidence"]["value"] == 0
+    old = D.measures({**record, "at": NOW - timedelta(hours=12)}, None, NOW)["urgency"]["value"]
+    assert b["urgency"]["value"] == 100 and 10 <= old <= 16                               # halves about every four hours
+    d = W.store(db, record, None, NOW)
+    assert d and set(d.chart_meta["desk"]["measures"]) == {"originality", "importance", "urgency", "confidence"}
+
+
+def test_a_story_waiting_for_a_second_source_is_never_a_lead(db: Session) -> None:
+    big = {**story(3, usd=5e8), "major": True}
+    sure, unsure = D.judge(db, big, NOW, gate={"decision": "pass"}), D.judge(db, big, NOW, gate={"decision": "investigate"})
+    assert sure["decision"] == "lead" and unsure["decision"] == "run" and any("not a lead: confidence" in w for w in unsure["why"])
+
+
+def test_our_own_finding_outranks_the_same_weight_told_again(db: Session) -> None:
+    told = {**story(4, text="ACME says its board approves a dividend."), "kind": "official", "size": 6.0}
+    found = {**told, "text": "ACME pays its first dividend in at least 10 years.", "key": "x:5"}
+    assert D.judge(db, found, NOW)["score"] > D.judge(db, told, NOW)["score"]
+
+
+def test_a_story_found_wrong_lowers_confidence_in_stories_like_it_not_their_interest(db: Session) -> None:
+    from app.intel import editorial as EDIT
+
+    before = D.judge(db, story(20, ticker="NEXT"), NOW)
+    d = W.store(db, story(21, ticker="WRONG"), None, NOW)
+    assert d
+    EDIT.mark_mistake(db, d.id, "the amount was the option grant, not a purchase", NOW)
+    after = D.judge(db, story(22, ticker="NEXT"), NOW + timedelta(minutes=1))
+    c0, c1 = before["measures"]["confidence"], after["measures"]["confidence"]
+    assert c1["value"] == c0["value"] - 10 and "1 mistake on stories like it" in c1["why"]
+    assert not any("learned" in w for w in after["why"])                                  # interest is untouched
+    assert D.progress(db, NOW + timedelta(minutes=2))["mistakes"] == 1
+
+
+def test_a_source_the_gate_often_refuses_starts_with_less_confidence(db: Session) -> None:
+    for i in range(5):
+        d = W.store(db, {**story(30 + i, ticker=f"R{i}"), "text": "ACME reports {revenue} for the quarter."}, None, NOW)
+        assert d and db.get(InvCase, d.case_id).status == "rejected"                    # an unfilled template: refused
+    later = D.judge(db, story(40, ticker="FRESH"), NOW + timedelta(minutes=1))
+    assert "refused by the gate" in later["measures"]["confidence"]["why"]
+    assert [r[0] for r in D.progress(db, NOW + timedelta(minutes=2))["refused"]] == ["sec_edgar"]
 
 
 def test_a_story_that_is_held_carries_no_label(db: Session) -> None:

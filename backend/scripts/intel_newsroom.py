@@ -21,6 +21,7 @@ import signal
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -169,7 +170,8 @@ class Saving:
         return call
 
 
-def page_server(port: int) -> ThreadingHTTPServer:
+def page_server(port: int, compare: tuple[Path, Path, datetime] | None = None) -> ThreadingHTTPServer:
+    """The loopback page. `compare` = (this newsroom's database, another newsroom's database, from when): the Comparison tab, read only."""
     from app.db.session import SessionLocal
     from app.intel import investigate, newsroom
     from app.models.investigations import InvDraft
@@ -184,6 +186,13 @@ def page_server(port: int) -> ThreadingHTTPServer:
             path = self.path.split("?")[0]
             if path == "/":
                 return self._send(200, "text/html; charset=utf-8", html)
+            if path == "/compare":
+                if compare is None:
+                    return self._send(404, "text/plain", b"")
+                from app.intel import compare as CMP
+
+                own, other, since = compare
+                return self._send(200, "application/json", json.dumps(CMP.build(other, own, since), ensure_ascii=False, default=str).encode())
             with SessionLocal() as db:
                 if path == "/state":
                     return self._send(200, "application/json", json.dumps(newsroom.snapshot(db), ensure_ascii=False, default=str).encode())
@@ -259,7 +268,11 @@ async def serve(a: argparse.Namespace) -> None:
         JobSpec("intel.investigate", "Investigations (shadow)", "The existing investigation loop, two cases a pass", 300, investigations, initial_delay_seconds=120, timeout_seconds=1800, own_lane=True),
         JobSpec("growth.history", "Long history", "Once a day", 86400, history, initial_delay_seconds=5, timeout_seconds=3600, retry_failed_seconds=3600, own_lane=True)]
     sched = Scheduler(SessionLocal, specs, lease=SchedulerLeaseHolder(SessionLocal, name="newsroom"))
-    server = page_server(a.port)
+    cmp = None
+    if a.compare_with:
+        since = datetime.fromisoformat(a.compare_since.replace("Z", "+00:00")) if a.compare_since else datetime.now(timezone.utc)
+        cmp = (Path(a.home).expanduser() / "newsroom.db", Path(a.compare_with).expanduser(), since if since.tzinfo else since.replace(tzinfo=timezone.utc))
+    server = page_server(a.port, cmp)
     threading.Thread(target=server.serve_forever, daemon=True, name="page").start()
     sched.start()
     log.warning("newsroom: http://127.0.0.1:%s, jobs: %s", a.port, ", ".join(sched.specs))
@@ -283,6 +296,8 @@ def main() -> None:
     ap.add_argument("--no-model", action="store_true")
     ap.add_argument("--lease-client", default=str(Path.home() / "vortex" / "robot-brain-lab"))
     ap.add_argument("--search-root", default="/opt/kiwi-worker")
+    ap.add_argument("--compare-with", default="", help="another newsroom's database, read only, for the Comparison tab")
+    ap.add_argument("--compare-since", default="", help="when the comparison starts (ISO time); default: when this newsroom starts")
     a = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(message)s")
     environment(Path(a.home).expanduser())

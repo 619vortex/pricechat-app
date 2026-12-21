@@ -242,7 +242,7 @@ def test_a_feed_is_read_with_its_times_in_utc() -> None:
 def test_filing_figures_come_from_that_filing_and_the_same_quarter_a_year_earlier() -> None:
     row = lambda v, s, e, a="A1": {"val": v, "start": s, "end": e, "accn": a, "form": "10-Q"}  # noqa: E731
     facts = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [row(99, "2026-09-01", "2026-11-30", "OLD"), row(50, "2026-09-01", "2026-11-30"), row(140, "2026-03-01", "2026-11-30"), row(40, "2025-09-01", "2025-11-30")]}}}}}
-    assert OF.period_pair(facts, ("Revenues",), "A1", "10-Q") == (50.0, 40.0, "2026-11-30")
+    assert OF.period_pair(facts, ("Revenues",), "A1", "10-Q") == (50.0, 40.0, "2026-11-30", "2026-09-01")         # value, a year earlier, period end, period start
     assert OF.period_pair(facts, ("Revenues",), "A1", "10-K") is None
 
 
@@ -288,3 +288,11 @@ def test_the_wire_cannot_publish_and_market_data_never_reaches_a_model() -> None
     for f in (W.market_finds, W.board_finds, W.us_close_find, W.liquidation_finds, W.record_finds, W.filing_finds, W.official_record_finds):
         assert "ask" not in inspect.signature(f).parameters  # only official text has a way to the caption model
     assert "coinbase" in MK.NO_AI and ml.INSTRUMENTS["BTC"].coin == "BTC"
+
+
+def test_a_crypto_venues_price_of_gas_or_an_index_says_where_it_comes_from() -> None:
+    """21 December: "Natural gas falls to $3.06" was GMX's perpetual contract, told and charted as natural gas itself."""
+    assert W.market_name("Natural gas", "commodity", "gmx", "xyz:NATGAS") == "Natural gas on GMX"
+    assert W.market_name("Bitcoin", "crypto", "gmx", "BTC") == "Bitcoin"                  # a crypto-asset trades there for real
+    assert W.market_name("Gold", "commodity", "bitstamp", "PAXG") == "Gold"                  # a spot venue is not a perpetual one
+    assert W.market_name("S&P 500", "index", "gmx", "xyz:SP500").endswith(" on GMX")

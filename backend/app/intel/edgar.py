@@ -41,7 +41,7 @@ def company_name(sec_name: str) -> str:
     if own and not own.isupper():  # the company's own capitals
         return re.sub(r"(\s+&|[,.])+$", "", own)
     out = re.sub(r"\s+&$", "", out)
-    common = {"NEW", "OLD", "THE", "AND", "OF", "SUN", "AIR", "BIG", "RED", "ONE", "OIL", "GAS", "SEA", "KEY", "CAR", "ART", "BAY"}
+    common = {"NEW", "OLD", "THE", "AND", "OF", "SUN", "AIR", "BIG", "RED", "ONE", "OIL", "GAS", "SEA", "KEY", "CAR", "ART", "BAY", "LAS", "LOS", "SAN"}
     return " ".join(w.upper() if w.upper() not in common and (len(w) <= 3 and w.isalpha() and i == 0 or len(w) <= 4 and w.isalpha() and not re.search(r"[aeiouy]", w, re.I)) else w for i, w in enumerate(out.split()))
 
 
@@ -184,12 +184,14 @@ def form4(text: str) -> dict[str, Any] | None:
             (buys if code == "P" else sells).append((d, n, n * p))
         if code == "P" and re.fullmatch(r"[\d.]+", left := _v(t, "sharesOwnedFollowingTransaction")):
             held = float(left)
-    owners = []
+    owners, raw = [], []
     for o in re.findall(r"<reportingOwner>.*?</reportingOwner>", x, re.S):
         yes = lambda tag, o=o: _v(o, tag).lower() in ("1", "true")
         role = _title(_v(o, "officerTitle")) if yes("isOfficer") else "director" if yes("isDirector") else "holder" if yes("isTenPercentOwner") else "other"
         owners.append((_person(_v(o, "rptOwnerName")), role))
-    return {"cik": int(_v(x, "issuerCik") or 0), "ticker": _v(x, "issuerTradingSymbol").upper(), "issuer": _v(x, "issuerName"), "owners": owners, "plan": _v(x, "aff10b5One").lower() in ("1", "true"), "buys": buys, "sells": sells, "held": held}
+        raw.append((_v(o, "rptOwnerName"), role))
+    entities = [p for (p, _), (r, _) in zip(owners, raw) if ENTITY.search(r)]
+    return {"cik": int(_v(x, "issuerCik") or 0), "ticker": _v(x, "issuerTradingSymbol").upper(), "issuer": _v(x, "issuerName"), "owners": owners, "plan": _v(x, "aff10b5One").lower() in ("1", "true"), "entities": entities, "firm": firm(raw), "buys": buys, "sells": sells, "held": held}
 
 
 def _title(t: str) -> str:
@@ -208,6 +210,38 @@ def _person(n: str) -> str:
     p = [w for w in n.replace(",", " ").split() if not re.fullmatch(r"(?i)[a-z]\.?|jr\.?|sr\.?|i{2,3}|iv|dr\.?|mr\.?", w)]
     p = p[1:2] + p[:1] if len(p) > 1 else p
     return " ".join(w if not (w.isupper() or w.islower()) else w.capitalize() for w in p)
+
+
+ENTITY = re.compile(r"(?i)\b(l\.?l?\.?p|l\.?l\.?c|inc|corp|trust|fund|partners|capital|holdings?|ltd|group|management|co|gp|aggregator|investors|associates)\b")
+
+
+def firm(owners: list[tuple[str, str]]) -> str:
+    """The firm behind a filing's entities, when the filing itself shows it: the leading name most of its reporting entities share, the
+    longer one on a tie ("Silver Lake Partners IV", "Silver Lake Group", "Silver Lake Technology Associates IV" -> "Silver Lake"). ""
+    when no two share one."""
+    stop = re.compile(r"[IVX]+,?|\(?gp\)?,?|l\.?l?\.?[pc]\.?,?|inc\.?,?", re.I)
+    count: dict[str, int] = {}
+    for n, _ in owners:
+        if not ENTITY.search(n):
+            continue
+        words = n.split()
+        for k in range(1, len(words) + 1):
+            if stop.fullmatch(words[k - 1]):
+                break
+            count[" ".join(words[:k]).rstrip(",").lower()] = count.get(" ".join(words[:k]).rstrip(",").lower(), 0) + 1
+    shared = [(c, len(p), p) for p, c in count.items() if c >= 2 and len(p) >= 4]
+    if not shared:
+        return ""
+    p = max(shared)[2]
+    original = next(" ".join(n.split()[: len(p.split())]).rstrip(",") for n, _ in owners if n.lower().startswith(p))
+    return original.title() if original.isupper() else original
+
+
+def named(who: str, f4: dict[str, Any]) -> str:
+    """An entity told by the firm its own filing shows behind it: "Silver Lake (through SLTA IV)". A person, or an entity whose name already
+    says the firm, as it is."""
+    f = f4.get("firm") or ""
+    return f"{f} (through {who})" if f and who in (f4.get("entities") or ()) and f.lower() not in who.lower() else who
 
 
 BUY_ONE, BUY_MANY, MANY, SOLD, BUY_HOLDER = 1_000_000, 500_000, 3, 100_000_000, 10_000_000
@@ -251,7 +285,7 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
         if run:
             text = f"{COUNT.get(len(people), len(people))} {name} insiders buy {usd_words(total)} of its shares within {WINDOW} days"
         else:
-            text = f"{name} {role} {who} buys {usd_words(usd)} of the company's shares"
+            text = f"{name} {role} {named(who, f4)} buys {usd_words(usd)} of the company's shares" + (" under a plan set in advance" if f4["plan"] else "")
         hist = sorted([*[(d.isoformat(), v) for d, v in history if when - timedelta(days=5 * 365) <= d < when], (when.isoformat(), amount)])
         return {**base, "key": f"insider:{f4['cik']}:{'run' if run else who}", "size": amount, "text": text + rec + ".",
                 "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": f["at"].isoformat(),
@@ -269,7 +303,7 @@ def insider_find(f4: dict[str, Any], f: dict[str, Any], others: list[dict[str, A
     if sold >= SOLD and inside:
         who, role = inside[0]
         plan = " under a plan set in advance" if f4["plan"] else ""
-        return {**base, "key": f"insider:{f4['cik']}:sale:{who}", "size": sold, "text": f"{name} {role} {who} sells {usd_words(sold)} of the company's shares{plan}.",
+        return {**base, "key": f"insider:{f4['cik']}:sale:{who}", "size": sold, "text": f"{name} {role} {named(who, f4)} sells {usd_words(sold)} of the company's shares{plan}.",
                 "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": f["at"].isoformat()}, "evidence": {"usd": sold, "role": role, "place": place, "plan": f4["plan"]}}
     return None
 
@@ -315,25 +349,96 @@ def past_purchases(fetch: Any, quarter: str) -> tuple[list[tuple[str, date, floa
 # --- a new large holder (Schedule 13D) --------------------------------------------------------------------------------------------------
 
 
-def stake(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]]) -> dict[str, Any] | None:
-    issuer = int(_v(text, "issuerCIK") or _v(text, "issuerCik") or 0)
-    place, tick, title = uni.get(issuer, (10**6, "", ""))
-    # every person in the filing has a share of their own: one that has just passed its shares on stands there with 0%
-    each = [(float(p[1]), w[1]) for b in re.findall(r"<reportingPersonInfo>.*?</reportingPersonInfo>", text, re.S)
+def _issuer(text: str) -> int:
+    return int(_v(text, "issuerCIK") or _v(text, "issuerCik") or 0)
+
+
+def holdings(text: str) -> list[tuple[float, str]]:
+    """(percent, name) of every person in a Schedule 13D: one that has just passed its shares on stands there with 0%."""
+    return [(float(p[1]), html.unescape(w[1])) for b in re.findall(r"<reportingPersonInfo>.*?</reportingPersonInfo>", text, re.S)
             if (p := re.search(r"<percentOfClass>\s*([\d.]+)", b)) and (w := re.search(r"<reportingPersonName>\s*([^<]+?)\s*<", b))]
+
+
+def holder_name(raw: str) -> str:
+    return re.sub(r"(?i)[,.]?\s+(limited|ltd|l\.?l?\.?p|llc|inc|corp(oration)?|s\.?\s?[aà]\s?\.?r\.?\s?l|s\.a|n\.v|b\.v)\.?$", "", raw.title() if raw.isupper() else raw)
+
+
+def stake(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]]) -> dict[str, Any] | None:
+    issuer = _issuer(text)
+    place, tick, title = uni.get(issuer, (10**6, "", ""))
+    each = holdings(text)
     pct = [p for p, _ in each]
     if place > MIDDLE or not pct or not 5 <= max(pct) <= 100:
         return None
-    name, holder = company_name(title), html.unescape(next(w for p, w in each if p == max(pct)))
+    name, holder = company_name(title), next(w for p, w in each if p == max(pct))
     merger = re.search(r"(?i)agreement and plan of merger|merger agreement|merger consideration", _v(text, "fundsSource"))
-    holder = re.sub(r"(?i)[,.]?\s+(limited|ltd|l\.?l?\.?p|llc|inc|corp(oration)?|s\.?\s?[aà]\s?\.?r\.?\s?l|s\.a|n\.v|b\.v)\.?$", "", holder.title() if holder.isupper() else holder)
+    holder = holder_name(holder)
     at = f["at"] or accepted(text)
     return {"key": f"stake:{issuer}:{holder[:40]}", "size": max(pct), "kind": "stake", "at": at, "fresh": True, "major": False, "flag": "", "text": f"{holder} reports {'an' if re.match(r"8|1[18](\D|$)", f"{max(pct):g}") else 'a'} {max(pct):g}% stake in {name}{', received through a merger' if merger else ''}.",
             "sources": [f"{name} Schedule 13D, SEC"], "licences": ["sec_edgar"], "url": f["folder"] + f["accn"] + "-index.htm",
             "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": at.isoformat()}, "evidence": {"percent": max(pct), "holder": holder, "place": place, "event": _v(text, "dateOfEvent"), "merger": bool(merger)}}
 
 
+# --- a large holder's stake moves (Schedule 13D/A) ------------------------------------------------------------------------------------------
+# An amendment states only the stake as it is now. What it was comes from the same holder's filing before it on the same company.
+
+EARLIER = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik:010d}&type=SCHEDULE+13D&dateb=&owner=include&count=40&output=atom"
+STEPS = (5, 10, 15, 20, 25, 50)  # a stake passing one of these is news whatever the size of the step
+MOVE = 2.0  # points: a smaller move that crosses no step is housekeeping
+
+
+def earlier(fetch: Any, issuer: int, accn: str, holder: str, *, tries: int = 4) -> tuple[float, str] | None:
+    """(percent, accession) of `holder` in the newest Schedule 13D or 13D/A on this company filed before `accn`, or None."""
+    rows = [(m[1], d[1]) for e in _ENTRY.findall(fetch.text(EARLIER.format(cik=issuer)))
+            if (m := re.search(r"accession-n[a-z]*>\s*([\d-]+)", e)) and (d := re.search(r"<filing-date>([^<]+)", e))]
+    order = [a for a, _ in rows]
+    older = order[order.index(accn) + 1:] if accn in order else [a for a, _ in rows if a < accn]
+    for a in older[:tries]:
+        try:
+            text = fetch.text(f"https://www.sec.gov/Archives/edgar/data/{issuer}/{a.replace('-', '')}/{a}.txt")
+        except Exception as e:  # noqa: BLE001 - not this one: no story rather than a guessed one
+            log.info("edgar: earlier 13D %s: %s", a, type(e).__name__)
+            return None
+        mine = [p for p, w in holdings(str(text)) if holder_name(w).casefold() == holder.casefold()]
+        if mine:
+            return max(mine), a
+    return None
+
+
+def moved(text: str, f: dict[str, Any], uni: dict[int, tuple[int, str, str]], before: tuple[float, str] | None) -> dict[str, Any] | None:
+    """A 13D/A whose holder crossed a step (5, 10, 15, 20, 25, 50%) or moved by MOVE points since their last filing: told with both figures."""
+    issuer = _issuer(text)
+    place, tick, title = uni.get(issuer, (10**6, "", ""))
+    each = holdings(text)
+    if place > MIDDLE or not each or before is None:
+        return None
+    now_pct, raw = max(each)
+    was, earlier_accn = before
+    lo, hi = sorted((was, now_pct))
+    crossed = [x for x in STEPS if lo < x <= hi]
+    if not crossed and abs(now_pct - was) < MOVE or not 0 <= now_pct <= 100:
+        return None
+    name, holder = company_name(title), holder_name(raw)
+    # "rises", not "raises": a buyback or a new issue moves a stake as surely as a trade does, and a person and a firm read alike
+    if now_pct < 5:
+        line = f"{holder}'s stake in {name} falls below 5%, to {now_pct:g}% from {was:g}%."
+    else:
+        line = f"{holder}'s stake in {name} {'rises' if now_pct > was else 'falls'} to {now_pct:g}%, from {was:g}%."
+    at = f["at"] or accepted(text)
+    return {"key": f"stake:{issuer}:{holder[:40]}:{now_pct:g}", "size": max(now_pct, was), "kind": "stake", "at": at, "fresh": True, "major": False, "flag": "",
+            "text": line, "sources": [f"{name} Schedule 13D/A, SEC"], "licences": ["sec_edgar"], "url": f["folder"] + f["accn"] + "-index.htm",
+            "trigger": {"kind": "filing", "subject": tick, "ticker": tick, "name": name, "cls": "stock", "at": at.isoformat()},
+            "evidence": {"percent": now_pct, "before": was, "earlier_filing": earlier_accn, "crossed": crossed, "holder": holder, "place": place, "event": _v(text, "dateOfEvent")}}
+
+
 # --- a quarter against the company's own history ----------------------------------------------------------------------------------------
+
+
+# Days a reported period spans. Calendar quarters run 90 days; a 52/53-week year has 12- and 16-week quarters (Costco: 12, 12, 12 and 16
+# weeks, so its first nine months are 36 weeks, 252 days; Kroger: 16, 12, 12, 12). Narrower spans dropped those quarters, and the hole
+# they left cut such a company's history short. A 53-week year's 17-week quarter (119 days) stays a hole: wider, and the four-month
+# periods some companies report would pass for quarters.
+SPANS = {3: (80, 115), 9: (245, 290), 12: (350, 380)}
 
 
 def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, float]]:
@@ -347,7 +452,7 @@ def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, 
         changed = set()
         for r in sorted((r for r in rows if r.get("start")), key=lambda r: r.get("filed") or ""):  # a later filing corrects an earlier one
             a, b = date.fromisoformat(r["start"]), date.fromisoformat(r["end"])
-            n = next((k for k, (lo, hi) in {3: (80, 100), 9: (260, 285), 12: (350, 380)}.items() if lo <= (b - a).days <= hi), None)
+            n = next((k for k, (lo, hi) in SPANS.items() if lo <= (b - a).days <= hi), None)
             if n:
                 v = float(r["val"])
                 if n == 12 and abs(by[12].get((a, b), v) - v) > 0.005 * abs(v):
@@ -355,7 +460,7 @@ def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, 
                 by[n][(a, b)] = v
         q = {b: v for (_, b), v in by[3].items()}
         for (a, b), v in by[12].items():
-            nine = next((w for (a9, b9), w in by[9].items() if abs((a9 - a).days) <= 5 and 80 <= (b - b9).days <= 100), None)
+            nine = next((w for (a9, b9), w in by[9].items() if abs((a9 - a).days) <= 5 and SPANS[3][0] <= (b - b9).days <= SPANS[3][1]), None)
             if nine is not None and (a, b) not in changed and not (tag in REVENUE and v <= nine) and not any(abs((b - x).days) <= 5 for x in q):
                 q[b] = v - nine
         s = sorted(q.items())
@@ -367,7 +472,7 @@ def quarterly(facts: dict[str, Any], tags: tuple[str, ...]) -> list[tuple[date, 
 def _unbroken(s: list[tuple[date, float]]) -> list[tuple[date, float]]:
     """The newest run of quarters without a hole."""
     i = len(s) - 1
-    while i > 0 and 80 <= (s[i][0] - s[i - 1][0]).days <= 101:
+    while i > 0 and SPANS[3][0] <= (s[i][0] - s[i - 1][0]).days <= SPANS[3][1]:
         i -= 1
     return s[i:]
 
@@ -441,4 +546,4 @@ def background(fetch: Any, cik: int, name: str) -> dict[str, Any] | None:
                                                         "rows": [(d.isoformat(), v) for d, v in rev[-20:]]}}
 
 
-__all__ = ["BIG", "background", "complete", "since_outage", "IMPORTANCE", "MIDDLE", "accepted", "day", "form4", "insider_find", "insider_series", "items", "past_purchases", "quarter_find", "quarter_story", "quarterly", "recent", "stake", "submission", "universe", "wanted"]
+__all__ = ["BIG", "background", "complete", "since_outage", "IMPORTANCE", "MIDDLE", "accepted", "day", "earlier", "form4", "holder_name", "holdings", "moved", "insider_find", "insider_series", "items", "past_purchases", "quarter_find", "quarter_story", "quarterly", "recent", "stake", "submission", "universe", "wanted"]

@@ -160,6 +160,24 @@ def _leads(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> It
         yield from _documents(t, st, now, ask, CR.leads(t["search"], st, now, LOOKBACK, set(st["seen"])))
 
 
+def _recheck(t: dict[str, Any], db: Session, now: datetime) -> dict[str, int]:
+    """Stories held for corroboration: read the company's results release again; verified when it agrees, rejected when it never comes."""
+    from app.intel import editorial as ED
+
+    def one(c: Any) -> dict[str, Any] | None:
+        ev = (c.finding or {}).get("evidence") or {}
+        if not ev.get("cik") or not ev.get("period_end") or not ev.get("revenue"):
+            return None
+        try:
+            subs = t["fetch"].json(f"https://data.sec.gov/submissions/CIK{int(ev['cik']):010d}.json")
+        except Exception:  # noqa: BLE001 - asked again next pass
+            return None
+        rel = ED.find_release(t["fetch"], subs, int(ev["cik"]), ev["period_end"], datetime.fromisoformat(c.trigger["at"]))
+        return ED.corroborate(ev, rel[0], rel[1]) if rel else {"ok": False, "note": "no results release found yet"}
+
+    return ED.recheck(db, now, one)
+
+
 def _filings(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -> Iterator[dict[str, Any]]:
     subs = OF.submissions(t["fetch"])
     if not subs:
@@ -203,6 +221,16 @@ def _companies(t: dict[str, Any], st: dict[str, Any], now: datetime, ask: Any) -
         yield _with_background(t, f, tick.get(f["trigger"].get("ticker") or ""))
 
 
+def current(chart: dict[str, Any], at: datetime, days: int = 60) -> bool:
+    """Whether a chart's last figure is recent enough to stand beside news of `at`: its period ended no more than `days` before."""
+    rows = chart.get("rows") or []
+    try:
+        last = datetime.fromisoformat(str(rows[-1][0])[:10]).date()
+    except (IndexError, ValueError):
+        return False
+    return 0 <= (at.date() - last).days <= days
+
+
 def _with_background(t: dict[str, Any], f: dict[str, Any], cik: int | None) -> dict[str, Any]:
     """The company's own figures beside its news: a line of context, and a chart where no photograph or logo shows the company."""
     if cik and f["trigger"].get("kind") == "filing":
@@ -217,8 +245,11 @@ def _with_background(t: dict[str, Any], f: dict[str, Any], cik: int | None) -> d
             name = f["trigger"].get("name") or ""
             said = re.search(rf"(?i)\b{re.escape(name)}\b", f.get("text") or "") if name else None  # BlackBerry, as it writes itself
             f["context"] = b["line"].replace(name, said[0], 1) if said else b["line"]
-            if not f["trigger"].get("chart"):
-                f["trigger"] = {**f["trigger"], "chart": {**b["chart"], "spare": not any(w in f["evidence"].get("title", "") for w in ("results", "acquisition"))}}
+            about = any(w in f["evidence"].get("title", "") for w in ("results", "acquisition"))
+            if not f["trigger"].get("chart") and about and current(b["chart"], f["at"]):
+                # Only beside news about the figures, and only when it holds them: a revenue chart beside a chief executive's departure said
+                # nothing, and one ending a quarter before the results told showed $10.6 billion beside a headline of $12.5 billion.
+                f["trigger"] = {**f["trigger"], "chart": {**b["chart"], "spare": False}}
     return f
 
 
@@ -257,6 +288,15 @@ def _stakes(t: dict[str, Any], st: dict[str, Any], now: datetime) -> Iterator[di
             cik = next((c for c, x in _universe(t).items() if x[1] == f["trigger"]["ticker"]), None)
             yield _with_background(t, f, cik)
     st["upto"]["SCHEDULE 13D"] = now.isoformat()
+    uni = _universe(t)
+    for r in reversed(_new(t, st, "SCHEDULE 13D/A", now, lambda r: r["role"] == "Subject" and uni.get(r["cik"], (10**6,))[0] <= ED.MIDDLE)):
+        text = ED.submission(t["fetch"], r)
+        each = ED.holdings(text)
+        before = ED.earlier(t["fetch"], r["cik"], r["accn"], ED.holder_name(max(each)[1])) if each else None
+        _handled(st, r["accn"])
+        if (f := ED.moved(text, r, uni, before)):
+            yield _with_background(t, f, r["cik"])
+    st["upto"]["SCHEDULE 13D/A"] = now.isoformat()
 
 
 def _quarters(t: dict[str, Any], st: dict[str, Any], now: datetime) -> Iterator[dict[str, Any]]:
@@ -369,6 +409,12 @@ def run(kind: str, db: Session, settings: Any = None, *, ask: Any = None, make_f
             h["seconds"] = round((_now() - t0).total_seconds(), 1)
             wait = min(every * (1 + h["fails"]), 6 * every) if h["fails"] or lane != "companies" or not st.get("queue") else 60  # documents still waiting are read on the next pass
             h["due"] = (now + timedelta(seconds=wait - 5)).isoformat()
+        if "filings" in LANES[kind]:
+            try:
+                st["corroboration"] = _recheck(t, db, now)
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                log.warning("wire: corroboration recheck failed: %s: %s", type(e).__name__, e)
         p["last"] = now.isoformat()
         st["venues"] = t["router"].status()
         row, _ = _setting(db, KEY[kind], now)
