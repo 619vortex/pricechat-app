@@ -62,7 +62,8 @@ def ask(db: Session, text: str, group: bool = False, uid: int = 9) -> list[tuple
 # measured 2026-12-01 with these fakes (visible characters, footer included): before → budget (after + a little room)
 # /help 850 -> 880 (2026-12-08): the Market Battles section, /aiwithdraw and the open-trades line were added, the trading line went
 # /help 880 -> 935 (2026-12-22): the owner asked for /insider and /filings (SEC EDGAR); one line under Charts.
-BUDGET = {"/help": (2005, 935), "/start": (718, 500), "/markets": (353, 320), "/chart BTC 1h": (684, 600), "/record": (411, 400),
+# /help 935 -> 960 (2026-12-22): "/TSLA · buttons for any ticker", the owner's one-tap menu.
+BUDGET = {"/help": (2005, 960), "/start": (718, 500), "/markets": (353, 320), "/chart BTC 1h": (684, 600), "/record": (411, 400),
           "/connect": (596, 470), "/idea BTC long tp 70000 inv 50000 breakout soon": (285, 270), "/indicator BTC": (232, 230),
           "/price BTC": (126, 125), "/markets weekly": (1096, 960)}
 
