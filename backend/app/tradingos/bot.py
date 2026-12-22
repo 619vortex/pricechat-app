@@ -987,7 +987,7 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
     if cmd == "/ta":
         return await _ta(client, chat_id, md, args, reply_to)
     if cmd in ("/insider", "/filings"):  # SEC EDGAR (edgarcmd.py, owner 2026-12-22)
-        return await _edgar(cmd, args)
+        return await _edgar(cmd, args, client, chat_id)
     if cmd in ("/kiwi", "/passport"):  # the member's Kiwi Passport; with GUMMY Welcome on, the welcome reward card or its status
         from app.config.settings import get_settings
         from app.members import gummy_welcome
@@ -1348,7 +1348,7 @@ async def _chart(db: Session, client: Any, chat_id: int | str, md: Any, args: li
     return None
 
 
-async def _edgar(cmd: str, args: list[str]) -> str:
+async def _edgar(cmd: str, args: list[str], client: Any = None, chat_id: int | str | None = None) -> str:
     """/insider NVDA, /filings TSLA: from SEC EDGAR (edgarcmd.py). US-listed companies only; a coin gets a plain pointer to fc and /ta."""
     from app.growth.primary import FetchError
     from app.tradingos import edgarcmd
@@ -1356,6 +1356,11 @@ async def _edgar(cmd: str, args: list[str]) -> str:
     words = [a for a in args if a.strip()]
     if not words or not re.fullmatch(r"\$?[A-Za-z][A-Za-z0-9.\-]{0,9}", words[0]):
         return edgarcmd.USAGE_INSIDER if cmd == "/insider" else edgarcmd.USAGE_FILINGS
+    if client is not None and chat_id is not None:  # the first read of a busy company takes several seconds: show "typing..."
+        try:
+            await client.send_chat_action(chat_id, "typing")
+        except Exception:  # noqa: BLE001 - only a courtesy
+            pass
     try:
         return await asyncio.to_thread(edgarcmd.insider_text if cmd == "/insider" else edgarcmd.filings_text, words[0])
     except edgarcmd.NotACompany as e:

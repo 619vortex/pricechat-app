@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import sys
 import random
 from datetime import date
@@ -140,35 +141,95 @@ class FakeFetch:
 
     def text(self, url):
         self.urls.append(url)
+        if url.endswith("wk-form4_0.xml"):  # August's filing: a gift (code G), not a market trade
+            return re.sub(r"<transactionCode>[SP]</transactionCode>", "<transactionCode>G</transactionCode>", FORM4)
         return FORM4
 
 
 @pytest.fixture
 def sec(monkeypatch):
+    edgarcmd._form4_cache.clear()
     f = FakeFetch()
     monkeypatch.setattr(edgarcmd, "_fetch", f)
     monkeypatch.setattr(edgarcmd, "_tickers", {"at": 0.0, "by_t": {}, "name": {}})
     return f
 
 
-def test_insider_reads_the_raw_form4_merges_a_split_sale_and_skips_old_filings(sec):
+def test_insider_tells_the_year_s_story_from_the_raw_form4(sec):
     text = edgarcmd.insider_text("$nvda", today=date(2026, 12, 20))
-    assert "NVIDIA CORP" in text and "sold 1,500 shares, $196K · planned (10b5-1)" in text
-    assert "Bought $0 · Sold $196K" in text and "9,999" not in text  # an option exercise (code M) is not a market trade
+    assert "what insiders did this year" in text
+    assert "1 insider sold <b>$196K</b>, nobody bought." in text
+    assert "· Jen Huang (chief executive) sold 1,500 shares, $196K, on Dec 10 · pre-planned" in text  # a sale filled in two parts
+    assert "pre-planned (10b5-1) selling, arranged in advance" in text and "Latest: Dec 10" in text
+    assert "9,999" not in text  # an option exercise (code M) is not a market trade
     form4_urls = [u for u in sec.urls if "form4" in u]
-    assert form4_urls == ["https://www.sec.gov/Archives/edgar/data/1045810/000126000001/wk-form4_1.xml"]  # XML, not the XSL page; August skipped
+    assert form4_urls[0] == "https://www.sec.gov/Archives/edgar/data/1045810/000126000001/wk-form4_1.xml"  # the XML, not the XSL page
 
 
-def test_a_late_filing_s_old_trade_is_outside_the_90_days(sec, monkeypatch):
-    monkeypatch.setattr(sys.modules[__name__], "FORM4", FORM4.replace("2026-12-10", "2026-06-01"), raising=True)
+def test_the_90_day_part_of_filings_skips_older_form4s(sec):
+    edgarcmd._form4_cache.clear()
+    edgarcmd.insider_trades(1045810, today=date(2026, 12, 20))
+    assert [u for u in sec.urls if "form4" in u] == ["https://www.sec.gov/Archives/edgar/data/1045810/000126000001/wk-form4_1.xml"]
+
+
+def test_the_story_says_how_far_back_it_reaches_when_there_are_more_filings_than_it_reads(sec, monkeypatch):
+    monkeypatch.setattr(edgarcmd, "STORY_FORMS", 1)
     text = edgarcmd.insider_text("NVDA", today=date(2026, 12, 20))
-    assert "No open-market insider buys or sells" in text
+    assert "what insiders did since Dec 12, 2026" in text  # the oldest filing read, not "this year"
 
 
-def test_filings_lists_key_forms_with_sec_links(sec):
-    text = edgarcmd.filings_text("NVDA")
-    assert "8-K</a> · current report (news)" in text and "10-Q</a> · quarterly report" in text and "424B2" not in text
-    assert 'href="https://www.sec.gov/Archives/edgar/data/1045810/' in text and "Source: SEC EDGAR" in text
+def test_the_one_line_take_follows_the_facts(sec, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "FORM4", FORM4.replace("<aff10b5One>1</aff10b5One>", "<aff10b5One>0</aff10b5One>"))
+    edgarcmd._form4_cache.clear()
+    assert "not pre-planned" in edgarcmd.insider_text("NVDA", today=date(2026, 12, 20))
+    monkeypatch.setattr(sys.modules[__name__], "FORM4", FORM4.replace("<transactionCode>S</transactionCode>", "<transactionCode>P</transactionCode>"))
+    edgarcmd._form4_cache.clear()
+    text = edgarcmd.insider_text("NVDA", today=date(2026, 12, 20))
+    assert "1 bought <b>$196K</b>, nobody sold." in text and "more of their own money in" in text
+
+
+def test_a_late_filing_s_old_trade_is_outside_the_window(sec, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "FORM4", FORM4.replace("2026-12-10", "2025-06-01"), raising=True)
+    edgarcmd._form4_cache.clear()
+    text = edgarcmd.insider_text("NVDA", today=date(2026, 12, 20))
+    assert "No insider bought or sold shares on the open market" in text
+
+
+def q(end, val):
+    from datetime import date as d, timedelta as td
+
+    e = d.fromisoformat(end)
+    return {"start": (e - td(days=90)).isoformat(), "end": end, "val": val, "filed": end}
+
+
+FACTS = {"facts": {"us-gaap": {
+    "Revenues": {"units": {"USD": [q("2025-10-26", 57.0e9), q("2026-10-25", 115.8e9)]}},
+    "NetIncomeLoss": {"units": {"USD": [q("2025-10-26", 31.9e9), q("2026-10-25", 65.3e9)]}}}}}
+
+
+def test_filings_sums_up_results_news_insiders_and_stakes_in_plain_words(sec, monkeypatch):
+    real = sec.json
+    monkeypatch.setattr(sec, "json", lambda url: FACTS if "companyfacts" in url else real(url))
+    SUBMISSIONS["filings"]["recent"]["items"] = ["", "5.02,9.01", "", "", ""]
+    text = edgarcmd.filings_text("NVDA", today=date(2026, 12, 20))
+    assert "<b>Latest quarter</b> to Oct 25, 2026" in text and "10-Q</a> filed Nov 20" in text
+    assert "revenue $115.8 billion, up 103% on a year earlier; profit $65.3 billion, up 105% on a year earlier" in text
+    assert "Dec 01: <a" in text and "change of directors or officers</a>" in text and "9.01" not in text and "424B2" not in text
+    assert "1 person sold $196K (mostly pre-planned sales), no buys. Details: /insider NVDA" in text
+    assert "Source: SEC EDGAR" in text
+
+
+def test_a_missing_part_never_sinks_the_summary(sec, monkeypatch):
+    real = sec.json
+    monkeypatch.setattr(sec, "json", lambda url: (_ for _ in ()).throw(OSError("facts down")) if "companyfacts" in url else real(url))
+    text = edgarcmd.filings_text("NVDA", today=date(2026, 12, 20))
+    assert "<b>Latest report:</b>" in text and "10-Q</a> filed Nov 20, 2026" in text and "Insiders" in text
+
+
+def test_the_change_words():
+    assert edgarcmd._change(100.4, 100) == ", about the same as a year earlier"
+    assert edgarcmd._change(50, -10) == ", back to a profit from a loss" and edgarcmd._change(-5, 10) == ", a loss after a profit a year earlier"
+    assert edgarcmd._change(80, 100) == ", down 20% on a year earlier" and edgarcmd._change(1, None) == ""
 
 
 def test_a_coin_or_unknown_ticker_gets_a_pointer_not_an_error(sec):
@@ -182,3 +243,16 @@ def test_the_bot_answers_both_commands_and_their_usage(sec):
     assert "NVIDIA" in asyncio.run(bot._edgar("/filings", ["nvda"]))
     assert "isn't a company" in asyncio.run(bot._edgar("/insider", ["PEPE"]))
     assert {"/insider", "/filings"} <= bot.PUBLIC and {"/insider", "/filings"} <= bot.THROTTLED and "/insider NVDA" in bot.HELP
+
+
+def test_company_news_covers_only_the_last_90_days(sec, monkeypatch):
+    old = {k: list(v) for k, v in SUBMISSIONS["filings"]["recent"].items()}
+    r = SUBMISSIONS["filings"]["recent"]
+    r["items"] = ["", "", "", "", ""]
+    for k, v in (("form", "8-K"), ("filingDate", "2026-03-02"), ("accessionNumber", "0001-26-000009"), ("primaryDocument", "old.htm"), ("items", "5.02")):
+        r[k].append(v)
+    try:
+        text = edgarcmd.filings_text("NVDA", today=date(2026, 12, 20))
+    finally:
+        SUBMISSIONS["filings"]["recent"] = old
+    assert "Mar 02" not in text and "no 8-K reports in the last 90 days" in text
