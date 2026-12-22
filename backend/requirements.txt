@@ -12,6 +12,11 @@ pydantic-settings>=2.6
 httpx>=0.28
 alembic>=1.14
 numpy>=2.1
+# fc's expected move (tradingos/expected_move.py): GARCH volatility forecast; NCSA licence. Pulls scipy, pandas, statsmodels;
+# imported only when an fc chart is drawn. Pinned: the 2026-12-22 measurement was made with this version.
+arch==9.0.0
+# /ta's trend strength (ADX) and candle patterns (tradingos/talib_read.py); BSD-2-Clause, the wheel carries the C library.
+TA-Lib==0.8.4
 tzdata>=2024.1
 # Encrypts stored secrets and members' X tokens in production (APP_ENCRYPTION_KEY); Windows dev uses DPAPI.
 cryptography>=44

@@ -61,7 +61,8 @@ def ask(db: Session, text: str, group: bool = False, uid: int = 9) -> list[tuple
 
 # measured 2026-12-01 with these fakes (visible characters, footer included): before → budget (after + a little room)
 # /help 850 -> 880 (2026-12-08): the Market Battles section, /aiwithdraw and the open-trades line were added, the trading line went
-BUDGET = {"/help": (2005, 880), "/start": (718, 500), "/markets": (353, 320), "/chart BTC 1h": (684, 600), "/record": (411, 400),
+# /help 880 -> 935 (2026-12-22): the owner asked for /insider and /filings (SEC EDGAR); one line under Charts.
+BUDGET = {"/help": (2005, 935), "/start": (718, 500), "/markets": (353, 320), "/chart BTC 1h": (684, 600), "/record": (411, 400),
           "/connect": (596, 470), "/idea BTC long tp 70000 inv 50000 breakout soon": (285, 270), "/indicator BTC": (232, 230),
           "/price BTC": (126, 125), "/markets weekly": (1096, 960)}
 
@@ -94,7 +95,9 @@ def test_one_footer_line_under_command_replies_and_none_on_the_signal_card(db: S
         foot = text[len(body(text)):]
         assert foot == f"\n\n📢 Signals: @botpricechat · {FOOTER_LINK}", (cmd, foot)  # owner rule: channel + referral, now one line
     fc = ask(db, "fc btc", group=True)[-1][2]
-    assert fc.endswith(f"🤖 Price Chat bot: @botpricechat · {FOOTER_LINK}") and len(lines(fc)) == 2
+    # owner, 2026-12-22 ("do the 1/2/3 ... arch"): the title, then the expected move (expected_move.py), then the footer
+    assert fc.endswith(f"🤖 Price Chat bot: @botpricechat · {FOOTER_LINK}") and len(lines(fc)) == 3
+    assert lines(fc)[1].startswith("Expected move next 4H: ±"), fc
     card = ask(db, "/signal FLAT", group=True)[-1][2]
     assert "@botpricechat" not in card and "4% off" not in card  # owner, 2026-11-12: the card carries no promotional footer
 

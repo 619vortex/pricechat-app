@@ -7,6 +7,7 @@ Market-structure options (cvd, aggoi, liq, zones, heatmap, walls, twap) come fro
 observed, aggregated, model estimate or inferred.
 When a panel's data isn't available, the caption says why instead of drawing something made up."""
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -48,6 +49,8 @@ USAGE = ("Usage: /chart BTC 15m [options]\n"
          "Options: indicators (RSI + MACD + EMAs) · rsi · bb · macd · ma · volume · oi · funding · depth · wide\n"
          "Market structure: cvd · aggoi · liq · zones · heatmap · walls · twap · structure (= cvd aggoi liq walls)\n"
          "e.g. fc BTC indicators · /chart BTC 15m bb oi funding · /chart ETH 1h macd volume · /chart BTC 15m cvd liq heatmap")
+logger = logging.getLogger(__name__)
+
 DEFAULT_TF = "1h"
 
 
@@ -311,7 +314,21 @@ def build_chart_response(db: Session | None, md: MarketData, req: ChartRequest, 
     meta: dict[str, Any] = {}
     png, _caption, _details = build_full(db, md, req, vs, settings, brief=True, meta=meta)
     listing = meta["listing"]
-    return png, f"📊 <b>{esc(listing.tag)}</b> | {readout.tf_label(req.tf)} | {esc(listing.label)}", None
+    caption = f"📊 <b>{esc(listing.tag)}</b> | {readout.tf_label(req.tf)} | {esc(listing.label)}"
+    move = _expected_move(listing, req.tf, md, vs or venues.client())  # owner 2026-12-22: arch's volatility forecast (expected_move.py)
+    return png, caption + (f"\n{esc(move)}" if move else ""), None
+
+
+def _expected_move(listing: Any, tf: str, md: MarketData, vs: Any) -> str:
+    """The expected-move line for an fc chart, or "" (never fails the chart)."""
+    from app.tradingos import expected_move
+
+    try:
+        closes = [c.c for c in venues.candles(listing, tf, expected_move.CANDLES_WANTED, md, vs)]
+        return expected_move.line(expected_move.estimate(closes), readout.tf_label(tf), fmt_price)
+    except Exception:  # noqa: BLE001 - a missing line is better than a missing chart
+        logger.info("expected move unavailable for %s %s", getattr(listing, "tag", "?"), tf, exc_info=True)
+        return ""
 
 
 def fc_words(args: list[str]) -> list[str]:
