@@ -249,6 +249,8 @@ async def command(db: Any, client: Any, chat_id: Any, user_id: int, args: list[s
     except Exception:  # noqa: BLE001
         listing = None
     coin = listing is not None and not str(getattr(listing, "symbol", "")).startswith("xyz:")
+    if listing is not None and getattr(listing, "base", None) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,9}", str(listing.base)):
+        sym = str(listing.base).upper()  # "/cool nvidia" -> NVDA, the ticker the SEC knows
     company = None
     if not coin:
         try:

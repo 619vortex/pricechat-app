@@ -742,7 +742,7 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
             elif vpn_tg.open_for(db, user_id):
                 await vpn_tg.open_dashboard(db, raw, chat_id, user_id, src)
                 return
-    if cmd not in PUBLIC | PRIVATE and len(parts) == 1 and await _ticker_menu(client, chat_id, parts[0], group, reply_to):
+    if cmd not in PUBLIC | PRIVATE and len(parts) == 1 and await _ticker_menu(client, chat_id, parts[0], group, reply_to, db, user_id):
         return
     if cmd not in PUBLIC | PRIVATE:
         if not group:  # in groups an unknown command is usually another bot's: stay quiet
@@ -1358,7 +1358,7 @@ async def _chart(db: Session, client: Any, chat_id: int | str, md: Any, args: li
 # ---------------------------------------------------------------- /TSLA: one asset's menu (owner, 2026-12-22: "user do /tsla and get options")
 TICKER_PREFIX = "tk:"  # tk:<action>:<SYMBOL>
 TICKER_ACTIONS = {"p": ("💲 Price", "/price"), "c": ("📈 Chart", "/fc"), "t": ("📊 TA", "/ta"), "s": ("🎯 Signal", "/signal"),
-                  "f": ("📄 Filings", "/filings"), "i": ("🕵️ Insiders", "/insider")}
+                  "f": ("📄 Filings", "/filings"), "i": ("🕵️ Insiders", "/insider"), "d": ("🧪 Deep Dive", "/cool")}
 TICKER_RX = r"[A-Za-z][A-Za-z0-9]{0,9}"
 # other group bots' everyday commands: never read as a ticker in a group (BAN, ID and the like are real coins or stocks too)
 NOT_TICKERS = {"ban", "unban", "warn", "unwarn", "mute", "unmute", "kick", "id", "info", "admin", "admins", "report", "settings", "rank",
@@ -1366,13 +1366,14 @@ NOT_TICKERS = {"ban", "unban", "warn", "unwarn", "mute", "unmute", "kick", "id",
                "welcome", "captcha", "verify", "game", "play", "balance", "tip", "wallet", "airdrop", "buybot", "ca", "chart"}
 
 
-def ticker_buttons(sym: str, market: bool, company: bool) -> list[list[dict[str, str]]]:
-    codes = (["p", "c", "t"] if market else []) + (["s"] if market else []) + (["f", "i"] if company else [])
+def ticker_buttons(sym: str, market: bool, company: bool, owner: bool = False) -> list[list[dict[str, str]]]:
+    codes = (["p", "c", "t"] if market else []) + (["s"] if market else []) + (["f", "i"] if company else []) + (["d"] if owner else [])
     keys = [{"text": TICKER_ACTIONS[c][0], "callback_data": f"{TICKER_PREFIX}{c}:{sym}"} for c in codes]
     return [keys[i:i + 3] for i in range(0, len(keys), 3)]
 
 
-async def _ticker_menu(client: Any, chat_id: int | str, word: str, group: bool, reply_to: int | None) -> bool:
+async def _ticker_menu(client: Any, chat_id: int | str, word: str, group: bool, reply_to: int | None, db: Any = None,
+                       user_id: int | None = None) -> bool:
     """A bare unknown command that names an asset ("/TSLA", "/btc"): its price and buttons for what to see. False when it names
     nothing (the caller then answers as for any unknown command), and in a group for another bot's command ("/ban", "/x@otherbot")."""
     from app.tradingos import edgarcmd
@@ -1389,6 +1390,8 @@ async def _ticker_menu(client: Any, chat_id: int | str, word: str, group: bool, 
         listing = None
     name = None
     coin = listing is not None and not str(getattr(listing, "symbol", "")).startswith("xyz:")  # stocks trade as trade.xyz markets
+    if listing is not None and getattr(listing, "base", None) and re.fullmatch(TICKER_RX, str(listing.base)):
+        sym = str(listing.base).upper()  # "/NVIDIA" -> NVDA: the SEC and every button know the ticker, not the name
     try:  # a coin keeps its own buttons: BTC is also the SEC ticker of a Bitcoin ETF
         name = None if coin else (await asyncio.to_thread(edgarcmd.company, sym))[1]
     except Exception:  # noqa: BLE001 - not a US-listed company, or SEC unreachable
@@ -1397,7 +1400,10 @@ async def _ticker_menu(client: Any, chat_id: int | str, word: str, group: bool, 
         return False
     top = _price_line(listing) if listing is not None else f"<b>${esc(sym)}</b>"
     text = top + (f"\n{esc(name)}" if name else "") + "\nWhat do you want to see?"
-    await client.send_message(chat_id, text, ticker_buttons(sym, listing is not None, name is not None), html=True, reply_to=reply_to)
+    from app.tradingos import coolcmd
+
+    owner = db is not None and user_id is not None and coolcmd.is_owner(db, user_id)  # the Deep Dive is still the owner's test
+    await client.send_message(chat_id, text, ticker_buttons(sym, listing is not None, name is not None, owner), html=True, reply_to=reply_to)
     return True
 
 
