@@ -516,6 +516,12 @@ def _sync(ev: NdEvent, post: NdPost) -> None:
     events.mark(ev, "x", X_STATUS.get(post.status, post.status), post.error or "", post_id=post.id)
 
 
+def telegram_lane_here(settings: Settings) -> bool:
+    """Whether this server's own Telegram lane runs, so X can wait for its outcome on each event. Since 2026-12-21 the Spark's publisher posts
+    to the Telegram channel and Railway's lane is switched off (SCHEDULER_DISABLED_JOBS); waiting for it left every X event "missed"."""
+    return "newsdesk.telegram" not in settings.disabled_jobs
+
+
 async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRuntime | None, agent_id: int, now: datetime, transport: Any = None) -> str | None:
     """The next released event X still owes: written for X, checked, queued and sent (or recorded, in dry run). X's own failures stay X's:
     Telegram's delivery of the same event is untouched. Returns the publish result, or None if there was nothing to send."""
@@ -538,10 +544,10 @@ async def deliver_x(db: Session, s: NdSettings, settings: Settings, runtime: XRu
                 _sync(ev, post)
             db.commit()
             return result
-        following = events.X_FOLLOWS_TELEGRAM
+        following = events.X_FOLLOWS_TELEGRAM and telegram_lane_here(settings)
+        own = False  # owner, 2026-12-22: with Railway's Telegram lane off, X decides each event on its own, as with X_FOLLOWS_TELEGRAM off
         if following and ev.tg_status in events.TG_WAITING:
             continue  # wait for Telegram's outcome on this event (it also picks the picture X reuses)
-        own = False
         if following and ev.tg_status == "skipped":
             # owner, 2026-11-18: each platform on its own. Telegram refusing ITS caption (a picture caption, a model's sentence) no longer
             # silences X: X posts its own checked headline-and-source text (never Telegram's refused package), once per event, and only
