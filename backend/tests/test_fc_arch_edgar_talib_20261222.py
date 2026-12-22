@@ -256,3 +256,72 @@ def test_company_news_covers_only_the_last_90_days(sec, monkeypatch):
     finally:
         SUBMISSIONS["filings"]["recent"] = old
     assert "Mar 02" not in text and "no 8-K reports in the last 90 days" in text
+
+
+# --- /TSLA: one asset's menu ------------------------------------------------------------------------------------------------------
+
+class MenuClient:
+    def __init__(self):
+        self.out, self.answers = [], []
+
+    async def send_message(self, chat, text, buttons=None, html=False, reply_to=None, **k):
+        self.out.append((text, buttons))
+
+    async def answer_callback(self, cid, text, alert=False):
+        self.answers.append(text)
+
+
+@pytest.fixture
+def menu_world(monkeypatch, sec):
+    from app.tradingos import market, venues
+
+    stock = SimpleNamespace(symbol="xyz:NVDA", base="NVDA", tag="$NVDA", price=180.5, change_24h=1.2)
+    coin = SimpleNamespace(symbol="BTC", base="BTC", tag="$BTC", price=45000.0, change_24h=-0.5)
+
+    def resolve(one, md, vs):
+        return {"NVDA": stock, "BTC": coin}.get(one.base) or (_ for _ in ()).throw(venues.NotFound(one.base))
+    monkeypatch.setattr(venues, "resolve", resolve)
+    monkeypatch.setattr(venues, "client", lambda: None)
+    monkeypatch.setattr(market, "data", lambda: None)
+    real = sec.json
+    monkeypatch.setattr(sec, "json", lambda url: {"0": {"cik_str": 1045810, "ticker": "NVDA", "title": "NVIDIA CORP"},
+                                                  "1": {"cik_str": 1, "ticker": "BTC", "title": "Some Bitcoin ETF"},
+                                                  "2": {"cik_str": 2, "ticker": "FORD", "title": "A Company Without A Market"}}
+                        if url.endswith("company_tickers.json") else real(url))
+
+
+def keys(buttons):
+    return [b["text"] for row in buttons for b in row]
+
+
+def test_a_stock_gets_market_and_sec_buttons_a_coin_only_market_ones(menu_world):
+    c = MenuClient()
+    assert asyncio.run(bot._ticker_menu(c, 1, "/nvda", False, None)) and "NVIDIA CORP" in c.out[0][0]
+    assert keys(c.out[0][1]) == ["💲 Price", "📈 Chart", "📊 TA", "🎯 Signal", "📄 Filings", "🕵️ Insiders"]
+    c = MenuClient()
+    assert asyncio.run(bot._ticker_menu(c, 1, "/BTC", True, None)) and "ETF" not in c.out[0][0]
+    assert keys(c.out[0][1]) == ["💲 Price", "📈 Chart", "📊 TA", "🎯 Signal"]
+    c = MenuClient()
+    assert asyncio.run(bot._ticker_menu(c, 1, "/ford", False, None)) and keys(c.out[0][1]) == ["📄 Filings", "🕵️ Insiders"]
+
+
+def test_other_bots_commands_and_unknown_words_get_no_menu(menu_world):
+    c = MenuClient()
+    for word, group in (("/ban", True), ("/nvda@otherbot", True), ("/qqqzzz", False), ("/a-b", False)):
+        assert not asyncio.run(bot._ticker_menu(c, 1, word, group, None)), word
+    assert c.out == []
+
+
+def test_a_menu_button_runs_the_command_as_if_typed(menu_world, monkeypatch):
+    ran = []
+
+    async def fake(db, client, chat_id, uid, text, group=False, reply_to=None, chat_username=None, author=None, throttle=False):
+        ran.append((chat_id, text, group, reply_to, throttle))
+    monkeypatch.setattr(bot, "_handle_command", fake)
+    c = MenuClient()
+    cq = {"id": "q", "data": "tk:i:NVDA", "from": {"id": 5}, "message": {"message_id": 9, "chat": {"id": -100, "type": "supergroup"}}}
+    asyncio.run(bot._ticker_callback(None, c, cq, 5, cq["data"]))
+    assert ran == [(-100, "/insider NVDA", True, 9, True)]  # same limits as typing it
+    for bad in ("tk:x:NVDA", "tk:i:NV DA", "tk:i"):
+        asyncio.run(bot._ticker_callback(None, c, dict(cq, data=bad), 5, bad))
+    assert len(ran) == 1 and c.answers[-1] == bot.EXPIRED
