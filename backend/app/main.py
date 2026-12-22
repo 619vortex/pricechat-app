@@ -149,6 +149,9 @@ def create_app(
 ) -> FastAPI:
     app_settings = app_settings or get_settings()
     configure_logging(app_settings.log_level)
+    from app import standby
+
+    standby.install(app_settings)  # STANDBY_REPLICA / the intel node: outbound refused before anything else can send (default: nothing)
     from app.security import client_ip
 
     client_ip.startup_check(app_settings)
@@ -196,7 +199,14 @@ def create_app(
         committeecmd.RUNTIME = runtime  # /committee in Telegram: the model provider, gate and Telegram transport
         # One scheduler for every background job; tests can turn it off.
         specs = build_jobs(runtime)
-        off = app_settings.jobs_off(s.name for s in specs)
+        # ops hygiene (2026-12-17): only an authorised process runs jobs (a stray CLI-upload copy keeps its API up and runs nothing),
+        # and one scheduler per database holds the lease (app/scheduler/instance.py, lease.py). A role with an allow-list (the
+        # Spark's "intel" node) runs only its own jobs.
+        from app.scheduler import instance as sched_instance
+        from app.scheduler.lease import SchedulerLeaseHolder
+
+        decision = sched_instance.decide(app_settings)
+        off = app_settings.jobs_off(s.name for s in specs) | sched_instance.jobs_off_for_role(decision, (s.name for s in specs))
         async def owner_alert(spec, status, error, previous, failures):  # type: ignore[no-untyped-def]
             """A job failing 3 runs in a row (the backup: once) / working again → the owner's Telegram (app/alerts.py)."""
             from app import alerts
@@ -205,12 +215,6 @@ def create_app(
                 await alerts.job_outcome(db, spec.name, spec.label, status, error, previous, failures,
                                          settings=app_settings, transport=runtime.telegram.transport)
 
-        # ops hygiene (2026-12-17): only an authorised process runs jobs (a stray CLI-upload copy keeps its API up and runs nothing),
-        # and one scheduler per database holds the lease (app/scheduler/instance.py, lease.py)
-        from app.scheduler import instance as sched_instance
-        from app.scheduler.lease import SchedulerLeaseHolder
-
-        decision = sched_instance.decide(app_settings)
         lease = (SchedulerLeaseHolder(SessionLocal, name=decision.role or "platform")
                  if decision.authorised and app_settings.scheduler_lease and initialize_database else None)
         runtime.scheduler = Scheduler(SessionLocal, specs, disabled=off, alert=owner_alert, instance=decision, lease=lease)

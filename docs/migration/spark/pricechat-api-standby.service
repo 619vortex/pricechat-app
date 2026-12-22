@@ -1,0 +1,73 @@
+# Price Chat API STANDBY replica on the DGX Spark (migration stage S1, docs/migration/SPARK_MIGRATION.md, 2026-12-18).
+# The production code on a RESTORED copy of the database: proves that it boots, the migrations apply and health is green, and is
+# measured. No scheduler, no publishing, no outbound connection, loopback only. Railway stays the live service.
+#
+# Installed by install_api_standby.sh, which replaces @PORT@ and @HIDE@ (the owner's Vortex checkout and home). Do not edit the
+# installed copy by hand; re-run the installer.
+[Unit]
+Description=Price Chat API STANDBY replica (restored DB copy; no scheduler, no publishing, 127.0.0.1 only)
+Documentation=file:///opt/pricechat-api/current/docs/migration/SPARK_MIGRATION.md
+Requires=pricechat-api-firewall.service
+After=network.target pricechat-api-firewall.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Slice=pricechat.slice
+User=pricechat-api
+Group=pricechat-api
+WorkingDirectory=/opt/pricechat-api/current/backend
+EnvironmentFile=/etc/pricechat-api/standby.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/var/lib/pricechat-api XDG_CACHE_HOME=/var/lib/pricechat-api/cache PCA_PROBES=/etc/pricechat-api/probes.json
+# fail closed at every start: the environment must be a standby's (no credential, STANDBY_REPLICA=true)
+ExecStartPre=/opt/pricechat-api/venv/bin/python /opt/pricechat-api/standby_check.py --env --quiet
+ExecStart=/opt/pricechat-api/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port @PORT@ --no-access-log
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# resources (Railway's api: 1.9 GB average with every job running; a standby runs none)
+MemoryHigh=3G
+MemoryMax=4G
+MemorySwapMax=0
+CPUQuota=200%
+CPUWeight=40
+IOWeight=40
+Nice=10
+TasksMax=256
+OOMScoreAdjust=500
+
+# sandbox
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/pricechat-api
+InaccessiblePaths=-/root -/opt/kiwi-worker -/var/lib/kiwi-worker -/etc/kiwi-worker -/var/lib/pricechat-worker -/etc/pricechat-worker @HIDE@
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# no network beyond loopback, enforced by the kernel for this unit (plus the uid firewall, which also refuses loopback services)
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

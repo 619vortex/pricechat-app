@@ -566,8 +566,8 @@ class Settings(BaseSettings):
     # production while the laptop keeps Telegram / AI work). Combined with the above.
     scheduler_only_jobs: str = ""
     # Which process may run background jobs at all (app/scheduler/instance.py, 2026-12-17). Production needs none of these: on Railway
-    # its own project/service/environment ids are authorised in code. SCHEDULER_NODE_ROLE (platform | intel, intel = the Spark, not
-    # implemented) works only with SCHEDULER_NODE_TOKEN whose sha256 is listed in SCHEDULER_NODE_TOKEN_SHA256. SCHEDULER_RAILWAY_ALLOW:
+    # its own project/service/environment ids are authorised in code. SCHEDULER_NODE_ROLE (platform | intel; intel = the Spark's
+    # collector node, an allow-listed job set and no publishing) works only with SCHEDULER_NODE_TOKEN whose sha256 is listed in SCHEDULER_NODE_TOKEN_SHA256. SCHEDULER_RAILWAY_ALLOW:
     # extra authorised Railway services, "project:service:environment" (comma list).
     scheduler_node_role: str = ""
     scheduler_node_token: SecretStr | None = None
@@ -575,6 +575,10 @@ class Settings(BaseSettings):
     scheduler_railway_allow: str = ""
     # One running scheduler per database (app/scheduler/lease.py). Off: no lease (an emergency switch, not for normal use).
     scheduler_lease: bool = True
+    # A STANDBY REPLICA (the DGX Spark migration, docs/migration/SPARK_MIGRATION.md, 2026-12-18): a copy of the API on a restored
+    # database that must never act. True: no background job, no watchdog, and every outbound HTTP request to a non-loopback host is
+    # refused in-process (app/standby.py), so nothing can be published, sent or bought from it. Default off: never set on Railway.
+    standby_replica: bool = False
 
     @property
     def disabled_jobs(self) -> set[str]:
