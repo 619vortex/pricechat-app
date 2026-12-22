@@ -279,7 +279,7 @@ def menu_world(monkeypatch, sec):
     coin = SimpleNamespace(symbol="BTC", base="BTC", tag="$BTC", price=45000.0, change_24h=-0.5)
 
     def resolve(one, md, vs):
-        return {"NVDA": stock, "BTC": coin}.get(one.base) or (_ for _ in ()).throw(venues.NotFound(one.base))
+        return {"NVDA": stock, "NVIDIA": stock, "BTC": coin}.get(one.base) or (_ for _ in ()).throw(venues.NotFound(one.base))
     monkeypatch.setattr(venues, "resolve", resolve)
     monkeypatch.setattr(venues, "client", lambda: None)
     monkeypatch.setattr(market, "data", lambda: None)
@@ -325,3 +325,17 @@ def test_a_menu_button_runs_the_command_as_if_typed(menu_world, monkeypatch):
     for bad in ("tk:x:NVDA", "tk:i:NV DA", "tk:i"):
         asyncio.run(bot._ticker_callback(None, c, dict(cq, data=bad), 5, bad))
     assert len(ran) == 1 and c.answers[-1] == bot.EXPIRED
+
+
+def test_a_company_name_finds_its_ticker_and_the_owner_sees_the_deep_dive(menu_world, monkeypatch):
+    from app.tradingos import coolcmd
+
+    c = MenuClient()
+    assert asyncio.run(bot._ticker_menu(c, 1, "/NVIDIA", True, None))  # the owner's 2026-12-22 report: no SEC buttons
+    assert keys(c.out[0][1]) == ["💲 Price", "📈 Chart", "📊 TA", "🎯 Signal", "📄 Filings", "🕵️ Insiders"]
+    assert c.out[0][1][1][1]["callback_data"] == "tk:f:NVDA"  # every button carries the ticker, not the name
+    monkeypatch.setattr(coolcmd, "is_owner", lambda db, uid: uid == 1)
+    for uid, has in ((1, True), (2, False)):
+        c = MenuClient()
+        asyncio.run(bot._ticker_menu(c, 1, "/nvda", False, None, db=object(), user_id=uid))
+        assert ("🧪 Deep Dive" in keys(c.out[0][1])) is has
