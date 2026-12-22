@@ -165,7 +165,7 @@ def test_unknown_commands_and_errors_are_friendly(db: Session, md: StudyMD) -> N
 
 def test_indicators_on_one_line() -> None:
     d = {"price": 110.0, "rsi": 58.24, "macd": 1, "macd_signal": 0.5, "macd_hist": 0.5, "macd_hist_prev": 0.2, "ema20": 105.0, "ema50": 100.0}
-    assert ind.main_three_short(d) == "RSI 58 neutral · MACD bullish, rising · above EMA 20/50"
+    assert ind.main_three_short(d) == "RSI 58 neutral · MACD buyers ahead, gaining · above EMA 20/50 (uptrend)"
     assert ind.main_three_short(None) == ""
 
 

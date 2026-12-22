@@ -327,12 +327,13 @@ def test_three_main_indicators_in_plain_words() -> None:
 
     up = [100 + i * 0.5 + (i % 3) * 0.2 for i in range(90)]  # a steady climb
     lines = ind.main_three_lines(ind.main_three(up))
-    assert lines[0].startswith("RSI(14) ") and lines[1].startswith("MACD ") and lines[2] == "EMA 20/50 price above both · 20 over 50"
+    # owner, 2026-12-22: plain words ("simplify the text ... easy and friendly"); same readings
+    assert lines[0].startswith("RSI ") and lines[1].startswith("MACD · ") and lines[2] == "Price above the 20 and 50 EMAs (uptrend)"
     down = list(reversed(up))
-    assert ind.main_three_lines(ind.main_three(down))[2] == "EMA 20/50 price below both · 20 under 50"
+    assert ind.main_three_lines(ind.main_three(down))[2] == "Price below the 20 and 50 EMAs (downtrend)"
     assert ind.main_three(up[:40]) is None and ind.main_three_lines(None) == []
     d = {"price": 10, "rsi": 75.0, "macd": 1, "macd_signal": 0.5, "macd_hist": 0.2, "macd_hist_prev": -0.1, "ema20": 9, "ema50": 8}
-    assert ind.main_three_lines(d)[:2] == ["RSI(14) 75.0 · overbought", "MACD bullish cross · momentum rising"]
+    assert ind.main_three_lines(d)[:2] == ["RSI 75 · overbought", "MACD · just turned up"]
 
 
 def test_fc_indicators_draws_the_three(md: FakeMD) -> None:
@@ -352,8 +353,8 @@ def test_signal_cards_show_the_indicators_the_signal_was_made_with() -> None:
     s = TsSignal(number=7, coin="SOL", side="LONG", timeframe="1h", strategy="trend_pullback_v1", entry_lo=99, entry_hi=101, stop=95, target=110,
                  lev_lo=2, lev_hi=4, rr=2.0, status="ACTIVE", reason="pullback to EMA20", analysis={"main3": main3}, expires_at=utcnow())
     card = signals.card(s)
-    assert "📈 Indicators" in card and "· RSI(14) 58.2 · neutral" in card and "· MACD bullish · momentum rising" in card
-    assert "· EMA 20/50 price above both · 20 over 50" in card
+    assert "📈 Indicators" in card and "· RSI 58 · neutral" in card and "· MACD · buyers ahead, gaining" in card
+    assert "· Price above the 20 and 50 EMAs (uptrend)" in card
     s.analysis = {}  # signals made before the indicators were recorded: no empty section
     assert "Indicators" not in signals.card(s)
 

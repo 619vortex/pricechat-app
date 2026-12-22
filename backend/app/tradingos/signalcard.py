@@ -520,7 +520,7 @@ def record_text(db: Session) -> str:
     """/record (bot declutter, 2026-12-01: 13 lines down to about 6): setups and WAIT cards, every one counted; the legend in one
     short line; the older plan ideas one command away."""
     s, w = setup_stats(db), wait_stats(db)
-    out = ["📈 <b>/signal record</b> · every card, nothing removed",
+    out = ["📈 <b>Signal track record</b> · every card, nothing removed",
            f"<b>LONG/SHORT setups</b> · {s['shown']} shown · {s['open']} still open"
            + ("" if s["graded"] else " · none graded yet")]
     if s["graded"]:
@@ -529,8 +529,8 @@ def record_text(db: Session) -> str:
     out.append(f"<b>WAIT</b> · {w['shown']} shown · {w['graded']} graded"
                + (f" · next {WAIT_GRADE} candles: {w['up']:+.1f}% up / {w['down']:+.1f}% down on average, {w['big']} ran 2+ ATR"
                   if w["graded"] else ""))
-    out.append(f"<i>TP1 = target first · SL = stop first · timed = no level in {record.RESOLVE_WITHIN} candles · R = risk units. "
-               "Older plan ideas: /record ideas. Not financial advice.</i>")
+    out.append(f"<i>TP1 = target hit first · SL = stop hit first · timed = neither in {record.RESOLVE_WITHIN} candles · R = risk units. "
+               "Older ideas: /record ideas. Not financial advice.</i>")
     return "\n".join(out)
 
 

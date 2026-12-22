@@ -28,22 +28,21 @@ logger = logging.getLogger(__name__)
 
 SITE = "https://pricechat.live"
 # /help (bot declutter, 2026-12-01): short and grouped, the most used first. Was 49 lines. Admin tools aren't listed (admins know them; the bot never mutes since 2026-11-10).
-HELP = """<b>Price Chat bot</b> · what can I do?
+HELP = """👋 <b>Price Chat bot</b> · here's what I can do
 
 <b>Market data</b>
-/price BTC ETH · /markets · /markets weekly
-/indicator SUI · /scan KAS · /market BTC
+/price BTC ETH · prices · /markets · today's market
+/TSLA · any ticker: tap what you want to see
+/indicator SUI · /scan KAS · /market BTC · /markets weekly
 
 <b>Charts</b>
-fc btc · chart + timeframe buttons
-/chart BTC 1h rsi · chart + read (/chart lists add-ons)
-/ta BTC · simple 4H analysis
-/TSLA · buttons for any ticker
-/insider NVDA · /filings TSLA · stocks, from the SEC
+fc btc · quick chart · /chart BTC 1h rsi · chart and a short read
+/ta BTC · support, resistance and a simple read
+/insider NVDA · /filings TSLA · stocks, from SEC filings
 
 <b>Technical analysis</b>
 /signal · best setup now · /signal DOGE · one coin
-/signals · open signals · /record · track record
+/signals · open setups · /record · past results
 
 <b>AI committee</b> (research)
 /committee BTC 4h · /debate ETH · /research SOL
@@ -53,12 +52,11 @@ fc btc · chart + timeframe buttons
 /predict · today's battle · /stats · /leaderboard
 
 <b>Alerts and ideas</b>
-/alert BTC 85000 · /alerts (in my DMs)
+/alert BTC 85000 · price alerts in my DMs · /alerts
 /idea BTC long tp 72000 inv 64000 why · /ideas
 
-Coins: BTC · $BTC · BTCUSDT · 0x… (+ bybit, okx, spot, dex)
-/passport · /rules · /vpn · /aiwithdraw (no AI on your messages)
-Open trades: /positions · /close · /pause · Not financial advice."""
+/passport · /rules · /vpn · /aiwithdraw (keeps AI off your messages)
+Your trades: /positions · /close · /pause · Not financial advice."""
 # QA 2026-12-08 (owner: "hide trading promotion and trading commands from the main menus, while preserving access to existing
 # positions, withdrawals and safety controls"): /help has no trading section and no Hyperliquid pitch any more; one line keeps
 # positions, close and pause findable for whoever already trades. The trading commands still work when typed, and "/help
@@ -318,14 +316,14 @@ def onboarding(db: Session, m: Member | None) -> tuple[str, list[list[dict[str, 
     """The private /start. QA 2026-12-08 (owner: hide trading promotion): what the bot does for everyone (market tools,
     Market Battles, the Kiwi Passport), no Hyperliquid pitch and no "tap ENTER on a signal". A member who already trades
     gets one line with their positions, close and pause (those always work)."""
-    tools = ("/price BTC · /chart BTC 1h · /signal · /alert BTC 85000\n"
-             "⚔️ Market Battles: /predict · /stats · /leaderboard\n/help shows everything I do.")
+    tools = ("Try: /price BTC · /chart BTC 1h · /signal · /alert BTC 85000\n"
+             "⚔️ Market Battles: /predict · /stats · /leaderboard\n/help shows everything.")
     if m is None:
-        return (f"👋 <b>Price Chat bot</b> · prices, charts and Market Battles from @thepricechat\n\n{tools}\n\n"
+        return (f"👋 <b>Hi! I'm the Price Chat bot</b>, from @thepricechat\n\n{tools}\n\n"
                 f"<b>Your Price Chat Passport:</b> link this Telegram to your free Passport for XP and rewards.\n\n{SAFETY_SHORT}",
                 [[{"text": "Link my Price Chat Passport", "url": f"{SITE}/passport"}]])
     trades = _trader_line(db, m)
-    return ("\n".join([f"👋 <b>Hi {esc(m.username)}</b> · prices, charts and Market Battles from @thepricechat", "", tools,
+    return ("\n".join([f"👋 <b>Hi {esc(m.username)}!</b> Prices, charts and Market Battles from @thepricechat", "", tools,
                        *(["", trades] if trades else []), "", SAFETY_SHORT]),
             [[{"text": "Open my Price Chat Passport", "url": f"{SITE}/passport"}]])
 
@@ -965,12 +963,12 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
 
             return await asyncio.to_thread(weekly.build, md, db)
         if args:
-            return "Usage: /markets (today) or /markets weekly (the last 7 days)"
+            return "Try: /markets (today) or /markets weekly (the last 7 days)"
         return await _md(markets_digest, md)
     if cmd == "/price":
         sym, _ = tickers.symbol_args(args)
         if sym is None:
-            return "Usage: /price BTC · /price $BTCUSDT · /price $KAS bybit"
+            return "Try: /price BTC · /price $BTCUSDT · /price $KAS bybit"
         words = {w.lower() for w in (*tickers.VENUE_WORDS, *tickers.KIND_WORDS)}
         coins = [a for a in args if tickers.parse_symbol(a) is not None and a.lower() not in words]
         if len(coins) > 1 and len(coins) == len(args):  # "/price btc eth sol": one line each (up to 8), resolved together
@@ -1007,7 +1005,7 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         open_ = db.scalars(select(TsSignal).where(TsSignal.status.in_(signals.OPEN), TsSignal.published_at.is_not(None))
                            .order_by(TsSignal.number.desc()).limit(5)).all()
         if not open_:
-            return "No open signals: they only go out when every rule passes. /signal shows the best setup right now."
+            return "No open signals right now. They only go out when every rule passes.\n/signal shows the best setup now."
         return "\n\n".join(esc(signals.card(x)) for x in open_)
     if cmd == "/record":  # the /signal track record (record.py): public, no user data
         from app.tradingos import record, signalcard
@@ -1032,7 +1030,7 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
             return await _best_signal(db, client, chat_id, reply_to, md, tf)
         sym, _ = tickers.symbol_args(coin_args)
         if sym is None:
-            return "Usage: /signal (the best setup now) · /signal DOGE · /signal $DOGE 1h"
+            return "Try: /signal (the best setup now) · /signal DOGE · /signal $DOGE 1h"
         listing = await _md(venues.resolve, sym, md, venues.client())
         # the card (signalcard.py): the full rules where they run (Hyperliquid perps); elsewhere a chart read, WAIT, never a made-up plan.
         # Sent without the channel/referral footer: the card is the whole message.
@@ -1188,7 +1186,7 @@ async def _indicator(md: Any, args: list[str]) -> str:
 
     sym, _ = tickers.symbol_args([a for a in args if not _is_tf(a)])
     if sym is None:
-        return "Usage: SUI indicator · /indicator SUI · /indicator $SUI 1h"
+        return "Try: SUI indicator · /indicator SUI · /indicator $SUI 1h"
     tf = next((_timeframe(a.lower()) for a in args if _is_tf(a)), None) or "4h"
     x = await _md(venues.resolve, sym, md, venues.client())
     candles = await _md(venues.candles, x, tf, 120, md, venues.client())
@@ -1464,7 +1462,7 @@ async def _scan(db: Session, md: Any, args: list[str]) -> str:
     liquid first, with the readout of the most liquid one. Real tickers only; exchanges that can't be read are named."""
     sym, _ = tickers.symbol_args([a for a in args if not _is_tf(a)])
     if sym is None:
-        return "Usage: /scan $KAS · /scan $BTCUSDT · /scan 0x… (a DEX token)"
+        return "Try: /scan $KAS · /scan $BTCUSDT · /scan 0x… (a DEX token)"
     from app.tradingos.chartcmd import _timeframe
 
     tf = next((_timeframe(a.lower()) or "4h" for a in args if _is_tf(a)), "4h")
@@ -1584,7 +1582,7 @@ async def _trading_command(db: Session, client: Any, chat_id: int, m: Member, cm
         head = (f"<b>{acc.mode} results</b>: {res['trades']} closed · net {usd(res['net'])} · fees ${res['fees']:,.2f}"
                 + (f" · win rate {res['win_rate']}%" if res["win_rate"] is not None else ""))
         return head + "\n" + ("\n".join(_pos_line(p) for p in rows) if rows else "No bot trades yet. Tap ENTER on a signal.")
-    return "Unknown command. Send /help."
+    return "I don't know that one. /help lists everything."
 
 
 # ---------------------------------------------------------------- the buttons on signal cards
