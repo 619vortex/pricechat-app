@@ -8,7 +8,11 @@ Values: the GUMMY amount from the chain; the dollar value from GUMMY's DEX price
 amount as the payer's own SOL change, without the network fee and without a new (or closed) GUMMY account's rent.
 
 Settings: GUMMY_TRADES_CHAT (e.g. @thegummyonsolana; empty = off), GUMMY_TRADES_MIN_USD (smaller trades aren't posted).
-Never a backlog: the first run only remembers where the chain is. At most MAX_POSTS messages a minute; the rest is one summary."""
+Never a backlog: the first run only remembers where the chain is. At most MAX_POSTS messages a minute; the rest is one summary.
+Never a repeat, never stuck (2026-12-18): the public RPC rate-limits (each getTransaction can spend ~4.5 s in 429 back-offs), so
+one run reads transactions for at most FETCH_BUDGET_S, oldest first, and the next run carries on from the last one read; the
+cursor is saved BEFORE anything is fed or posted, so a run the scheduler cuts off (55 s) can miss an announcement but never
+repeats one, and never re-reads the same transactions forever (job earn.gummy_trades "failing", 2026-12-17)."""
 
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ POOL_OWNERS = {"5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"}
 RENT = 0.00203928  # a token account's rent-exempt minimum, in SOL
 MIN_SOL = 0.005  # below this a "trade" is fees and rent, not a swap
 FETCH = 25
+FETCH_BUDGET_S = 30.0  # of the job's 55 s: the rest is for the price, the game feed and up to MAX_POSTS posts
 
 
 def _mint() -> str:
@@ -239,7 +244,8 @@ def _state(db: Session) -> tuple[Any, dict[str, Any]]:
     return row, dict(row.value or {})
 
 
-async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: dict[str, Any] | None = None) -> dict[str, Any]:
+async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: dict[str, Any] | None = None,
+              clock: Any = time.monotonic) -> dict[str, Any]:
     """One pass: new GUMMY transactions since the last one seen -> announcements. Blocking RPC calls run in a thread."""
     import asyncio
 
@@ -272,8 +278,12 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
         return {"started": True}
     if not sigs:
         return {"new": 0}
-    trades, other = [], []
+    trades, other, read = [], [], []
+    started = clock()
     for s in reversed(sigs):  # oldest first
+        if read and clock() - started > FETCH_BUDGET_S:
+            break  # the rest (newer) is read by the next run, from the cursor saved below
+        read.append(s["signature"])
         tx = await asyncio.to_thread(rpc.call, "getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1}])
         t = parse(tx) if tx else None
         if t:
@@ -283,6 +293,11 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
             if a:
                 other.append(a)
         await asyncio.sleep(0.2)
+    # the cursor moves BEFORE anything is fed or posted: a run cut off from here on can't repeat a post or a game feed
+    posted_before = int(st.get("posted") or 0)
+    row.value = {"last": read[-1], "posted": posted_before, "at": time.time()}
+    row.updated_at = utcnow()
+    db.commit()
     if c.swaps_only:
         trades = genuine(trades)
     if market is None:
@@ -342,7 +357,7 @@ async def run(db: Session, client: Any, settings: Any, rpc: Any = None, market: 
                 posted += 1
         except Exception as exc:  # noqa: BLE001
             log.warning("GUMMY activity not announced (%s)", type(exc).__name__)
-    row.value = {"last": sigs[0]["signature"], "posted": int(st.get("posted") or 0) + posted, "at": time.time()}
+    row.value = {"last": read[-1], "posted": posted_before + posted, "at": time.time()}
     row.updated_at = utcnow()
     db.commit()
-    return {"new": len(sigs), "trades": len(trades), "other": len(other), "posted": posted}
+    return {"new": len(read), "deferred": len(sigs) - len(read), "trades": len(trades), "other": len(other), "posted": posted}
