@@ -1,0 +1,15 @@
+# Price Chat News Desk picture worker on the DGX Spark (aarch64, GB10, CUDA 13). Installed AFTER torch + torchvision, which come from
+# PyTorch's own CUDA index (install_spark_workers.sh: cu130, then cu129, cu128). Same pins as worker/requirements-gpu.txt on the PC.
+# Licences: all Apache-2.0 / BSD / MIT. Models: FLUX.2-klein-4B and Qwen-Image-2512 (Apache-2.0).
+diffusers==0.41.0
+transformers>=4.57
+accelerate>=1.10
+safetensors>=0.5
+sentencepiece>=0.2
+ftfy>=6.3
+pillow>=10.0
+numpy>=2.0
+huggingface_hub>=0.34
+# the lettering check (Apache-2.0); needs torchvision (installed with torch) and OpenCV headless
+easyocr>=1.7.2
+opencv-python-headless>=4.10
