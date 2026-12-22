@@ -33,7 +33,8 @@ STRUCTURE = {"cvd", "aggoi", "liq", "walls"}  # what "structure" turns on
 INDICATORS = {"rsi", "macd", "ma"}  # what "indicators" turns on: the three main ones (RSI, MACD, EMA 20/50 on price)
 NUMERIC_TF = {"1": "1m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "240": "4h", "1440": "1d"}
 WORD_TF = {"h": "1h", "1h": "1h", "60m": "1h", "4h": "4h", "d": "1d", "1d": "1d", "daily": "1d", "day": "1d",
-           "hourly": "1h", "weekly": "1w", "week": "1w"}  # never a bare "w" or "m": W and M are coins
+           "hourly": "1h", "weekly": "1w", "week": "1w",
+           "h1": "1h", "h4": "4h", "d1": "1d", "w1": "1w"}  # never a bare "w" or "m": W and M are coins. h4/d1: the trading-terminal spelling
 # "15min", "15MIN", "15 mins", "1hr", "4hours", "1day", "1wk", "60m", "24h", "7d": a number and a unit, accepted whenever the
 # length is a timeframe we chart (so "2h" or "3d" stay unknown words instead of becoming a different chart)
 _TF_WORD = re.compile(r"(\d{1,4})(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)")
@@ -117,6 +118,9 @@ def parse(args: list[str], markets: set[str] | None = None) -> ChartRequest:
         unknown.append(raw)
     if unknown:
         raise ChartUsageError(f"I didn't understand: {', '.join(w.lower() for w in unknown[:5])}.\n\n{USAGE}")
+    if sym is None and quals.get("venue") == "hyperliquid" and any(w.lower().strip(",") == "hyperliquid" for w in rest):
+        sym = tickers.parse_symbol("hyperliquid")  # "fc hyperliquid": the coin (HYPE), not the exchange with no coin
+        quals.pop("venue")
     if sym is None:
         raise ChartUsageError(USAGE)
     try:
