@@ -7,6 +7,8 @@
 #                                                                        picture models, downloaded AS pricechat-worker through its firewall
 #   sudo bash worker/spark/install_spark_workers.sh --check-only         every check, change nothing, print the PASS/FAIL table
 #   sudo bash worker/spark/install_spark_workers.sh --rotate-token intel|images   ask for a new token, restart that worker
+#   sudo bash worker/spark/install_spark_workers.sh --rotate-token intel-new      MAKE a new intel token here (never shown or pasted),
+#                                                  print only its SHA-256 for Railway's INTEL_WORKER_TOKEN_SHA256, restart
 #   sudo bash worker/spark/install_spark_workers.sh --uninstall          stop + disable both workers, remove their firewall rules
 #
 # Options: --vortex-repo PATH (the owner's Vortex checkout, hidden from the workers; default: detected)
@@ -55,7 +57,7 @@ while [ $# -gt 0 ]; do
     --uninstall) MODE=uninstall; shift;;
     --images) IMAGES=1; shift;;
     --download-models) MODE=download; DL="${2:-}"; shift 2 || { echo "--download-models klein|qwen|all" >&2; exit 2; };;
-    --rotate-token) MODE=rotate; ROTATE="${2:-}"; shift 2 || { echo "--rotate-token intel|images" >&2; exit 2; };;
+    --rotate-token) MODE=rotate; ROTATE="${2:-}"; shift 2 || { echo "--rotate-token intel|intel-new|images" >&2; exit 2; };;
     --vortex-repo) VORTEX_REPO="$2"; shift 2;;
     --server) SERVER="$2"; shift 2;;
     -h|--help) sed -n '2,24p' "$0"; exit 0;;
@@ -130,10 +132,22 @@ if [ "$MODE" = rotate ]; then
   case "$ROTATE" in
     intel) ask_token "Price Chat INTEL worker token" pci_ $TOK_INTEL INTEL_WORKER_TOKEN || die token "not a pci_ token: nothing changed"
            systemctl restart pricechat-intel.service; row PASS token "intel token replaced; pricechat-intel restarted";;
+    intel-new)  # the same format as production's app.intel.channel.new_token; the token goes only into $TOK_INTEL
+      new="$(mktemp -p $ETC .tok.XXXXXX)"; chmod 0600 "$new"
+      digest="$(python3 -I -c 'import hashlib, secrets, sys
+t = "pci_" + secrets.token_urlsafe(32)
+open(sys.argv[1], "w").write("INTEL_WORKER_TOKEN=%s\n" % t)
+print(hashlib.sha256(t.encode()).hexdigest())' "$new")" || { rm -f "$new"; die token "could not make a token: nothing changed"; }
+      chown root:$U "$new"; chmod 0600 "$new"; mv -f "$new" $TOK_INTEL
+      systemctl restart pricechat-intel.service
+      row PASS token "new intel token made and stored in $TOK_INTEL (0600, never printed); pricechat-intel restarted"
+      echo
+      echo "Set this on Railway (it is only a hash, safe to copy). Until then Railway refuses the new token; once set, the old token is dead:"
+      echo "  INTEL_WORKER_TOKEN_SHA256=$digest";;
     images) ask_token "Price Chat AI worker token (Brand Manager)" pcw_ $TOK_IMAGES PRICECHAT_WORKER_TOKEN || die token "not a pcw_ token: nothing changed"
             systemctl is-enabled --quiet pricechat-images 2>/dev/null && systemctl restart pricechat-images.service
             row PASS token "images token replaced";;
-    *) echo "--rotate-token intel|images" >&2; exit 2;;
+    *) echo "--rotate-token intel|intel-new|images" >&2; exit 2;;
   esac
   table; exit 0
 fi
@@ -313,6 +327,56 @@ done
 getent group $GPU_CLIENTS >/dev/null || die gpu_broker "group $GPU_CLIENTS missing: install the Spark GPU broker first (619vortex/BRAIN docs/platform/GPU_BROKER.md)"
 usermod -aG $GPU_CLIENTS $U
 row PASS user "$U (uid $(id -u $U)) groups: $(id -nG $U)"
+# 3a2. The GPU broker maps tenant users by NAME when it starts (tenants.json "users"), so a user created after its last start is
+# refused as "unknown_uid" (seen 2026-12-18: the proxy install restarted the broker at 11:21, this user was created after it, and the
+# isolation check failed iso:gpu_broker_tenant). Ask the broker AS $U; only if it doesn't know $U, restart it once (held leases are
+# restored from its state file; every tenant's limits and owner priority come from the same tenants.json) and ask again.
+# Stdlib only (the same ping as spark/isolation_check.py _broker_tenant): it runs as $U after the privilege drop, where nothing from
+# the source tree can be imported. One line out: the tenant name, "refused:<broker error>", or "unreachable:<reason>".
+BROKER_PING_PY='import json, socket, sys
+path = sys.argv[1]
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5.0)
+        s.connect(path)
+        s.sendall(b"{\"v\": 1, \"op\": \"ping\"}\n")
+        buf = b""
+        while not buf.endswith(b"\n") and len(buf) < 65536:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+    r = json.loads(buf or b"{}")
+except (OSError, ValueError) as e:
+    print("unreachable:%s at %s (%s)" % (type(e).__name__, path, e))
+    sys.exit(0)
+if not isinstance(r, dict):
+    print("unreachable:the broker sent a non-object answer")
+elif not r.get("ok"):
+    print("refused:%s" % (r.get("error") or "no error given"))
+else:
+    print(r.get("tenant") or "unreachable:the broker answered ok without a tenant")'
+broker_tenant_of() {  # stderr is kept: if setpriv or python itself fails, its message is the answer
+  local out
+  out="$(setpriv --reuid="$(id -u $U)" --regid="$(id -g $U)" --groups="$(getent group $GPU_CLIENTS | cut -d: -f3)" \
+         env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c "$BROKER_PING_PY" "$BROKER_SOCK" 2>&1)" || true
+  out="$(printf '%s' "$out" | tail -n 1)"
+  echo "${out:-unreachable:no answer from the ping as $U}"
+}
+bt="$(broker_tenant_of)"
+if [ "$bt" = refused:unknown_uid ]; then
+  row INFO gpu_broker_uid "the broker started before $U existed: restarting it once so it maps uid $(id -u $U) to tenant pricechat"
+  systemctl restart vortex-gpu-broker.service
+  for _ in $(seq 1 30); do [ -S $BROKER_SOCK ] && break; sleep 1; done
+  bt="$(broker_tenant_of)"
+fi
+case "$bt" in
+  pricechat) ;;
+  refused:*) die gpu_broker_tenant "the GPU broker refused uid $(id -u $U) (${bt#refused:}), expected tenant pricechat (check /etc/vortex-gpu/tenants.json)";;
+  unreachable:*) die gpu_broker_tenant "could not ask the GPU broker as $U: ${bt#unreachable:}";;
+  *) die gpu_broker_tenant "the GPU broker maps uid $(id -u $U) to tenant '$bt', expected pricechat (check /etc/vortex-gpu/tenants.json)";;
+esac
+row PASS gpu_broker_tenant "the broker maps $U (uid $(id -u $U)) to tenant pricechat"
 install -d -o $U -g $U -m 0750 $STATE $HF $STATE/cache
 install -d -o root -g $U -m 0750 $ETC
 install -d -o root -g root -m 0755 $OPT
