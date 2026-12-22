@@ -162,7 +162,7 @@ def test_tokens_hyperliquid_doesnt_list_and_where_they_are_missing(md: FakeMD, e
     assert kas.headline == "$KASUSDT | Bybit Spot" and kas.alternatives == []
     with pytest.raises(venues.NotFound) as e:
         venues.resolve(parse_symbol("$NOPE"), md, venues.client())
-    assert "Binance: blocks requests from this server's region" in str(e.value) and "No DEX pool either" in str(e.value)  # DEXes tried too
+    assert "Binance: blocks requests from this server's region" in str(e.value) and "no DEX pool" in str(e.value)  # DEXes tried too
     with pytest.raises(venues.NotFound, match="isn't a Hyperliquid perpetual"):
         venues.resolve(tickers.with_qualifiers(parse_symbol("KAS"), {"venue": "hyperliquid"}), md, venues.client())
 
@@ -378,8 +378,8 @@ def test_a_contract_geckoterminal_doesnt_know_is_found_on_dexscreener(md: FakeMD
 def test_a_ticker_no_exchange_lists_falls_through_to_the_dexes(md: FakeMD, ex: FakeExchanges) -> None:
     x = venues.resolve(parse_symbol("$NEWT"), md, venues.client())
     assert x.venue == "dex" and x.base == "NEWT" and x.network == "base"
-    with pytest.raises(venues.Ambiguous):  # two different tokens called PEPE on DEXes: the member gets the contracts, never a guess
-        venues.resolve(parse_symbol("PEPEUSDT"), md, venues.client())
+    # two different tokens called PEPE on DEXes: P0 2026-12-22, the one that clearly owns the ticker (387x deeper), never a list of contracts
+    assert venues.resolve(parse_symbol("PEPEUSDT"), md, venues.client()).token_address == PEPE_A
     with pytest.raises(venues.NotFound, match="or a DEX"):
         venues.resolve(parse_symbol("$ZZQQX"), md, venues.client())
     assert venues.resolve(parse_symbol("$KAS"), md, venues.client()).venue == "bybit"  # an exchange lists it: never the DEX

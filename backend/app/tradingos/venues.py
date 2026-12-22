@@ -36,6 +36,11 @@ BYBIT_TF = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h": "2
 OKX_TF = {"1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1h": "1H", "4h": "4H", "1d": "1Dutc", "1w": "1Wutc"}
 GECKO_TF = {"1m": ("minute", 1), "5m": ("minute", 5), "15m": ("minute", 15), "1h": ("hour", 1), "4h": ("hour", 4), "1d": ("day", 1)}
 DEX_MIN_LIQUIDITY = 10_000  # USD: pools below this are dust (and often copycat tokens); never offered
+# P0 2026-12-22 ("FC ANT 4h" got seven unrelated DEX tokens): a plain ticker means an asset people actually trade.
+CEX_MIN_VOLUME = 50_000  # USD 24h: an exchange pair below this is inactive (a delisted coin's frozen pair, e.g. Binance ANTUSDT: $32)
+DEX_TICKER_MIN_LIQUIDITY = 250_000  # USD: a DEX token picked by ticker alone (no address, no DEX word) must be this deep...
+DEX_TICKER_MIN_VOLUME = 100_000  # USD 24h: ...and this active...
+DEX_TICKER_DOMINANCE = 10.0  # ...and at least 10x deeper than any other token with that ticker; otherwise the member is asked
 DEXSCREENER = "https://api.dexscreener.com/latest/dex"  # second DEX source (public, no key)
 DS_CHAIN = {"ethereum": "eth", "bsc": "bsc", "solana": "solana", "base": "base", "arbitrum": "arbitrum", "polygon": "polygon_pos",
             "avalanche": "avax", "ton": "ton", "optimism": "optimism", "sui": "sui-network", "tron": "tron", "hyperevm": "hyperevm"}  # -> GeckoTerminal id
@@ -55,6 +60,10 @@ def client() -> Venues:
 
 class NotFound(Exception):
     """No market matches (the message says where Price Chat looked)."""
+
+
+class Unclear(NotFound):
+    """A plain ticker with no active, verified market: one short question with recognisable names instead of a list of contracts."""
 
 
 class Ambiguous(Exception):
@@ -92,6 +101,8 @@ class Listing:
         """Where the data comes from, exactly: 'Binance Spot', 'Hyperliquid Perpetual', 'Uniswap V3 · Ethereum'."""
         if self.venue == "dex":
             return f"{dex_name(self.dex)} · {NETWORK.get(self.network or '', (self.network or '').title())}"
+        if self.venue == "hyperliquid" and self.symbol.lower().startswith("xyz:"):
+            return "trade.xyz Perpetual (Hyperliquid)"
         return f"{NAME[self.venue]} {KIND[self.kind]}"
 
     @property
@@ -160,12 +171,44 @@ def exchange_listing(vs: Venues, venue: str, kind: str, base: str, quote: str) -
     return None
 
 
-def hl_listing(md: MarketData, base: str) -> Listing | None:
+# What members call trade.xyz markets (stocks, indices, commodities, FX, pre-IPO) -> the trade.xyz ticker. Only names whose
+# market is certain: "nasdaq" is left out on purpose (xyz:XYZ100 is trade.xyz's own index, not the Nasdaq-100).
+XYZ_NAMES = {"TESLA": "TSLA", "NVIDIA": "NVDA", "APPLE": "AAPL", "GOOGLE": "GOOGL", "GOOG": "GOOGL", "ALPHABET": "GOOGL",
+             "AMAZON": "AMZN", "MICROSOFT": "MSFT", "FACEBOOK": "META", "NETFLIX": "NFLX", "INTEL": "INTC", "MICRON": "MU",
+             "PALANTIR": "PLTR", "COINBASE": "COIN", "ROBINHOOD": "HOOD", "MICROSTRATEGY": "MSTR", "STRATEGY": "MSTR",
+             "BROADCOM": "AVGO", "ORACLE": "ORCL", "ALIBABA": "BABA", "ANTHROPIC": "ANT", "SPACEX": "SPCX", "SPX": "SP500",
+             "SPY": "SP500", "S&P": "SP500", "S&P500": "SP500", "OIL": "CL", "WTI": "CL", "CRUDE": "CL", "BRENT": "BRENTOIL",
+             "SILVER": "SILVER", "XAG": "SILVER", "NATGAS": "NATGAS", "EURO": "EUR", "EURUSD": "EUR", "NIKKEI": "JP225"}
+
+
+def _xyz_market(md: MarketData, base: str) -> Any:
+    """The trade.xyz perpetual for a ticker or a name we know, when it actually trades; None otherwise (or when unreadable)."""
+    reader = getattr(md, "xyz_markets", None)
+    if reader is None:
+        return None
+    try:
+        _, xs = reader()
+    except Exception:  # noqa: BLE001 - trade.xyz is an extra source: unreadable (or a stand-in without it) means "not there"
+        return None
+    b = base.upper()
+    m = xs.get(f"XYZ:{b}") or xs.get(f"XYZ:{XYZ_NAMES.get(b, b)}")
+    return m if m is not None and (m.day_volume or 0) >= CEX_MIN_VOLUME else None
+
+
+def hl_listing(md: MarketData, base: str, active: bool = False) -> Listing | None:
+    """The Hyperliquid perpetual (main, else trade.xyz). active: a main perpetual must also trade (a plain ticker; 38 of them were
+    under $50k a day on 2026-12-22, e.g. DYDX and ORDI, which trade on the exchanges)."""
     _, raw = md.markets()
     ms = {k.upper(): v for k, v in raw.items()}
     m = ms.get(base.upper()) or (ms.get(f"K{base.upper()}") if not base.upper().startswith("K") else None)  # kPEPE = 1000 PEPE
+    if m is not None and active and (m.day_volume or 0) < CEX_MIN_VOLUME:
+        m = None
     if m is None:
-        return None
+        x = _xyz_market(md, base)  # P0 2026-12-22: "FC ANT 4h" meant trade.xyz's ANT, its most traded market
+        if x is None:
+            return None
+        return Listing(venue="hyperliquid", kind="perp", base=x.coin.split(":", 1)[1], quote="USD", symbol=x.coin, price=x.mark,
+                       change_24h=x.change_24h, volume_24h=x.day_volume)
     return Listing(venue="hyperliquid", kind="perp", base=m.coin, quote="USD", symbol=m.coin, price=m.mark, change_24h=m.change_24h,
                    volume_24h=m.day_volume)
 
@@ -241,7 +284,7 @@ def _dex_pools(vs: Venues, sym: Symbol, source: str) -> list[Listing]:
     return [x for x in (_ds_pair(p) for p in (body or {}).get("pairs") or []) if x is not None]
 
 
-def dex_resolve(vs: Venues, sym: Symbol) -> Listing:
+def dex_resolve(vs: Venues, sym: Symbol, strict: bool = False) -> Listing:
     """The DEX pool of a token: GeckoTerminal first, DexScreener when GeckoTerminal has no pool with enough liquidity (more
     chains and newer tokens). By contract address, or by ticker when exactly one token uses it."""
     pools: list[Listing] = []
@@ -273,6 +316,14 @@ def dex_resolve(vs: Venues, sym: Symbol) -> Listing:
         by_token.setdefault(f"{p.network}:{(p.token_address or '').lower()}", []).append(p)
     best = [max(ps, key=lambda p: p.liquidity or 0) for ps in by_token.values()]
     best.sort(key=lambda p: -(p.liquidity or 0))
+    if strict:  # a plain ticker: only a deep, active token that clearly owns it; never a pick between look-alikes
+        top = best[0]
+        rival = (best[1].liquidity or 0) if len(best) > 1 else 0
+        if not ((top.liquidity or 0) >= DEX_TICKER_MIN_LIQUIDITY and (top.volume_24h or 0) >= DEX_TICKER_MIN_VOLUME
+                and (not rival or (top.liquidity or 0) >= DEX_TICKER_DOMINANCE * rival)):
+            raise NotFound(f"{len(best)} small DEX token{'s use' if len(best) > 1 else ' uses'} the ticker {cashtag(sym.base)}, none of them deep and "
+                           "active enough to be the asset you mean.")
+        return top
     if len(best) > 1:
         raise Ambiguous(f"{len(best)} different tokens use the ticker {cashtag(sym.base)} on DEXes. Pick one by its contract address:", best[:4])
     return best[0]
@@ -294,9 +345,15 @@ def resolve(sym: Symbol, md: MarketData, vs: Venues) -> Listing:
         return hit
     if sym.venue is None and sym.kind in (None, "perp") and sym.quote in (None, "USD"):
         try:
-            hit = hl_listing(md, sym.base)
+            hit = hl_listing(md, sym.base, active=True)
         except MarketError:
             hit = None  # Hyperliquid unreachable: the exchanges can still answer
+        if hit is not None and not hit.symbol.lower().startswith("xyz:"):
+            other = _xyz_market(md, sym.base)
+            if other is not None:  # "SPX": the SPX6900 coin or the S&P 500 (both trade): ask, with both names
+                xt = other.coin.split(":", 1)[1]
+                raise Unclear(f"{cashtag(sym.base)}: the {cashtag(hit.base)} coin or trade.xyz's {cashtag(xt)}? Send "
+                              f"fc {hit.base} hl for the coin, or fc {xt} for trade.xyz.")
         if hit is not None:
             return hit
         if sym.quote == "USD":
@@ -305,12 +362,21 @@ def resolve(sym: Symbol, md: MarketData, vs: Venues) -> Listing:
     venues = (sym.venue,) if sym.venue else EXCHANGES
     kinds = (sym.kind,) if sym.kind else ("spot", "perp")
     found, errors = _exchange_scan(vs, sym.base, quote, venues, kinds)
+    inactive = [] if sym.venue else [x for x in found if (x.volume_24h or 0) < CEX_MIN_VOLUME]
+    found = [x for x in found if x not in inactive]
     if not found:
-        if not sym.venue and sym.kind != "perp":  # no exchange lists it and none was named: its DEX pool (Ambiguous lists the contracts)
+        if not sym.venue and sym.kind != "perp":  # no active exchange market and none was named: a DEX token only if it clearly owns the ticker
             try:
-                return dex_resolve(vs, sym)
-            except NotFound:
+                return dex_resolve(vs, sym, strict=True)
+            except Ambiguous:
                 pass
+            except NotFound as e:
+                fixed = name_fix(sym.base)
+                if fixed:  # "bitcon", "etherium", "solanna": a misspelt name we know, once nothing real answered to it
+                    from dataclasses import replace as _replace
+
+                    return resolve(_replace(sym, base=fixed), md, vs)
+                raise Unclear(clarify(sym.base, md, inactive, str(e), errors)) from e
         looked = " / ".join(NAME[v] for v in venues) + f" ({' and '.join(KIND[k].lower() for k in kinds)}, quote {quote})"
         extra = "".join(f"\n· {v}: {e}" for v, e in errors.items())
         hint = "" if sym.venue else f"\nNo DEX pool either. A token's contract address finds it on any chain."
@@ -323,6 +389,60 @@ def resolve(sym: Symbol, md: MarketData, vs: Venues) -> Listing:
     best = max(pick_from, key=lambda x: x.volume_24h or 0)
     best.alternatives = [x.label for x in sorted(found, key=lambda x: -(x.volume_24h or 0)) if x is not best][:3]
     return best
+
+
+def name_fix(base: str) -> str | None:
+    """A misspelt coin name (BITCON, ETHERIUM) -> its ticker, when exactly one name we know is that close; else None."""
+    import difflib
+
+    from app.tradingos.tickers import NAMES
+
+    names = {**{k: v for k, v in XYZ_NAMES.items() if k.isalnum()}, **NAMES}
+    b = base.upper()
+    if len(b) < 5 or b in names.values():
+        return None
+    hits = difflib.get_close_matches(b, list(names), n=2, cutoff=0.8)
+    if len(hits) == 1 or (len(hits) == 2 and names[hits[0]] == names[hits[1]]):
+        return names[hits[0]]
+    return None
+
+
+def _known_coins(md: MarketData) -> list[str]:
+    try:
+        out = [m.coin.upper() for m in md.markets()[1].values() if (m.day_volume or 0) >= CEX_MIN_VOLUME]
+    except Exception:  # noqa: BLE001 - suggestions are a courtesy; Hyperliquid unreachable means fewer of them
+        out = []
+    try:
+        out += [m.coin.split(":", 1)[1].upper() for m in md.xyz_markets()[1].values() if (m.day_volume or 0) >= CEX_MIN_VOLUME]
+    except Exception:  # noqa: BLE001 - as above
+        pass
+    return out
+
+
+def suggestions(base: str, md: MarketData, limit: int = 3) -> list[str]:
+    """Recognisable markets a member may have meant: names we know and active Hyperliquid coins that look like what they typed."""
+    import difflib
+
+    from app.tradingos.tickers import NAMES
+
+    b = base.upper()
+    pool = list(dict.fromkeys([*NAMES.values(), *_known_coins(md)]))
+    starts = [c for c in pool if c != b and (c.startswith(b) or b.startswith(c)) and len(c) >= 2]
+    close = difflib.get_close_matches(b, pool, n=limit + 3, cutoff=0.5 if len(b) <= 4 else 0.6)
+    names = difflib.get_close_matches(b, list(NAMES), n=2, cutoff=0.75)
+    out = [x for x in dict.fromkeys([*(NAMES[n] for n in names), *close, *starts]) if x != b]
+    return out[:limit]
+
+
+def clarify(base: str, md: MarketData, inactive: list[Listing], dex_note: str, errors: dict[str, str] | None = None) -> str:
+    """One short question instead of a list of contracts."""
+    tag = cashtag(base)
+    why = (f"{tag} isn't actively traded on Hyperliquid, Binance, Bybit or OKX" +
+           (f" (its {' and '.join(x.label for x in inactive[:2])} market{'s are' if len(inactive[:2]) > 1 else ' is'} inactive)" if inactive else "") + ", and " + dex_note[0].lower() + dex_note[1:])
+    alt = suggestions(base, md)
+    ask = f" Did you mean {', '.join(cashtag(a) for a in alt[:-1])}{' or ' if len(alt) > 1 else ''}{cashtag(alt[-1])}?" if alt else ""
+    unread = "".join(f"\n· {v}: {e}" for v, e in (errors or {}).items())  # an exchange we couldn't read may list it
+    return why + ask + " For a DEX token, send its contract address." + unread
 
 
 def scan(sym: Symbol, md: MarketData, vs: Venues) -> tuple[list[Listing], dict[str, str]]:
@@ -417,4 +537,4 @@ def ambiguity_text(e: Ambiguous) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["Ambiguous", "Listing", "NotFound", "ambiguity_text", "candles", "resolve", "scan", "short_address"]
+__all__ = ["Ambiguous", "Listing", "NotFound", "Unclear", "ambiguity_text", "candles", "clarify", "resolve", "scan", "short_address", "suggestions"]

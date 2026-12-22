@@ -171,13 +171,43 @@ def coin_name(word: str) -> str:
     return NAMES.get(w, w)
 
 
+FC_WORDS = {"fc", "forecast", "fcst", "forcast", "forecst"}  # P0 2026-12-22: "forecast btc", "btc fc 4h", misspelt "forcast"
+FC_FILLER = {"for", "on", "in", "the", "of", "chart", "please", "pls", "plz", "tf", "timeframe", "me", "a", "pls."}
+_TF_UNITS = {"m", "min", "mins", "minute", "minutes", "h", "hr", "hrs", "hour", "hours", "d", "day", "days", "w", "wk", "week", "weeks"}
+
+
+def _fc_words(text: str, chartcmd: Any, tickers: Any) -> list[str]:
+    """The words of a possible fc request, normalised: "forecast"/"fcst" -> "fc", "<coin> fc ..." -> "fc <coin> ...", filler words
+    ("for", "on", "chart", "please") dropped and "4 hours" joined into "4hours". Anything that isn't an fc request comes back as typed."""
+    words = text.strip().split()
+    if not words:
+        return words
+    low = [w.lower().strip(",.!?") for w in words]
+    if low[0] in FC_WORDS:
+        rest = words[1:]
+    elif len(words) >= 2 and low[1] in FC_WORDS and tickers.parse_symbol(words[0]) is not None:
+        rest = [words[0], *words[2:]]
+    else:
+        return words
+    out: list[str] = []
+    for w in rest:
+        lw = w.lower().strip(",.!?")
+        if lw in FC_FILLER:
+            continue
+        if out and out[-1].isdigit() and lw in _TF_UNITS:
+            out[-1] = out[-1] + lw
+            continue
+        out.append(w.strip(",!?"))
+    return ["fc", *out]
+
+
 def fc_command(text: str) -> str | None:
     """'TA BTC' -> '/ta BTC'. 'SUI indicator' / 'sui rsi 1h' -> '/indicator ...' (just those words, so chat isn't caught). 'fc gold', 'FC bitcoin',
     'Fc $SOL 4h', 'fc $BTCUSDT 15m rsi' (another price bot's habit) -> '/fc ...', only when every word after the market is a
     timeframe, chart option or exchange word, so ordinary chat starting with "fc" is left alone. None for anything else."""
     from app.tradingos import chartcmd, tickers
 
-    words = text.strip().split()
+    words = _fc_words(text, chartcmd, tickers)
     if (2 <= len(words) <= 3 and words[1].lower() in INDICATOR_WORDS and tickers.parse_symbol(words[0]) is not None
             and (len(words) == 2 or chartcmd._timeframe(words[2].lower()))):
         return "/indicator " + " ".join([words[0].lstrip("$"), *words[2:]])
