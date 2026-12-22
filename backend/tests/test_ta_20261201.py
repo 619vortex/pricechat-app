@@ -73,10 +73,12 @@ def test_caption_is_simple_text_without_trade_words_and_one_emoji() -> None:
     for c in (zigzag(), zigzag(drift=-0.3, base=200.0), zigzag(drift=0.0)):
         cap = ta.caption(L(), ta.analyze(c, "4h", 1.5))
         text = visible(cap)
-        assert len(EMOJI.findall(text)) == 1, text
+        assert len(EMOJI.findall(text)) <= 2, text  # the title and the read's colour
         assert not TRADE_WORDS.search(text), TRADE_WORDS.search(text)
-        assert "4H technical analysis" in text and "Support" in text and "Summary:" in text
-        assert len(cap) <= 900  # fits a photo caption with the footer
+        # owner, 2026-12-22: "a very basic text, support, resistance, and opinion ... no bullshit texts"
+        assert "Support" in text and "Resistance" in text and re.search(r"(Looks|Leans) (bullish|bearish)|Mixed, no clear side", text)
+        assert not re.search(r"Momentum|Structure|Trendlines|Volume|Summary", text)
+        assert len(cap.splitlines()) <= 7 and len(cap) <= 420
 
 
 def test_chart_renders_a_png_with_and_without_a_forming_candle() -> None:
