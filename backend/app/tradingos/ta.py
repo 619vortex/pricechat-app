@@ -289,35 +289,57 @@ def line_state(t: TA, ln: Trendline) -> str:
     return "being tested" if abs(t.price - ln.at(t.last)) <= 0.3 * (t.atr or 0) else "holding"
 
 
+BULL_PATTERNS = {"bullish engulfing", "hammer", "morning star", "three white soldiers", "piercing line", "bullish harami"}
+BEAR_PATTERNS = {"bearish engulfing", "shooting star", "evening star", "three black crows", "dark cloud cover", "bearish harami"}
+
+
+def verdict(t: TA, tl: dict[str, Any] | None = None) -> tuple[str, list[str]]:
+    """(the read, its reasons in a few words). One point per indicator, two for the trend:
+    trend (price against its EMAs), RSI, MACD against its signal, who is stronger (ADX's +DI/-DI, only when ADX >= 20), the last candle.
+    4+ looks bullish, 2-3 leans bullish, -1..1 mixed, and the same below zero."""
+    score, why = 0, []
+    if t.trend == "up":
+        score, why = score + 2, why + ["uptrend"]
+    elif t.trend == "down":
+        score, why = score - 2, why + ["downtrend"]
+    if t.rsi is not None:
+        if t.rsi >= 70:
+            why.append(f"RSI {t.rsi:.0f}, overheated")
+        elif t.rsi <= 30:
+            why.append(f"RSI {t.rsi:.0f}, oversold")
+        if t.rsi >= 55:
+            score += 1
+        elif t.rsi <= 45:
+            score -= 1
+    if t.macd:
+        score += 1 if t.macd[2] > 0 else -1
+    if tl and tl.get("adx") is not None and tl["adx"] >= 20:
+        buyers = tl["plus_di"] > tl["minus_di"]
+        score += 1 if buyers else -1
+        why.append("buyers stronger" if buyers else "sellers stronger")
+    for pat in (tl or {}).get("patterns") or []:
+        if pat in BULL_PATTERNS:
+            score, why = score + 1, why + [pat]
+        elif pat in BEAR_PATTERNS:
+            score, why = score - 1, why + [pat]
+    word = ("🟢 Looks bullish" if score >= 4 else "🟢 Leans bullish" if score >= 2 else "🔴 Looks bearish" if score <= -4
+            else "🔴 Leans bearish" if score <= -2 else "⚪ Mixed, no clear side")
+    return word, why[:3]
+
+
 def caption(listing: Any, t: TA, tl: dict[str, Any] | None = None) -> str:
-    """Telegram HTML, about 9 short lines, one emoji (the title)."""
+    """Telegram HTML, five short lines (owner, 2026-12-22: "a very basic text, support, resistance and an opinion ... no bullshit"):
+    the price, the read with its reasons, resistance, support."""
     from app.tradingos.bot import esc
     from app.tradingos.readout import tf_label
 
     chg = f" · {t.change_24h:+.1f}% 24h" if t.change_24h is not None else ""
-    trend = {"up": "Uptrend", "down": "Downtrend"}.get(t.trend, "Sideways")
-    lines = [f"📊 <b>{esc(listing.tag)}</b> · {tf_label(t.tf)} technical analysis",
-             f"<b>{p(t.price)}</b>{chg}",
-             "",
-             f"<b>Trend:</b> {trend}, price {ema_words(t)}.",
-             f"<b>Structure:</b> {t.structure}."]
-    lines.append("<b>Resistance:</b> " + (" · ".join(p(lv.price) for lv in t.resistances) if t.resistances else
-                                          "none above in view (price at the top of its range)"))
-    lines.append("<b>Support:</b> " + (" · ".join(p(lv.price) for lv in t.supports) if t.supports else
-                                       "none below in view (price at the bottom of its range)"))
-    if t.lines:
-        lines.append("<b>Trendlines:</b> " + " · ".join(f"{'rising support' if ln.support else 'falling resistance'} near "
-                                                         f"{p(ln.at(t.last))} ({line_state(t, ln)})" for ln in t.lines))
-    lines.append(f"<b>Momentum:</b> {rsi_words(t.rsi)}, {macd_words(t.macd, t.macd_prev)}.")
-    lines.append(f"<b>Volume:</b> {volume_words(t.volume_ratio)}.")
-    if tl:  # TA-Lib (talib_read.py, owner 2026-12-22)
-        from app.tradingos import talib_read
-
-        lines.append(f"<b>Trend strength:</b> {esc(talib_read.strength_words(tl))}.")
-        if tl.get("patterns"):
-            lines.append(f"<b>Candles:</b> {esc(talib_read.pattern_words(tl))}.")
-    lines += ["", f"<b>Summary:</b> {esc(t.summary)}",
-              f"<i>{esc(listing.label)} · {datetime.now(timezone.utc):%H:%M} UTC · not financial advice</i>"]
+    word, why = verdict(t, tl)
+    lines = [f"📊 <b>{esc(listing.tag)}</b> · {tf_label(t.tf)} technical analysis", f"<b>{p(t.price)}</b>{chg}", "",
+             f"<b>{word}</b>" + (f": {esc(', '.join(why))}" if why else ""),
+             "<b>Resistance:</b> " + (" · ".join(p(lv.price) for lv in t.resistances[:2]) if t.resistances else "none above in view"),
+             "<b>Support:</b> " + (" · ".join(p(lv.price) for lv in t.supports[:2]) if t.supports else "none below in view"),
+             f"<i>{esc(listing.label)} · {datetime.now(timezone.utc):%H:%M} UTC · not financial advice</i>"]
     return "\n".join(lines)
 
 

@@ -102,14 +102,21 @@ def test_too_few_candles_or_no_talib_means_no_lines(monkeypatch):
     assert talib_read.read(candles(walk(120))) is None
 
 
-def test_ta_caption_gains_the_lines_only_when_there_is_a_reading():
+def test_ta_read_uses_talib_strength_and_candles():
     from app.tradingos import ta
 
     t = ta.analyze(candles(walk(300)), "4h", 1.0)
+    t.trend, t.rsi, t.macd = "up", 62.0, (1.0, 0.5, 0.5)
+    word, why = ta.verdict(t, {"adx": 31.0, "plus_di": 25.0, "minus_di": 12.0, "patterns": ["hammer"]})
+    assert word == "🟢 Looks bullish" and why == ["uptrend", "buyers stronger", "hammer"]
+    t.trend, t.rsi, t.macd = "down", 38.0, (-1.0, -0.5, -0.5)
+    word, why = ta.verdict(t, {"adx": 12.0, "plus_di": 25.0, "minus_di": 12.0, "patterns": ["bearish engulfing"]})
+    assert word == "🔴 Looks bearish" and why == ["downtrend", "bearish engulfing"]  # ADX under 20: nobody is "stronger"
+    t.trend, t.rsi, t.macd = "sideways", 50.0, (1.0, 0.5, 0.5)
+    assert ta.verdict(t, None)[0] == "⚪ Mixed, no clear side"
     listing = SimpleNamespace(tag="$BTCUSD", label="Hyperliquid Perpetual")
-    assert "Trend strength" not in ta.caption(listing, t)
-    cap = ta.caption(listing, t, {"adx": 31.0, "plus_di": 25.0, "minus_di": 12.0, "patterns": ["hammer"]})
-    assert "<b>Trend strength:</b> ADX 31, a strong trend, buyers ahead" in cap and "<b>Candles:</b> hammer on the last closed candle." in cap
+    cap = ta.caption(listing, t)
+    assert "Mixed, no clear side" in cap and "Support" in cap and "Resistance" in cap
 
 
 # --- SEC EDGAR -------------------------------------------------------------------------------------------------------------------------
