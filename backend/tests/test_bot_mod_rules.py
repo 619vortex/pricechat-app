@@ -25,6 +25,13 @@ GROUP = -100111
 ADMIN, MEMBER = 501, 777
 
 
+@pytest.fixture(autouse=True)
+def _link_check_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner allowed links and forwards on 2026-12-22 (moderation.LINKS_ALLOWED). These tests keep the link check, switched back
+    on, working for the day it's wanted again; tests/test_tg_rules.py checks that members' links and forwards now stay."""
+    monkeypatch.setattr(moderation, "LINKS_ALLOWED", False)
+
+
 class QaTelegram(FakeTelegram):
     """FakeTelegram that answers every write with ok, and records sent texts."""
 

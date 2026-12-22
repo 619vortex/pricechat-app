@@ -19,6 +19,7 @@ Enforcement:
     "Delete messages" right; without it, it says so instead of failing silently.
   · since 2026-11-10 (NO_MUTES) the ladder above is off: a rule-breaking message is deleted and a warning recorded, never a mute
     or a ban. /unmute then lifts nothing (there's nothing to lift) and "/unmute reset" clears the warnings.
+  · since 2026-12-22 (LINKS_ALLOWED) members may post links and forward messages: the automatic link check is off.
 """
 
 from __future__ import annotations
@@ -43,11 +44,14 @@ RULES_TEXT = ("📜 <b>Price Chat group rules</b>\n\n"
               "2. No sexual, porn or disturbing images\n"
               "3. No political discussion, harassment or abuse\n"
               f"4. Messages that break the rules are removed. For disputes, contact {DISPUTE}\n"
-              "5. No links or scams. English only")
+              "5. No scams. English only")
 RULE_NAMES = {1: "advertising without admin permission", 2: "sexual, porn or disturbing images", 3: "politics, harassment or abuse",
-              4: "the group rules", 5: "links, scams or a language other than English"}
+              4: "the group rules", 5: "scams or a language other than English"}
 LADDER: tuple[timedelta | None, ...] = (timedelta(hours=12), timedelta(hours=24), None)  # None: for good
 COMMANDS = ("/warn", "/unmute", "/strikes")
+# owner, 2026-12-22: "allow members of the chat to post links and forward messages, the bot restricts them". Links (and the
+# forwards that carry them) stay up; scams are an admin's call (/warn 5). False turns the automatic link check back on.
+LINKS_ALLOWED = True
 NEEDS_RIGHTS = "I need to be a group admin with the \"Delete messages\" right to enforce the rules."
 
 _LINK = re.compile(r"(?i)(?:https?://|www\.)\S+|\b(?:t\.me|telegram\.me|telegram\.dog)/\S+"

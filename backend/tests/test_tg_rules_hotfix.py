@@ -49,7 +49,9 @@ def test_posting_as_your_own_channel_is_not_an_anonymous_admin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_channel_sender_cant_warn_and_a_link_sent_as_a_channel_is_deleted_without_a_strike(db: Session, fake_telegram: Any) -> None:
+async def test_a_channel_sender_cant_warn_and_a_link_sent_as_a_channel_is_deleted_without_a_strike(db: Session, fake_telegram: Any,
+                                                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mod, "LINKS_ALLOWED", False)  # the link check, switched back on (owner turned it off 2026-12-22)
     from app.telegram.ingestion import TelegramIngestor
     from app.telegram.state import TelegramRuntime
 

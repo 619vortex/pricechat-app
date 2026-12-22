@@ -56,7 +56,7 @@ def test_the_rules_say_what_the_owner_wrote() -> None:
     t = mod.RULES_TEXT
     for part in ("advertisements or promotions without admin permission", "sexual, porn or disturbing images",
                  "political discussion, harassment or abuse", "Messages that break the rules are removed", "@jacktheblack",
-                 "No links or scams. English only"):
+                 "No scams. English only"):
         assert part in t, part
 
 
@@ -152,7 +152,9 @@ def test_replies_carry_who_wrote_the_original() -> None:
 
 # ---------------------------------------------------------------- end to end through the real message handling
 @pytest.mark.asyncio
-async def test_a_link_in_an_allow_listed_group_is_deleted_not_stored_and_its_author_muted(db: Session, fake_telegram: Any) -> None:
+async def test_a_link_in_an_allow_listed_group_is_deleted_not_stored_and_its_author_muted(db: Session, fake_telegram: Any,
+                                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mod, "LINKS_ALLOWED", False)  # the link check, switched back on (owner turned it off 2026-12-22)
     from app.models.telegram import TelegramMessage
     from app.telegram.ingestion import TelegramIngestor
     from app.telegram.state import TelegramRuntime
@@ -176,3 +178,27 @@ async def test_a_link_in_an_allow_listed_group_is_deleted_not_stored_and_its_aut
     assert len(mutes) == 1 and mutes[0]["user_id"] == 8 and mutes[0]["permissions"]["can_send_messages"] is False
     assert any(m == "sendMessage" and "muted for 12 hours" in b.get("text", "") for m, b in calls)
     assert not any(m == "restrictChatMember" and b.get("chat_id") == -100222 for m, b in calls)
+
+
+@pytest.mark.asyncio
+async def test_members_may_post_links_and_forward_messages(db: Session, fake_telegram: Any) -> None:
+    """Owner, 2026-12-22: "allow members of the chat to post links and forward messages, the bot restricts them"."""
+    from app.models.telegram import TelegramMessage
+    from app.telegram.ingestion import TelegramIngestor
+    from app.telegram.state import TelegramRuntime
+
+    from tests.test_telegram import _client, _source
+
+    assert mod.LINKS_ALLOWED is True
+    _source(db, -100111)
+    fake_telegram.message(-100111, "good read https://www.coindesk.com/markets", user_id=8, name="Member")
+    fake_telegram.updates.append({"update_id": 950, "message": {
+        "message_id": 951, "date": 1_790_000_000, "chat": {"id": -100111, "type": "supergroup"},
+        "from": {"id": 9, "is_bot": False, "first_name": "Fwd"},
+        "forward_origin": {"type": "channel", "chat": {"id": -100888, "type": "channel", "title": "Some News"}, "message_id": 4, "date": 1_789_999_000},
+        "text": "BTC ETF inflows hit a record", "entities": [{"type": "text_link", "offset": 0, "length": 3, "url": "https://example.org/etf"}]}})
+    await TelegramIngestor(db, _client(fake_telegram), TelegramRuntime(configured=True)).sync()
+    assert not any(m in ("deleteMessage", "restrictChatMember") for m, _ in fake_telegram.calls)
+    texts = set(db.scalars(select(TelegramMessage.text)))
+    assert any("coindesk.com" in t for t in texts) and "BTC ETF inflows hit a record" in texts
+    assert not db.scalars(select(TgStrike)).all()
