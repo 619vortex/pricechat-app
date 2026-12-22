@@ -740,6 +740,10 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
             elif vpn_tg.open_for(db, user_id):
                 await vpn_tg.open_dashboard(db, raw, chat_id, user_id, src)
                 return
+    if cmd == "/start" and not group and len(parts) > 1 and (sym := start_ticker(parts[1])):
+        # a news post's "🔎 $CRCL in the bot" button (t.me/<bot>?start=tk_CRCL, owner 2026-12-22: engagement): the ticker's own menu
+        if await _ticker_menu(client, chat_id, "/" + sym, group, reply_to, db, user_id):
+            return
     if cmd not in PUBLIC | PRIVATE and len(parts) == 1 and await _ticker_menu(client, chat_id, parts[0], group, reply_to, db, user_id):
         return
     if cmd not in PUBLIC | PRIVATE:
@@ -1358,6 +1362,13 @@ TICKER_PREFIX = "tk:"  # tk:<action>:<SYMBOL>
 TICKER_ACTIONS = {"p": ("💲 Price", "/price"), "c": ("📈 Chart", "/fc"), "t": ("📊 TA", "/ta"), "s": ("🎯 Signal", "/signal"),
                   "f": ("📄 Filings", "/filings"), "i": ("🕵️ Insiders", "/insider"), "d": ("🧪 Deep Dive", "/cool")}
 TICKER_RX = r"[A-Za-z][A-Za-z0-9]{0,9}"
+START_TICKER = "tk_"  # /start tk_CRCL: a channel post's button opens that ticker's menu
+
+
+def start_ticker(payload: str) -> str | None:
+    """The ticker in a /start payload "tk_CRCL", or None for any other payload (vpn, services, welcome, ad_...)."""
+    p = (payload or "").strip()
+    return p[len(START_TICKER):].upper() if p.startswith(START_TICKER) and re.fullmatch(TICKER_RX, p[len(START_TICKER):]) else None
 # other group bots' everyday commands: never read as a ticker in a group (BAN, ID and the like are real coins or stocks too)
 NOT_TICKERS = {"ban", "unban", "warn", "unwarn", "mute", "unmute", "kick", "id", "info", "admin", "admins", "report", "settings", "rank",
                "top", "gm", "gn", "me", "ping", "mod", "filter", "filters", "notes", "lock", "unlock", "purge", "del", "pin", "unpin",

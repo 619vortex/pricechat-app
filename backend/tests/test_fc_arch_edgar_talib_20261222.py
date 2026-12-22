@@ -346,3 +346,12 @@ def test_a_company_name_finds_its_ticker_and_the_owner_sees_the_deep_dive(menu_w
         c = MenuClient()
         asyncio.run(bot._ticker_menu(c, 1, "/nvda", False, None, db=object(), user_id=uid))
         assert ("🧪 Deep Dive" in keys(c.out[0][1])) is has
+
+
+def test_a_channel_post_button_opens_the_ticker_menu_in_private(menu_world, db):
+    """Owner, 2026-12-22 (engagement): a news post's "🔎 $NVDA in the bot" button links t.me/<bot>?start=tk_NVDA: the ticker's menu."""
+    assert bot.start_ticker("tk_NVDA") == "NVDA" and bot.start_ticker("tk_btc") == "BTC"
+    assert [bot.start_ticker(p) for p in ("vpn", "welcome", "services", "ad_a_x1", "tk_", "tk_1AB", "tk_TOOLONGTICKER")] == [None] * 7
+    c = MenuClient()
+    asyncio.run(bot.handle_command(db, c, 1, 9, "/start tk_NVDA"))
+    assert len(c.out) == 1 and "NVIDIA CORP" in c.out[0][0] and "📄 Filings" in keys(c.out[0][1])
