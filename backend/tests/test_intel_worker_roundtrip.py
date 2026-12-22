@@ -40,6 +40,16 @@ def _load_worker() -> Any:
 intel = _load_worker()
 
 
+@pytest.fixture(autouse=True)
+def _no_host_gpu_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker's GPU gate turns on when the host's GPU broker socket exists (it does on the DGX Spark). These tests talk to a fake
+    Ollama, so the gate is off here: the test never reaches the real broker of the machine it runs on (the gate has its own tests)."""
+    gate = sys.modules.get("pricechat_worker.spark_gate") or sys.modules.get("spark_gate")
+    monkeypatch.setenv("PCW_GATE", "off")
+    if gate is not None:
+        monkeypatch.setattr(gate, "_GATE", None)
+
+
 class FakeOllama:
     """/api/tags, /api/chat, /api/embed. mode: ok | error (HTTP 500 on chat/embed) | down (connection refused everywhere)."""
 
