@@ -19,9 +19,13 @@ The owner's rules (binding):
   the community split is shown only after voting closes.
 - A snapshot price is the mean of the five 1-minute closes ending at the snapshot (a minute without a trade carries the last close
   forward, from at most 60 minutes back; no trade at all in that hour = unpriced). It is read twice at least 10 minutes apart and the reads must match, and it
-  must sit within markets.ORACLE_TOLERANCE of the perpetual's oracle recorded within 3 minutes of the snapshot (xyz legs, where the
-  engine already checks; rolled energy legs within ROLLED_ORACLE_TOLERANCE, see there). A mismatch, an oracle gap or a missing oracle
-  holds the battle for the owner (settle._hold, Admin > Community > Predictions).
+  must sit within markets.ORACLE_TOLERANCE of the perpetual's oracle over the same five minutes (the mean of the oracle readings the
+  tick records during them, ORACLE_MIN_SAMPLES or more; with fewer, the single oracle recorded within 3 minutes after the snapshot) (xyz
+  legs, where the engine already checks; rolled energy legs within ROLLED_ORACLE_TOLERANCE, see there). A mismatch, an oracle gap or a
+  missing oracle holds the battle for the owner (settle._hold, Admin > Community > Predictions).
+  Like for like (2026-12-18): a 5-minute mean compared with one oracle reading taken after the bell held 5 battles in a row (10-16 Dec)
+  on stocks that moved into the close (AMD 16 Dec: 459.8 at 15:50, 453.9 at 16:00; the perpetual's 15:55-16:00 mean 456.998 matched the
+  stock's own 456.85, the oracle at 16:00-16:01 read 453.0). Same tolerance, the reference now covers the same minutes.
 - Energy rolls: trade.xyz moves its WTI / natural gas contract weights during the CME daily break on business days 5-10 of the
   month. On those evenings only, the rolled legs' return is chain-linked around the break (17:00 -> 18:05 New York of the battle day),
   so a weight shift is never counted as performance. Every other evening is measured straight through: the validation on real
@@ -68,6 +72,7 @@ MAX_VOID = 2  # a main battle with more void categories than this is void
 # oracle (funding premium at the NYSE close: natural gas +0.8% to +3.5% on 5-12 Nov 2026, WTI -0.3%), so 0.25% would hold every
 # battle of a roll week (7 of the 20 replayed sessions).
 ROLLED_ORACLE_TOLERANCE = 0.05
+ORACLE_MIN_SAMPLES = 3  # oracle readings inside the snapshot's five minutes needed for the like-for-like reference (the tick is ~1/min)
 TIE_ROUND = 2  # percent, two decimals (0.01%)
 
 
@@ -374,6 +379,8 @@ def capture(db: Session, q: PredQuestion, now: datetime, minutes: MinuteReader =
     gap = timedelta(minutes=rules.SECOND_READ_AFTER_MIN)
     for name, at in snapshot_times(q).items():
         if now < at:
+            if now >= at - timedelta(minutes=TWAP_MINUTES):  # the snapshot's own five minutes: sample the oracle (the like-for-like reference)
+                _sample_oracle(q, name, now, oracle)
             state[name] = "waiting"
             continue
         s = _snap(q, name)
@@ -421,6 +428,34 @@ def capture(db: Session, q: PredQuestion, now: datetime, minutes: MinuteReader =
         state[name] = "done" if s["done"] else "reading"
     db.commit()
     return state
+
+
+def _sample_oracle(q: PredQuestion, name: str, now: datetime, oracle: OracleReader) -> None:
+    """One oracle reading during the snapshot's averaging window, kept as s["oracle_window"]: [{at, px: {coin: price}}]."""
+    coins = snapshot_coins(q, name)
+    try:
+        px = {c: float(v) for c, v in (oracle(coins) or {}).items() if c in coins}
+    except Exception as exc:  # noqa: BLE001 - a missed sample only means fewer samples (fewer than ORACLE_MIN_SAMPLES: the single reading)
+        log.warning("battles: oracle sample failed (%s)", type(exc).__name__)
+        return
+    if not px:
+        return
+    s = _snap(q, name)
+    s["oracle_window"] = [*(s.get("oracle_window") or []), {"at": now.isoformat(), "px": px}][-12:]
+    _save_snap(q, name, s)
+
+
+def oracle_reference(s: dict[str, Any], coin: str, at: datetime) -> tuple[float | None, str]:
+    """The oracle a snapshot price is checked against, and how it was taken: the mean of the oracle readings recorded during the same
+    five minutes the snapshot averages ([at - TWAP_MINUTES, at)), when there are ORACLE_MIN_SAMPLES of them; otherwise the single
+    reading recorded within markets.ORACLE_WINDOW after the snapshot (the earlier check, unchanged). The tolerance is the same."""
+    first = at - timedelta(minutes=TWAP_MINUTES)
+    vals = [float(r["px"][coin]) for r in s.get("oracle_window") or []
+            if coin in (r.get("px") or {}) and first <= datetime.fromisoformat(r["at"]) < at]
+    if len(vals) >= ORACLE_MIN_SAMPLES:
+        return sum(vals) / len(vals), "5-minute mean"
+    orc = (s.get("oracle") or {}).get(coin)
+    return (float(orc) if orc else None), "reading"
 
 
 def _matching(reads: list[dict[str, Any]]) -> float | None:
@@ -487,7 +522,7 @@ def prices_from(q: PredQuestion) -> tuple[dict[str, dict[str, float | None]], li
     out: dict[str, dict[str, float | None]] = {}
     hold: list[str] = []
     field = {"start": "start", "end": "end", "pre": "pre_break", "post": "post_break"}
-    for name in snapshot_times(q):
+    for name, at in snapshot_times(q).items():
         s = snaps.get(name) or {}
         for coin in snapshot_coins(q, name):
             px = (s.get("px") or {}).get(coin)
@@ -497,16 +532,17 @@ def prices_from(q: PredQuestion) -> tuple[dict[str, dict[str, float | None]], li
                     hold.append(f"{coin} at the {name} snapshot: " + ("two reads never matched" if why == "disagree" else "Hyperliquid unreadable"))
                 out.setdefault(coin, {})[field[name]] = None
                 continue
-            orc = (s.get("oracle") or {}).get(coin)
+            orc, how = oracle_reference(s, coin, at)
             if not coin.startswith("xyz:"):
                 pass  # BTC: two matching reads, as its daily call (no oracle check there)
             elif not orc:
                 hold.append(f"{coin} at the {name} snapshot: the oracle wasn't recorded, so the price can't be cross-checked")
             else:
-                gap = abs(float(px) - float(orc)) / float(orc)
+                gap = abs(float(px) - orc) / orc
                 tol = ROLLED_ORACLE_TOLERANCE if coin in ROLLED_COINS else markets.ORACLE_TOLERANCE
                 if gap > tol:
-                    hold.append(f"{coin} at the {name} snapshot: {px} is {gap:.2%} away from the oracle ({orc})")
+                    ref = f"its 5-minute mean, {round(orc, 4)}" if how == "5-minute mean" else str(orc)
+                    hold.append(f"{coin} at the {name} snapshot: {px} is {gap:.2%} away from the oracle ({ref})")
             out.setdefault(coin, {})[field[name]] = float(px)
     return out, hold
 

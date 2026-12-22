@@ -586,3 +586,79 @@ def test_the_weekly_champion_card_is_sent_once_when_the_week_is_complete(db: Ses
     assert not asyncio.run(community.battle_champion(db, bot, prev, now + timedelta(minutes=1)))  # once
     champ = [x for x in bot.to("-1009") if "champion" in str(x.get("caption"))]
     assert len(champ) == 1 and "@kim · 5 of 5 battles right" in champ[0]["caption"]
+
+
+# --- the oracle check is like for like (2026-12-18) ----------------------------------------------------------------------------------
+
+# AMD's real 1-minute closes around the 16 Dec 2026 NYSE close (minute offset from 16:00 New York: close). The perpetual's 15:55-16:00
+# mean was 456.998; the oracle recorded at 16:00-16:01 read 453.0-453.22 and held the battle (0.83-0.88%), on a stock that fell into
+# the bell. Both were right about different moments.
+AMD_CLOSE_PATH = {-10: 459.84, -9: 459.455, -8: 459.41, -7: 459.35, -6: 457.97, -5: 457.98, -4: 458.325, -3: 457.32, -2: 456.73,
+                  -1: 453.90, 0: 453.08, 1: 452.5, 2: 452.61, 11: 452.0, 12: 452.0}
+
+
+class MinuteMarket:
+    """Fake Hyperliquid with a price per minute: candles (perpetual trades) and the oracle (the stock) both follow `path` for one coin
+    at one snapshot, its candles times (1 + premium); every other coin and snapshot is flat at its START price."""
+
+    def __init__(self, q: PredQuestion, coin: str, snapshot: str, path: dict[int, float], premium: float = 0.0) -> None:
+        self.at = battles.snapshot_times(q)[snapshot]
+        self.coin, self.path, self.premium = coin, path, premium
+        self.now: datetime | None = None
+
+    def _px(self, coin: str, t: datetime) -> float:
+        if coin != self.coin or abs((t - self.at).total_seconds()) > 3600:
+            return START[coin]
+        k = int((t - self.at).total_seconds() // 60)
+        return self.path[max(m for m in self.path if m <= k)] if k >= min(self.path) else self.path[min(self.path)]
+
+    def minutes(self, coin: str, at: datetime) -> list[dict[str, Any]]:
+        t0, up = at - timedelta(minutes=5), 1 + (self.premium if coin == self.coin else 0.0)
+        return [{"t": int((t0 + timedelta(minutes=k)).timestamp() * 1000), "c": str(self._px(coin, t0 + timedelta(minutes=k)) * up),
+                 "n": 3} for k in range(5)]
+
+    def oracle(self, coins: list[str]) -> dict[str, float]:
+        assert self.now is not None
+        return {c: self._px(c, self.now) for c in coins}
+
+
+def _settle_with_window_ticks(db: Session, q: PredQuestion, mk: MinuteMarket) -> str:
+    """The engine's tick, once a minute (30 s past): through each snapshot's five minutes, then +1, +2 and +12 minutes after it."""
+    state = ""
+    for name, at in sorted(battles.snapshot_times(q).items(), key=lambda kv: kv[1]):
+        for dt in (-5, -4, -3, -2, -1, 1, 2, 12):
+            mk.now = at + timedelta(minutes=dt, seconds=30)
+            state = battles.try_settle(db, q, mk.now, mk.minutes, mk.oracle)
+    return state
+
+
+def test_a_stock_moving_into_the_close_is_checked_against_the_oracle_over_the_same_minutes(db: Session) -> None:
+    q = _battle(db)
+    _lock(db, q)
+    mk = MinuteMarket(q, "xyz:AMD", "end", AMD_CLOSE_PATH)
+    assert _settle_with_window_ticks(db, q, mk) == "settled", q.audit[-1]
+    end = q.evidence["snaps"]["end"]
+    assert end["px"]["xyz:AMD"] == pytest.approx(456.851)  # the five closes 15:55-16:00
+    assert abs(end["oracle"]["xyz:AMD"] / 456.851 - 1) > markets.ORACLE_TOLERANCE  # the reading after the bell alone would have held it
+    assert len(end["oracle_window"]) == 5
+    ref, how = battles.oracle_reference(end, "xyz:AMD", battles.snapshot_times(q)["end"])
+    assert how == "5-minute mean" and ref == pytest.approx(456.851)
+
+
+def test_the_like_for_like_check_still_holds_a_perpetual_away_from_the_market(db: Session) -> None:
+    q = _battle(db)
+    _lock(db, q)  # the perpetual 0.4% above the stock through the whole window: the tolerance is unchanged, so it is held
+    mk = MinuteMarket(q, "xyz:AMD", "end", {-10: 450.0, 12: 450.0}, premium=0.004)
+    assert _settle_with_window_ticks(db, q, mk) == "held"
+    assert "xyz:AMD at the end snapshot" in q.audit[-1]["reason"] and "5-minute mean" in q.audit[-1]["reason"]
+
+
+def test_too_few_window_readings_fall_back_to_the_single_oracle_reading(db: Session) -> None:
+    at = datetime(2026, 12, 16, 21, 0, tzinfo=UTC)
+    s = {"oracle": {"xyz:AMD": 453.0},
+         "oracle_window": [{"at": (at - timedelta(minutes=2)).isoformat(), "px": {"xyz:AMD": 456.7}},
+                           {"at": (at - timedelta(minutes=1)).isoformat(), "px": {"xyz:AMD": 453.9}},
+                           {"at": (at + timedelta(minutes=1)).isoformat(), "px": {"xyz:AMD": 452.5}},  # after the bell: not in the window
+                           {"at": (at - timedelta(minutes=9)).isoformat(), "px": {"xyz:AMD": 459.4}}]}  # before it: not either
+    assert battles.oracle_reference(s, "xyz:AMD", at) == (453.0, "reading")
+    assert battles.oracle_reference({}, "xyz:AMD", at) == (None, "reading")
