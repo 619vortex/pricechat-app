@@ -141,8 +141,8 @@ def usd(x: float) -> str:
 
 # ---------------------------------------------------------------- commands (private chats and groups)
 PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/ta", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
-          "/committee", "/debate", "/research", "/rules", "/market", "/kiwi", "/passport", "/insider", "/filings"}  # groups too ("/risk <coin>" as well: the committee's risk review)
-MARKET_ARGS = {"/fc", "/chart", "/ta", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research"}
+          "/committee", "/debate", "/research", "/rules", "/market", "/kiwi", "/passport", "/insider", "/filings", "/cool"}  # groups too ("/risk <coin>" as well: the committee's risk review)
+MARKET_ARGS = {"/fc", "/chart", "/ta", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research", "/cool"}
 COMMITTEE = {"/committee", "/debate", "/research"}  # committeecmd.py (Kiwi AI Investment Committee)
 INDICATOR_WORDS = {"indicator", "indicators", "rsi"}  # "SUI indicator" / "sui rsi" -> /indicator SUI
 PRIVATE = ({"/status", "/positions", "/pnl", "/connect", "/trades", "/risk", "/auto", "/pause", "/resume", "/close", "/vpn"} | alerts.COMMANDS
@@ -157,7 +157,7 @@ HEAVY = {"/chart", "/ta"}  # image replies that chart_routing "bot_chat" moves o
 # Telegram user (rate_limit "tg_heavy"), so one person can't keep the listener busy for everyone else (TG-3). Only the
 # commands read from Telegram are throttled (ingestion passes throttle=True). Over the limit: one short reply, then silence
 # until a heavy command of theirs gets through again.
-THROTTLED = {"/chart", "/ta", "/signal", "/scan", "/insider", "/filings"}
+THROTTLED = {"/chart", "/ta", "/signal", "/scan", "/insider", "/filings", "/cool"}
 THROTTLE_SECONDS = 10
 THROTTLE_TEXT = "⏳ One chart, scan or signal every {} seconds, please. Try again in a moment."
 _THROTTLE_WARNED: set[int] = set()  # users told about the limit since their last heavy command went through
@@ -989,6 +989,10 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         return await _chart(db, client, chat_id, md, args, reply_to, brief=brief)
     if cmd == "/ta":
         return await _ta(client, chat_id, md, args, reply_to)
+    if cmd == "/cool":  # the Deep Dive (coolcmd.py): owner-only while it is tested
+        from app.tradingos import coolcmd
+
+        return await coolcmd.command(db, client, chat_id, user_id, args)
     if cmd in ("/insider", "/filings"):  # SEC EDGAR (edgarcmd.py, owner 2026-12-22)
         return await _edgar(cmd, args, client, chat_id)
     if cmd in ("/kiwi", "/passport"):  # the member's Kiwi Passport; with GUMMY Welcome on, the welcome reward card or its status
