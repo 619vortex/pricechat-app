@@ -292,6 +292,14 @@ def discovery_points(evidence: str, lead: str, outlets: set[str]) -> float:
     return (3.0 if len(every) >= 3 else 0.0) + (2.0 if any(sources.via(n) for n in every) else 0.0)
 
 
+def _uncleared_paused() -> bool:
+    """The licence pause on market data not cleared for publication (TERMINAL_UNCLEARED_MARKET_DATA=paused): Yahoo's prices may still
+    confirm an outlet's claim, but nothing measured from them is published (no price tag, sparkline or chart)."""
+    from app.config.settings import get_settings
+
+    return str(getattr(get_settings(), "terminal_uncleared_market_data", "live")) == "paused"
+
+
 def score_story(v: chaos.Verdict, quotes: dict[str, sources.Quote], now: datetime, adj: dict[str, float]) -> tuple[virality.Score, dict[str, Any], str]:
     """(score, facts, headline) for a story that passed the evidence rules."""
     story, b = v.story, v.brief
@@ -311,6 +319,8 @@ def score_story(v: chaos.Verdict, quotes: dict[str, sources.Quote], now: datetim
             # tag is a real part of the move: half its alert line at least, never "(BTC -0.4% IN 1H)"
             measured = None if group in moves.EQUITY_GROUPS else moves.biggest(q, {"group": group}, published)
             if measured and measured[2] < 0.5:
+                measured = None
+            if measured and _uncleared_paused():  # owner, 2026-12-21: Yahoo prices only verify; no figure, tag or chart of ours from them
                 measured = None
             if measured and (claim.direction == 0 or (measured[1] > 0) == (claim.direction > 0)):
                 tag = headline.price_tag(claim.asset, measured[0], measured[1])
