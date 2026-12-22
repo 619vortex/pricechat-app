@@ -289,7 +289,7 @@ def line_state(t: TA, ln: Trendline) -> str:
     return "being tested" if abs(t.price - ln.at(t.last)) <= 0.3 * (t.atr or 0) else "holding"
 
 
-def caption(listing: Any, t: TA) -> str:
+def caption(listing: Any, t: TA, tl: dict[str, Any] | None = None) -> str:
     """Telegram HTML, about 9 short lines, one emoji (the title)."""
     from app.tradingos.bot import esc
     from app.tradingos.readout import tf_label
@@ -310,6 +310,12 @@ def caption(listing: Any, t: TA) -> str:
                                                          f"{p(ln.at(t.last))} ({line_state(t, ln)})" for ln in t.lines))
     lines.append(f"<b>Momentum:</b> {rsi_words(t.rsi)}, {macd_words(t.macd, t.macd_prev)}.")
     lines.append(f"<b>Volume:</b> {volume_words(t.volume_ratio)}.")
+    if tl:  # TA-Lib (talib_read.py, owner 2026-12-22)
+        from app.tradingos import talib_read
+
+        lines.append(f"<b>Trend strength:</b> {esc(talib_read.strength_words(tl))}.")
+        if tl.get("patterns"):
+            lines.append(f"<b>Candles:</b> {esc(talib_read.pattern_words(tl))}.")
     lines += ["", f"<b>Summary:</b> {esc(t.summary)}",
               f"<i>{esc(listing.label)} · {datetime.now(timezone.utc):%H:%M} UTC · not financial advice</i>"]
     return "\n".join(lines)
@@ -581,7 +587,13 @@ def build(md: Any, listing: Any, tf: str, vs: Any) -> tuple[bytes, str]:
     title = f"{listing.tag} · {tf_label(tf)}"
     sub = f"Technical analysis · {listing.label}"
     png = render(c, t, title, sub, listing.label, show=min(SHOW, len(c)), forming=forming)
-    return png, caption(listing, t)
+    from app.tradingos import talib_read
+
+    try:
+        tl = talib_read.read(c)
+    except Exception:  # noqa: BLE001 - the TA-Lib lines are extra: never the reason /ta fails
+        tl = None
+    return png, caption(listing, t, tl)
 
 
 __all__ = ["TA", "analyze", "build", "caption", "find_pivots", "find_trendlines", "cluster_levels", "render", "summary"]

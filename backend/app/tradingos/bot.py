@@ -9,6 +9,7 @@ default; TESTNET / LIVE only after they authorized an API wallet on the website)
 
 import asyncio
 import logging
+import re
 import time
 from datetime import timedelta
 from typing import Any
@@ -37,6 +38,7 @@ HELP = """<b>Price Chat bot</b> · what can I do?
 fc btc · chart + timeframe buttons
 /chart BTC 1h rsi · chart + read (/chart lists add-ons)
 /ta BTC · simple 4H analysis
+/insider NVDA · /filings TSLA · stocks, from the SEC
 
 <b>Technical analysis</b>
 /signal · best setup now · /signal DOGE · one coin
@@ -138,7 +140,7 @@ def usd(x: float) -> str:
 
 # ---------------------------------------------------------------- commands (private chats and groups)
 PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/ta", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
-          "/committee", "/debate", "/research", "/rules", "/market", "/kiwi", "/passport"}  # groups too ("/risk <coin>" as well: the committee's risk review)
+          "/committee", "/debate", "/research", "/rules", "/market", "/kiwi", "/passport", "/insider", "/filings"}  # groups too ("/risk <coin>" as well: the committee's risk review)
 MARKET_ARGS = {"/fc", "/chart", "/ta", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research"}
 COMMITTEE = {"/committee", "/debate", "/research"}  # committeecmd.py (Kiwi AI Investment Committee)
 INDICATOR_WORDS = {"indicator", "indicators", "rsi"}  # "SUI indicator" / "sui rsi" -> /indicator SUI
@@ -154,7 +156,7 @@ HEAVY = {"/chart", "/ta"}  # image replies that chart_routing "bot_chat" moves o
 # Telegram user (rate_limit "tg_heavy"), so one person can't keep the listener busy for everyone else (TG-3). Only the
 # commands read from Telegram are throttled (ingestion passes throttle=True). Over the limit: one short reply, then silence
 # until a heavy command of theirs gets through again.
-THROTTLED = {"/chart", "/ta", "/signal", "/scan"}
+THROTTLED = {"/chart", "/ta", "/signal", "/scan", "/insider", "/filings"}
 THROTTLE_SECONDS = 10
 THROTTLE_TEXT = "⏳ One chart, scan or signal every {} seconds, please. Try again in a moment."
 _THROTTLE_WARNED: set[int] = set()  # users told about the limit since their last heavy command went through
@@ -984,6 +986,8 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         return await _chart(db, client, chat_id, md, args, reply_to, brief=brief)
     if cmd == "/ta":
         return await _ta(client, chat_id, md, args, reply_to)
+    if cmd in ("/insider", "/filings"):  # SEC EDGAR (edgarcmd.py, owner 2026-12-22)
+        return await _edgar(cmd, args)
     if cmd in ("/kiwi", "/passport"):  # the member's Kiwi Passport; with GUMMY Welcome on, the welcome reward card or its status
         from app.config.settings import get_settings
         from app.members import gummy_welcome
@@ -1342,6 +1346,23 @@ async def _chart(db: Session, client: Any, chat_id: int | str, md: Any, args: li
     _remember_analysis((((sent or {}).get("chat") or {}).get("id") if isinstance(sent, dict) else None) or chat_id,
                        sent.get("message_id") if isinstance(sent, dict) else None, req.tf, details)
     return None
+
+
+async def _edgar(cmd: str, args: list[str]) -> str:
+    """/insider NVDA, /filings TSLA: from SEC EDGAR (edgarcmd.py). US-listed companies only; a coin gets a plain pointer to fc and /ta."""
+    from app.growth.primary import FetchError
+    from app.tradingos import edgarcmd
+
+    words = [a for a in args if a.strip()]
+    if not words or not re.fullmatch(r"\$?[A-Za-z][A-Za-z0-9.\-]{0,9}", words[0]):
+        return edgarcmd.USAGE_INSIDER if cmd == "/insider" else edgarcmd.USAGE_FILINGS
+    try:
+        return await asyncio.to_thread(edgarcmd.insider_text if cmd == "/insider" else edgarcmd.filings_text, words[0])
+    except edgarcmd.NotACompany as e:
+        return esc(str(e))
+    except (FetchError, OSError, ValueError, KeyError):
+        logger.warning("%s %s: SEC EDGAR unreadable", cmd, words[0], exc_info=True)
+        return "SEC EDGAR couldn't be read just now. Try again in a minute."
 
 
 async def _ta(client: Any, chat_id: int | str, md: Any, args: list[str], reply_to: int | None) -> str | None:
