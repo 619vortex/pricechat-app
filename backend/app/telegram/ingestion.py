@@ -420,7 +420,7 @@ class TelegramIngestor:
         from app.telegram import moderation
 
         seen = "\n".join((parsed.text, *parsed.link_urls))  # hidden links (text_link entities) count like visible ones
-        if moderation.links_in(seen, get_bot_state(self.db).bot_username):
+        if not moderation.LINKS_ALLOWED and moderation.links_in(seen, get_bot_state(self.db).bot_username):
             kind = "link"
         elif moderation.banned_in(parsed.text):  # banned words (owner, 2026-12-01): deleted like a link, a warning recorded
             kind = "word"
