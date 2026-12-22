@@ -188,7 +188,7 @@ def _xyz_market(md: MarketData, base: str) -> Any:
         return None
     try:
         _, xs = reader()
-    except MarketError:
+    except Exception:  # noqa: BLE001 - trade.xyz is an extra source: unreadable (or a stand-in without it) means "not there"
         return None
     b = base.upper()
     m = xs.get(f"XYZ:{b}") or xs.get(f"XYZ:{XYZ_NAMES.get(b, b)}")
@@ -376,7 +376,7 @@ def resolve(sym: Symbol, md: MarketData, vs: Venues) -> Listing:
                     from dataclasses import replace as _replace
 
                     return resolve(_replace(sym, base=fixed), md, vs)
-                raise Unclear(clarify(sym.base, md, inactive, str(e))) from e
+                raise Unclear(clarify(sym.base, md, inactive, str(e), errors)) from e
         looked = " / ".join(NAME[v] for v in venues) + f" ({' and '.join(KIND[k].lower() for k in kinds)}, quote {quote})"
         extra = "".join(f"\n· {v}: {e}" for v, e in errors.items())
         hint = "" if sym.venue else f"\nNo DEX pool either. A token's contract address finds it on any chain."
@@ -434,14 +434,15 @@ def suggestions(base: str, md: MarketData, limit: int = 3) -> list[str]:
     return out[:limit]
 
 
-def clarify(base: str, md: MarketData, inactive: list[Listing], dex_note: str) -> str:
+def clarify(base: str, md: MarketData, inactive: list[Listing], dex_note: str, errors: dict[str, str] | None = None) -> str:
     """One short question instead of a list of contracts."""
     tag = cashtag(base)
     why = (f"{tag} isn't actively traded on Hyperliquid, Binance, Bybit or OKX" +
            (f" (its {' and '.join(x.label for x in inactive[:2])} market{'s are' if len(inactive[:2]) > 1 else ' is'} inactive)" if inactive else "") + ", and " + dex_note[0].lower() + dex_note[1:])
     alt = suggestions(base, md)
     ask = f" Did you mean {', '.join(cashtag(a) for a in alt[:-1])}{' or ' if len(alt) > 1 else ''}{cashtag(alt[-1])}?" if alt else ""
-    return why + ask + " For a DEX token, send its contract address."
+    unread = "".join(f"\n· {v}: {e}" for v, e in (errors or {}).items())  # an exchange we couldn't read may list it
+    return why + ask + " For a DEX token, send its contract address." + unread
 
 
 def scan(sym: Symbol, md: MarketData, vs: Venues) -> tuple[list[Listing], dict[str, str]]:
