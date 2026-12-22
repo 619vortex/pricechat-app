@@ -50,12 +50,12 @@ def test_chart_words_in_any_order() -> None:
     assert chartcmd.parse(["W", "1D"]).coin == "W"  # W is a coin, not a "wide" shortcut
 
 
-@pytest.mark.parametrize("words,needle", [([], "Usage"), (["BTC", "ETH"], "Two coins"), (["BTC", "1H", "4H"], "Two timeframes"),
+@pytest.mark.parametrize("words,needle", [([], "Try:"), (["BTC", "ETH"], "Two coins"), (["BTC", "1H", "4H"], "Two timeframes"),
                                           (["BTC", "1H", "ichimoku!"], "didn't understand: ichimoku!")])
 def test_chart_usage_errors_explain(words: list[str], needle: str) -> None:
     with pytest.raises(chartcmd.ChartUsageError) as e:
         chartcmd.parse([w.upper() if w.isalnum() else w for w in words])
-    assert needle.lower() in str(e.value).lower() and "Options:" in str(e.value)
+    assert needle.lower() in str(e.value).lower() and "Extras:" in str(e.value)  # every error shows the help
 
 
 def test_indicator_series_match_the_last_values() -> None:

@@ -44,11 +44,10 @@ FC_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d", "1w")  # the buttons under
 CHART_TIMEFRAMES = ("15m", "1h", "4h", "1d")  # the buttons under a /chart (owner, 2026-12-05)
 TERMINAL_SHOW = 80  # candles on a /chart (wide: TERMINAL_SHOW_WIDE): fewer, larger candles for a phone screen
 TERMINAL_SHOW_WIDE = 140
-USAGE = ("Usage: /chart BTC 15m [options]\n"
+USAGE = ("Try: /chart BTC 1h · or add extras: /chart BTC 1h rsi volume\n"
          "Timeframes: 1m 5m 15m 30m 1h 4h 1d 1w\n"
-         "Options: indicators (RSI + MACD + EMAs) · rsi · bb · macd · ma · volume · oi · funding · depth · wide\n"
-         "Market structure: cvd · aggoi · liq · zones · heatmap · walls · twap · structure (= cvd aggoi liq walls)\n"
-         "e.g. fc BTC indicators · /chart BTC 15m bb oi funding · /chart ETH 1h macd volume · /chart BTC 15m cvd liq heatmap")
+         "Extras: indicators · rsi · bb · macd · ma · volume · oi · funding · depth · wide\n"
+         "Order flow: cvd · aggoi · liq · zones · heatmap · walls · twap · structure")
 logger = logging.getLogger(__name__)
 
 DEFAULT_TF = "1h"

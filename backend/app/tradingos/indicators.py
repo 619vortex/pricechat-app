@@ -147,41 +147,36 @@ def main_three(closes: Sequence[float]) -> dict[str, float] | None:
 
 
 def main_three_lines(d: dict[str, float] | None) -> list[str]:
-    """The three readings in plain words (no advice): ['RSI(14) 58.2 · neutral', 'MACD bullish · momentum rising',
-    'EMA 20/50 price above both · 20 over 50']. Empty when there's no data."""
+    """The three readings in plain words (no advice): ['RSI 58 · neutral', 'MACD · buyers ahead, gaining',
+    'Price above the 20 and 50 EMAs (uptrend)']. Empty when there's no data."""
     if not d:
         return []
     r = d["rsi"]
     zone = "overbought" if r >= 70 else "oversold" if r <= 30 else "strong" if r >= 60 else "weak" if r <= 40 else "neutral"
     hist, prev = d["macd_hist"], d["macd_hist_prev"]
+    # owner, 2026-12-22 ("simplify the text ... easy and friendly"): who is ahead, in words; the same readings as before
     if prev <= 0 < hist:
-        macd_word = "bullish cross"
+        macd = "just turned up"
     elif prev >= 0 > hist:
-        macd_word = "bearish cross"
-    else:
-        macd_word = "bullish" if hist > 0 else "bearish"
-    if hist == prev:
-        momentum = "momentum flat"
-    elif hist >= 0:
-        momentum = "momentum rising" if hist > prev else "momentum fading"
+        macd = "just turned down"
+    elif hist > 0:
+        macd = "buyers ahead" + ("" if hist == prev else ", gaining" if hist > prev else ", fading")
     else:  # below zero: a rising histogram means selling pressure easing
-        momentum = "momentum improving" if hist > prev else "momentum falling"
+        macd = "sellers ahead" + ("" if hist == prev else ", easing" if hist > prev else ", gaining")
     p, e20, e50 = d["price"], d["ema20"], d["ema50"]
-    where = "price above both" if p > max(e20, e50) else "price below both" if p < min(e20, e50) else "price between them"
-    stack = "20 over 50" if e20 > e50 else "20 under 50"
-    return [f"RSI(14) {r:.1f} · {zone}", f"MACD {macd_word} · {momentum}", f"EMA 20/50 {where} · {stack}"]
+    where = ("above the 20 and 50 EMAs (uptrend)" if p > max(e20, e50) else "below the 20 and 50 EMAs (downtrend)" if p < min(e20, e50)
+             else "between the 20 and 50 EMAs (mixed)")
+    return [f"RSI {r:.0f} · {zone}", f"MACD · {macd}", f"Price {where}"]
 
 
 def main_three_short(d: dict[str, float] | None) -> str:
-    """The same three readings on one line for chat replies (bot declutter, 2026-12-01): 'RSI 58 neutral · MACD bullish, rising ·
-    above EMA 20/50'. Wording only: the words come from main_three_lines. Empty when there's no data."""
+    """The same three readings on one line for chat replies (bot declutter, 2026-12-01): 'RSI 58 neutral · MACD buyers ahead,
+    gaining · above EMA 20/50 (uptrend)'. Wording only: the words come from main_three_lines. Empty when there's no data."""
     lines = main_three_lines(d)
     if not d or not lines:
         return ""
-    macd_word, momentum = lines[1][len("MACD "):].split(" · ")
-    where = lines[2][len("EMA 20/50 "):].split(" · ")[0].replace("price ", "")
-    ema = {"above both": "above EMA 20/50", "below both": "below EMA 20/50"}.get(where, "between EMA 20/50")
-    return f"RSI {d['rsi']:.0f} {lines[0].split(' · ')[1]} · MACD {macd_word}, {momentum.replace('momentum ', '')} · {ema}"
+    where = lines[2][len("Price "):].replace(" the 20 and 50 EMAs", " EMA 20/50")
+    return f"RSI {d['rsi']:.0f} {lines[0].split(' · ')[1]} · MACD {lines[1].split(' · ')[1]} · {where}"
 
 
 # --- swing levels, structure and volatility (shared by assist.py and the committee evidence pack) ------------------------

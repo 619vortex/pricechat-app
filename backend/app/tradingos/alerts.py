@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 COMMANDS = {"/alert", "/alerts", "/unalert"}
 MAX_ACTIVE = 10
 TTL = timedelta(days=30)
-USAGE = ("Usage: /alert BTC 85000 · /alert BTC above 85000 · /alert ETH -5%\n"
-         "/alerts lists yours · /alert off 3 · /alert off all")
+USAGE = ("Set one: /alert BTC 85000 · /alert BTC above 85000 · /alert ETH -5%\n"
+         "See yours: /alerts · Remove: /alert off 3 · /alert off all")
 UP, DOWN = {"ABOVE", "OVER", ">", "UP"}, {"BELOW", "UNDER", "<", "DOWN"}
 _PCT = re.compile(r"^([+-])?(\d+(?:\.\d+)?)%$")
 _PX = re.compile(r"^\$?(\d+(?:\.\d+)?)([KM])?$")
@@ -75,7 +75,7 @@ def _room(db: Session, uid: int) -> bool:
 def listing(db: Session, uid: int) -> str:
     rows = _active(db, uid)
     if not rows:
-        return "No active alerts. " + USAGE
+        return "No active alerts yet.\n" + USAGE
     return (f"<b>Your alerts</b> ({len(rows)}/{MAX_ACTIVE})\n" + "\n".join(f"#{a.id} {_describe(a)}" for a in rows)
             + f"\nRemove: /alert off {rows[0].id} · /alert off all")
 
