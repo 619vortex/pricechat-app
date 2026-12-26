@@ -211,3 +211,32 @@ def test_kickjoined_removes_every_recent_joiner_but_admins_and_bots(db: Session)
     c = Admins()
     reply = asyncio.run(mod.command(db, c, CHAT, 1, False, "/kickjoined", ["6"], None, None, None, 9))
     assert sorted(x[1] for x in c.calls if x[0] == "remove") == [101, 102] and reply.startswith("Removed 2 accounts.")
+
+
+def test_captcha_command_turns_the_check_off_and_on(db: Session) -> None:
+    """Owner, 2026-12-26: "make that /captcha turns it on/off". Off: joiners aren't asked and anyone waiting is let in."""
+    from app.telegram import moderation as mod
+
+    class Admins(Client):
+        async def get_chat_administrators(self, chat_id: Any) -> list[dict]:
+            return [{"user": {"id": 1}}]
+
+    mod._admins.clear()
+    c = Admins()
+    asyncio.run(captcha.on_joins(db, c, ON, [(CHAT, USER, "Ann", None)]))  # waiting on the button
+    assert "Only group admins" in asyncio.run(mod.command(db, c, CHAT, 5, False, "/captcha", [], None, None, None, 9))
+    assert not captcha.paused(db, CHAT)
+    c.calls.clear()
+    assert "OFF" in asyncio.run(mod.command(db, c, CHAT, 1, False, "/captcha", [], None, None, None, 9))
+    assert ("restrict", USER, True) in c.calls and ("delete", 700) in c.calls and db.scalar(select(GroupCaptcha)) is None
+    c.calls.clear()
+    asyncio.run(captcha.on_joins(db, c, ON, [(CHAT, OTHER, "Bob", None)]))
+    assert c.calls == []  # not muted, not asked
+    asyncio.run(captcha.toggle_lock(db, c, CHAT, 1))
+    asyncio.run(captcha.on_joins(db, c, ON, [(CHAT, OTHER, "Bot", 56)]))
+    assert ("remove", OTHER) in c.calls  # /underattack still keeps everyone out with the captcha off
+    asyncio.run(captcha.toggle_lock(db, c, CHAT, 1))
+    assert "ON" in asyncio.run(mod.command(db, c, CHAT, 1, False, "/captcha", [], None, None, None, 9))
+    c.calls.clear()
+    asyncio.run(captcha.on_joins(db, c, ON, [(CHAT, OTHER, "Bob", None)]))
+    assert ("restrict", OTHER, False) in c.calls
