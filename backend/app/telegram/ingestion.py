@@ -994,6 +994,15 @@ class TelegramIngestor:
                     self.db.rollback()
                     logger.warning("AI consent command not answered (%s)", type(exc).__name__)
                 continue
+            from app.vpn import tg as vpn_tg
+
+            if vpn_tg.is_tester_command(text):  # /vpntester: the owner adds VPN testers (private chat only; anyone else gets nothing)
+                try:
+                    await vpn_tg.handle_tester_command(self.db, self.client, chat_id, user_id, text, group)
+                except Exception as exc:  # noqa: BLE001
+                    self.db.rollback()
+                    logger.warning("VPN tester command not answered (%s)", type(exc).__name__)
+                continue
             if reconnect.is_ours(text):  # Kiwi Reconnect: /reconnect_off, /reconnect_on (always answered: opting out never depends on a mode)
                 try:
                     await reconnect.handle_command(self.db, self.client, chat_id, user_id, text, group, msg_id, author)

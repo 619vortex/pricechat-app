@@ -70,6 +70,62 @@ def is_tester(db: Session, uid: int) -> bool:
     return acct is not None and vpn.is_tester(acct)
 
 
+TESTER_COMMANDS = {"/vpntester"}  # owner 2026-12-27 ("lets work on getting it test mode"): add VPN testers from Telegram
+
+
+def is_tester_command(text: str) -> bool:
+    return bool(text) and text.strip().split()[0].split("@")[0].lower() in TESTER_COMMANDS
+
+
+def _member_named(db: Session, name: str) -> Member | None:
+    """A Price Chat username, or the @username of a linked Telegram account."""
+    from sqlalchemy import func
+
+    name = name.strip().lstrip("@").lower()
+    m = db.scalar(select(Member).where(func.lower(Member.username) == name))
+    if m is None:
+        li = db.scalar(select(LinkedIdentity).where(LinkedIdentity.platform == "telegram", LinkedIdentity.status == "active",
+                                                    func.lower(LinkedIdentity.username) == name))
+        m = db.get(Member, li.member_id) if li is not None else None
+    return m
+
+
+def tester_reply(db: Session, uid: int, text: str, group: bool) -> str | None:
+    """/vpntester (the list), /vpntester @name [days] (default 14, at most 90; 0 ends it). The owner only, in a private chat only:
+    anyone else gets nothing back. The same rule as Admin > System > VPN > Testers (service.set_tester)."""
+    if group or not is_owner(db, uid):
+        return None
+    from app.vpn import service as vpn
+
+    parts = text.strip().split()[1:]
+    if not parts:
+        rows = db.execute(select(Member.username, VpnAccount.tester_until).join(VpnAccount, VpnAccount.member_id == Member.id)
+                          .where(VpnAccount.tester_until > utcnow()).order_by(VpnAccount.tester_until)).all()
+        if not rows:
+            return "No VPN testers yet. Add one: /vpntester @username 14"
+        return "VPN testers:\n" + "\n".join(f"• {escape(u or '?')} until {t:%b} {t.day}" for u, t in rows) + "\n\nEnd one: /vpntester @username 0"
+    try:
+        days = int(parts[1]) if len(parts) > 1 else 14
+    except ValueError:
+        return "Days must be a number: /vpntester @username 14"
+    m = _member_named(db, parts[0])
+    if m is None:
+        return f"Nobody called {escape(parts[0])} has a Price Chat account yet. They need to open the bot and sign in once (/start)."
+    try:
+        out = vpn.set_tester(db, m.username, days)
+    except vpn.VpnError as e:
+        return escape(str(e))
+    if out["tester_until"] is None:
+        return f"{escape(m.username)} is no longer a VPN tester."
+    return f"✅ {escape(m.username)} is a VPN tester for {days} days. They can open /vpn in this bot now."
+
+
+async def handle_tester_command(db: Session, client: Any, chat_id: int, user_id: int, text: str, group: bool) -> None:
+    msg = tester_reply(db, user_id, text, group)
+    if msg:
+        await client.send_message(chat_id, msg, html=True)
+
+
 def open_for(db: Session, uid: int) -> bool:
     """Who gets the new /vpn: everyone (live), the owner and VPN testers (preview), nobody (off)."""
     m = mode()
