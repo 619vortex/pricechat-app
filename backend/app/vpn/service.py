@@ -47,6 +47,16 @@ MAX_TESTERS = 10
 MAX_TESTER_DAYS = 90
 ROYAL_LEVEL = 7  # Royal Kiwi on the rank ladder; higher ranks count too
 LIVE_WINDOW = timedelta(minutes=10)  # the server reads handshakes and proxy use every 5 minutes
+# 2026-12-27 (owner, before test mode): a server down this long leaves every member's list (Germany's agent had been down for days and
+# still showed as a choice). Admin > System > VPN keeps showing it; it comes back by itself the moment its check succeeds again.
+HIDE_OFFLINE_AFTER = timedelta(hours=6)
+
+
+def listed(server: VpnServer, now: datetime | None = None) -> bool:
+    if server.online:
+        return True
+    seen = _aware(server.last_seen)
+    return seen is not None and (now or utcnow()) - seen < HIDE_OFFLINE_AFTER
 SETTINGS_DEFAULTS = {"enabled": False, "min_rank": "warrior", "max_devices": 3, "monthly_cap_gb": 0, "payments_enabled": False, "trial_enabled": True,  # min_rank: unused column, kept
                      "trial_one_per_identity": True, "trial_min_account_age_hours": 24, "trial_min_xp": 0, "trial_per_ip_day": 3,
                      "trial_per_network_day": 10, "sync_enforce_limits": False, "count_pc_once": False, "trial_guard_mode": "monitor"}
@@ -391,7 +401,8 @@ def public_stats(db: Session, now: datetime | None = None) -> dict[str, Any]:
     """Only what the server really knows. There's no uptime monitoring, so uptime is None."""
     now = now or utcnow()
     counts = _device_counts(db)
-    servers = list(db.scalars(select(VpnServer).where(VpnServer.enabled.is_(True), VpnServer.testers_only.is_(False)).order_by(VpnServer.name, VpnServer.id)))
+    servers = [v for v in db.scalars(select(VpnServer).where(VpnServer.enabled.is_(True), VpnServer.testers_only.is_(False)).order_by(VpnServer.name, VpnServer.id))
+               if listed(v, now)]
     best = recommended_id(servers, counts)
     online = [v for v in servers if v.online]
     since = now - LIVE_WINDOW
@@ -609,7 +620,7 @@ def overview(db: Session, who: Who, preview: bool = False) -> dict[str, Any]:
     if payments and reason == PAID_UNAVAILABLE:  # the owner testing payments: they can pay, so say where
         reason = TIME_ENDED if acct.paid_until is not None else TRIAL_ENDED if acct.trial_started_at is not None else NOT_SUBSCRIBED
     counts = _device_counts(db)
-    servers = [v for v in db.scalars(select(VpnServer).where(VpnServer.enabled.is_(True)).order_by(VpnServer.name, VpnServer.id)) if sees(acct, v)]
+    servers = [v for v in db.scalars(select(VpnServer).where(VpnServer.enabled.is_(True)).order_by(VpnServer.name, VpnServer.id)) if sees(acct, v) and listed(v)]
     review = _reviewing(db, acct)
     if review:
         servers = [v for v in servers if v.name == reviewer.SERVER]
