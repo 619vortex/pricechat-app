@@ -96,6 +96,7 @@ class TelegramIngestor:
         self._wk_updates: list[dict] = []  # Worker System: community join updates seen in this batch
         self._wk_starts: list[tuple[int, int, str, str | None, bool]] = []  # Worker System: (chat, user, code, username, is_bot)
         self._welcome: dict[int, list[str]] = {}  # signal group chat id -> names of people who just joined it
+        self._captcha_joins: list[tuple[int, int, str, int | None]] = []  # group captcha: people who just joined the community
         self._pin_lines: list[tuple[int, int, str, int]] = []  # Predictions: "bot pinned a message" lines (chat, line id, @name, pinned id)
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
@@ -163,11 +164,13 @@ class TelegramIngestor:
                 await asyncio.sleep(pause)
                 continue
             if not updates:
+                await self._captcha()  # group captcha: time running out needs no update to arrive
                 if until - time.monotonic() >= 1:
                     continue  # nothing yet: keep listening until this pass's time is up
                 break
             # storing the batch is plain database work: done in a worker thread for the same reason as the commit above
             access_updates = await asyncio.to_thread(self._store_batch, updates, report, state, batch == 0)
+            await self._captcha()  # group captcha first: a new member is muted before anything else happens
             await self._delete_secrets()
             await self._moderate()
             await self._send_confirmations()
@@ -184,7 +187,11 @@ class TelegramIngestor:
                                        and "message_reaction" not in u and "message_reaction_count" not in u])
             from app.members.auth import TELEGRAM_CONFIRM_PREFIX
 
+            from app.community import captcha
+
             cbs = [u["callback_query"] for u in access_updates if "callback_query" in u]
+            await self._captcha_answers([c for c in cbs if str(c.get("data") or "").startswith(captcha.PREFIX)])
+            cbs = [c for c in cbs if not str(c.get("data") or "").startswith(captcha.PREFIX)]
             await self._sign_in_answers([c for c in cbs if str(c.get("data") or "").startswith(TELEGRAM_CONFIRM_PREFIX)])
             await self._trading_os([c for c in cbs if not str(c.get("data") or "").startswith(TELEGRAM_CONFIRM_PREFIX)])
             await self._kiwi_services()
@@ -218,8 +225,14 @@ class TelegramIngestor:
         stored_before = report.stored  # `report` adds up every batch of this pass
         access_updates: list[dict] = []  # VIP Trading Bot private group: join requests and joins/leaves
         try:
+            from app.community import captcha
+            from app.config.settings import get_settings
+
+            cgroup = captcha.group_username(get_settings()) if captcha.enabled(get_settings()) else ""
             for update in updates:
                 report.updates += 1
+                if cgroup:
+                    self._captcha_joins.extend(captcha.joiners(update, cgroup))
                 uid = update.get("update_id") if isinstance(update, dict) else None
                 if isinstance(uid, int):
                     max_update_id = max(max_update_id, uid)
@@ -699,6 +712,34 @@ class TelegramIngestor:
                 await self.client.delete_message(chat_id, line_id)
             except Exception as exc:  # noqa: BLE001 - e.g. no delete right: the line simply stays
                 logger.info("Predictions pin line not deleted (%s)", type(exc).__name__)
+
+    async def _captcha(self) -> None:
+        """Group captcha (app/community/captcha.py): mute and ask the people who just joined; remove those whose time ran out."""
+        from app.community import captcha
+
+        from app.config.settings import get_settings
+
+        joins, self._captcha_joins = self._captcha_joins, []
+        settings = get_settings()
+        if not captcha.enabled(settings):
+            return
+        try:
+            if joins:
+                await captcha.on_joins(self.db, self.client, settings, joins)
+            await captcha.expire(self.db, self.client)
+        except Exception as exc:  # noqa: BLE001 - never breaks the sync
+            self.db.rollback()
+            logger.warning("Group captcha not handled (%s)", type(exc).__name__)
+
+    async def _captcha_answers(self, cbs: list[dict]) -> None:
+        from app.community import captcha
+
+        for cq in cbs:
+            try:
+                await captcha.handle_callback(self.db, self.client, cq)
+            except Exception as exc:  # noqa: BLE001
+                self.db.rollback()
+                logger.warning("Captcha button not handled (%s)", type(exc).__name__)
 
     async def _welcomes(self) -> None:
         """New people in the signal group: one short welcome with a Start button (the private setup comes after Start)."""

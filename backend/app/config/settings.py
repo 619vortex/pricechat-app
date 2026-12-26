@@ -402,6 +402,10 @@ class Settings(BaseSettings):
     # on: joins per named invite link, first-party website visits (no tracker, no cookie, no IP), the per-source funnel and lessons.
     # There is no setting that makes it post, reply, nudge, welcome or send a digest: this build has no send path at all.
     growth_center_mode: str = Field("off", pattern="^(off|on)$")
+    # Group captcha (owner, 2026-12-26; app/community/captcha.py): on: a person joining the community group is muted until they tap
+    # "I'm human"; no tap in time and they are removed (ban + unban at once, so they can join again). off: joins are left alone.
+    community_captcha: str = Field("on", pattern="^(off|on)$")
+    community_captcha_seconds: int = Field(180, ge=30, le=3600)
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.
