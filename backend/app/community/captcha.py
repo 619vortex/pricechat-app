@@ -12,6 +12,7 @@ Bots, admins and people already in the group are never asked. Only the person na
 from __future__ import annotations
 
 import html
+import re
 import logging
 from datetime import timedelta
 from typing import Any
@@ -82,6 +83,30 @@ async def toggle_lock(db: Session, client: Any, chat_id: int, by_user: int | Non
     db.commit()
     await expire(db, client, limit=500)
     return "🚨 Under attack mode ON. Nobody can join: new members are removed at once. Send /underattack again to open the group."
+
+
+CYRILLIC = re.compile(r"[\u0400-\u04FF\u0500-\u052F]")
+
+
+async def kick_cyrillic(db: Session, client: Any, chat_id: int, hours: float) -> str:
+    """/kickcyrillic [hours] (owner, 2026-12-26, during a raid): everyone who joined this group in the last `hours` (default 12)
+    with Cyrillic letters in their name or username is removed (ban + unban: they can join again). Admins and bots never."""
+    from app.models.workers import WkJoin
+    from app.telegram import moderation
+
+    since = utcnow() - timedelta(hours=hours)
+    rows = db.scalars(select(WkJoin).where(WkJoin.chat_id == chat_id, WkJoin.joined_at >= since, WkJoin.is_bot.is_(False)))
+    users = {r.tg_user_id for r in rows if CYRILLIC.search(f"{r.first_name or ''} {r.username or ''}")}
+    removed = 0
+    for uid in sorted(users):
+        try:
+            if await moderation.is_admin(client, chat_id, uid):
+                continue
+            await client.remove_member(chat_id, uid)
+            removed += 1
+        except Exception as exc:  # noqa: BLE001 - already gone, or Telegram refused: the rest still go
+            log.info("kickcyrillic: %s not removed (%s)", uid, type(exc).__name__)
+    return f"Removed {removed} account{'s' if removed != 1 else ''} with Cyrillic names that joined in the last {hours:g} hours."
 
 
 async def on_joins(db: Session, client: Any, settings: Any, items: list[tuple[int, int, str, int | None]]) -> int:
