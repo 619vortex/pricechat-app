@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.models.captcha import GroupCaptcha
+from app.models.captcha import GroupCaptcha, GroupLock
 
 log = logging.getLogger(__name__)
 PREFIX = "cap:"
@@ -64,10 +64,38 @@ def text(name: str, seconds: int) -> str:
             f"human and start chatting.")
 
 
+def locked(db: Session, chat_id: int) -> bool:
+    return db.get(GroupLock, chat_id) is not None
+
+
+async def toggle_lock(db: Session, client: Any, chat_id: int, by_user: int | None) -> str:
+    """/underattack: on -> every new joiner is removed at once (and anyone still on the captcha now); again -> open as before."""
+    row = db.get(GroupLock, chat_id)
+    if row is not None:
+        db.delete(row)
+        db.commit()
+        return "✅ Under attack mode OFF. New members can join again (they still get the captcha)."
+    db.add(GroupLock(chat_id=chat_id, by_user=by_user, since=utcnow()))
+    db.commit()
+    for p in list(db.scalars(select(GroupCaptcha).where(GroupCaptcha.chat_id == chat_id))):
+        p.deadline = utcnow()  # whoever joined and hasn't tapped yet is removed now
+    db.commit()
+    await expire(db, client, limit=500)
+    return "🚨 Under attack mode ON. Nobody can join: new members are removed at once. Send /underattack again to open the group."
+
+
 async def on_joins(db: Session, client: Any, settings: Any, items: list[tuple[int, int, str, int | None]]) -> int:
-    """Mute each new person and post their button. A person seen twice (join message + chat_member) is asked once."""
+    """Mute each new person and post their button. A person seen twice (join message + chat_member) is asked once.
+    Under attack (/underattack): they are removed at once instead, and their join line deleted."""
     seconds, asked = int(getattr(settings, "community_captcha_seconds", 180) or 180), 0
     for chat_id, user_id, name, join_msg in items:
+        if locked(db, chat_id):
+            try:
+                await client.remove_member(chat_id, user_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("captcha: under attack, not removed (%s)", type(exc).__name__)
+            await _delete(client, chat_id, join_msg)
+            continue
         row = db.scalar(select(GroupCaptcha).where(GroupCaptcha.chat_id == chat_id, GroupCaptcha.user_id == user_id))
         if row is not None:
             if join_msg and not row.join_message_id:
