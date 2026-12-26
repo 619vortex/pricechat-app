@@ -171,3 +171,25 @@ def test_only_admins_can_send_underattack(db: Session) -> None:
     assert not captcha.locked(db, CHAT)
     assert "ON" in asyncio.run(mod.command(db, c, CHAT, 1, False, "/underattack", [], None, None, None, 9))
     assert captcha.locked(db, CHAT)
+
+
+def test_kickcyrillic_removes_recent_cyrillic_joiners_only(db: Session) -> None:
+    from app.models.workers import WkJoin
+    from app.telegram import moderation as mod
+
+    class Admins(Client):
+        async def get_chat_administrators(self, chat_id: Any) -> list[dict]:
+            return [{"user": {"id": 1}}, {"user": {"id": 103}}]
+
+    now = utcnow()
+    for i, (uid, name, uname, ago, bot) in enumerate([(101, "Дмитрий", None, 1, False), (102, "Ann", "иван_spam", 2, False),
+                                                       (103, "Админ", None, 1, False), (104, "John", "john", 1, False),
+                                                       (105, "Сергей", None, 30, False), (106, "Бот", None, 1, True)]):
+        db.add(WkJoin(event_key=f"k{i}", chat_id=CHAT, tg_user_id=uid, first_name=name, username=uname, is_bot=bot,
+                      joined_at=now - timedelta(hours=ago)))
+    db.commit()
+    mod._admins.clear()
+    c = Admins()
+    reply = asyncio.run(mod.command(db, c, CHAT, 1, False, "/kickcyrillic", [], None, None, None, 9))
+    assert sorted(x[1] for x in c.calls if x[0] == "remove") == [101, 102] and "Removed 2" in reply
+    assert "Only group admins" in asyncio.run(mod.command(db, c, CHAT, 5, False, "/kickcyrillic", [], None, None, None, 9))
