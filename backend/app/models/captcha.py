@@ -33,3 +33,13 @@ class GroupLock(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     by_user: Mapped[int | None] = mapped_column(BigInteger)
     since: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+
+
+class GroupCaptchaOff(Base):
+    """/captcha (owner, 2026-12-26): while a row exists for a group, people who join it are not asked the captcha."""
+
+    __tablename__ = "group_captcha_off"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    by_user: Mapped[int | None] = mapped_column(BigInteger)
+    since: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)

@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.models.captcha import GroupCaptcha, GroupLock
+from app.models.captcha import GroupCaptcha, GroupCaptchaOff, GroupLock
 
 log = logging.getLogger(__name__)
 PREFIX = "cap:"
@@ -67,6 +67,24 @@ def text(name: str, seconds: int) -> str:
 
 def locked(db: Session, chat_id: int) -> bool:
     return db.get(GroupLock, chat_id) is not None
+
+
+def paused(db: Session, chat_id: int) -> bool:
+    return db.get(GroupCaptchaOff, chat_id) is not None
+
+
+async def toggle_captcha(db: Session, client: Any, chat_id: int, by_user: int | None) -> str:
+    """/captcha: off -> new joiners are not asked (anyone still on the captcha is let in); again -> on."""
+    row = db.get(GroupCaptchaOff, chat_id)
+    if row is not None:
+        db.delete(row)
+        db.commit()
+        return "✅ Captcha ON. New members must tap \"I'm human\" to stay."
+    db.add(GroupCaptchaOff(chat_id=chat_id, by_user=by_user, since=utcnow()))
+    db.commit()
+    for p in list(db.scalars(select(GroupCaptcha).where(GroupCaptcha.chat_id == chat_id))):
+        await _release(db, client, p)
+    return "⏸ Captcha OFF. New members join without the check. Send /captcha again to turn it on."
 
 
 async def toggle_lock(db: Session, client: Any, chat_id: int, by_user: int | None) -> str:
@@ -124,6 +142,8 @@ async def on_joins(db: Session, client: Any, settings: Any, items: list[tuple[in
             except Exception as exc:  # noqa: BLE001
                 log.warning("captcha: under attack, not removed (%s)", type(exc).__name__)
             await _delete(client, chat_id, join_msg)
+            continue
+        if paused(db, chat_id):
             continue
         row = db.scalar(select(GroupCaptcha).where(GroupCaptcha.chat_id == chat_id, GroupCaptcha.user_id == user_id))
         if row is not None:
