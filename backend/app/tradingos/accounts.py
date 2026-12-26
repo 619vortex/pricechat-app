@@ -170,7 +170,7 @@ def _master(db: Session, member: Member) -> str:
 
     w = wallet_of(db, member)
     if w is None:
-        raise AccountError("Connect and verify your wallet in Kiwi Passport first.")
+        raise AccountError("Connect and verify your wallet in Price Chat Passport first.")
     return w.address.lower()
 
 
@@ -211,7 +211,7 @@ def agent_finish(db: Session, member: Member, network: str, nonce: int, chain_id
     except Exception as e:  # noqa: BLE001
         raise AccountError("That signature couldn't be read.") from e
     if signer != master:
-        raise AccountError("The signature isn't from your verified wallet. Sign with the wallet connected in Kiwi Passport.")
+        raise AccountError("The signature isn't from your verified wallet. Sign with the wallet connected in Price Chat Passport.")
     resp = xch.submit_approval(network, typed, signature, transport)
     if not isinstance(resp, dict) or resp.get("status") != "ok":
         signals.audit(db, f"m:{member.id}", "agent_rejected", None, network=network, response=str(resp)[:300])
@@ -428,7 +428,7 @@ def activate(db: Session, member: Member, consent: bool, ex: Any = None) -> dict
     """ENABLE BOT TRADING, after the API wallet is approved: the member's explicit consent, every pre-live check on real state
     (no order is placed), then LIVE with AUTO off. Nothing trades until the member confirms a signal (or turns AUTO on later)."""
     if not consent:
-        raise AccountError("Confirm that you understand Kiwi can place real orders that can lose money.")
+        raise AccountError("Confirm that you understand the Price Chat bot can place real orders that can lose money.")
     checks = live_checks(db, member, ex)
     if not checks.get("passed"):
         failed = [c["detail"] for k, c in (checks.get("items") or {}).items() if not c["ok"] and k not in INFO_ONLY]
@@ -494,13 +494,13 @@ def connect_api_key(db: Session, member: Member, address: str | None, secret: st
                                "or use that account.")
     owner = db.scalar(select(TbWallet).where(TbWallet.address == master, TbWallet.member_id != member.id))
     if owner is not None:
-        raise AccountError("This Hyperliquid account is already connected to another Kiwi Passport.")
+        raise AccountError("This Hyperliquid account is already connected to another Price Chat Passport.")
     twin = db.scalar(select(TrAccount).where(TrAccount.mainnet_agent == agent, TrAccount.member_id != member.id))
     if twin is not None:  # one API wallet, one Passport
-        raise AccountError("This API key is already connected to another Kiwi Passport. Create a new API wallet on Hyperliquid for this one.")
+        raise AccountError("This API key is already connected to another Price Chat Passport. Create a new API wallet on Hyperliquid for this one.")
     mine = service.wallet_of(db, member)
     if mine is not None and mine.address != master and not replace:  # never switch the Passport's account silently
-        raise AccountError(f"This key trades for {master[:6]}…{master[-4:]}, but your Kiwi Passport is linked to {mine.address[:6]}…"
+        raise AccountError(f"This key trades for {master[:6]}…{master[-4:]}, but your Price Chat Passport is linked to {mine.address[:6]}…"
                            f"{mine.address[-4:]}. Switch my Passport to this Hyperliquid account?")
     try:
         rec = xch.agent_record("LIVE", master, agent)

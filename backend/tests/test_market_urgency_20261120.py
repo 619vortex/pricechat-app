@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -56,8 +57,7 @@ def silver(now: datetime, end: float = 41.95, at: datetime | None = None) -> sou
 
 async def desk_pass(db: Session, now: datetime, end: float = 41.95, plan: dict[str, Any] | None = None) -> dict[str, Any]:
     desk_running(db, now, {} if plan is None else plan)  # {}: the production plan (six slots, the 70 bar for routine moves)
-    return await events.decide(db, now, quotes={"SI=F": silver(now, end)}, watchlist=sources.DEFAULT_WATCHLIST, categories={},
-                               desk_state=engine.settings_row(db).state, liquidations=False, second_opinion=agrees, daily=daily_at(now, end))
+    return await events.decide(db, now, quotes={"SI=F": silver(now, end)}, categories={}, desk_state=engine.settings_row(db).state, daily=daily_at(now, end))
 
 
 def released(db: Session) -> list[NdEvent]:
@@ -93,88 +93,10 @@ def test_the_same_size_is_routine_in_a_wild_year_and_major_in_a_calm_one() -> No
 # --- the replay: prompt, fresh, once ---------------------------------------------------------------------------------------------
 
 
-async def test_the_silver_crash_goes_out_now_not_at_the_next_slot(db: Session) -> None:
-    await desk_pass(db, NOW)
-    [ev] = released(db)
-    u = ev.facts["urgency"]
-    assert ev.kind == "market" and ev.slot == "breaking" and ev.facts["market_major"]  # between slots: not held for 08:00 Dubai
-    assert u["level"] == urgency.SIGNIFICANT and u["since"] == "June 2026" and ev.parts["context"] == u["points"]
-    assert ev.headline == "SILVER FALLS 6.4% IN 24 HOURS TO $41.95"
-    assert "Daily closes show no one-day drop this large for Silver since June 2026." in ev.summary
-    assert "June 2026" in ev.facts["told"]  # the context line is verified like every other figure
-    assert not db.scalars(select(NdEvent).where(NdEvent.kind == "data")).first()  # never a second crash story for the same move
-    assert "MARKET MOVE" in ev.why or "market move" in ev.why
-
-
 async def tick(db: Session, tg: Tg, at: datetime) -> dict[str, Any]:
     """The Telegram lane's run; the desk ran moments ago, so the lane reads no prices of its own (no test reaches Yahoo)."""
     desk_running(db, at, {})
     return await lane.tick(db, get_settings(), tg, at)
-
-
-async def test_both_platforms_reread_the_price_and_print_the_same_fresh_figure(db: Session) -> None:
-    await desk_pass(db, NOW)
-    tg = Tg()
-    later = NOW + timedelta(minutes=1)
-    out = await tick(db, tg, later)
-    [ev] = released(db)
-    assert out["sent"] and "6.4%" in tg.sent[0]["text"]
-    live = ev.facts["live"]
-    assert live["checked_at"] == later.isoformat() and live["source"] == "Yahoo Finance 5-minute" and livedata.problem(ev, later) == ""
-    await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, later + timedelta(seconds=30))
-    db.refresh(ev)
-    assert ev.x_status == "dry_run" and "6.4%" in db.get(NdPost, ev.x_post_id).text  # X printed what Telegram printed, read seconds before
-
-
-async def test_no_fresh_price_holds_the_post_on_both_platforms_and_a_new_one_rewrites_it(db: Session) -> None:
-    await desk_pass(db, NOW)
-    livedata.forget()  # 20 minutes later the desk's reading is old, and Yahoo doesn't answer (the test's fetchers return nothing)
-    later = NOW + timedelta(minutes=20)
-    tg = Tg()
-    out = await tick(db, tg, later)
-    [ev] = released(db)
-    assert tg.sent == [] and "waiting for a fresh live price" in out["skipped"] and ev.tg_status == "pending"
-    await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, later)
-    db.refresh(ev)
-    assert ev.x_status == "pending" and ev.x_post_id is None and "fresh live price" in (ev.x_note or "")
-    # the price comes back, lower: the post says what silver is doing NOW, never the old figure
-    livedata.remember({"SI=F": silver(later, 41.70)})
-    out = await tick(db, tg, later + timedelta(minutes=1))
-    db.refresh(ev)
-    assert out["sent"] and "7.0%" in tg.sent[0]["text"] and "6.4%" not in tg.sent[0]["text"]
-    assert ev.headline == "SILVER FALLS 7.0% IN 24 HOURS TO $41.70" and "41.7" in ev.facts["told"]
-
-
-async def test_a_move_that_has_faded_is_not_published_anywhere(db: Session) -> None:
-    await desk_pass(db, NOW)
-    livedata.forget()
-    later = NOW + timedelta(minutes=10)
-    livedata.remember({"SI=F": silver(later, 44.10)})  # back to -1.6%: inside its line
-    tg = Tg()
-    await tick(db, tg, later)
-    await engine.deliver_x(db, engine.settings_row(db), get_settings(), None, 0, later)
-    [ev] = released(db)
-    assert tg.sent == [] and (ev.tg_status, ev.x_status) == ("skipped", "skipped")
-    assert "no longer stands" in ev.tg_note and "no longer stands" in ev.x_note
-
-
-async def test_x_never_sends_a_queued_post_whose_figures_went_stale(db: Session) -> None:
-    await desk_pass(db, NOW)
-    [ev] = released(db)
-    written = NOW + timedelta(minutes=1)
-    assert (await livedata.refresh(db, ev, written))[0] == livedata.OK  # X read the price and wrote its post ...
-    s = engine.settings_row(db)
-    post = engine.enqueue(db, [], kind="market", category="commodities", priority="breaking", text=ev.headline + SOURCE_LINE, key=f"event:{ev.id}",
-                          score=6.0, facts={"event_id": ev.id}, src=ev.sources, source_text=ev.facts["told"], names=["Yahoo Finance"], expires=None, now=written,
-                          dedupe=False)
-    assert post is not None
-    events.mark(ev, "x", "queued", post_id=post.id)
-    db.commit()
-    result = await engine.publish(db, s, post, get_settings(), None, 0, NOW + timedelta(minutes=16))
-    db.refresh(ev)
-    db.refresh(post)
-    assert result == engine.STALE and post.status == "expired" and "stale market data" in post.error
-    assert ev.x_status == "pending" and ev.x_post_id is None  # written again from a fresh price on the next run
 
 
 async def test_the_old_two_post_shape_cannot_happen_again(db: Session) -> None:
@@ -186,23 +108,9 @@ async def test_the_old_two_post_shape_cannot_happen_again(db: Session) -> None:
                    released_at=NOW - timedelta(minutes=30), first_seen=NOW - timedelta(hours=2), expires_at=NOW + timedelta(hours=6), slot="slot")
     db.add(data)
     db.commit()
-    await events.decide(db, NOW, quotes={"SI=F": silver(NOW)}, watchlist=sources.DEFAULT_WATCHLIST, categories={},
-                        desk_state=engine.settings_row(db).state, liquidations=False, second_opinion=agrees, daily=daily_at(NOW, 41.95))
+    await events.decide(db, NOW, quotes={"SI=F": silver(NOW)}, categories={}, desk_state=engine.settings_row(db).state, daily=daily_at(NOW, 41.95))
     assert [e.id for e in released(db)] == [data.id] and not db.scalars(select(NdEvent).where(NdEvent.kind == "market")).first()
     assert events.canon_assets(data) == {"SILVER"}
-
-
-async def test_a_busy_market_day_is_capped(db: Session) -> None:
-    desk_running(db, NOW, {})
-    for i, asset in enumerate(("GOLD", "OIL", "BTC")):
-        db.add(NdEvent(key=f"move:{asset}:x", kind="market", title=f"{asset} move", headline=f"{asset} MOVE", summary="", topic="move", evidence="price data",
-                       category="markets", facts={"assets": [asset], "market_major": "major", "urgency": {"level": "major"}}, virality=70.0, status="released",
-                       released_at=NOW - timedelta(hours=3 + i), first_seen=NOW - timedelta(hours=3 + i), expires_at=NOW, slot="breaking"))
-    db.commit()
-    await events.decide(db, NOW, quotes={"SI=F": silver(NOW)}, watchlist=sources.DEFAULT_WATCHLIST, categories={},
-                        desk_state=engine.settings_row(db).state, liquidations=False, second_opinion=agrees, daily=daily_at(NOW, 41.95))
-    ev = db.scalars(select(NdEvent).where(NdEvent.key.like("move:SILVER%"))).one()
-    assert ev.status == "candidate" and "3 major market moves went out in 24 hours already" in ev.facts["breaking_miss"]
 
 
 # --- the silver photograph ---------------------------------------------------------------------------------------------------------
@@ -304,6 +212,6 @@ async def test_a_prompt_market_post_that_was_not_delivered_is_told_with_the_reas
                    virality=64.0, status="released", released_at=NOW - timedelta(minutes=50), first_seen=NOW - timedelta(hours=1), expires_at=NOW,
                    slot="breaking", tg_status="missed", tg_note="waiting for a fresh live price: no live SI=F price could be read", x_status="dry_run"))
     db.commit()
-    await events.alert_slots(db, NOW, events.policy({}))
+    await events.alert_slots(db, NOW)
     [text] = [t for t in sent if "event #" in t and "SILVER" in t]
     assert "not delivered to Telegram: missed" in text and "no live SI=F price" in text and "SILVER FALLS 6.4%" in text

@@ -335,8 +335,11 @@ def impact_class(title: str, summary: str, srcs: list[dict[str, Any]] | None, pa
     usd = brief._amount_usd(t)
     if HACK.search(t) and usd >= 5e7 and not editorial.SPECULATIVE.search(t):
         return "hack", f"{HACK.search(t).group(0).lower()} of ${usd / 1e6:,.0f}M"
-    subjects = editorial.assets_in(t)
-    big = max((float(m.group(1)) for m in rank._BIG_MOVE.finditer(t)), default=0.0)
+    from app.newsdesk import newsworthy, vehicles
+
+    # the asset must be what moved: not a fund, ETF or company named after it, and the figure in the same clause (2026-12-02, X post 3217)
+    subjects = editorial.assets_in(vehicles.mask(newsworthy.subject_of(vehicles.mask(t))))
+    big = max((float(m.group(1)) for m in rank._BIG_MOVE.finditer(newsworthy.main_clause_soft(t))), default=0.0)
     if subjects and big and editorial.tier(editorial.asset_class(subjects), big) >= editorial.MAJOR_TIER:
         return "markets", f"major move: {', '.join(sorted(subjects))} {big:g}%"
     return None, "not a high-impact event in itself (no hard event, verified outage, shock, swing, big hack or disaster alert)"

@@ -1,5 +1,5 @@
 /**
- * Reward sounds (Kiwi Passport, Pack Giveaway): ten small local files in /website/sounds (scripts/brand/make-sounds.py, make-pack-sounds.py), native Audio.
+ * Reward sounds (Kiwi Passport, Play): ten small local files in /website/sounds (scripts/brand/make-sounds.py, make-pack-sounds.py), native Audio.
  * Never loaded or played before the member has interacted with the page (browser autoplay rules, and good manners);
  * never when they've switched sound off. The on/off choice is remembered in this browser only.
  */

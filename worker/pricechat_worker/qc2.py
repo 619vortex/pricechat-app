@@ -87,7 +87,7 @@ def run(ffmpeg: str, out: Path, voice: Path, meta: dict[str, Any], props: dict[s
     repeats = sum(1 for a, b in zip(trans[1:], trans[2:]) if a == b)
     checks.append(_check("pacing", "Smooth transitions and pacing", not short and repeats == 0,
                          f"{len(kinds)} scenes, transitions {', '.join(trans[1:])}" + (f"; very short: {', '.join(short)}" if short else "")))
-    checks.append(_check("brand", "Branding", kinds[-1:] == ["outro"], "Price Chat tag + Kiwi end card" if kinds[-1:] == ["outro"] else "no end card"))
+    checks.append(_check("brand", "Branding", kinds[-1:] == ["outro"], "Price Chat tag + mascot end card" if kinds[-1:] == ["outro"] else "no end card"))
     lv, lo = loudness(ffmpeg, voice), loudness(ffmpeg, out)
     mix_ok = -19.0 <= lo["lufs"] <= -11.0 and lo["peak"] <= -0.3 and lo["lufs"] - lv["lufs"] <= 2.5
     checks.append(_check("audio", "Audio mixed properly", mix_ok, f"final {lo['lufs']:.1f} LUFS, peak {lo['peak']:.1f} dB; voice alone {lv['lufs']:.1f} LUFS"))

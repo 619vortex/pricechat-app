@@ -34,7 +34,7 @@ def events(db: Session, member: Member, event_type: str) -> list[ReputationEvent
 def test_invite_link_visit_counts_but_never_pays(mc: TestClient, other_browser: TestClient, db: Session) -> None:  # noqa: F811
     google_sign_in(mc)
     mine = mc.get("/api/members/me/referrals").json()
-    assert mine["code"].startswith("kiwi") and mine["link"] == f"http://127.0.0.1:5173/website/join/{mine['code']}"
+    assert mine["code"].startswith("pc") and mine["link"] == f"http://127.0.0.1:5173/website/join/{mine['code']}"
     assert (mine["joined"], mine["qualified"], mine["xp_earned"], mine["reward_xp"], mine["welcome_xp"]) == (0, 0, 0, 25, 10)
     assert mc.get("/api/members/me/referrals").json()["code"] == mine["code"]  # stable
     r = other_browser.post("/api/members/referrals/visit", json={"code": mine["code"].upper()})

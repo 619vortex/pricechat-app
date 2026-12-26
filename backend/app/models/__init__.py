@@ -2,6 +2,7 @@ from app.models.activity import ActivityLog
 from app.models.admin import AdminSession
 from app.models.agent import AgentConfig, AgentGoal
 from app.models.brand import BrandProfile
+from app.models.captcha import GroupCaptcha, GroupCaptchaOff, GroupLock
 from app.models.community import CommunityQuestion, CommunitySummary, CommunityTopic, ContentOpportunity, ProvenanceLink
 from app.models.content import Content
 from app.models.content_items import ContentItem, ContentItemMetric
@@ -26,7 +27,7 @@ from app.models.members import (
 )
 from app.models.conversation import ConversationMessage
 from app.models.memory import Memory, MemoryEmbedding
-from app.models.routing import ModelRoute, ScheduledJob
+from app.models.routing import ModelRoute, ScheduledJob, SchedulerLease
 from app.models.safety import ActionLimit, SafetyPolicy
 from app.models.social import Interaction, SocialAccount, SocialPost
 from app.models.social_intel import (
@@ -38,6 +39,9 @@ from app.models.task import Task
 from app.models.telegram import TelegramAccount, TelegramBotState, TelegramMessage, TelegramMessageVector, TelegramSource, TgStrike
 
 __all__ = [
+    "GroupCaptcha",
+    "GroupLock",
+    "GroupCaptchaOff",
     "TgStrike",
     "PokemonCard",
     "PokemonListing",
@@ -67,6 +71,7 @@ __all__ = [
     "ModelRoute",
     "ProvenanceLink",
     "ScheduledJob",
+    "SchedulerLease",
     "TelegramBotState",
     "TelegramMessage",
     "TelegramMessageVector",
@@ -104,9 +109,26 @@ from app.models.workers import WkAssignment, WkAudit, WkCredit, WkJoin, WkLink, 
 from app.models.rewards import ArenaRun, BeginnerContent, RankReward, RewardAudit, RewardClaim, RewardSettings  # noqa: E402,F401
 from app.models.alerts import OwnerAlert, OwnerAlertSettings  # noqa: E402,F401
 from app.models.desktop import MemberDesktopCode
-from app.models.newsdesk import NdEvent, NdPost, NdRenderJob, NdSettings, NdStory, NdTelegramPost, NdTelegramSettings, NdValidation, NdFeedback, NdStoryline
+from app.models.newsdesk import NdEvent, NdPost, NdRenderJob, NdSettings, NdStory, NdTelegramPost, NdTelegramSettings, NdValidation, NdFeedback, NdStoryline, NdReaderReading, NdReaderImport
 from app.models.trending import TtPost, TtSettings, TtSignal, TtTopic  # noqa: E402,F401
-from app.models.vpn import VpnAccount, VpnBrowser, VpnDevice, VpnPayment, VpnServer, VpnServerCheck, VpnSettings, VpnSupportReport, VpnTrialClaim, VpnTrialSignal  # noqa: E402,F401
+from app.models.vpn import VpnAccount, VpnBrowser, VpnDevice, VpnPayment, VpnServer, VpnServerCheck, VpnSettings, VpnSupportReport, VpnTrialClaim, VpnTrialSignal, VpnSetupToken, VpnActiveDay, VpnTgEvent  # noqa: E402,F401
 from app.models.perf_indexes import PERF_INDEXES  # noqa: E402,F401  (hot-query indexes, migration 0090)
 from app.models.committee import CmBacktest, CmLlmJob, CmOutcome, CmPaperTrade, CmRun, CmUsage  # noqa: E402,F401
 from app.models.kalshi import KalshiBot, KalshiLink, KalshiReport  # noqa: E402,F401
+from app.models.intel import AiUsage, IntelJob, IntelWorker  # noqa: E402,F401  (Terminal Intelligence Engine channel, migration 0121)
+from app.models.intel_shadow import IntelShadow  # noqa: E402,F401  (the semantic gate's shadow record, migration 0122)
+from app.models.market_memory import GrDraft, MmSeries  # noqa: E402,F401  (Growth Engine: Market Memory 0123, Originals queue 0124)
+from app.models.predictions import PredQuestion, PredTgUser, PredVote  # noqa: E402,F401  (Price Chat Predictions, migration 0125)
+from app.models.benchmark import EdDecision, EdLesson, EdSignal, TbPost  # noqa: E402,F401  (Terminal benchmark 0127, AI editor 0128, editor intelligence 0129)
+from app.models.findings import TmFinding  # noqa: E402,F401  (Terminal original findings 0130)
+from app.models.radar import RdCatalyst, RdClaim, RdContradiction, RdEarly, RdEdge, RdEntity, RdItem, RdMention, RdNarrative, RdResearch, RdThread, RdViral  # noqa: E402,F401  (Intelligence Radar 0131-0137)
+from app.models.reconnect import KrMemberStatus, KrOptOut, KrSettings, KrTag  # noqa: E402,F401  (Kiwi Reconnect 0138)
+from app.models.gummy_welcome import GwEvent, GwOptOut, SolWallet, SolWalletChallenge  # noqa: E402,F401  (GUMMY Welcome 0139)
+from app.models.gummy_life import BkPlayer, GgActivity, GgLeague, GgPlayer, GgReward, TgAdUser  # noqa: E402,F401  (GUMMY Life Support 0141, activity 0149)
+from app.models.finance import FinCost, FinWallet  # noqa: E402,F401  (Admin › Finance 0140)
+from app.models.pulse import PlCandidate, PlDecision, PlPost, PlState, PlSubscriber  # noqa: E402,F401  (Telegram Pulse 0146)
+from app.models.ai_consent import TgAiConsent, TgAiConsentEvent  # noqa: E402,F401  (Community AI consent 0147)
+from app.models.growth_center import GcJoin, GcLesson, GcLink, GcSalt, GcSignup, GcVisit, GcVisitor  # noqa: E402,F401  (Growth Center, measurement only, 0150)
+from app.models.kiwi import KiwiActiveDay, KiwiEvent, KiwiJob, KiwiNotify, KiwiUsage  # noqa: E402,F401  (Kiwi Services 0152, jobs 0153)
+from app.models.datasources import DataSource  # noqa: E402,F401  (Data Sources registry 0155)
+from app.models.investigations import InvCase, InvDraft, InvEvidence, InvStep  # noqa: E402,F401  (investigations 0156)

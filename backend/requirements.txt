@@ -2,6 +2,8 @@
 --prefer-binary
 
 fastapi>=0.115
+# opentelemetry-api 1.46.0 (2026-12-04) changed get_logger(); FastAPI 0.165 telemetry crashes on it at the first request
+opentelemetry-api>=1.30,<1.46
 uvicorn[standard]>=0.32
 websockets>=12  # Lunch Bot live feed (PumpPortal); also pulled in by uvicorn[standard]
 sqlalchemy>=2.0.36
@@ -10,6 +12,11 @@ pydantic-settings>=2.6
 httpx>=0.28
 alembic>=1.14
 numpy>=2.1
+# fc's expected move (tradingos/expected_move.py): GARCH volatility forecast; NCSA licence. Pulls scipy, pandas, statsmodels;
+# imported only when an fc chart is drawn. Pinned: the 2026-12-22 measurement was made with this version.
+arch==9.0.0
+# /ta's trend strength (ADX) and candle patterns (tradingos/talib_read.py); BSD-2-Clause, the wheel carries the C library.
+TA-Lib==0.8.4
 tzdata>=2024.1
 # Encrypts stored secrets and members' X tokens in production (APP_ENCRYPTION_KEY); Windows dev uses DPAPI.
 cryptography>=44
@@ -19,6 +26,8 @@ telethon>=1.45,<2
 # Pokémon Portfolio: photo uploads (multipart), image checks / thumbnails / metadata stripping, private S3-compatible bucket
 python-multipart>=0.0.20
 pillow>=11
+# Kiwi VPN setup page: the WireGuard config as a QR code (pure Python)
+segno>=1.6
 boto3>=1.35
 
 # testing

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import complete_structured
+from app.community import ai_consent
 from app.community.formatting import format_messages
 from app.community.topics import refresh_topic_stats
 from app.community.tuning import CommunityTuning
@@ -93,8 +94,9 @@ async def suggest_merges(db: Session, router: ModelRouter, limit: int = 8) -> Me
 
     for sim, a, b in candidates[:limit]:
         shared_people, shared_threads = _shared(db, a.id, b.id)
-        msgs_a = list(db.scalars(select(TelegramMessage).where(TelegramMessage.topic_id == a.id).limit(6)))
-        msgs_b = list(db.scalars(select(TelegramMessage).where(TelegramMessage.topic_id == b.id).limit(6)))
+        # Telegram's terms: only consented members' messages reach the judge (app/community/ai_consent.py)
+        msgs_a = list(db.scalars(select(TelegramMessage).where(TelegramMessage.topic_id == a.id, ai_consent.clause()).limit(6)))
+        msgs_b = list(db.scalars(select(TelegramMessage).where(TelegramMessage.topic_id == b.id, ai_consent.clause()).limit(6)))
         text_a, _ = format_messages(msgs_a, 1500, 200)
         text_b, _ = format_messages(msgs_b, 1500, 200)
         user = (

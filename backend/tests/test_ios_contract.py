@@ -104,7 +104,7 @@ def test_the_iphone_app_can_delete_the_account_it_signed_in_with(client: TestCli
     assert wrong.json()["detail"] == "Type your username exactly to confirm.", "the app shows this text as it is"
     assert client.request("DELETE", "/api/members/me", json={"confirm_username": "iosuser"}, headers=app_headers).json() == {"deleted": True}
     assert db.scalar(select(func.count()).select_from(Member).where(Member.username == "iosuser")) == 0
-    assert db.scalar(select(func.count()).select_from(VpnAccount)) == 0, "the Kiwi VPN account goes with it"
+    assert db.scalar(select(func.count()).select_from(VpnAccount)) == 0, "the Vortex VPN account goes with it"
     assert db.scalar(select(func.count()).select_from(VpnDevice)) == 0, "and its devices, whose peers leave the servers at the next sync"
     assert client.get("/api/members/vpn", headers=app_headers).status_code == 401, "the app's session is gone too"
 

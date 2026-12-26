@@ -125,6 +125,11 @@ class EmbeddingIndex:
             .where(Memory.agent_id == self.agent_id, MemoryEmbedding.id.is_(None))
             .limit(limit)
         )
+        from app.community import ai_consent
+        from app.models.enums import MemoryLayer
+
+        if not ai_consent.reuse_on():  # memories learned from Telegram chats aren't embedded unless COMMUNITY_AI_REUSE=on
+            stmt = stmt.where(Memory.layer != MemoryLayer.COMMUNITY)
         records = [MemoryRecord.from_row(r) for r in self.db.scalars(stmt)]
         return await self.index(records) if records else 0
 

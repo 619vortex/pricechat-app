@@ -48,7 +48,7 @@ describe("community chat bubble", () => {
 
   it("shows no unread badge on a first visit, only the live dot; later messages count (audit UX-11)", async () => {
     const now = Date.now();
-    const msgs = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: "Kiwi", text: `msg ${i}`, at: new Date(now - (12 - i) * 20_000).toISOString(), reply_to: null, forwarded: false }));
+    const msgs = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: "Member", text: `msg ${i}`, at: new Date(now - (12 - i) * 20_000).toISOString(), reply_to: null, forwarded: false }));
     serve({ enabled: true, link: "https://t.me/thepricechat", messages: msgs });
     await show();
     const fab = document.querySelector<HTMLButtonElement>(".cb-fab")!;
@@ -64,6 +64,6 @@ describe("community chat bubble", () => {
 
   it("stays off the sign-in and Passport pages, where it covered the buttons", () => {
     expect(["/join", "/website/join", "/passport", "/passport/x"].every(bubbleHiddenOn)).toBe(true);
-    expect(["/", "/vpn", "/joint", "/pokemon"].some(bubbleHiddenOn)).toBe(false);
+    expect(["/", "/vpn", "/joint", "/leaderboard"].some(bubbleHiddenOn)).toBe(false);
   });
 });

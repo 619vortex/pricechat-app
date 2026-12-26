@@ -65,14 +65,14 @@ export function KiwiButt() {
     <div className="kb-egg">
       {/* no label: you find out by tapping it (once found, it goes straight there) */}
       <button className="kb-butt" onClick={() => (known ? window.location.assign(BRAIN_PATH) : setReveal(true))}
-              aria-label={known ? "Kiwi Brain" : "A kiwi, facing away"}>
+              aria-label={known ? "Trading Lab" : "The Price Chat bird, facing away"}>
         <KiwiBack />
       </button>
       {reveal && (
         <div className="kb-reveal" role="status">
           <div className="kb-reveal-in">
-            <span className="kb-reveal-pop">🥝</span>
-            <p>YOU FOUND THE KIWI'S BRAIN 🥝</p>
+            <span className="kb-reveal-pop">🧠</span>
+            <p>YOU FOUND THE TRADING LAB</p>
           </div>
         </div>
       )}

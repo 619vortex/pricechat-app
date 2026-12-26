@@ -226,8 +226,8 @@ public struct AccountStatus: Equatable, Sendable {
             if offer { return AccountStatus(kind: .needsTrial, label: "Free \(account.trial?.days ?? 30)-day trial available", detail: "One per account.", canConnect: false, canStartTrial: true) }
             return AccountStatus(kind: .expired, label: "No active plan", detail: account.reason, canConnect: false, canStartTrial: false)
         case "expired": return AccountStatus(kind: .expired, label: "Plan ended", detail: account.reason, canConnect: false, canStartTrial: false)
-        case "closed": return AccountStatus(kind: .closed, label: "Kiwi VPN is unavailable", detail: account.reason, canConnect: false, canStartTrial: false)
-        case "blocked": return AccountStatus(kind: .blocked, label: "This account can't use Kiwi VPN", detail: account.reason, canConnect: false, canStartTrial: false)
+        case "closed": return AccountStatus(kind: .closed, label: "Vortex VPN is unavailable", detail: account.reason, canConnect: false, canStartTrial: false)
+        case "blocked": return AccountStatus(kind: .blocked, label: "This account can't use Vortex VPN", detail: account.reason, canConnect: false, canStartTrial: false)
         default:
             // A kind this version doesn't know: follow the server's own yes or no, and say what it said.
             return AccountStatus(kind: account.eligible ? .unlimited : .unavailable, label: account.eligible ? "Active" : "Not available", detail: account.reason, canConnect: account.eligible, canStartTrial: offer)

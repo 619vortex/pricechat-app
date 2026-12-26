@@ -2,13 +2,9 @@
 
 Kinds (each split into files of PART addresses; the index at /sitemap.xml lists them all):
   pages       the fixed public pages (heads.PAGES), lastmod from the data they show where there is one
-  market      the market narrowed to one set / one year (/pokemon?set=…, /pokemon?year=…: their own canonical address)
-  cards       every catalogue card at its canonical address (/pokemon/cards/<id>; grades are a ?grade= view of it)
-  vault       every Vault card on sale publicly (approved + eligible + available, from an enabled source)
-  portfolios  collector portfolios their owner made PUBLIC, not hidden or waiting for a review, with public cards
   profiles    Kiwi Passports their member made public
 
-Never listed: private portfolios or profiles, owner-only pages (heads.NOINDEX), admin, anything unlisted or hidden.
+Never listed: private profiles, owner-only pages (heads.NOINDEX), admin, anything unlisted or hidden.
 Built at most once an hour per process (`cache`), and kept at the edge for an hour too (edge_cache.SEO_PREFIX).
 """
 
@@ -39,70 +35,28 @@ def _latest(*vals: date | datetime | None) -> date | None:
 
 def pages(db: Session) -> list[Entry]:
     from app.models.content_items import ContentItem
-    from app.models.pokemon import PokemonValuationPoint
-    from app.models.vault import VaultListing
 
-    market = db.scalar(select(func.max(PokemonValuationPoint.day)))
     content = db.scalar(select(func.max(ContentItem.published_at)).where(ContentItem.website_visible.is_(True)))
-    vault = db.scalar(select(func.max(VaultListing.checked_at)).where(VaultListing.review == "approved", VaultListing.eligible.is_(True)))
-    out: list[Entry] = []
-    for p in heads.PAGES:
-        when = content if p in ("", "content") else vault if p == "pokemon/vault" else market if p.startswith("pokemon") and p != "pokemon/portfolios" else None
-        out.append((p, _day(when)))
-    return out
-
-
-def market(db: Session) -> list[Entry]:
-    from app.models.pokemon import PokemonCard, PokemonValuationPoint
-
-    out: list[Entry] = []
-    for col, path in ((PokemonCard.set_name, lambda v: f"pokemon?set={heads.encode_component(v)}"), (PokemonCard.year, lambda v: f"pokemon?year={v}")):
-        changed = dict(db.execute(select(col, func.max(PokemonCard.updated_at)).group_by(col)).all())
-        priced = dict(db.execute(select(col, func.max(PokemonValuationPoint.day)).join(PokemonCard, PokemonCard.id == PokemonValuationPoint.card_id)
-                                 .group_by(col)).all())
-        out += [(path(v), _latest(changed[v], priced.get(v))) for v in sorted(changed) if v not in (None, "")]
-    return out
-
-
-def cards(db: Session) -> list[Entry]:
-    from app.models.pokemon import PokemonCard, PokemonValuationPoint
-
-    priced = dict(db.execute(select(PokemonValuationPoint.card_id, func.max(PokemonValuationPoint.day)).group_by(PokemonValuationPoint.card_id)).all())
-    return [(f"pokemon/cards/{i}", _latest(u, priced.get(i))) for i, u in db.execute(select(PokemonCard.id, PokemonCard.updated_at).order_by(PokemonCard.id))]
-
-
-def vault(db: Session) -> list[Entry]:
-    from app.db.base import utcnow
-    from app.models.vault import VaultListing
-    from app.vault.service import _public_q
-
-    q = _public_q(utcnow()).with_only_columns(VaultListing.id, VaultListing.checked_at, VaultListing.updated_at).order_by(VaultListing.id)
-    return [(f"pokemon/vault/{i}", _latest(c, u)) for i, c, u in db.execute(q)]
-
-
-def portfolios(db: Session) -> list[Entry]:
-    from app.models.members import Member
-    from app.models.portfolio import PokemonHolding, PokemonPortfolio
-
-    with_cards = select(PokemonHolding.portfolio_id).where(PokemonHolding.removed_at.is_(None), PokemonHolding.is_public.is_(True))
-    q = (select(Member.username, PokemonPortfolio.last_activity_at, PokemonPortfolio.valued_at, PokemonPortfolio.updated_at)
-         .join(Member, Member.id == PokemonPortfolio.member_id)
-         .where(PokemonPortfolio.visibility == "public", PokemonPortfolio.review_status.in_(("ok", "featured")), Member.status == "active",
-                Member.username.is_not(None), PokemonPortfolio.id.in_(with_cards))
-         .order_by(PokemonPortfolio.id))
-    return [(f"pokemon/portfolio/u/{heads.encode_component(u)}", _latest(a, v, up)) for u, a, v, up in db.execute(q) if u]
+    return [(p, _day(content) if p in ("", "content") else None) for p in heads.PAGES]
 
 
 def profiles(db: Session) -> list[Entry]:
     from app.models.members import Member
 
+    from app.members import gummy_passport
+
     q = (select(Member.username, Member.updated_at).where(Member.public_profile.is_(True), Member.status == "active", Member.username.is_not(None))
          .order_by(Member.id))
+    from app.gummy_game import characters
+
+    for key, mid in gummy_passport._official(db).items():  # an official character's profile is listed only once it's public
+        with characters.use(key):
+            if gummy_passport.mode() != "live":
+                q = q.where(Member.id != mid)
     return [(f"u/{heads.encode_component(u)}", _day(up)) for u, up in db.execute(q) if u]
 
 
-KINDS: dict[str, Callable[[Session], list[Entry]]] = {"pages": pages, "market": market, "vault": vault, "portfolios": portfolios,
-                                                      "profiles": profiles, "cards": cards}
+KINDS: dict[str, Callable[[Session], list[Entry]]] = {"pages": pages, "profiles": profiles}
 
 
 def entries(db: Session, kind: str, cache: dict[str, Any]) -> list[Entry]:

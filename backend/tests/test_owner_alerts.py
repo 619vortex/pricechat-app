@@ -43,7 +43,7 @@ def _owner(chat: str = "424242") -> None:
         db.commit()
 
 
-def _scheduler(bot: Bot, func, name: str = "pokemon.sync") -> Scheduler:  # type: ignore[no-untyped-def]
+def _scheduler(bot: Bot, func, name: str = "demo.sync") -> Scheduler:  # type: ignore[no-untyped-def]
     async def alert(spec, status, error, previous, failures):  # type: ignore[no-untyped-def]
         with SessionLocal() as db:
             await alerts.job_outcome(db, spec.name, spec.label, status, error, previous, failures, settings=SETTINGS, transport=bot.transport)
@@ -80,22 +80,22 @@ async def test_three_failures_alert_then_recovered() -> None:
 
     s = _scheduler(bot, job)
     for _ in range(2):
-        await s.run_job("pokemon.sync")
+        await s.run_job("demo.sync")
     assert bot.sent == []  # 2 failures: not yet
-    await s.run_job("pokemon.sync")
+    await s.run_job("demo.sync")
     assert len(bot.sent) == 1
     text = bot.sent[0]["text"]
-    assert "pokemon.sync" in text and "3 runs in a row" in text and "RuntimeError: feed returned 502" in text and "stack details" not in text
-    await s.run_job("pokemon.sync")  # 4th failure within 6 h: no repeat
+    assert "demo.sync" in text and "3 runs in a row" in text and "RuntimeError: feed returned 502" in text and "stack details" not in text
+    await s.run_job("demo.sync")  # 4th failure within 6 h: no repeat
     assert len(bot.sent) == 1
 
     state["fail"] = False
-    await s.run_job("pokemon.sync")
+    await s.run_job("demo.sync")
     assert len(bot.sent) == 2 and "recovered" in bot.sent[1]["text"] and "after 4 failed runs" in bot.sent[1]["text"]
-    await s.run_job("pokemon.sync")  # only once
+    await s.run_job("demo.sync")  # only once
     assert len(bot.sent) == 2
     with SessionLocal() as db:
-        assert db.get(OwnerAlert, "job:pokemon.sync").open is False  # type: ignore[union-attr]
+        assert db.get(OwnerAlert, "job:demo.sync").open is False  # type: ignore[union-attr]
 
 
 async def test_success_after_short_streak_sends_nothing() -> None:
@@ -109,9 +109,9 @@ async def test_success_after_short_streak_sends_nothing() -> None:
         return {}
 
     s = _scheduler(bot, job)
-    await s.run_job("pokemon.sync")
+    await s.run_job("demo.sync")
     state["fail"] = False
-    await s.run_job("pokemon.sync")
+    await s.run_job("demo.sync")
     assert bot.sent == []
 
 
@@ -135,24 +135,24 @@ async def test_unset_owner_or_telegram_down_never_crashes() -> None:
 
     s = _scheduler(bot, job)
     for _ in range(3):
-        out = await s.run_job("pokemon.sync")
+        out = await s.run_job("demo.sync")
         assert out.status == "failed"
     assert bot.sent == []  # no owner chat: nothing sent, the alert is KEPT (2026-11-21), not only logged
     with SessionLocal() as db:
-        assert db.get(OwnerAlert, "job:pokemon.sync") is None  # not marked sent: the owner hears once it is set
-        assert [r.key for r in alerts.pending_alerts(db)] == ["pending:job:pokemon.sync"]
+        assert db.get(OwnerAlert, "job:demo.sync") is None  # not marked sent: the owner hears once it is set
+        assert [r.key for r in alerts.pending_alerts(db)] == ["pending:job:demo.sync"]
 
     _owner()
     bot.down = True
-    out = await s.run_job("pokemon.sync")
+    out = await s.run_job("demo.sync")
     assert out.status == "failed" and bot.sent == []
     with SessionLocal() as db:
         assert not await alerts.notify_owner(db, "x", "y", settings=Settings(telegram_bot_token=""), transport=bot.transport)  # no bot token
     bot.down = False
-    await s.run_job("pokemon.sync")  # Telegram back: the other kept alerts first (one digest), then this one in its newest wording
+    await s.run_job("demo.sync")  # Telegram back: the other kept alerts first (one digest), then this one in its newest wording
     assert len(bot.sent) == 2
-    assert "could not reach you" in bot.sent[0]["text"] and "y" in bot.sent[0]["text"] and "pokemon" not in bot.sent[0]["text"].lower()
-    assert "pokemon" in bot.sent[1]["text"].lower() or "test job" in bot.sent[1]["text"].lower()
+    assert "could not reach you" in bot.sent[0]["text"] and "y" in bot.sent[0]["text"] and "demo.sync" not in bot.sent[0]["text"].lower()
+    assert "demo.sync" in bot.sent[1]["text"].lower() or "test job" in bot.sent[1]["text"].lower()
     with SessionLocal() as db:
         assert alerts.pending_alerts(db) == []  # delivered: nothing kept any more
 

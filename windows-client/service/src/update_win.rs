@@ -643,7 +643,7 @@ impl Updater {
             }
             f.1 += 1;
             f.2 = now();
-            self.set_state(UpdateState::Failed, Some(if f.1 >= 3 { "The update failed. Please download Kiwi VPN again from pricechat.live.".into() } else { format!("The update couldn't be installed ({e}). Kiwi VPN will try again later.") }));
+            self.set_state(UpdateState::Failed, Some(if f.1 >= 3 { "The update failed. Please download Vortex VPN again from pricechat.live.".into() } else { format!("The update couldn't be installed ({e}). Vortex VPN will try again later.") }));
             self.busy.store(false, Ordering::SeqCst);
         }
         result
@@ -762,7 +762,7 @@ pub fn after_start(updater: &Updater) {
             log_event(&format!("update: {version} didn't finish installing, {running} is still running"));
             clear("Pending");
             delete_recovery_tasks();
-            updater.set_state(UpdateState::Failed, Some("The last update didn't finish. Kiwi VPN will try again later.".into()));
+            updater.set_state(UpdateState::Failed, Some("The last update didn't finish. Vortex VPN will try again later.".into()));
         }
     }
     if store.highest.is_none_or(|h| running > h) && store.pending.is_none() {

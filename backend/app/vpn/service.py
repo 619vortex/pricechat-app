@@ -24,6 +24,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db.singleton import get_or_create
 from app.config.settings import get_settings
 from app.db.base import utcnow
 from app.members import notify
@@ -31,7 +32,7 @@ from app.members.catalog import ensure_catalog
 from app.models.members import Entitlement, Member, MemberEntitlement
 from app.models.vpn import VpnAccount, VpnBrowser, VpnDevice, VpnPayment, VpnServer, VpnSettings
 from app.security.secrets import protect, unprotect
-from app.vpn import billing, health, keys, node, reviewer, trial_guard
+from app.vpn import billing, community, health, keys, node, reviewer, trial_guard
 
 OFFLINE_AFTER = 2  # checks in a row that couldn't reach a server's agent before it's marked offline (one could be a blip)
 
@@ -54,12 +55,18 @@ GUARD_MODES = ("off", "monitor", "enforce")  # off: guards not evaluated; monito
 TRIAL_GUARDS = {"trial_min_account_age_hours": (0, 24 * 90), "trial_min_xp": (0, 1_000_000), "trial_per_ip_day": (0, 1000), "trial_per_network_day": (0, 10_000)}
 SWITCHES = ("enabled", "trial_enabled", "payments_enabled", "trial_one_per_identity", "sync_enforce_limits", "count_pc_once")
 OWNER_MAX_DEVICES = 50  # devices made in Admin; the server's capacity still applies
-NOT_SUBSCRIBED = "Kiwi VPN is $9.99 for 30 days. Add time to start."
-START_TRIAL = "Start your free 30-day trial on the Kiwi VPN page."
+NOT_SUBSCRIBED = "Vortex VPN is $9.99 for 30 days. Add time to start."
+START_TRIAL = "Start your free 30-day trial on the Vortex VPN page."
 PAID_UNAVAILABLE = "Your free trial has ended. The $9.99 plan isn't available yet."
 # the apps show `reason` as it is and can't take a payment, so once paying is possible the end of a trial or paid time says where to pay
-TRIAL_ENDED = "Your free trial has ended. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
-TIME_ENDED = "Your Kiwi VPN time has run out. Add time on the Kiwi VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
+TRIAL_ENDED = "Your free trial has ended. Add time on the Vortex VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
+TIME_ENDED = "Your Vortex VPN time has run out. Add time on the Vortex VPN page at pricechat.live/vpn: $9.99 for 30 days, and nothing renews by itself."
+# free for the community (app/vpn/community.py): what a Passport outside it is told, by where it stands
+# (no "free" in what members read: owner, 2026-12-17)
+COMMUNITY_LINK = "Vortex VPN is for Price Chat community members: link Telegram in your Passport and join {group}."
+COMMUNITY_JOIN = "Vortex VPN is for Price Chat community members: join {group} with the Telegram account linked to your Passport."
+COMMUNITY_CHECKING = "Checking your community membership…"
+COMMUNITY_PASSPORT = "Vortex VPN is for Price Chat community members. Sign in with a Price Chat Passport linked to Telegram."
 KEEP_LAPSED = timedelta(days=30)
 Who = Member | VpnAccount
 
@@ -89,19 +96,14 @@ def agent_token(server: VpnServer) -> str:
 
 
 def settings(db: Session) -> VpnSettings:
-    row = db.get(VpnSettings, 1)
-    if row is None:
-        row = VpnSettings(id=1, **SETTINGS_DEFAULTS)
-        db.add(row)
-        db.flush()
-    return row
+    return get_or_create(db, VpnSettings, lambda: VpnSettings(id=1, **SETTINGS_DEFAULTS))
 
 
 def settings_out(s: VpnSettings) -> dict[str, Any]:
     return {"enabled": s.enabled, "payments_enabled": s.payments_enabled, "payments_public": payments_public(), "trial_enabled": s.trial_enabled, "max_devices": s.max_devices, "monthly_cap_gb": s.monthly_cap_gb,
             "trial_one_per_identity": s.trial_one_per_identity, "trial_min_account_age_hours": s.trial_min_account_age_hours, "trial_min_xp": s.trial_min_xp,
             "trial_per_ip_day": s.trial_per_ip_day, "trial_per_network_day": s.trial_per_network_day, "sync_enforce_limits": s.sync_enforce_limits,
-            "count_pc_once": s.count_pc_once, "trial_guard_mode": s.trial_guard_mode}
+            "count_pc_once": s.count_pc_once, "trial_guard_mode": s.trial_guard_mode, "free_scope": community.scope()}
 
 
 def _entitlement(db: Session) -> Entitlement | None:
@@ -117,6 +119,8 @@ class Rules:
     grants: dict[int, MemberEntitlement] | None = None  # member id -> the VPN grant, for the members being checked
     people: dict[int, Member] | None = None
     free: bool = False  # payments are off: nobody needs paid time
+    community: dict[int, str] | None = None  # member id -> community.standing, while free goes to community members only
+    members_free: bool = False  # members_free(): verified community members need no payment and no trial
 
 
 def account_of(db: Session, who: Who) -> VpnAccount:
@@ -137,7 +141,10 @@ def rules(db: Session, member_ids: list[int] | None = None) -> Rules:
         grants = {} if ent is None else {g.member_id: g for g in db.scalars(select(MemberEntitlement).where(
             MemberEntitlement.entitlement_id == ent.id, MemberEntitlement.member_id.in_(member_ids)))}
     people = {m.id: m for m in db.scalars(select(Member).where(Member.id.in_(member_ids)))} if member_ids else ({} if member_ids is not None else None)
-    return Rules(ent, grants, people, free=is_free(settings(db)))
+    s = settings(db)
+    free, mfree = is_free(s), members_free(s)
+    standing = community.standing(db, sorted(people)) if (free and community_only() or mfree) and people is not None else None  # the cache: no Telegram call
+    return Rules(ent, grants, people, free=free, community=standing, members_free=mfree)
 
 
 def access(db: Session, acct: VpnAccount, r: Rules | None = None, now: datetime | None = None) -> str:
@@ -154,7 +161,7 @@ def access(db: Session, acct: VpnAccount, r: Rules | None = None, now: datetime 
         return "active" if reviewer.in_time(now) else "blocked"
     if is_tester(acct, now):
         return "active"
-    if acct.is_owner or (r.free if r is not None else is_free(settings(db))):
+    if acct.is_owner or _free_for(db, member, r):
         return "active"
     if is_royal(member):
         return "active"
@@ -174,10 +181,57 @@ def access(db: Session, acct: VpnAccount, r: Rules | None = None, now: datetime 
     return "lapsed"
 
 
+def community_only() -> bool:
+    """While it's free, is it free only for the community (VPN_FREE_SCOPE=community, the default)?"""
+    return community.scope() == "community"
+
+
+def community_standing(db: Session, member: Member | None, r: Rules | None = None) -> str:
+    if member is None:
+        return community.NO_TELEGRAM
+    if r is not None and r.community is not None and member.id in r.community:
+        return r.community[member.id]
+    return community.standing(db, [member.id])[member.id]
+
+
+def _free_for(db: Session, member: Member | None, r: Rules | None) -> bool:
+    """Free access right now: payments and the trial off, and with the community scope a Passport whose linked Telegram account is
+    in the group (from the cache). An anonymous key never gets free access in that scope."""
+    if r.members_free if r is not None else members_free(settings(db)):
+        return member is not None and community_standing(db, member, r) == community.MEMBER
+    if not (r.free if r is not None else is_free(settings(db))):
+        return False
+    if not community_only():
+        return True
+    return member is not None and community_standing(db, member, r) == community.MEMBER
+
+
+def community_reason(db: Session, acct: VpnAccount) -> str:
+    member = _member_of(db, acct)
+    if member is None:
+        return COMMUNITY_PASSPORT
+    where = (community.join_url() or community.group()).removeprefix("https://")
+    st = community_standing(db, member)
+    return COMMUNITY_CHECKING if st == community.CHECKING else COMMUNITY_JOIN.format(group=where) if st == community.NOT_MEMBER else COMMUNITY_LINK.format(group=where)
+
+
+def payments_live(s: VpnSettings) -> bool:
+    """Members can really pay: payments on in Admin AND public (VPN_PAYMENTS_PUBLIC). Test mode doesn't count."""
+    return bool(s.payments_enabled and payments_public())
+
+
 def is_free(s: VpnSettings) -> bool:
     """Free for every member: only with both payments and the trial switched off in Admin. Payments in test mode (VPN_PAYMENTS_PUBLIC
     unset) count as off here, so switching them on to test changes nothing for anyone else."""
-    return not (s.payments_enabled and payments_public()) and not s.trial_enabled
+    return not payments_live(s) and not s.trial_enabled
+
+
+def members_free(s: VpnSettings) -> bool:
+    """Owner 2026-12-18 ("remove the 30-day trial expiration and the $9.99 payment dead end"): while payments aren't live and access is
+    for the community (VPN_FREE_SCOPE=community), a verified @thepricechat member has the monthly allowance with no payment and no
+    end date, whatever the trial switch says (it then only matters for people outside the group, on the website). The cap resets on
+    the 1st; leaving the group ends it at the next membership check (community.CHECK_EVERY). The payment code is kept, switched off."""
+    return community_only() and not payments_live(s)
 
 
 def payments_public() -> bool:
@@ -199,11 +253,15 @@ def can_pay(s: VpnSettings, acct: VpnAccount | None = None, preview: bool = Fals
 
 def no_access_reason(db: Session, acct: VpnAccount) -> str:
     s = settings(db)
+    if is_free(s) and community_only():
+        return community_reason(db, acct)
     if s.trial_enabled and acct.member_id is not None and acct.trial_started_at is None:
         member = _member_of(db, acct)
         why = _trial_guards(db, member, s) if member is not None and s.trial_guard_mode == "enforce" else []
         return why[0][1] if why else START_TRIAL
     if not can_pay(s, acct):
+        if members_free(s):  # never a payment dead end while it's free for members: the way in is the group
+            return community_reason(db, acct)
         return PAID_UNAVAILABLE
     return TIME_ENDED if acct.paid_until is not None else TRIAL_ENDED if acct.trial_started_at is not None else NOT_SUBSCRIBED
 
@@ -236,7 +294,7 @@ def plan_out(db: Session, acct: VpnAccount, s: VpnSettings, state: str, now: dat
             return dated("tester", _aware(acct.tester_until))
         if is_royal(member):
             return {"kind": "royal", "until": None, "days_left": None}
-        if is_free(s):
+        if (is_free(s) or members_free(s)) and (not community_only() or community_standing(db, member) == community.MEMBER):
             return {"kind": "free", "until": None, "days_left": None}
         if paid is not None and paid > now:
             return dated("paid", paid)
@@ -261,12 +319,12 @@ def _trial_guards(db: Session, member: Member, s: VpnSettings, now: datetime | N
         ready = made + timedelta(hours=s.trial_min_account_age_hours)
         if ready > now:
             hours = max(1, -((now - ready) // timedelta(hours=1)))
-            out.append(("account_too_new", (f"Free trials open once a Kiwi Passport is {s.trial_min_account_age_hours} hours old. "
+            out.append(("account_too_new", (f"Free trials open once a Price Chat Passport is {s.trial_min_account_age_hours} hours old. "
                                             f"Yours can start one in about {hours} hour{'s' if hours != 1 else ''}.")))
     if s.trial_min_xp > 0:
         xp = 0 if member.xp_suspended else int(member.xp_total or 0)
         if xp < s.trial_min_xp:
-            out.append(("needs_xp", f"Free trials need {s.trial_min_xp} XP on your Kiwi Passport. You have {xp}."))
+            out.append(("needs_xp", f"Free trials need {s.trial_min_xp} XP on your Price Chat Passport. You have {xp}."))
     return out
 
 
@@ -276,14 +334,14 @@ def trial_unavailable(db: Session, acct: VpnAccount, s: VpnSettings, preview: bo
         return "off", TRIAL_OFF, 403
     member = _member_of(db, acct)
     if member is None:
-        return "no_passport", "The free trial needs a Kiwi Passport.", 403
+        return "no_passport", "The free trial needs a Price Chat Passport.", 403
     if acct.trial_started_at is not None:
         return "used", TRIAL_USED, 409
     state = access(db, acct, now=now)
     if state == "active":
-        return "has_access", "You already have Kiwi VPN.", 409
+        return "has_access", "You already have Vortex VPN.", 409
     if state != "lapsed":
-        return "blocked", "Your account can't use Kiwi VPN.", 403
+        return "blocked", "Your account can't use Vortex VPN.", 403
     if s.trial_guard_mode != "enforce":
         return None  # off or monitor: the abuse guards never refuse
     why = _trial_guards(db, member, s, now)
@@ -347,7 +405,7 @@ def qualifies(db: Session, who: Who, r: Rules | None = None) -> tuple[bool, str 
     state = access(db, account_of(db, who), r)
     if state == "active":
         return True, None
-    return False, "Your account can't use Kiwi VPN." if state == "blocked" else no_access_reason(db, account_of(db, who))
+    return False, "Your account can't use Vortex VPN." if state == "blocked" else no_access_reason(db, account_of(db, who))
 
 
 def sees(acct: VpnAccount | None, server: VpnServer) -> bool:
@@ -394,7 +452,7 @@ def _reviewing(db: Session, who: Who) -> bool:
     return reviewer.is_reviewer(db, member) and reviewer.in_time()
 
 
-CLOSED = "Kiwi VPN is unavailable right now. Please try again later."
+CLOSED = "Vortex VPN is unavailable right now. Please try again later."
 
 
 def eligibility(db: Session, member: Who, preview: bool = False) -> tuple[bool, str | None]:
@@ -573,6 +631,9 @@ def overview(db: Session, who: Who, preview: bool = False) -> dict[str, Any]:
     out["royal"] = is_royal(member)
     why = trial_unavailable(db, acct, s, preview)
     out["trial"] = {"available": why is None, "days": TRIAL_DAYS, "code": why[0] if why else None, "reason": why[1] if why else None}
+    # free for the community: where this Passport stands (the page's link / join buttons), from the cache
+    out["community"] = ({"status": community_standing(db, member), "join_url": community.join_url()}
+                        if (is_free(s) and community_only() or members_free(s)) and member is not None else None)
     db.commit()  # first call seeds the settings row
     return out
 
@@ -684,7 +745,7 @@ def device_peer(db: Session, who: Who, device_id: int) -> dict[str, Any]:
         raise VpnError("Device not found.", 404)
     ok, reason = eligibility(db, acct, False)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     server = db.get(VpnServer, dev.server_id)
     if server is None or not server.enabled:
         raise VpnError("Server not found.", 404)
@@ -693,7 +754,7 @@ def device_peer(db: Session, who: Who, device_id: int) -> dict[str, Any]:
     return peer_out(dev, server)
 
 
-REVIEW_APP_ONLY = "This review account adds devices from the Kiwi VPN app only."
+REVIEW_APP_ONLY = "This review account adds devices from the Vortex VPN app only."
 REVIEW_SERVER_ONLY = "That server isn't available for the review account."
 
 
@@ -716,7 +777,7 @@ def device_precheck(db: Session, who: Who, name: str, server_id: int, preview: b
     db.commit()
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     if _reviewing(db, acct):
         _review_device_check(db, server_id, via, own_public_key)
         _over_cap(db, acct, settings(db))
@@ -740,7 +801,7 @@ def _over_cap(db: Session, acct: VpnAccount, s: VpnSettings) -> None:
     if s.monthly_cap_gb > 0 and not acct.is_owner:
         use = usage_out(db, acct, s)
         if use["paused_until"] or use["used_bytes"] >= use["cap_bytes"]:
-            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Kiwi VPN. It resumes on the 1st of next month.", 403)
+            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Vortex VPN. It resumes on the 1st of next month.", 403)
 
 
 def browser_precheck(db: Session, who: Who, server_id: int, preview: bool = False) -> None:
@@ -749,7 +810,7 @@ def browser_precheck(db: Session, who: Who, server_id: int, preview: bool = Fals
     db.commit()
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     _over_cap(db, acct, settings(db))
     server = db.get(VpnServer, server_id)
     if server is None or not server.enabled or not server.proxy_host or not sees(acct, server) or (_reviewing(db, acct) and server.name != reviewer.SERVER):
@@ -774,7 +835,7 @@ def create_device(db: Session, who: Who, name: str, server_id: int, preview: boo
     acct_id = acct.id
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     s = settings(db)
     max_devices = OWNER_MAX_DEVICES if acct.is_owner else s.max_devices
     if _reviewing(db, acct):
@@ -786,7 +847,7 @@ def create_device(db: Session, who: Who, name: str, server_id: int, preview: boo
     if s.monthly_cap_gb > 0 and not acct.is_owner:
         use = usage_out(db, acct, s)
         if use["paused_until"] or use["used_bytes"] >= use["cap_bytes"]:
-            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Kiwi VPN. It resumes on the 1st of next month.", 403)
+            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Vortex VPN. It resumes on the 1st of next month.", 403)
     if own_public_key is not None:
         private_key, public_key = "", clean_public_key(own_public_key)
         if db.scalar(select(VpnDevice.id).where(VpnDevice.public_key == public_key)) is not None:
@@ -843,12 +904,12 @@ def create_browser(db: Session, who: Who, server_id: int, replace: str | None = 
     db.commit()
     ok, reason = eligibility(db, acct, preview)
     if not ok:
-        raise VpnError(reason or "Kiwi VPN isn't available.", 403)
+        raise VpnError(reason or "Vortex VPN isn't available.", 403)
     s = settings(db)
     if s.monthly_cap_gb > 0 and not acct.is_owner:
         use = usage_out(db, acct, s)
         if use["paused_until"] or use["used_bytes"] >= use["cap_bytes"]:
-            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Kiwi VPN. It resumes on the 1st of next month.", 403)
+            raise VpnError(f"You've used this month's {s.monthly_cap_gb} GB of Vortex VPN. It resumes on the 1st of next month.", 403)
     server = db.get(VpnServer, server_id)
     review = _reviewing(db, acct)
     if server is None or not server.enabled or not server.proxy_host or not sees(acct, server) or (review and server.name != reviewer.SERVER):
@@ -1284,11 +1345,11 @@ STOP_REMINDING_AFTER = timedelta(days=7)  # someone long gone doesn't hear about
 def _reminder_text(end_kind: str, stage: int, until: datetime, can_pay: bool) -> tuple[str, str]:
     what = "free trial" if end_kind == "trial" else "paid time"
     when = f"{until.day} {until.strftime('%b %Y')}"
-    renew = " Add time on the Kiwi VPN page: $9.99 for 30 days, and nothing renews by itself." if can_pay else " Paid plans aren't open yet."
+    renew = " Add time on the Vortex VPN page: $9.99 for 30 days, and nothing renews by itself." if can_pay else " Paid plans aren't open yet."
     if stage == 0:
-        return f"Your Kiwi VPN {what} has ended", f"Your devices are switched off and kept for 30 days.{renew}"
+        return f"Your Vortex VPN {what} has ended", f"Your devices are switched off and kept for 30 days.{renew}"
     days = "1 day" if stage == 1 else f"{stage} days"
-    return f"Your Kiwi VPN {what} ends in {days}", f"It ends on {when}. After that your devices switch off.{renew}"
+    return f"Your Vortex VPN {what} ends in {days}", f"It ends on {when}. After that your devices switch off.{renew}"
 
 
 def due_reminders(db: Session, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -1351,6 +1412,17 @@ def _usage(dev: VpnDevice, peer: dict[str, Any], month: str) -> None:
         dev.last_handshake = coarse(hs)
 
 
+def _used(dev: VpnDevice, peer: dict[str, Any], month: str, used: set[int], today: str) -> None:
+    """_usage, and the account goes into `used` when this read shows it really in use today: new bytes, or a handshake newer
+    than the last one seen, on this UTC day (the daily active users: app/vpn/launch.py)."""
+    before = (dev.rx_bytes + dev.tx_bytes) if dev.usage_month == month else 0
+    hs = dev.last_handshake
+    _usage(dev, peer, month)
+    fresh = dev.last_handshake is not None and dev.last_handshake != hs and _aware(dev.last_handshake).date().isoformat() == today  # type: ignore[union-attr]
+    if dev.rx_bytes + dev.tx_bytes > before or fresh:
+        used.add(dev.account_id)
+
+
 def _sync_state(db: Session, acct: VpnAccount, r: Rules, now: datetime, enabled: bool) -> str:
     """access(), and also "closed": Admin has closed the VPN, so everyone but the owner, testers and the store reviewer is off until it opens. Their devices are kept."""
     state = access(db, acct, r, now)
@@ -1367,7 +1439,7 @@ def _keep_off(state: str, acct: VpnAccount, now: datetime) -> bool:
 
 def _sync_browsers(db: Session, agent: node.NodeClient, browsers: list[VpnBrowser], accounts: dict[int, VpnAccount], r: Rules,
                    users: dict[str, dict[str, int]], states: dict[int, str], out: dict[str, Any], now: datetime,
-                   off: set[int] | frozenset[int] = frozenset()) -> None:
+                   off: set[int] | frozenset[int] = frozenset(), used: set[int] | None = None) -> None:
     """Make the proxy's logins match: active accounts under their data cap are on it; out of time or over the cap, off and kept; blocked, gone."""
     month, cap = _month(now), settings(db).monthly_cap_gb * GB
     wanted: set[str] = set()
@@ -1385,6 +1457,8 @@ def _sync_browsers(db: Session, agent: node.NodeClient, browsers: list[VpnBrowse
                 b.rx_bytes += rx - b.rx_counter if rx >= b.rx_counter else rx  # a smaller counter: the proxy restarted
                 b.tx_bytes += tx - b.tx_counter if tx >= b.tx_counter else tx
                 b.rx_counter, b.tx_counter, b.last_active = rx, tx, coarse(now)
+                if used is not None and (rx > 0 or tx > 0):
+                    used.add(b.account_id)
         if state != "active" and not _keep_off(state, acct, now):
             db.delete(b)  # blocked or banned, or out of time for too long; its login goes with the unknown ones below
             out["revoked"] += 1
@@ -1458,7 +1532,8 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
             out["online"] = True
             peer_count, live = len(st["peers"]), health.live_peers(st["peers"], now)
             peers = {p["public_key"]: p for p in st["peers"]}
-            month = now.strftime("%Y-%m")
+            month, today = now.strftime("%Y-%m"), now.date().isoformat()
+            used: set[int] = set()  # accounts really using the VPN on this server in this read (vpn_active_days)
             ours: set[str] = set()
             states: dict[int, str] = {}
             devices = list(db.scalars(select(VpnDevice).where(VpnDevice.server_id == server.id)))
@@ -1481,7 +1556,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                     ours.add(dev.public_key)
                     peer = peers.get(dev.public_key)
                     if peer is not None:
-                        _usage(dev, peer, month)
+                        _used(dev, peer, month, used, today)
                         try:
                             agent.delete_peer(dev.public_key)
                             out["suspended"] += 1
@@ -1492,7 +1567,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                     ours.add(dev.public_key)
                     peer = peers.get(dev.public_key)
                     if peer is not None:
-                        _usage(dev, peer, month)
+                        _used(dev, peer, month, used, today)
                         try:
                             agent.delete_peer(dev.public_key)
                             out["suspended"] += 1
@@ -1514,7 +1589,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                 peer = peers.get(dev.public_key)
                 if _paused(dev, now):  # over the monthly cap: its peer stays off the node until the month rolls over
                     if peer is not None:
-                        _usage(dev, peer, month)
+                        _used(dev, peer, month, used, today)
                         try:
                             agent.delete_peer(dev.public_key)
                         except node.NodeError:
@@ -1529,7 +1604,7 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                     except node.NodeError:
                         out["errors"] += 1
                     continue
-                _usage(dev, peer, month)
+                _used(dev, peer, month, used, today)
                 out["updated"] += 1
             for key in peers.keys() - ours:  # peers nobody here owns (a deleted device whose DELETE failed, ...)
                 try:
@@ -1538,7 +1613,11 @@ def sync_server(db: Session, server: VpnServer, now: datetime | None = None) -> 
                 except node.NodeError:
                     out["errors"] += 1
             if server.proxy_host:
-                _sync_browsers(db, agent, browsers, accounts, r, st["proxy_users"], states, out, now, off_browsers)
+                _sync_browsers(db, agent, browsers, accounts, r, st["proxy_users"], states, out, now, off_browsers, used)
+            if used:
+                from app.vpn import launch
+
+                launch.mark_active(db, used, now)  # never raises: metrics can't break the sync
     except node.NodeError as e:
         _unreachable(server, e)
         out["error"] = str(e)
@@ -1599,6 +1678,9 @@ def sync_all(db: Session, now: datetime | None = None) -> dict[str, Any]:
     now = now or utcnow()
     results = [sync_server(db, v, now) for v in list(db.scalars(select(VpnServer).where(VpnServer.enabled.is_(True)).order_by(VpnServer.id)))]
     caps = enforce_caps(db, now)
+    from app.vpn import launch
+
+    launch.record_traffic(db, now)  # bytes per server per day for Admin (best effort)
     billing.scrub(db, now)
     health.prune(db, now)
     db.commit()

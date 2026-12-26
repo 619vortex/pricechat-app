@@ -26,14 +26,14 @@ describe("the public account-deletion page", () => {
     render(<VpnDeleteAccountPage />);
     await settle();
     const text = document.body.textContent!;
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your Kiwi VPN account");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Delete your Vortex VPN account");
     expect(text).toMatch(/Android:.*Settings › Account › Delete account/);
     expect(text).toMatch(/iPhone:.*Settings › Delete account/);
     for (const line of [...WHAT_IS_DELETED, ...WHAT_IS_KEPT]) expect(text).toContain(line);
     expect(text).toMatch(/Can't sign in any more/);
     expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Delete my account" })).toBeNull();
-    expect(PAGE_HEADS["vpn/delete-account"].title).toMatch(/Delete your Kiwi VPN account/);
+    expect(PAGE_HEADS["vpn/delete-account"].title).toMatch(/Delete your Vortex VPN account/);
   });
 
   it("deletes only after the username is typed exactly, with the same call the apps make", async () => {

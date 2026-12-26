@@ -5,8 +5,8 @@ import { ProfilePage, PublicProfilePage } from "./passport";
 import { refreshSession, type MissionView } from "./members";
 
 const art = (treatment: string) => ({ treatment, overlay: null, placeholder: null, slot: null });
-const egg = { level: 1, key: "egg", name: "The Egg", min_xp: 0, description: "Every Kiwi starts here.", art: art("egg") };
-const chick = { level: 2, key: "chick", name: "Kiwi Chick", min_xp: 50, description: "Hatched and finding your feet.", art: art("chick") };
+const egg = { level: 1, key: "egg", name: "The Egg", min_xp: 0, description: "Everyone starts here.", art: art("egg") };
+const chick = { level: 2, key: "chick", name: "Newcomer", min_xp: 50, description: "Just joined and finding your feet.", art: art("chick") };
 
 const mission = (over: Partial<MissionView>): MissionView => ({
   id: 1, key: "k", kind: "open_link", cadence: "once", title: "Read the latest update", description: "", platform: "website", xp: 3,
@@ -117,19 +117,19 @@ function serveV3(r: Record<string, unknown>) {
   }));
 }
 
-describe("Kiwi Passport V3", () => {
+describe("Price Chat Passport V3", () => {
   it("shows who you are, your rank, your XP and how far the next rank is, then the calmer sections", async () => {
     serveV3(base(v3()));
     const { container } = await show(<ProfilePage />);
     expect(container.querySelector(".pp-a")!.textContent).toContain("Kiwi123");
     expect(container.querySelector(".pp-rank-name")!.textContent).toBe("The Egg");
     expect(container.querySelector(".pp-xp-big")!.textContent).toBe("42 XP");
-    expect(container.querySelector(".pp-to-next")!.textContent).toBe("8 XP to Kiwi Chick");
+    expect(container.querySelector(".pp-to-next")!.textContent).toBe("8 XP to Newcomer");
     expect(container.querySelector(".pp-bar-of")!.textContent).toBe("42 / 50 XP this rank");  // labelled: progress within the rank
     expect(container.querySelector(".pp-activity")).toBeNull();
     expect(calls).not.toContain("GET /api/members/feed");
     const order = [...container.querySelectorAll(".pp-flow > section")].map((s) => s.getAttribute("aria-labelledby") ?? s.getAttribute("aria-label"));
-    expect(order).toEqual(["Kiwi Passport", "ranks-title", "trade-title"]);  // Trade on Hyperliquid replaced the Track record
+    expect(order).toEqual(["Price Chat Passport", "ranks-title", "trade-title"]);  // Trade on Hyperliquid replaced the Track record
     expect(container.querySelector("#trade-title")!.textContent).toContain("Trade on Hyperliquid");
     expect(container.textContent).not.toContain("Track record");
     // connected accounts and XP history aren't sections of their own: they're inside the Settings panel
@@ -148,7 +148,7 @@ describe("Kiwi Passport V3", () => {
     expect(container.querySelector("#pp-name-input")).toBeNull();
   });
 
-  it("with nothing left in the queue, nudges today's streak and offers the easy XP, a pack included", async () => {
+  it("with nothing left in the queue, nudges today's streak and offers the easy XP", async () => {
     const streak = { current: 2, best: 2, done_today: false, at_risk: true, next_day: 3, next_reward: 9, next_is_milestone: true, next_milestone: 3,
                      next_milestone_bonus: 15, today_xp: 0, days: [{ day: "2026-10-04", done: false, xp: 0, today: true }], milestones: { 3: 15 } };
     serveV3(base(v3({ missions: [], today: [], more_missions: [], streak })));
@@ -158,7 +158,7 @@ describe("Kiwi Passport V3", () => {
     expect(container.querySelectorAll(".stk")).toHaveLength(1);  // and has no section of its own
     expect(container.querySelector(".pp-mcard-done")!.textContent).not.toMatch(/caught up/i);  // never next to more things to do
     expect(container.querySelector(".pp-easy-title")!.textContent).toBe("Keep earning XP");
-    expect(container.querySelector<HTMLAnchorElement>(".pp-quick-card[href='/giveaway']")).toBeTruthy();
+    expect(container.querySelector(".pp-quick-card[href='/giveaway']")).toBeNull();  // the retired pack giveaway is gone
     // no Watch & Earn section on the page (no videos): "Watch a short" still goes somewhere that pays, never nowhere
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
@@ -380,7 +380,7 @@ describe("Kiwi Passport V3", () => {
     expect(dialog.textContent).toContain("do one of: connected telegram, connected x");
     await act(async () => screen.getByText("Copy invite link").click());
     expect(writeText).toHaveBeenCalledWith("http://127.0.0.1:5173/website/join/kiwi941074");
-    expect(dialog.querySelector(".pp-go")!.textContent).toBe(" Copied 🥝");
+    expect(dialog.querySelector(".pp-go")!.textContent).toBe(" Copied");
   });
 
   it("says when you moved up the leaderboard, from the server's numbers", async () => {
@@ -400,7 +400,7 @@ describe("Kiwi Passport V3", () => {
   });
 
   it("levels up once: LEVEL UP!, the new rank, then Next mission", async () => {
-    serveV3({ ...base(v3({ rank_up: { id: 9, title: "Kiwi Chick unlocked", level: 2 } })), "/api/members/me/notifications/read": { ok: true } });
+    serveV3({ ...base(v3({ rank_up: { id: 9, title: "Newcomer unlocked", level: 2 } })), "/api/members/me/notifications/read": { ok: true } });
     await show(<ProfilePage />);
     const dialog = screen.getByRole("dialog");
     expect(dialog.querySelector(".lu-kicker")!.textContent).toBe("Level up!");
@@ -412,7 +412,7 @@ describe("Kiwi Passport V3", () => {
   });
 });
 
-describe("Kiwi Passport: loading, errors and live XP", () => {
+describe("Price Chat Passport: loading, errors and live XP", () => {
   it("offers Try again when the Passport couldn't load, instead of a dead end", async () => {
     serveV3({ ...base(v3()), "/api/members/me": undefined });  // 404
     const { container } = await show(<ProfilePage />);
@@ -474,7 +474,7 @@ describe("community reputation", () => {
     window.history.pushState({}, "", "/");
   });
 
-  it("a normal Google sign-in stays on the Passport: only a sign-in that began in the Kiwi VPN app goes back", async () => {
+  it("a normal Google sign-in stays on the Passport: only a sign-in that began in the Vortex VPN app goes back", async () => {
     serveV3(base(v3()));
     window.history.pushState({}, "", "/passport?welcome=google");
     const { container } = await show(<ProfilePage />);
@@ -488,14 +488,14 @@ describe("public profile", () => {
   it("shows only username, rank, badges and join date", async () => {
     serve({ "/api/members/session": { signed_in: false, member: null }, "/api/website/home": base(passport())["/api/website/home"],
             "/api/members/public/Kiwi123": { username: "Kiwi123", joined_at: "2026-10-04T10:31:00+00:00", rank: egg,
-                                             badges: [{ key: "early_kiwi", name: "Early Kiwi", description: "Founding community member." }] } });
+                                             badges: [{ key: "early_kiwi", name: "Early Member", description: "Founding community member." }] } });
     const { container } = await show(
       <MemoryRouter initialEntries={["/website/u/Kiwi123"]}>
         <Routes><Route path="/website/u/:username" element={<PublicProfilePage />} /></Routes>
       </MemoryRouter>,
     );
     expect(container.querySelector(".site-passport-name")!.textContent).toBe("Kiwi123");
-    expect(container.textContent).toContain("Early Kiwi");
+    expect(container.textContent).toContain("Early Member");
     expect(container.textContent).not.toMatch(/telegram|XP/i);
     expect(screen.getByRole("button", { name: "Share profile" })).toBeTruthy();
     expect(container.querySelector<HTMLAnchorElement>(".pub-cta a")!.getAttribute("href")).toBe("/join");  // a visitor: start your own Kiwi
@@ -513,13 +513,13 @@ describe("public profile", () => {
   });
 });
 
-describe("Kiwi Passport: Telegram chat bar, honest daily status, compact VIP", () => {
+describe("Price Chat Passport: Telegram chat bar, honest daily status, compact VIP", () => {
   const crew = { enabled: true, link: "https://t.me/cryptopricechatbot?start=crew_kiwi123456",
     share_url: "https://t.me/share/url?url=https%3A%2F%2Ft.me%2Fcryptopricechatbot%3Fstart%3Dcrew_kiwi123456&text=Come%20join%20me",
     community: "https://t.me/thepricechat", reward_xp: 100, bonus_xp: 500, bonus_at: 5, hold_hours: 24, verified: 3, pending: 1, joined_waiting: 1,
     rejected: 0, xp_earned: 300, bonus_paid: false,
-    milestones: [{ name: "First Friend", at: 1, done: true }, { name: "Kiwi Recruiter", at: 3, done: true }, { name: "Community Builder", at: 5, done: false },
-                 { name: "Kiwi Ambassador", at: 10, done: false }] };
+    milestones: [{ name: "First Friend", at: 1, done: true }, { name: "Recruiter", at: 3, done: true }, { name: "Community Builder", at: 5, done: false },
+                 { name: "Ambassador", at: 10, done: false }] };
 
   it("has no separate crew card: the Telegram chat bar sits inside the mission square", async () => {
     serveV3({ ...base(v3()), "/api/members/me/crew": crew });
@@ -551,7 +551,7 @@ describe("Kiwi Passport: Telegram chat bar, honest daily status, compact VIP", (
     const { container } = await show(<ProfilePage />);
     const rows = [...container.querySelectorAll(".pp-quick > li")].map((li) => li.textContent ?? "");
     expect(rows.map((t) => t.match(/Watch a short|Read a post|Open a pack|Telegram chat/)?.[0])).toEqual(
-      ["Watch a short", "Read a post", "Open a pack", "Telegram chat"]);
+      ["Watch a short", "Read a post", "Telegram chat"]);
     const tg = container.querySelector(".pp-quick .tgb.is-row")!;
     expect(tg.textContent).toContain("4 today · 12 / 50 XP");  // counter, daily progress and chat XP kept
     expect(container.querySelectorAll(".tgb")).toHaveLength(1);  // no standalone Telegram box any more
@@ -562,9 +562,7 @@ describe("Kiwi Passport: Telegram chat bar, honest daily status, compact VIP", (
     const now = new Date().toISOString();
     for (const m of p.missions as MissionView[]) { m.status = "completed"; m.completed_at = now; }
     const rules = [{ event_type: "website.x_post_read", label: "Read", description: "", xp: 1, daily_cap: 10, max_per_member: null, enabled: true,
-                     availability: "available", availability_note: "", verification_source: "website" },
-                   { event_type: "pack.open", label: "Pack", description: "", xp: 5, daily_cap: 100, max_per_member: null, enabled: true,
-                     availability: "available", availability_note: "", verification_source: "packs" }];
+                     availability: "available", availability_note: "", verification_source: "website" }];
     serveV3({ ...base(p), "/api/members/rules": { rules } });
     const { container } = await show(<ProfilePage />);
     const done = container.querySelector(".pp-mcard-done")!;
@@ -573,18 +571,18 @@ describe("Kiwi Passport: Telegram chat bar, honest daily status, compact VIP", (
       expect(done.textContent).not.toMatch(/caught up/i);
       const cards = [...container.querySelectorAll(".pp-quick-card")].map((c) => c.textContent);
       expect(cards.find((t) => t!.includes("Read a post"))).toContain("+1 XP");
-      expect(cards.find((t) => t!.includes("Open a pack"))).toContain("+5 XP");
+      expect(cards.find((t) => t!.includes("Open a pack"))).toBeUndefined();
     }
   });
 
   it("shows the VIP Trading Bot as one compact line, not a banner above the Passport", async () => {
     serveV3({ ...base(v3()), "/api/website/home": { sections: {}, latest: [], trending: [], whats_it_worth: [], originals: [], price_board: [], categories: [],
               links: { telegram: null, x: null, youtube: null }, site_url: null, trading_bot: true },
-              "/api/members/trading-bot": { rules: { min_rank_level: 3 }, rank: { ok: false, required: { name: "Kiwi" }, remaining: 108 } } });
+              "/api/members/trading-bot": { rules: { min_rank_level: 3 }, rank: { ok: false, required: { name: "Member" }, remaining: 108 } } });
     const { container } = await show(<ProfilePage />);
     const vip = container.querySelector<HTMLAnchorElement>(".pp-vip")!;
     {
-      expect(vip.textContent).toMatch(/Unlocks at Kiwi Rank 3 \(Kiwi\) · 108 XP to go.*View requirements/);
+      expect(vip.textContent).toMatch(/Unlocks at Price Chat Rank 3 \(Member\) · 108 XP to go.*View requirements/);
       expect(vip.getAttribute("aria-label")).toBeNull();  // screen readers hear the status too, not just "VIP Trading Bot"
       expect(container.querySelector(".pp-vipbot")).toBeNull();
       expect(vip.compareDocumentPosition(container.querySelector(".pp-a")!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();  // below the Kiwi card

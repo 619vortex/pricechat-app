@@ -817,7 +817,7 @@ def test_connect_with_an_api_key_proves_the_account_through_hyperliquid_and_neve
     assert c["balances"]["spot_usdc"] == 9.99 and c["wallet"]["address"] == master  # the account's money, not the key's
     assert not db.scalars(select(TrOrder)).all()  # connecting never places an order
     other = kiwi(db, 4, "932")
-    with pytest.raises(accounts.AccountError, match="another Kiwi Passport"):
+    with pytest.raises(accounts.AccountError, match="another Price Chat Passport"):
         accounts.connect_api_key(db, other, master, api.key.hex(), True, _HL("BANTER", 50))
 
 
@@ -832,7 +832,7 @@ def test_api_key_connection_without_the_referral_goes_live(db: Session, monkeypa
     monkeypatch.setattr(xch, "agent_record", lambda *a, **k: {"name": "PriceChat", "address": api.address, "validUntil": None})
     monkeypatch.setattr(xch, "user_role", lambda *a, **k: {"role": "agent", "data": {"user": owner.address.lower()}})
     execution._agent_seen.clear()
-    c = accounts.connect_api_key(db, m, None, api.key.hex(), True, _HL("SOMEONEELSE", 50))
+    c = accounts.connect_api_key(db, m, None, api.key.hex(), True, _HL("SOMEONEELSE", 50), FakeExchange(equity=200))  # never the real exchange
     assert c["referral"]["status"] == "EXISTING_ACCOUNT" and c["authorization"]["status"] == "ACTIVE" and c["connected"]
     assert execution.account(db, m).mode == "LIVE"  # the referral isn't required any more (0072)
 
@@ -899,7 +899,7 @@ def test_connecting_defaults_to_paper_refuses_a_shared_key_and_never_switches_ac
     assert acc.mode == "PAPER" and not acc.live_enabled_at and not c["connected"]  # paper until live is enabled explicitly
     assert earn.trading_choice(db, m)["api"] and not earn.trading_choice(db, m)["live"]
     other = kiwi(db, 4, "962")
-    with pytest.raises(accounts.AccountError, match="already connected to another Kiwi Passport"):
+    with pytest.raises(accounts.AccountError, match="already connected to another Price Chat Passport"):
         accounts.connect_api_key(db, other, None, api.key.hex(), False, _HL("BANTER", 50))
     assert not any("withdraw or transfer your funds" in p for p in c["permissions"])  # no unverified "can't withdraw" claim
 

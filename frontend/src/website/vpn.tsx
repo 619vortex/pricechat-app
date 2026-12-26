@@ -9,12 +9,15 @@ import { AndroidIcon, AppleIcon, ChromeIcon, EdgeIcon, LinuxIcon, WindowsIcon, W
 import { HeroArt } from "./vpnArt";
 import { desktopSignInToResume } from "./vpnDesktop";
 import { Flag, NetworkMap, place, placeLine, type MapServer } from "./vpnMap";
+import { TelegramButton } from "./socialButtons";
 import "./vpn.css";
 
 /**
  * Kiwi VPN: one free 30-day trial per account, then $9.99 for 30 days renewed by hand, free for Royal Kiwis and above. The server decides all of it.
- * If Admin switches both the trial and payments off it's free for all (no `billing` from the server): sign in with a Passport,
- * add a device, and no price or payment appears anywhere. Paid: $9.99 for 30 days, any amount buys its share of time, with a Passport
+ * If Admin switches both the trial and payments off it's free (no `billing` from the server): sign in with a Passport,
+ * add a device, and no price or payment appears anywhere. With VPN_FREE_SCOPE=community (the default) free means free for Price Chat
+ * community members: the server sends `community` with where this Passport stands, and the page asks for the one missing step
+ * (link Telegram, or join the group) until it's "member". Paid: $9.99 for 30 days, any amount buys its share of time, with a Passport
  * (card or USDT) or an anonymous key (USDT only, no email or name; a lost key can't be recovered). The server decides who may use it;
  * this page only shows it. The key lives in this tab (sessionStorage) unless the visitor saves it elsewhere themselves. A new device's config (the only copy of its private key) comes back ONCE: it is shown as a QR code and a
  * .conf download, then forgotten. Lost it → delete the device and add a new one.
@@ -30,15 +33,18 @@ export interface VpnBilling { price_usd: number; period_days: number; min_usd: n
 export type VpnPlanKind = "tester" | "trial" | "royal" | "paid" | "expired" | "not_activated" | "free" | "owner" | "granted" | "blocked" | "closed";
 export interface VpnPlan { kind: VpnPlanKind; until: string | null; days_left: number | null }
 export interface VpnState { enabled: boolean; test_mode?: boolean; /** payments' test mode: billing is shown only because this is the owner or a tester */ payments_test?: boolean; eligible: boolean; reason: string | null; max_devices: number; paid_until?: string | null; anonymous?: boolean; has_card?: boolean; billing?: VpnBilling | null;
-  servers: VpnServer[]; devices: VpnDevice[]; usage: VpnUsage; plan?: VpnPlan; royal?: boolean; trial?: { available: boolean; days: number } }
+  servers: VpnServer[]; devices: VpnDevice[]; usage: VpnUsage; plan?: VpnPlan; royal?: boolean; trial?: { available: boolean; days: number };
+  /** free for community members only: this Passport's standing (the server's cached Telegram check), else absent / null */
+  community?: { status: CommunityStatus; join_url: string | null } | null }
+export type CommunityStatus = "member" | "not_member" | "checking" | "no_telegram";
 /** Real figures from the server. uptime stays null until real monitoring exists. */
 export interface VpnStats { active_users: number; countries: number; online_servers: number; uptime: number | null;
   servers: { id: number; name: string; region: string; country_code: string; online: boolean; recommended: boolean; browser: boolean }[] }
 export interface NewDevice { device: VpnDevice; config: string; filename: string }
 
 const FALLBACK: Record<number, string> = {
-  401: "Sign in to your Kiwi Passport to use Kiwi VPN.",
-  403: "Your account doesn't have Kiwi VPN yet.",
+  401: "Sign in to your Price Chat Passport to use Vortex VPN.",
+  403: "Your account doesn't have Vortex VPN yet.",
   404: "That device no longer exists.",
   409: "You've reached your device limit. Delete a device to add a new one.",
   503: "That server is offline right now. Pick another server or try again in a few minutes.",
@@ -98,7 +104,7 @@ const CallCtx = createContext<Call>(callFor(null));
 function readKey(): string | null { try { return sessionStorage.getItem(KEY_STORE); } catch { return null; } }
 function saveKey(k: string | null): void { try { if (k) sessionStorage.setItem(KEY_STORE, k); else sessionStorage.removeItem(KEY_STORE); } catch { /* the key stays in memory only */ } }
 
-type Visitor = { visitor: true; enabled: boolean; test_mode?: boolean; trial?: boolean; free?: boolean; billing: VpnBilling | null };
+type Visitor = { visitor: true; enabled: boolean; test_mode?: boolean; trial?: boolean; free?: boolean; billing: VpnBilling | null; community?: { join_url: string | null; cap_gb?: number } };
 type Loaded = VpnState | { error: string; status: number } | Visitor;
 
 /** The account behind both pages: a Passport session or an anonymous key, whichever this tab has. */
@@ -118,11 +124,26 @@ function useVpnAccount() {
     }
   }, [key, setKey]);
   useEffect(() => { void load(); }, [load]);
+  // free for the community: the server is asking Telegram in the background, so look again shortly; after joining or linking in
+  // the Telegram app, coming back to this tab is enough
+  const standing = state && "eligible" in state ? state.community?.status : undefined;
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (standing !== "checking" || tries >= 8) return;
+    const t = window.setTimeout(() => { setTries((n) => n + 1); void load(); }, 3000);
+    return () => window.clearTimeout(t);
+  }, [standing, tries, load]);
+  useEffect(() => {
+    if (!standing || standing === "member") return;
+    const back = () => { if (document.visibilityState === "visible") { setTries(0); void load(); } };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [standing, load]);
   return { key, setKey, state, setState, load };
 }
 
 function TestModeNote({ paid }: { paid: boolean }) {
-  return <p className="vpn-testmode" role="status"><b>Test mode</b> Kiwi VPN is closed to everyone else. You see this because you're signed in to Admin.{paid ? " Payments here are real." : ""}</p>;
+  return <p className="vpn-testmode" role="status"><b>Test mode</b> Vortex VPN is closed to everyone else. You see this because you're signed in to Admin.{paid ? " Payments here are real." : ""}</p>;
 }
 
 /** Payments' test mode: the VPN is open, but only the owner (signed in to Admin) and testers are offered a way to pay. */
@@ -160,13 +181,13 @@ export function VpnPage() {
         {fresh && <KeyOnce k={fresh} onDone={() => { setKey(fresh); setFresh(null); }} />}
         {state && "error" in state && <Gate error={state.error} status={state.status} />}
         {!free && <Plans state={state} onStarted={setState} />}
-        {!fresh && visitor?.enabled && (visitor.billing ? <Choose billing={visitor.billing} onKey={setKey} onFresh={setFresh} /> : <FreeStart onKey={setKey} trial={!!visitor.trial} />)}
+        {!fresh && visitor?.enabled && (visitor.billing ? <Choose billing={visitor.billing} onKey={setKey} onFresh={setFresh} /> : <FreeStart onKey={setKey} trial={!!visitor.trial} community={!!visitor.community} capGb={visitor.community?.cap_gb ?? 0} />)}
         <Downloads manualOpen={open} testers={!!member?.enabled && member.servers.some((x) => x.browser)} />
         {!state ? <MySkeleton /> : member?.enabled && !fresh && (
           <CallCtx.Provider value={callFor(key)}>
             <section className="vpn-account" aria-label="Your account">
               {member.anonymous && <p className="vpn-keybar">Using your anonymous key. <button className="vpn-link" onClick={() => { setKey(null); setState(null); }}>Forget it on this browser</button></p>}
-              <MyVpn s={member} onStarted={setState} />
+              <MyVpn s={member} onStarted={setState} reload={load} />
               <PausedNote s={member} />
               <AddTime s={member} reload={load} />
               <PaymentHistory s={member} reload={load} />
@@ -174,7 +195,7 @@ export function VpnPage() {
           </CallCtx.Provider>
         )}
         <Network stats={stats} list={list} />
-        <RoyalKiwi member={member} />
+        {!free && <RoyalKiwi member={member} />}
         <Faq member={member} free={free} paid={paid} open={open} />
       </div>
     </SitePage>
@@ -193,7 +214,7 @@ function DesktopSessions() {
   if (!count) return null;
   return (
     <section className="vpn-card" aria-labelledby="vpn-desktop-sessions">
-      <h2 id="vpn-desktop-sessions">Kiwi VPN for Windows</h2>
+      <h2 id="vpn-desktop-sessions">Vortex VPN for Windows</h2>
       <p className="site-muted">Signed in on {count} {count === 1 ? "PC" : "PCs"}.</p>
       <label className="site-muted small"><input type="checkbox" checked={wipe} onChange={(e) => setWipe(e.target.checked)} /> Also delete the app's VPN devices, so a lost PC can't connect any more</label>
       <button className="site-button is-ghost is-small" onClick={() => void memberApi("/members/desktop/sessions/revoke", wipe ? { method: "POST", body: JSON.stringify({ remove_devices: true }) } : { method: "POST" }).then(() => setDone(true)).catch((e) => setErr(vpnError(e)))}>Sign out on every PC</button>
@@ -209,12 +230,12 @@ export function VpnDevicesPage() {
   useEffect(() => { if (state && location.hash === "#manual") reveal("vpn-manual"); }, [state === null]);  // eslint-disable-line react-hooks/exhaustive-deps
   const paid = !!state && "billing" in state && !!state.billing;
   return (
-    <SitePage title="My Devices · Kiwi VPN" description="Your Kiwi VPN devices and manual setup." path="/vpn/devices" noindex>
+    <SitePage title="My Devices · Vortex VPN" description="Your Vortex VPN devices and manual setup." path="/vpn/devices" noindex>
       <div className="vpn vpn-devpage">
-        <nav className="vpn-crumbs" aria-label="Breadcrumb"><a href="/passport">Account</a><i aria-hidden>/</i><a href="/vpn">Kiwi VPN</a><i aria-hidden>/</i><span aria-current="page">My Devices</span></nav>
+        <nav className="vpn-crumbs" aria-label="Breadcrumb"><a href="/passport">Account</a><i aria-hidden>/</i><a href="/vpn">Vortex VPN</a><i aria-hidden>/</i><span aria-current="page">My Devices</span></nav>
         <header className="vpn-head">
           <h1>My Devices</h1>
-          {member?.enabled && <p className="vpn-head-sub">{member.devices.length} of {member.max_devices} in use. The Kiwi VPN apps will set themselves up when you sign in, so you won't need to add them here.</p>}
+          {member?.enabled && <p className="vpn-head-sub">{member.devices.length} of {member.max_devices} in use. The Vortex VPN apps will set themselves up when you sign in, so you won't need to add them here.</p>}
         </header>
         {state && "test_mode" in state && state.test_mode && <TestModeNote paid={paid} />}
         {!state ? <MySkeleton />
@@ -254,11 +275,39 @@ function reveal(id: string): void {
   el.scrollIntoView?.({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" });
 }
 
-/** Everyone free: Admin has both the trial and payments off. */
+/** Free: Admin has both the trial and payments off (for everyone, or for community members only: `community`). */
 function freeForAll(state: Loaded | null): boolean {
   if (!state || "error" in state) return false;
   if ("visitor" in state) return state.free ?? (state.enabled && !state.billing && !state.trial);
-  return planOf(state).kind === "free";
+  return planOf(state).kind === "free" || !!state.community;
+}
+
+/** Free for community members only (the server's VPN_FREE_SCOPE=community). */
+function forCommunity(state: Loaded | null): boolean {
+  return !!state && !("error" in state) && !!state.community;
+}
+
+/** The one missing step to free access for a Passport outside the community, as one primary action. */
+function CommunityStep({ c, reload }: { c: NonNullable<VpnState["community"]>; reload: () => Promise<void> }) {
+  const join = c.join_url ?? "https://t.me/thepricechat";
+  if (c.status === "checking") return <p className="vpn-checking" role="status"><span className="tg-spin" aria-hidden /> Checking your community membership…</p>;
+  if (c.status === "no_telegram") {
+    return (
+      <>
+        <TelegramButton purpose="link" available label="Link Telegram" className="site-button is-go" onDone={() => void reload()} />
+        <a className="vpn-textlink" href={join} target="_blank" rel="noopener noreferrer">Join the community</a>
+      </>
+    );
+  }
+  if (c.status === "not_member") {
+    return (
+      <>
+        <a className="site-button is-go" href={join} target="_blank" rel="noopener noreferrer">Join the community</a>
+        <button type="button" className="vpn-textlink" onClick={() => void reload()}>I've joined</button>
+      </>
+    );
+  }
+  return null;
 }
 
 function SectionHead({ id, kicker, title, sub }: { id: string; kicker: string; title: string; sub?: React.ReactNode }) {
@@ -272,13 +321,13 @@ function SectionHead({ id, kicker, title, sub }: { id: string; kicker: string; t
 }
 
 function Soon() {
-  return <div className="vpn-soon"><b>Coming soon</b><p>Kiwi VPN isn't open yet. It will appear here as soon as it is.</p></div>;
+  return <div className="vpn-soon"><b>Coming soon</b><p>Vortex VPN isn't open yet. It will appear here as soon as it is.</p></div>;
 }
 
 function MySkeleton() {
   return (
     <div className="vpn-my is-loading" role="status">
-      <span className="vpn-sr">Loading your Kiwi VPN…</span>
+      <span className="vpn-sr">Loading your Vortex VPN…</span>
       <i className="vpn-skel is-wide" /><i className="vpn-skel" /><i className="vpn-skel" /><i className="vpn-skel" />
     </div>
   );
@@ -309,22 +358,26 @@ function Hero({ state, servers, onStarted }: { state: Loaded | null; servers: Ma
   const free = freeForAll(state);
   const trialLabel = `Start Free Trial — ${member?.trial?.days ?? 30} Days`;
   const billing = open && state && "billing" in state ? state.billing : null;
+  const community = forCommunity(state);
+  const capGb = visitor?.community?.cap_gb ?? Math.round((member?.usage?.cap_bytes ?? 0) / 1024 ** 3);
   const primary = member?.trial?.available ? <button className="site-button is-go" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : trialLabel}</button>
     : visitor?.trial && open ? <a className="site-button is-go" href={signInFor("/vpn")}>{trialLabel}</a>
     : billing && member && !member.eligible ? <button className="site-button is-go" onClick={() => reveal("vpn-time")}>Add Time</button>
+    : community && open && visitor ? <a className="site-button is-go" href={signInFor("/vpn")}>Sign in to get it free</a>
+    : community && open && member && !member.eligible && member.community?.status !== "member" ? <button className="site-button is-go" onClick={() => reveal("my-vpn")}>Get it free</button>
     : null;
   const closed = !!state && !open && !("error" in state);
   return (
     <header className="vpn-hero">
       <div className="vpn-hero-text">
-        <p className="vpn-brand"><img src={site.kiwi.src} width={24} height={20} alt="" />Kiwi VPN {open && free && <span className="vpn-pill is-free">Free while we test</span>}</p>
+        <p className="vpn-brand"><img src={site.kiwi.src} width={24} height={20} alt="" />Vortex VPN {open && free && <span className="vpn-pill is-free">{community ? "Free for community members" : "Free while we test"}</span>}</p>
         <h1>Your internet. <em>Your rules.</em></h1>
-        <p className="vpn-hero-lead">Sites see our server's address instead of yours, and your connection is encrypted on its way there.</p>
+        <p className="vpn-hero-lead">Sites see our server's address instead of yours, and your connection is encrypted on its way there.{community && open ? ` Free for Price Chat community members${capGb ? `, ${capGb} GB a month` : ""}.` : ""}</p>
         <div className="vpn-hero-actions">
           {primary}
           {WINDOWS_BETA.href && visitorOs(navigator.userAgent, navigator.maxTouchPoints) === "Windows"
             ? <a className="site-button vpn-windows-go" href={WINDOWS_BETA.href} download><WindowsIcon className="vpn-picon" />Download for Windows<span className="vpn-beta">Public beta</span></a>
-            : <a className={primary ? "site-button is-ghost" : "site-button is-go"} href="#vpn-downloads">Get Kiwi VPN</a>}
+            : <a className={primary ? "site-button is-ghost" : "site-button is-go"} href="#vpn-downloads">Get Vortex VPN</a>}
           {closed && <span className="vpn-opening" role="status"><i />Opening soon</span>}
         </div>
         {err && <p className="site-error" role="alert">{err}</p>}
@@ -343,7 +396,7 @@ function Tick() {
   return <svg className="vpn-tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8.500 3.200 3.200L13 4.800" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
-const PLAN_NAME: Record<VpnPlanKind, string> = { tester: "Tester", trial: "Free Trial", royal: "Royal Kiwi", paid: "Paid", expired: "Expired", not_activated: "Not Activated",
+const PLAN_NAME: Record<VpnPlanKind, string> = { tester: "Tester", trial: "Free Trial", royal: "Royal", paid: "Paid", expired: "Expired", not_activated: "Not Activated",
   free: "Free while we test", owner: "Owner", granted: "Included", blocked: "Blocked", closed: "Unavailable" };
 
 function planOf(s: VpnState): VpnPlan {
@@ -384,28 +437,29 @@ function Crown() {
 const LIVE_MS = 10 * 60_000;  // the server reads handshakes every 5 minutes
 
 /** The account in one compact line: plan, time, devices, data and the one thing to do next. There's no Connect button: a web page can't control a tunnel. */
-function MyVpn({ s, onStarted }: { s: VpnState; onStarted: (s: VpnState) => void }) {
+function MyVpn({ s, onStarted, reload }: { s: VpnState; onStarted: (s: VpnState) => void; reload: () => Promise<void> }) {
   const { busy, err, start } = useTrial(onStarted);
   const plan = planOf(s);
   const used = s.usage?.used_bytes ?? 0;
   const cap = s.usage?.cap_bytes ?? 0;
   const live = s.devices.filter((d) => d.last_handshake && Date.now() - new Date(d.last_handshake).getTime() < LIVE_MS).length;
   const detail = plan.kind === "royal" ? "No expiry while you keep your rank."
-    : plan.kind === "free" ? "Free for everyone during testing."
+    : plan.kind === "free" ? (s.community ? "Free for Price Chat community members." : "Free for everyone during testing.")
     : plan.kind === "owner" ? "Made in Admin."
     : plan.until ? `${daysLeft(plan.days_left)} · until ${day(plan.until)}`
     : s.reason ?? null;
+  const gate = s.community && !s.eligible && s.community.status !== "member" ? s.community : null;  // free for the community: the missing step
   const hint = s.trial?.available ? "One free trial per account."
-    : !s.eligible ? (s.billing ? null : plan.kind === "blocked" ? null : "Purchasing isn't open yet.")
+    : !s.eligible ? (s.billing || s.community ? null : plan.kind === "blocked" ? null : "Purchasing isn't open yet.")
     : null;
   return (
     <section id="my-vpn" className={`vpn-my is-${plan.kind}`} aria-labelledby="vpn-my-title">
       <div className="vpn-my-plan">
         <PlanMark plan={plan} total={s.trial?.days ?? s.billing?.period_days ?? 30} />
         <div>
-          <h2 id="vpn-my-title">My Kiwi VPN</h2>
-          <p className="vpn-big">{PLAN_NAME[plan.kind]}</p>
-          {detail && <p className="vpn-my-detail">{detail}</p>}
+          <h2 id="vpn-my-title">My Vortex VPN</h2>
+          <p className="vpn-big">{gate ? "Free for community members" : PLAN_NAME[plan.kind]}</p>
+          {detail && gate?.status !== "checking" && <p className="vpn-my-detail">{detail}</p>}
           {(plan.kind === "trial" || plan.kind === "paid") && plan.days_left != null && plan.days_left <= 3 && (
             <p className="vpn-expiring" role="status">{plan.kind === "trial" ? "Your free trial ends soon." : "Your paid time ends soon."} {s.billing ? "Add time to keep your devices on." : "Paid plans aren't open yet."}</p>
           )}
@@ -424,11 +478,12 @@ function MyVpn({ s, onStarted }: { s: VpnState; onStarted: (s: VpnState) => void
         </div>
       </dl>
       <div className="vpn-my-next">
-        {s.trial?.available ? <button className="site-button is-go" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : `Start Free Trial — ${s.trial.days} Days`}</button>
+        {gate ? <CommunityStep c={gate} reload={reload} />
+          : s.trial?.available ? <button className="site-button is-go" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : `Start Free Trial — ${s.trial.days} Days`}</button>
           : !s.eligible && s.billing && !["royal", "owner", "blocked"].includes(plan.kind) ? <button className="site-button is-go" onClick={() => reveal("vpn-time")}>Add Time</button>
           : null}
         {s.eligible && s.billing && !["royal", "owner"].includes(plan.kind) && <button className="vpn-textlink" onClick={() => reveal("vpn-time")}>Add time</button>}
-        <a className="vpn-textlink" href="/vpn/devices">My Devices</a>
+        {!gate && <a className="vpn-textlink" href="/vpn/devices">My Devices</a>}
         {hint && <small>{hint}</small>}
         {err && <p className="site-error" role="alert">{err}</p>}
       </div>
@@ -476,7 +531,7 @@ function PlatformCard({ icon, name, text, status, on = false, mine, action, extr
 const PLATFORM_FEATURES: { name: string; Icon: typeof WindowsIcon; items: string[] }[] = [
   { name: "Windows", Icon: WindowsIcon, items: ["WireGuard VPN", "Server selection", "Price Chat account"] },
   { name: "Android", Icon: AndroidIcon, items: ["WireGuard VPN", "Server selection", "Price Chat account", "Three App-Based VPN modes", "Auto-Call VPN (experimental)"] },
-  { name: "iPhone", Icon: AppleIcon, items: ["Native iOS app, in development", "WireGuard integration planned, pending device testing", "Shared Price Chat account", "Kiwi Passport integration in development"] },
+  { name: "iPhone", Icon: AppleIcon, items: ["Native iOS app, in development", "WireGuard integration planned, pending device testing", "Shared Price Chat account", "Price Chat Passport integration in development"] },
 ];
 
 function PlatformCompare() {
@@ -509,11 +564,11 @@ export function Downloads({ agent = navigator.userAgent, touch = navigator.maxTo
   const android = hostedDownload(ANDROID_BETA.href);
   return (
     <section id="vpn-downloads" className="vpn-band vpn-downloads site-reveal" aria-labelledby="vpn-download">
-      <SectionHead id="vpn-download" kicker="Apps" title="Get Kiwi VPN" />
-      <p className="vpn-one-account"><b>One Price Chat account. Kiwi VPN across your devices.</b>{manualOpen && <> <a className="vpn-textlink" href="/vpn/devices">Manage your devices</a></>}</p>
+      <SectionHead id="vpn-download" kicker="Apps" title="Get Vortex VPN" />
+      <p className="vpn-one-account"><b>One Price Chat account. Vortex VPN across your devices.</b>{manualOpen && <> <a className="vpn-textlink" href="/vpn/devices">Manage your devices</a></>}</p>
       <ul className="vpn-platforms">
         <PlatformCard
-          icon={<WindowsIcon className="vpn-app-icon" />} name="Kiwi VPN for Windows" text={windows ? "Covers every app on your PC. Install it, sign in, choose a country and connect." : "Covers every app on your PC."}
+          icon={<WindowsIcon className="vpn-app-icon" />} name="Vortex VPN for Windows" text={windows ? "Covers every app on your PC. Install it, sign in, choose a country and connect." : "Covers every app on your PC."}
           status={windows ? "Public beta" : "In development"} on={!!windows} mine={os === "Windows" ? "Your device" : null}
           action={windows ? <a className="site-button is-small vpn-windows-go" href={windows} download><WindowsIcon className="vpn-picon" />Download for Windows</a> : <button type="button" className="site-button is-small" disabled>Download for Windows</button>}
           extra={manual("Windows")}
@@ -524,9 +579,9 @@ export function Downloads({ agent = navigator.userAgent, touch = navigator.maxTo
               <details className="vpn-checksum">
                 <summary>Public beta {WINDOWS_BETA.version}: read this first</summary>
                 <ul className="vpn-beta-notes">
-                  {!manualOpen && <li>Kiwi VPN isn't open to everyone yet, so the app can't connect until it is.</li>}
+                  {!manualOpen && <li>Vortex VPN isn't open to everyone yet, so the app can't connect until it is.</li>}
                   <li>The installer and every program in it are code signed (publisher: Avigad Saadia).</li>
-                  <li>Optional kill switch, in Settings: if the connection drops, Kiwi VPN blocks internet traffic until it reconnects or you press Disconnect. It's off unless you turn it on.</li>
+                  <li>Optional kill switch, in Settings: if the connection drops, Vortex VPN blocks internet traffic until it reconnects or you press Disconnect. It's off unless you turn it on.</li>
                   <li>Installing over 0.1 upgrades it in place and keeps your settings.</li>
                   <li>It's still a beta. If something doesn't work, tell us in the Price Chat community.</li>
                 </ul>
@@ -537,7 +592,7 @@ export function Downloads({ agent = navigator.userAgent, touch = navigator.maxTo
           )}
         </PlatformCard>
         <PlatformCard
-          icon={<AndroidIcon className="vpn-app-icon" />} name="Kiwi VPN for Android" text="Covers the apps you choose on your phone: three App-Based VPN modes, all apps, only the ones you pick, or all except the ones you pick."
+          icon={<AndroidIcon className="vpn-app-icon" />} name="Vortex VPN for Android" text="Covers the apps you choose on your phone: three App-Based VPN modes, all apps, only the ones you pick, or all except the ones you pick."
           status={android && ANDROID_BETA.testing ? "Android Release Candidate — Testing" : "Public beta"} on={!!android} mine={os === "Android" ? "Your device" : null}
           action={android ? <a className="site-button is-small vpn-android-go" href={android} download><AndroidIcon className="vpn-picon" />Download APK</a> : <button type="button" className="site-button is-small" disabled>Download APK</button>}
           extra={manual("Android")}
@@ -561,7 +616,7 @@ export function Downloads({ agent = navigator.userAgent, touch = navigator.maxTo
           )}
         </PlatformCard>
         <PlatformCard
-          icon={<AppleIcon className="vpn-app-icon" />} name="Kiwi VPN for iPhone" text="A native SwiftUI app for iPhone, in development."
+          icon={<AppleIcon className="vpn-app-icon" />} name="Vortex VPN for iPhone" text="A native SwiftUI app for iPhone, in development."
           status="Coming soon" mine={os === "iOS" ? "Your device" : null}
           action={<button type="button" className="site-button is-small" disabled>Download for iPhone</button>}
           extra={manual("iOS")}
@@ -587,7 +642,7 @@ export function Downloads({ agent = navigator.userAgent, touch = navigator.maxTo
               <li>Unzip it somewhere you'll keep it.</li>
               <li>Open <b>chrome://extensions</b> or <b>edge://extensions</b> and turn on <b>Developer mode</b>.</li>
               <li>Click <b>Load unpacked</b> and pick the <b>kiwi-vpn-extension</b> folder.</li>
-              <li>Click the Kiwi VPN icon and press the switch.</li>
+              <li>Click the Vortex VPN icon and press the switch.</li>
             </ol>
           </div>
         </details>
@@ -690,7 +745,7 @@ function Plans({ state, onStarted }: { state: Loaded | null; onStarted: (s: VpnS
     : visitor?.trial && open ? <a className="site-button is-ghost" href={signInFor("/vpn")}>Sign in to start</a>
     : plan?.kind === "trial" ? <span className="vpn-plan-note is-on"><Tick />Active · {daysLeft(plan.days_left)}</span>
     : member ? <span className="vpn-plan-note">Not available on this account</span>
-    : <span className="vpn-plan-note">Opens with Kiwi VPN</span>;
+    : <span className="vpn-plan-note">Opens with Vortex VPN</span>;
   const buy = plan?.kind === "royal" || plan?.kind === "owner" ? <span className="vpn-plan-note">Not needed on your plan</span>
     : !canBuy ? <span className="vpn-plan-note">Purchasing isn't open yet</span>
     : member ? <button className="site-button is-go" onClick={() => reveal("vpn-time")}>Add Time</button>
@@ -706,16 +761,16 @@ function Plans({ state, onStarted }: { state: Loaded | null; onStarted: (s: VpnS
           <div>{trial}</div>
         </li>
         <li className="is-main">
-          <h3>Kiwi VPN Subscription</h3>
+          <h3>Vortex VPN Subscription</h3>
           {/* audit UX-6: the server only sends billing while payments are open, so no price is promised before anyone can pay it */}
           {billing ? <p className="vpn-price">${price}<small>per {period} days</small></p> : <p className="vpn-price">Soon<small>not open yet</small></p>}
           <p>{billing ? <>You renew by hand. No automatic billing.{billing.usdt && !billing.card ? " Paid in USDT." : ""}</> : "The paid plan isn't open yet, so there's no way to pay for more time today."}</p>
           <div>{buy}</div>
         </li>
         <li className="is-gold">
-          <h3>Royal Kiwi</h3>
+          <h3>Royal</h3>
           <p className="vpn-price">Free<small>with your rank</small></p>
-          <p>While you hold Royal Kiwi rank or higher.</p>
+          <p>While you hold the Royal rank or higher.</p>
           <div>{member?.royal ? <span className="vpn-plan-note is-gold"><Tick />Your plan</span> : <a className="vpn-royal-link" href="#royal">How Royal works</a>}</div>
         </li>
       </ul>
@@ -738,15 +793,15 @@ function RoyalKiwi({ member }: { member: VpnState | null }) {
       </div>
       <div className="vpn-royal-text">
         <p className="vpn-kicker">A Price Chat rank benefit</p>
-        <h2 id="vpn-royal">Royal Kiwi</h2>
-        <p className="vpn-royal-lead">Reach one of Price Chat's highest ranks and your Kiwi VPN is on us, with no fixed end date for as long as you keep the rank.</p>
-        <p className="vpn-royal-ranks">Royal Kiwi <i /> Golden Kiwi <i /> Kiwi Legend <i /> Mythic Kiwi</p>
+        <h2 id="vpn-royal">Royal</h2>
+        <p className="vpn-royal-lead">Reach one of Price Chat's highest ranks and your Vortex VPN is on us, with no fixed end date for as long as you keep the rank.</p>
+        <p className="vpn-royal-ranks">Royal <i /> Golden <i /> Legend <i /> Mythic</p>
         <div className="vpn-royal-foot">
-          {member?.royal ? <p className="vpn-royal-on" role="status"><Tick />Royal Kiwi Access Active</p>
-            : member?.anonymous ? <p className="vpn-royal-you">Ranks belong to a Kiwi Passport, not an anonymous key.</p>
+          {member?.royal ? <p className="vpn-royal-on" role="status"><Tick />Royal Access Active</p>
+            : member?.anonymous ? <p className="vpn-royal-you">Ranks belong to a Price Chat Passport, not an anonymous key.</p>
             : member ? <p className="vpn-royal-you">Your rank doesn't include this yet.</p>
             : <p className="vpn-royal-you">Sign in to check your rank.</p>}
-          <a className="vpn-royal-link" href="/passport">View My Kiwi Passport</a>
+          <a className="vpn-royal-link" href="/passport">View my Price Chat Passport</a>
         </div>
       </div>
     </section>
@@ -768,10 +823,10 @@ export function appsAnswer(open: boolean): string {
 
 function Faq({ member, free, paid, open }: { member: VpnState | null; free: boolean; paid: boolean; open: boolean }) {
   const items: [string, React.ReactNode][] = [
-    ["What's the difference between the device and browser versions?", "A browser extension sends only that browser's traffic through Kiwi VPN. Other apps keep your normal connection. A device connection covers every app on the device."],
+    ["What's the difference between the device and browser versions?", "A browser extension sends only that browser's traffic through Vortex VPN. Other apps keep your normal connection. A device connection covers every app on the device."],
     ["Do you keep logs?", <>We don't keep a history of the websites you visit or the content of your traffic. Your DNS lookups are answered by the server's own resolver or passed to a public one, and that one sees the names you look up: Cloudflare (1.1.1.1) for WireGuard devices on some servers, and the hosting provider's resolvers for the browser extension. We do keep your account, your devices' names and public keys, how much data each one used this month and when it last connected. Our <a href="/vpn/privacy">privacy page</a> lists all of it, including ordinary server and hosting logs.</>],
-    ["Will a VPN make me anonymous?", "No VPN can promise that. Kiwi VPN hides your address from the sites you visit, but they can still recognise you through accounts and cookies, and your traffic does pass through our server."],
-    ["Is there a Kiwi VPN app?", appsAnswer(open)],
+    ["Will a VPN make me anonymous?", "No VPN can promise that. Vortex VPN hides your address from the sites you visit, but they can still recognise you through accounts and cookies, and your traffic does pass through our server."],
+    ["Is there a Vortex VPN app?", appsAnswer(open)],
     ["Do I have to set up each device myself?", `With the apps, no: signing in will set the device up.${open ? " Manual setup is there for anything else, under My Devices." : ""}`],
     ...(member ? [["How many devices can I use?", `Your account can have ${member.max_devices} ${member.max_devices === 1 ? "device" : "devices"} at a time. Delete one to add another.`] as [string, React.ReactNode]] : []),
     ...(!free ? [["What happens when my time runs out?", `Your devices are switched off and kept for 30 days.${paid ? " Add time and they switch back on within 5 minutes." : ""} Nothing renews or charges by itself.`] as [string, React.ReactNode]] : []),
@@ -792,8 +847,8 @@ function Faq({ member, free, paid, open }: { member: VpnState | null; free: bool
           <h3>Need a hand?</h3>
           <p>The team answers fastest on Telegram or X.</p>
           <a href="/contact">Contact Price Chat</a>
-          <a className="vpn-privacy" href="/vpn/privacy">How Kiwi VPN handles your data</a>
-          <a href="/vpn/terms">Kiwi VPN terms</a>
+          <a className="vpn-privacy" href="/vpn/privacy">How Vortex VPN handles your data</a>
+          <a href="/vpn/terms">Vortex VPN terms</a>
           <a href="/vpn/refunds">Refund policy</a>
           <a href="/vpn/acceptable-use">Acceptable use</a>
         </aside>
@@ -871,12 +926,12 @@ export function VpnReviewerPage({ go = (url: string) => location.assign(url) }: 
     }
   };
   return (
-    <SitePage title="Kiwi VPN store review" description="Sign-in for app and browser store reviewers." path="/vpn/reviewer" noindex>
+    <SitePage title="Vortex VPN store review" description="Sign-in for app and browser store reviewers." path="/vpn/reviewer" noindex>
       <section className="vpn">
         <section className="vpn-card vpn-start" aria-labelledby="vpn-reviewer">
-          <h2 id="vpn-reviewer">Kiwi VPN store review</h2>
+          <h2 id="vpn-reviewer">Vortex VPN store review</h2>
           {done ? (
-            <p className="site-muted" role="status">You're signed in. In the browser extension, click the Kiwi VPN icon in your browser's toolbar and press the switch to connect. For the Android or iPhone app, go back to the app and press Sign in.</p>
+            <p className="site-muted" role="status">You're signed in. In the browser extension, click the Vortex VPN icon in your browser's toolbar and press the switch to connect. For the Android or iPhone app, go back to the app and press Sign in.</p>
           ) : (
             <form className="vpn-form" onSubmit={(e) => void submit(e)}>
               <p className="site-muted">For app and browser store reviewers. Everyone else, <a className="vpn-privacy" href="/join">sign in here</a>.</p>
@@ -895,25 +950,33 @@ export function VpnReviewerPage({ go = (url: string) => location.assign(url) }: 
 }
 
 /** Free: one way in, nothing about money. A key from before still works. */
-function FreeStart({ onKey, trial = false }: { onKey: (k: string) => void; trial?: boolean }) {
+function FreeStart({ onKey, trial = false, community = false, capGb = 0 }: { onKey: (k: string) => void; trial?: boolean; /** free for community members only */ community?: boolean; /** Admin's monthly cap, 0 = none */ capGb?: number }) {
   const [typed, setTyped] = useState("");
   return (
     <section id="vpn-get" className="vpn-card vpn-start" aria-labelledby="vpn-start">
-      <h2 id="vpn-start">Get connected in three steps</h2>
-      <ol className="vpn-path">
-        <li><b>Sign in</b><span>With your free Kiwi Passport.</span></li>
-        <li><b>{trial ? "Start your free trial" : "Add a device"}</b><span>{trial ? "30 days, then add a device." : "Name it and pick a server."}</span></li>
-        <li><b>Scan and switch on</b><span>In the free WireGuard app.</span></li>
-      </ol>
+      <h2 id="vpn-start">{community ? "Free for Price Chat community members" : "Get connected in three steps"}</h2>
+      {community ? (
+        <ol className="vpn-path">
+          <li><b>Sign in</b><span>With your free Price Chat Passport.</span></li>
+          <li><b>Link Telegram</b><span>And be in the Price Chat group.</span></li>
+          <li><b>Install and connect</b><span>Sign in to the app{capGb > 0 ? `. ${capGb} GB a month` : ""}.</span></li>
+        </ol>
+      ) : (
+        <ol className="vpn-path">
+          <li><b>Sign in</b><span>With your free Price Chat Passport.</span></li>
+          <li><b>{trial ? "Start your free trial" : "Add a device"}</b><span>{trial ? "30 days, then add a device." : "Name it and pick a server."}</span></li>
+          <li><b>Scan and switch on</b><span>In the free WireGuard app.</span></li>
+        </ol>
+      )}
       <a className="site-button" href={signInFor("/vpn")}>Sign in to start</a>
-      <details className="vpn-havekey">
+      {!community && <details className="vpn-havekey">
         <summary>I have a key</summary>
         <form className="vpn-form" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) onKey(typed.trim()); }}>
           <label className="site-field"><span>Your key</span>
             <input value={typed} autoComplete="off" spellCheck={false} placeholder="KIWI-XXXX-…" onChange={(e) => setTyped(e.target.value)} /></label>
           <button className="site-button is-ghost" type="submit" disabled={!typed.trim()}>Use my key</button>
         </form>
-      </details>
+      </details>}
     </section>
   );
 }
@@ -972,7 +1035,7 @@ type Invoice = { network_name: string; address: string; amount: number; amount_u
 
 /** The checkout box (EU/UK 14-day right to cancel). The server refuses a payment without it and records it with the payment
  *  (backend billing.START_NOW_CONSENT names this wording's version: change both together). /vpn/refunds explains it in full. */
-export const START_NOW = "Start my Kiwi VPN time as soon as my payment is confirmed. I understand that if I cancel within 14 days, I get back only the part of my payment for time I haven't used, and that I can't cancel once all the time I paid for has been used.";
+export const START_NOW = "Start my Vortex VPN time as soon as my payment is confirmed. I understand that if I cancel within 14 days, I get back only the part of my payment for time I haven't used, and that I can't cancel once all the time I paid for has been used.";
 
 /** Time left, and buying more. Any amount buys its share of $9.99 for 30 days. */
 function AddTime({ s, reload }: { s: VpnState; reload: () => Promise<void> }) {
@@ -1035,12 +1098,12 @@ function AddTime({ s, reload }: { s: VpnState; reload: () => Promise<void> }) {
               {b.networks.map((n) => <option key={n.key} value={n.key}>{n.name}{n.min_usd && n.min_usd > b.min_usd ? ` (min $${n.min_usd})` : ""}</option>)}
             </select></label>
           <label className="vpn-check vpn-startnow"><input type="checkbox" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} /> {START_NOW}{" "}
-            <a href="/vpn/refunds#right-to-cancel">Your right to cancel</a> · <a href="/vpn/terms">Kiwi VPN terms</a></label>
+            <a href="/vpn/refunds#right-to-cancel">Your right to cancel</a> · <a href="/vpn/terms">Vortex VPN terms</a></label>
           <button className="site-button" type="submit" disabled={busy || !okAmount || !startNow}>{busy ? "Creating…" : "Pay with USDT"}</button>
         </form>
       ))}
       {err && <p className="site-error" role="alert">{err}</p>}
-      <p className="site-muted vpn-fine">$9.99 buys 30 days and any amount buys its share. You renew by hand: nothing is charged automatically. Time you add starts after any time or free trial you have left. Network fees are yours. <a href="/vpn/refunds">Refund policy</a> · <a href="/vpn/terms">Kiwi VPN terms</a></p>
+      <p className="site-muted vpn-fine">$9.99 buys 30 days and any amount buys its share. You renew by hand: nothing is charged automatically. Time you add starts after any time or free trial you have left. Network fees are yours. <a href="/vpn/refunds">Refund policy</a> · <a href="/vpn/terms">Vortex VPN terms</a></p>
       </div>
     </details>
   );
@@ -1051,7 +1114,7 @@ function PausedNote({ s }: { s: VpnState }) {
   if (!paused) return null;
   return (
     <p className="vpn-paused" role="status"><b>Paused for the rest of the month</b> You've used this month's {bytes(s.usage.cap_bytes)} of
-      Kiwi VPN data. Your devices are kept and switch back on by themselves on {resumeDay(paused)}.</p>
+      Vortex VPN data. Your devices are kept and switch back on by themselves on {resumeDay(paused)}.</p>
   );
 }
 
@@ -1071,7 +1134,7 @@ function Unlocked({ s, reload }: { s: VpnState; reload: () => Promise<void> }) {
           </ul>
         )}
       </section>
-      <ManualSetup form={!s.eligible ? <p className="site-muted">{s.reason ?? "Your account can't add a device right now."} <a className="vpn-textlink" href="/vpn#vpn-plans">See pricing</a></p>
+      <ManualSetup form={!s.eligible ? <p className="site-muted">{s.reason ?? "Your account can't add a device right now."} {s.community ? <a className="vpn-textlink" href="/vpn#my-vpn">How to get it free</a> : <a className="vpn-textlink" href="/vpn#vpn-plans">See pricing</a>}</p>
         : created ? null : <AddDevice servers={s.servers} full={full} max={s.max_devices} count={s.devices.length} paused={!!paused}
                                       onCreated={(n) => { setCreated(n); void reload(); }} />} />
     </>
@@ -1088,12 +1151,12 @@ function LoadBar({ load }: { load: number }) {
   );
 }
 
-/** This month's data: "1.5 GB of 50 GB this month" with a bar when there's a cap, else the total and "no limit". */
+/** This month's data: "1.5 GB of 50 GB used this month" with a bar when there's a cap, else the total and "no limit". */
 function UsageMeter({ u }: { u: VpnUsage }) {
   const pct = u.cap_bytes > 0 ? Math.round(Math.min(1, u.used_bytes / u.cap_bytes) * 100) : 0;
   return (
     <div className="vpn-usage">
-      <span><b>{bytes(u.used_bytes)}</b> {u.cap_bytes > 0 ? <>of {bytes(u.cap_bytes)} this month</> : <>this month · no limit</>}</span>
+      <span><b>{bytes(u.used_bytes)}</b> {u.cap_bytes > 0 ? <>of {u.cap_bytes % 1024 ** 3 === 0 ? `${u.cap_bytes / 1024 ** 3} GB` : bytes(u.cap_bytes)} used this month</> : <>this month · no limit</>}</span>
       {u.cap_bytes > 0 && (
         <span className={`vpn-load${pct >= 90 ? " is-busy" : pct >= 70 ? " is-mid" : ""}`} role="meter" aria-label="Data used this month"
               aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
@@ -1194,7 +1257,7 @@ function ConfigOnce({ created, server, onDone }: { created: NewDevice; server?: 
           {INSTALL.map((i, n) => <span key={i.os}>{n > 0 && " · "}<a href={i.href} target="_blank" rel="noopener noreferrer">{i.os}</a></span>)}
           <small> All apps: <a href="https://www.wireguard.com/install/" target="_blank" rel="noopener noreferrer">wireguard.com/install</a></small></li>
         <li><b>Add the tunnel:</b> on a phone, tap + → “Scan from QR code”. On a computer, “Import tunnel(s) from file” and pick the .conf.</li>
-        <li><b>Switch it on.</b> That's it: you're browsing through Kiwi VPN.</li>
+        <li><b>Switch it on.</b> That's it: you're browsing through Vortex VPN.</li>
       </ol>
       <button className="site-textbutton" type="button" onClick={done}>I saved it · Done</button>
     </section>
@@ -1239,10 +1302,10 @@ export function VpnStatus() {
   if (!s || !s.enabled) return null;
   const open = s.eligible;
   return (
-    <a className={`pp-vip${open ? " is-open" : ""}`} href={open ? "/vpn/devices" : "/vpn"} aria-label={open ? "Kiwi VPN: My Devices" : "Kiwi VPN"}>
+    <a className={`pp-vip${open ? " is-open" : ""}`} href={open ? "/vpn/devices" : "/vpn"} aria-label={open ? "Vortex VPN: My Devices" : "Vortex VPN"}>
       <span className="pp-vip-icon" aria-hidden>{open ? "✓" : "🔒"}</span>
-      <span className="pp-vip-text"><b>Kiwi VPN</b>
-        <small>{open ? `${s.devices.length} / ${s.max_devices} devices${planOf(s).kind === "free" ? " · free while we test" : ""}` : s.reason || "Not available"}</small></span>
+      <span className="pp-vip-text"><b>Vortex VPN</b>
+        <small>{open ? `${s.devices.length} / ${s.max_devices} devices${planOf(s).kind === "free" ? (s.community ? " · free for community members" : " · free while we test") : ""}` : s.reason || "Not available"}</small></span>
       <span className="pp-vip-go">{open ? "My Devices →" : "View →"}</span>
     </a>
   );

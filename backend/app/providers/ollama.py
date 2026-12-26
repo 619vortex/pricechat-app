@@ -30,6 +30,17 @@ from app.providers.errors import (
 
 logger = logging.getLogger(__name__)
 
+# An Ollama that refused a connection is not tried again for BACKOFF_SECONDS: every call in that time fails at once with the same
+# ProviderUnavailableError (callers already fall back on it); health checks and model lists (GET) still try. Production has LLM_PROVIDER=ollama and no Ollama, and community processing
+# tried 127.0.0.1 about 70 times an hour (audit, 2026-12-01). Any answer from the server clears it.
+BACKOFF_SECONDS = 600.0
+_DOWN: dict[str, float] = {}
+_monotonic = time.monotonic
+
+
+def reset_backoff() -> None:
+    _DOWN.clear()
+
 # Embedding models trained with task prefixes. Matched against the model name without tag.
 _EMBED_PREFIXES: dict[str, dict[str, str]] = {
     "nomic-embed-text": {"query": "search_query: ", "document": "search_document: "},
@@ -67,18 +78,24 @@ class _OllamaHttp:
     ) -> dict[str, Any]:
         if timeout is not None:
             kwargs["timeout"] = httpx.Timeout(timeout, connect=5.0)
+        down_until = _DOWN.get(self.base_url, 0.0)
+        if method != "GET" and down_until > _monotonic():  # GETs (health, model list) always look, so a started Ollama is seen at once
+            raise ProviderUnavailableError(f"Cannot reach Ollama at {self.base_url} (not retried for {round((down_until - _monotonic()) / 60)} min)")
         try:
             response = await self._client.request(method, path, **kwargs)
         except httpx.TimeoutException as exc:
             if isinstance(exc, httpx.ConnectTimeout):
+                _DOWN[self.base_url] = _monotonic() + BACKOFF_SECONDS
                 raise ProviderUnavailableError(f"Cannot reach Ollama at {self.base_url}") from exc
             raise ProviderTimeoutError(
                 "Ollama did not answer in time. The model may still be loading; try again."
             ) from exc
         except httpx.TransportError as exc:
+            _DOWN[self.base_url] = _monotonic() + BACKOFF_SECONDS
             raise ProviderUnavailableError(
                 f"Cannot reach Ollama at {self.base_url}. Is Ollama running?"
             ) from exc
+        _DOWN.pop(self.base_url, None)
 
         if response.status_code >= 400:
             try:

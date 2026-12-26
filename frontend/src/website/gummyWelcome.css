@@ -1,0 +1,71 @@
+/* GUMMY Welcome: the 100 GUMMY welcome card (/earn), the Passport chip and the /join?offer=gummy banner. Clean green, the Kiwi mascot. */
+
+.gw {
+  --gw-green: var(--site-green, #00e58f);
+  display: flex; gap: 20px; align-items: flex-start;
+  margin: 0 0 24px; padding: 20px 22px;
+  border: 1px solid rgba(0, 229, 143, 0.35); border-radius: 18px;
+  background: linear-gradient(135deg, rgba(0, 229, 143, 0.12), rgba(0, 229, 143, 0.03) 60%), var(--site-raise, #0b0f0d);
+  color: var(--site-text, #f4f5f3);
+  scroll-margin-top: calc(var(--site-header, 72px) + 16px);
+}
+.gw-kiwi { flex: none; width: 96px; height: auto; filter: drop-shadow(0 6px 18px rgba(0, 229, 143, 0.25)); }
+.gw-main { flex: 1; min-width: 0; }
+.gw-main > p { margin: 0 0 10px; color: var(--site-soft, #c3c9c5); line-height: 1.5; }
+.gw-title { margin: 6px 0 10px; font-family: var(--site-display, inherit); font-size: clamp(22px, 3vw, 30px); line-height: 1.1; font-weight: 800; }
+
+.gw-pill {
+  display: inline-block; padding: 3px 10px; border-radius: 999px;
+  background: var(--site-green, #00e58f); color: #03140c; font-weight: 800; font-size: 13px; letter-spacing: 0.02em; white-space: nowrap;
+}
+
+.gw-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 10px; }
+.gw-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 20px;
+  border: 0; border-radius: 999px; background: var(--site-green, #00e58f); color: #03140c;
+  font: inherit; font-weight: 800; text-decoration: none; cursor: pointer;
+}
+.gw-btn:hover { filter: brightness(1.08); }
+.gw-btn:disabled { opacity: 0.6; cursor: default; }
+.gw-btn-quiet { background: transparent; color: var(--site-green, #00e58f); border: 1px solid rgba(0, 229, 143, 0.5); }
+.gw-btn:focus-visible { outline: 2px solid var(--site-text, #f4f5f3); outline-offset: 2px; }
+
+.gw-reasons { margin: 0 0 12px; padding-left: 18px; color: var(--site-soft, #c3c9c5); line-height: 1.5; }
+.gw-progress { display: grid; gap: 8px; margin: 0 0 12px; max-width: 420px; }
+.gw-bar { display: grid; gap: 4px; font-size: 14px; color: var(--site-soft, #c3c9c5); }
+.gw-bar-track { display: block; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.gw-bar-track i { display: block; height: 100%; border-radius: inherit; background: var(--site-green, #00e58f); }
+
+.gw-walletline { margin: 0 0 10px; color: var(--site-soft, #c3c9c5); }
+.gw-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--site-text, #f4f5f3); }
+.gw-ok { color: var(--site-green, #00e58f); font-weight: 700; }
+.gw-note { margin: 0 0 10px; padding: 8px 12px; border-left: 2px solid var(--site-green, #00e58f); background: rgba(0, 229, 143, 0.06); color: var(--site-soft, #c3c9c5); }
+.gw-fine, .gw-meta { margin: 0 0 8px; font-size: 13px; color: var(--site-muted, #858d88); line-height: 1.5; }
+.gw-meta { margin-top: 6px; }
+.gw-err { margin: 0 0 10px; color: #ff6b6b; }
+.gw-nowallet > p:first-child { margin: 0 0 6px; color: var(--site-soft, #c3c9c5); }
+
+/* the Passport chip */
+.gw-chip {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 16px; padding: 10px 14px;
+  border: 1px solid rgba(0, 229, 143, 0.35); border-radius: 14px; background: rgba(0, 229, 143, 0.07);
+  color: var(--site-text, #f4f5f3); text-decoration: none; font-weight: 600;
+}
+.gw-chip:hover { background: rgba(0, 229, 143, 0.12); }
+.gw-chip img { flex: none; height: auto; }
+.gw-chip-text { flex: 1; min-width: 0; }
+.gw-chip > span[aria-hidden] { color: var(--site-green, #00e58f); }
+
+/* /join?offer=gummy */
+.gw-join {
+  display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 12px 14px;
+  border: 1px solid rgba(0, 229, 143, 0.35); border-radius: 14px; background: rgba(0, 229, 143, 0.08);
+}
+.gw-join img { flex: none; height: auto; }
+.gw-join p { margin: 6px 0 0; color: var(--site-text, #f4f5f3); line-height: 1.4; }
+
+@media (max-width: 560px) {
+  .gw { flex-direction: column; gap: 10px; padding: 16px; }
+  .gw-kiwi { width: 72px; }
+  .gw-actions .gw-btn { flex: 1 1 100%; }
+}

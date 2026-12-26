@@ -11,11 +11,22 @@ from app.models.members import Badge, Member, MemberBadge, ReputationEvent
 
 
 def _meets(db: Session, member: Member, criteria: dict) -> bool:
+    from app.members.gummy_passport import achievements_for, human, is_official
+
+    if is_official(db, member):
+        return False  # badges are for people (GUMMY's own milestones are on his profile)
     if "joined_before" in criteria:
         return member.created_at < datetime.fromisoformat(criteria["joined_before"])
     if "member_number_max" in criteria:
-        number = db.scalar(select(func.count()).select_from(Member).where(Member.id <= member.id)) or 0
+        number = db.scalar(select(func.count()).select_from(Member).where(Member.id <= member.id, human(db))) or 0
         return number <= int(criteria["member_number_max"])
+    if "gummy_achievement" in criteria:  # GUMMY Life Support: the game achievement of the member's linked Telegram account
+        return str(criteria["gummy_achievement"]) in achievements_for(db, member)
+    if "baked_achievement" in criteria:  # the same for BAKED's game
+        from app.gummy_game import characters
+
+        with characters.use("baked"):
+            return str(criteria["baked_achievement"]) in achievements_for(db, member)
     if "event_type" in criteria:
         n = db.scalar(select(func.count()).select_from(ReputationEvent).where(
             ReputationEvent.member_id == member.id, ReputationEvent.event_type == criteria["event_type"],

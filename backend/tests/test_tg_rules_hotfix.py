@@ -49,7 +49,9 @@ def test_posting_as_your_own_channel_is_not_an_anonymous_admin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_channel_sender_cant_warn_and_a_link_sent_as_a_channel_is_deleted_without_a_strike(db: Session, fake_telegram: Any) -> None:
+async def test_a_channel_sender_cant_warn_and_a_link_sent_as_a_channel_is_deleted_without_a_strike(db: Session, fake_telegram: Any,
+                                                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mod, "LINKS_ALLOWED", False)  # the link check, switched back on (owner turned it off 2026-12-22)
     from app.telegram.ingestion import TelegramIngestor
     from app.telegram.state import TelegramRuntime
 
@@ -155,17 +157,20 @@ async def test_alerts_are_handled_once_even_while_the_owner_chat_is_unset(db: Se
         return False  # no owner chat: nothing recorded by app.alerts
 
     monkeypatch.setattr("app.alerts.notify_owner", notify)
-    monkeypatch.setattr(events, "DEFAULT_SCHEDULE", "slots")
     now = datetime(2026, 11, 9, 6, 0, tzinfo=timezone.utc)
-    p = events.policy({})
-    await events.alert_slots(db, now, p)
+    from app.models.newsdesk import NdEvent
+
+    db.add(NdEvent(kind="news", status=events.RELEASED, slot="slot", key="k", title="Exchange halts withdrawals", headline="Exchange halts withdrawals", summary="",
+                   sources=[], facts={}, tg_status="failed", x_status="dry_run", released_at=now - timedelta(minutes=5)))
+    db.commit()
+    await events.alert_slots(db, now)
     n = len(calls)
-    await events.alert_slots(db, now + timedelta(minutes=3), p)
-    await events.alert_slots(db, now + timedelta(minutes=8), p)
+    await events.alert_slots(db, now + timedelta(minutes=3))
+    await events.alert_slots(db, now + timedelta(minutes=8))
     assert n >= 1 and len(calls) == n
 
 
-def test_the_schedule_panel_follows_the_desks_own_plan(db: Session) -> None:
+def test_the_schedule_panel_shows_flexible_pacing(db: Session) -> None:
     from app.newsdesk import events
 
-    assert events.overview(db, datetime(2026, 11, 9, 6, 0, tzinfo=timezone.utc), {"policy": {"schedule": "windows"}})["schedule"]["schedule"] == "windows"
+    assert events.overview(db, datetime(2026, 11, 9, 6, 0, tzinfo=timezone.utc))["schedule"]["schedule"] == "flow"

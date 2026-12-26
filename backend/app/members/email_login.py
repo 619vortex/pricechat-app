@@ -162,7 +162,7 @@ def verify(db: Session, settings: Settings, email: str, code: str, browser: str 
     if row.purpose == "link":
         if current is None or current.id != row.member_id:
             db.commit()
-            raise MemberError("Please add your email from your own Kiwi Passport, signed in, in this browser.")
+            raise MemberError("Please add your email from your own Price Chat Passport, signed in, in this browser.")
         if owner is not None and owner.id != current.id:
             db.commit()
             raise MemberError("That email already belongs to another Price Chat account.")

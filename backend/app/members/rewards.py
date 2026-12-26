@@ -20,6 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import brand
+from app.db.singleton import get_or_create
 from app.db.base import utcnow
 from app.members import xp as ledger
 from app.models.members import Member
@@ -27,19 +29,19 @@ from app.models.rewards import BeginnerContent, RankReward, RewardAudit, RewardC
 from app.security.secrets import protect, unprotect
 
 REWARDS: list[dict[str, Any]] = [
-    dict(rank_key="egg", kind="none", title="Your Kiwi journey starts here",
-         description="Hatch your Kiwi to unlock your first exclusive content."),
+    dict(rank_key="egg", kind="none", title="Your Price Chat journey starts here",
+         description="Reach Newcomer to unlock your first exclusive content."),
     dict(rank_key="chick", kind="content", title="BEGINNER CONTENT",
-         description="Exclusive beginner lessons from Price Chat: videos and guides, only for Kiwi Chicks and above."),
+         description="Exclusive beginner lessons from Price Chat: videos and guides, only for Newcomers and above."),
     dict(rank_key="kiwi", kind="profile", title="PROFILE CUSTOMIZATION",
          description="Choose your Passport display name and a Passport frame colour."),
-    dict(rank_key="scout", kind="earn", title="UNLOCK EARN — Your Kiwi Trading Bot",
-         description="Earn opens: the Kiwi trading bot onboarding and connecting your Hyperliquid API wallet. Paper trading first; "
+    dict(rank_key="scout", kind="earn", title="UNLOCK EARN — Your Price Chat Trading Bot",
+         description="Earn opens: the Price Chat trading bot onboarding and connecting your Hyperliquid API wallet. Paper trading first; "
                      "live trading keeps every existing safeguard."),
-    dict(rank_key="warrior", kind="arena", title="VORTEX REALM",
+    dict(rank_key="warrior", kind="arena", title=brand.REALM.upper(),
          description="A 3D fantasy RPG in your browser: create a hero, fight monsters, take on quests and collect loot. Play it in your Passport."),
     dict(rank_key="knight", kind="trading_credit", title="$10 HYPERLIQUID TRADING REWARD",
-         description="A one-time trading reward for Knight Kiwis with a verified Hyperliquid account. Reviewed by the Price Chat team."),
+         description="A one-time trading reward for Knight members with a verified Hyperliquid account. Reviewed by the Price Chat team."),
     dict(rank_key="royal", kind="vip", title="WHATSAPP VIP COMMUNITY",
          description="Request access to the private Price Chat WhatsApp VIP group: stocks, commodities and financial markets."),
     dict(rank_key="golden", kind="tba", title="Exclusive reward — To Be Announced", description=""),
@@ -51,7 +53,7 @@ CLAIMABLE = {"knight", "royal"}
 NO_REWARD = {"none", "tba"}  # Egg (a teaser) and the ranks whose reward isn't announced: nothing to unlock
 # shown on the Earn rank's card while the trading bot's own rule (tradingbot min_rank_level) already lets lower ranks in
 EARN_OPEN = ("EARN — Open to every member",
-             "The Kiwi trading bot is already free for every Kiwi Passport member, at any rank: onboarding, paper trading and "
+             "The Price Chat trading bot is already free for every Price Chat Passport member, at any rank: onboarding, paper trading and "
              "connecting your Hyperliquid API wallet.")
 
 ACCENTS = ("green", "gold", "ice", "ember", "violet")
@@ -89,8 +91,7 @@ def ensure_rewards(db: Session) -> None:
             db.add(RankReward(**r))
             added = True
     if db.get(RewardSettings, 1) is None:
-        db.add(RewardSettings(id=1, knight_terms="", knight_regions="", vip_description=""))
-        added = True
+        get_or_create(db, RewardSettings, lambda: RewardSettings(id=1, knight_terms="", knight_regions="", vip_description=""))
     if added:
         db.flush()
 
@@ -385,6 +386,10 @@ def request_vip(db: Session, member: Member, note: str = "") -> RewardClaim:
 
 
 def _new_claim(db: Session, member: Member, key: str, wallet: str | None = None, note: str = "") -> RewardClaim:
+    from app.members.gummy_passport import is_official
+
+    if is_official(db, member):  # GUMMY, the official character: never in a reward pool or a budget meant for people
+        raise RewardError("Official characters can't claim rewards.", 403)
     if _claim(db, member, key) is not None:
         raise RewardError("You've already claimed this reward." if key == "knight" else "You've already requested access.", 409)
     c = RewardClaim(public_id=str(uuid.uuid4()), member_id=member.id, reward_key=key, status="PENDING",
@@ -416,6 +421,8 @@ TRANSITIONS = {
                "reopen": ({"REJECTED"}, "PENDING")},
     "royal": {"approve": ({"PENDING"}, "APPROVED"), "reject": ({"PENDING"}, "REJECTED"), "revoke": ({"APPROVED"}, "REVOKED"),
               "restore": ({"REVOKED"}, "APPROVED"), "reopen": ({"REJECTED"}, "PENDING")},
+    # GUMMY Welcome (app/members/gummy_welcome.py): approve re-checks the campaign; fulfil = paid by hand, reference = the Solana tx signature
+    "gummy_welcome": {"approve": ({"PENDING"}, "APPROVED"), "fulfill": ({"APPROVED"}, "FULFILLED"), "reject": ({"PENDING", "APPROVED"}, "REJECTED")},
 }
 
 
@@ -433,7 +440,11 @@ def decide(db: Session, public_id: str, action: str, actor: str, note: str = "",
     member = db.get(Member, c.member_id)
     if member is None:
         raise RewardError("The member no longer exists.", 409)
-    if to == "APPROVED":
+    if c.reward_key == "gummy_welcome":
+        from app.members import gummy_welcome
+
+        gummy_welcome.check_decision(db, member, c, to, reference)  # raises RewardError
+    elif to == "APPROVED":
         if not unlocked(db, member, c.reward_key):
             raise RewardError("The member no longer holds the rank for this reward.", 409)
         if c.reward_key == "knight":
@@ -456,9 +467,14 @@ def decide(db: Session, public_id: str, action: str, actor: str, note: str = "",
     if reference:
         c.fulfillment_ref = reference.strip()[:200]
     audit(db, actor, f"{c.reward_key}_{action}", c.member_id, c, before=before, after=to, note=note.strip()[:500], reference=reference)
+    if c.reward_key == "gummy_welcome":
+        from app.members import gummy_welcome
+
+        gummy_welcome.event(db, {"APPROVED": "approved", "FULFILLED": "sent", "REJECTED": "rejected"}[to], member_id=c.member_id,
+                            source="admin", claim=c.public_id)
     from app.members.notify import notify
 
-    label = {"knight": "Knight trading reward", "royal": "WhatsApp VIP access"}[c.reward_key]
+    label = {"knight": "Knight trading reward", "royal": "WhatsApp VIP access", "gummy_welcome": "100 GUMMY welcome reward"}[c.reward_key]
     notify(db, c.member_id, "reward", f"{label}: {to.lower()}", "", {"claim": c.public_id})
     db.commit()
     return c

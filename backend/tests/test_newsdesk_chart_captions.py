@@ -55,7 +55,28 @@ async def caption(name: str) -> tuple[Any, Any]:
     return pkg, (pkg.telegram_html, pkg.telegram_plain)
 
 
-@pytest.mark.parametrize("name", list(cases.POSTS))
+def _news_caption_shape(headline: str, telegram_plain: str, x_text: str) -> None:
+    """The owner's news format (2026-12-04): the headline, a blank line, then one source line ending in @thepricechat on Telegram; the
+    headline and at most a "Source:" line on X. No description, no context sentence, no link on X."""
+    parts = telegram_plain.split("\n\n")
+    assert len(parts) == 2 and parts[0].endswith(headline) and parts[1].endswith("@thepricechat") and "\n" not in parts[1], telegram_plain
+    xparts = x_text.split("\n\n")
+    assert xparts[0].endswith(headline) and len(xparts) <= 2 and "http" not in x_text and "@thepricechat" not in x_text, x_text
+    assert all(x.startswith("Source") for x in xparts[1:]), x_text
+
+
+async def test_a_news_story_under_a_chart_keeps_the_owners_news_format() -> None:
+    """Owner, 2026-12-04: every news post is the picture, one short headline, its source and @thepricechat; no description or context
+    sentence, whatever the picture (a chart included). Only a word-for-word copy of the outlet's headline is refused."""
+    ev, rows = cases.story_event("btc70k", NdEvent)
+    own = "Over $1 billion in leveraged crypto bets liquidated as bitcoin slips under $70,000"
+    ev.facts = {**ev.facts, "local_copy": {"headline": own}}
+    pkg = await network.package(ev, settings=None, rows=rows, x_links=True, style="clean")
+    assert pkg.ok, [c for c in pkg.checks if not c["passed"]]
+    _news_caption_shape(own, pkg.telegram_plain, pkg.x_text)
+
+
+@pytest.mark.parametrize("name", [n for n in cases.POSTS if n not in cases.STORIES])  # news stories: the test above
 async def test_a_chart_post_has_a_short_clean_caption(name: str) -> None:
     pkg, (html, plain) = await caption(name)
     assert pkg.ok, [c for c in pkg.checks if not c["passed"]]  # the factual checks still pass

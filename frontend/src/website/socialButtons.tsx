@@ -232,7 +232,9 @@ export function SocialSignIn({ onTelegramDone }: { onTelegramDone: () => void })
   if (!any) return null;
   return (
     <div className="lg-social">
-      {p.telegram.available && <TelegramButton purpose="login" available onDone={onTelegramDone} label={<><PIcon p="telegram" /> Continue with Telegram</>} />}
+      {p.telegram.available && <TelegramButton purpose="login" available onDone={onTelegramDone} className="site-provider is-primary"
+                                               label={<><PIcon p="telegram" /> Continue with Telegram</>} />}
+      {p.telegram.available && <p className="lg-tg-hint">In the Price Chat Telegram? Use it here: your messages there start earning XP.</p>}
       {p.x.available && <ConnectButton provider="x" purpose="login" className="site-provider" label={<><PIcon p="x" /> Continue with X</>} />}
       {p.google.available && <ConnectButton provider="google" purpose="login" className="site-provider" label={<><PIcon p="google" /> Continue with Google</>} />}
     </div>

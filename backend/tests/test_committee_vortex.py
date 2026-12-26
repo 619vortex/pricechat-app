@@ -24,7 +24,7 @@ TOKEN = "vx_" + "c0ffee12" * 5
 def auth() -> dict[str, str]:
     from app.security.credentials import secret_store
 
-    secret_store().set("vortex_assist_token", TOKEN)
+    secret_store().set("vortex_customer_token", TOKEN)
     return {"Authorization": f"Bearer {TOKEN}"}
 
 
@@ -104,7 +104,7 @@ def test_vortex_backend_round_trip_through_http(client: TestClient, db: Session,
 def test_vortex_backend_timeout_means_rules(db: Session) -> None:
     led = llm.Ledger(db, llm.VortexBackend(timeout=0.2, poll=0.05))
     parsed, _, note = asyncio.run(led.ask(Call("trader", "committee.trader", "S", "P", TraderOut)))
-    assert parsed is None and note is not None and "Vortex timed out" in note
+    assert parsed is None and note is not None and "Vortex AI timed out" in note
     j = db.query(remote.CmLlmJob).one()
     db.refresh(j)
     assert j.status == "expired"

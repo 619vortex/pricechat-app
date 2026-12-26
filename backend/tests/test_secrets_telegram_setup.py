@@ -96,7 +96,18 @@ def test_pause_and_start_ingestion(tg_client: TestClient, fake_telegram: FakeTel
     assert started["ingestion_enabled"] is True
 
 
-def test_pilot_stats_and_message_trace(tg_client: TestClient, fake_telegram: FakeTelegram) -> None:
+def test_pilot_stats_and_message_trace(tg_client: TestClient, fake_telegram: FakeTelegram, db, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
+    # Since the consent gate (2026-12-03) topics and memories come only from members who allowed the AI: these four did, for real, in this
+    # chat; memories leave the chat only with COMMUNITY_AI_REUSE on. (It failed from 12-03 because nobody had consented, not on the calendar.)
+    from datetime import datetime, timedelta, timezone
+
+    from app.community import ai_consent
+
+    before = datetime.now(timezone.utc) - timedelta(hours=2)  # consent counts for messages sent after it (the fake ones are an hour old)
+    for uid in range(10, 14):
+        ai_consent.grant(db, -100111, uid, f"Member {uid}", "test", now=before)
+    db.commit()
+    monkeypatch.setattr(ai_consent, "reuse_on", lambda settings=None: True)
     tg_client.post("/api/telegram/sources", json={"chat_id": -100111})
     for i, t in enumerate(["funding rates are spiking on bitcoin today", "bitcoin funding rates are spiking again",
                            "why are funding rates spiking on bitcoin", "funding rates on bitcoin are spiking hard today"]):

@@ -143,7 +143,7 @@ try {
   check("only servers with a browser proxy can be chosen", opts.length === 2 && /Helsinki 1/.test(opts[1]), JSON.stringify(opts));
   const sel = await popup.eval(`document.querySelector('select').value`);
   check("Smart Connect is offered first and chosen by default", /Smart Connect/.test(opts[0]) && sel === "smart", JSON.stringify({ opts, sel }));
-  check("a server that's only in the apps (Germany) is named, not silently missing", /Germany in the Kiwi VPN apps; not in the browser yet/.test(off), off);
+  check("a server that's only in the apps (Germany) is named, not silently missing", /Germany in the Vortex VPN apps; not in the browser yet/.test(off), off);
   check("the toolbar and header use the Kiwi icon", (await popup.eval(`document.querySelector('.head img').getAttribute('src')`)) === "icons/48.png" && manifest.icons["128"] === "icons/128.png");
   await popup.shot("2-off.png");
 
@@ -224,7 +224,7 @@ try {
   await sleep(1000);
   // one page load after the revoke, then only the popup: the refused login must be noticed from that load alone
   const bad = await poll(async () => { await reopen(); const t = await popup.text(); return /Connection problem/.test(t) ? t : null; });
-  check("revoked: the popup says so, with the reason", !!bad && /can't use Kiwi VPN/.test(bad), bad ?? JSON.stringify({ popup: (await popup.text()).slice(0, 200), page: (await web.text()).slice(0, 120),
+  check("revoked: the popup says so, with the reason", !!bad && /can't use Vortex VPN/.test(bad), bad ?? JSON.stringify({ popup: (await popup.text()).slice(0, 200), page: (await web.text()).slice(0, 120),
     state: await popup.eval(`chrome.runtime.sendMessage({type:'state'}).then(r => JSON.stringify(r))`), api: (await seen()).api.slice(-4) }));
   await popup.shot("4-problem.png");
   await web.go(`http://origin.test:${ports.http}/after-revoke-2`);
@@ -246,7 +246,7 @@ try {
   await web.go(`http://origin.test:${ports.http}/after-off`);
   check("off: traffic no longer goes through the proxy", !/reached \//.test(await web.text()), (await web.text()).slice(0,160));
 
-  // ----- another extension takes the WebRTC or proxy setting: Kiwi VPN must never claim to protect the browser -----
+  // ----- another extension takes the WebRTC or proxy setting: Vortex VPN must never claim to protect the browser -----
   await fetch(`${API}/__allow`); // logins can be had again
   const other = await pipe("Extensions.loadUnpacked", { path: join(HERE, "conflict-ext") });
   check("a second extension (stand-in for another proxy/VPN extension) loads", !!other.result?.id, JSON.stringify(other.error ?? other.result));
@@ -275,7 +275,7 @@ try {
 
   await rival.eval(`Promise.all([chrome.proxy.settings.clear({ scope: "regular" }), chrome.privacy.network.webRTCIPHandlingPolicy.clear({})]).then(() => true)`);
   const regained = await poll(async () => { await reopen(); const t = await popup.text(); return /Connected/.test(t) && !/Connection problem/.test(t) ? t : null; });
-  check("when the other extension lets go, Kiwi VPN's settings are in force again and it says Connected", !!regained && (await level("chrome.proxy.settings")) === "controlled_by_this_extension" && (await badgeText()) === "ON", regained ?? await popup.text());
+  check("when the other extension lets go, Vortex VPN's settings are in force again and it says Connected", !!regained && (await level("chrome.proxy.settings")) === "controlled_by_this_extension" && (await badgeText()) === "ON", regained ?? await popup.text());
 
   await popup.eval(`[...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Switch off').click()`);
   await poll(async () => /Not connected/.test(await popup.text()));

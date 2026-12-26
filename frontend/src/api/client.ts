@@ -140,18 +140,12 @@ const CODE_TO_KIND: Record<string, ErrorKind> = {
   provider_error: "ai_unavailable",
 };
 
-/** The public website's market reads are marked (?pub=1) so the server lets the CDN keep them; the dashboard's never are. */
-function edgeMark(path: string, init: RequestInit): string {
-  const pub = (init.method ?? "GET").toUpperCase() === "GET" && path.startsWith("/pokemon/") && !location.pathname.startsWith("/admin");
-  return pub ? `${path.includes("?") ? "&" : "?"}pub=1` : "";
-}
-
 export async function request<T>(path: string, init: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}${edgeMark(path, init)}`, {
+    res = await fetch(`${BASE}${path}`, {
       ...init,
       signal: controller.signal,
       headers: { "Content-Type": "application/json", ...init.headers },
@@ -475,10 +469,6 @@ export const api = {
   createMission: (body: object) => request<import("../pages/members/types").MissionRow>("/members-admin/missions", json("POST", body)),
   updateMission: (id: number, body: object) => request<import("../pages/members/types").MissionRow>(`/members-admin/missions/${id}`, json("PATCH", body)),
   generateMissions: () => request<{ created: number; expired: number }>("/members-admin/missions/generate", { method: "POST" }),
-  exAuto: () => request<import("../pages/ExchangeAutoCard").AutoStatus>("/exchange/admin/auto"),
-  setExAuto: (body: Partial<import("../pages/ExchangeAutoCard").AutoConfig>) =>
-    request<import("../pages/ExchangeAutoCard").AutoStatus>("/exchange/admin/auto", json("PUT", body)),
-  exAutoTick: () => request<{ enabled: boolean }>("/exchange/admin/auto/tick", { method: "POST" }),
   reputationSources: () => request<import("../pages/members/types").ReputationSources>("/members-admin/reputation"),
   updateReputation: (body: object) => request<import("../pages/members/types").ReputationSources>("/members-admin/reputation", json("PUT", body)),
   connectCombot: (api_key: string, chat_id: string) =>

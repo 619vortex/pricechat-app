@@ -29,7 +29,7 @@ export function StatusBar({ o, onChanged, onAsk, onControl }: { o: Overview; onC
   const upnl = o.exposure.unrealized;
   const mode = o.mode === "LIVE" ? (o.auto ? "LIVE · AUTO" : "LIVE · APPROVAL") : o.mode;
   return (
-    <div className="kbs" role="region" aria-label="Kiwi Brain status">
+    <div className="kbs" role="region" aria-label="Trading Lab status">
       <div className="kbs-cells">
         <span className="kbs-cell" title={h.exchange.error ?? h.exchange.label}><Dot s={h.exchange.state} /><small>Exchange</small>
           <b>{h.exchange.state === "paper" ? "Paper" : h.exchange.state === "connected" ? "Hyperliquid" : h.exchange.state.toUpperCase()}</b></span>
@@ -46,7 +46,7 @@ export function StatusBar({ o, onChanged, onAsk, onControl }: { o: Overview; onC
         <span className="kbs-cell"><small>Last evaluation</small><b>{fmt.ago(h.engine.last_evaluation_at)}</b></span>
       </div>
       <div className="kbs-actions">
-        <button className="kbs-btn is-ask" onClick={onAsk}>ASK KIWI 🥝</button>
+        <button className="kbs-btn is-ask" onClick={onAsk}>ASK VORTEX AI</button>
         <button className="kbs-btn" onClick={onControl} aria-label="Control room">⚙ CONTROL</button>
         {paused ? (
           <button className="kbs-btn is-resume" disabled={busy || o.global_paused} onClick={() => void toggle(false)}>RESUME NEW TRADES</button>

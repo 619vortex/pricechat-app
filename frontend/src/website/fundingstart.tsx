@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { discover, walletError, SUGGESTED, type Discovered } from "../pages/pokemon/marketplace/wallet";
+import { discover, walletError, SUGGESTED, type Discovered } from "./evmWallets";
 import type { FundingBoard } from "./arbitrage";
 
 /* Earn › Funding Arb: the board's average APR, and a guided start (connect a wallet, size a pair, open both legs yourself on

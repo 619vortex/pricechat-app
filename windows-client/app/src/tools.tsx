@@ -4,12 +4,12 @@ import { allowedIpsExcluding, leakVerdict, mbps, speedSummary, validateExclusion
 
 /** When the normal kill switch lets traffic out unprotected (audit M3). Kept in step with RELEASE_CASES in service/src/protocol.rs. */
 export const RELEASE_CASES = [
-  "for about 3 seconds while Windows restarts the Kiwi VPN service after a crash",
-  "while Windows starts, before the Kiwi VPN service is running",
+  "for about 3 seconds while Windows restarts the Vortex VPN service after a crash",
+  "while Windows starts, before the Vortex VPN service is running",
   "after the tunnel fails to restart 6 times in a row",
   "10 minutes after a restart if the server never answers",
   "2 minutes after a server switch that never completes",
-  "while Kiwi VPN is being updated",
+  "while Vortex VPN is being updated",
 ];
 
 /** The service accepts at most this many routes in a config (service/src/config.rs MAX_ALLOWED). */
@@ -29,7 +29,7 @@ export function ConnectionSettings({ prefs, change, connected, killSwitchReady, 
   const [split, setSplit] = useState((prefs.split_exclude ?? []).join("\n"));
   const checked = validateExclusions(split.split(/\r?\n/), ["10.66.0.1/32", "9.9.9.9/32", "149.112.112.112/32"]);
   const pieces = allowedIpsExcluding(checked.ok).length;
-  if (pieces > MAX_ROUTES) checked.errors.push(`These ranges split the connection into ${pieces} pieces; Kiwi VPN allows ${MAX_ROUTES}. Use fewer or wider ranges.`);
+  if (pieces > MAX_ROUTES) checked.errors.push(`These ranges split the connection into ${pieces} pieces; Vortex VPN allows ${MAX_ROUTES}. Use fewer or wider ranges.`);
   const saved = (prefs.split_exclude ?? []).join("\n");
   return (
     <div className="toggles" aria-label="Connection">
@@ -42,7 +42,7 @@ export function ConnectionSettings({ prefs, change, connected, killSwitchReady, 
                   on={!!prefs.kill_switch} onChange={(v) => change({ kill_switch: v })} />
           <Switch label="Allow my local network" hint="Printers and other devices on your Wi-Fi stay reachable while the kill switch is on." on={prefs.allow_lan !== false} off={!prefs.kill_switch} onChange={(v) => change({ allow_lan: v })} />
           {strictReady && (
-            <Switch label="Strict kill switch" hint="Also blocks while the service restarts, while Windows starts and when Kiwi VPN gives up reconnecting. Only Disconnect gets your normal connection back. If Kiwi VPN can't reconnect, you stay offline until you press Disconnect."
+            <Switch label="Strict kill switch" hint="Also blocks while the service restarts, while Windows starts and when Vortex VPN gives up reconnecting. Only Disconnect gets your normal connection back. If Vortex VPN can't reconnect, you stay offline until you press Disconnect."
                     on={!!prefs.strict_kill_switch} off={!prefs.kill_switch} onChange={(v) => change({ strict_kill_switch: v })} />
           )}
           {dotReady && (

@@ -275,7 +275,7 @@ public final class ConnectionCoordinator: ObservableObject {
         guard working == 0 else { return }
         guard status == .connected || status == .reasserting || status == .connecting, let profile = await driver.installedProfile() else {
             if state.isActive {
-                state = .failed(message: "iOS stopped the connection, or another VPN started. Traffic is no longer going through Kiwi VPN.", target: state.server)
+                state = .failed(message: "iOS stopped the connection, or another VPN started. Traffic is no longer going through Vortex VPN.", target: state.server)
             }
             return
         }

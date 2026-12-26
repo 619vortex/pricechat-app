@@ -97,7 +97,7 @@ def test_the_apps_session_reaches_only_the_vpn(client: TestClient, db: Session) 
     client.cookies.set("pc_session", token)
     assert client.get("/api/members/vpn").status_code == 200
     assert client.get("/api/members/me").status_code == 200
-    for method, path in [("GET", "/api/members/crew"), ("GET", "/api/members/packs"), ("POST", "/api/members/play/sell-all"), ("GET", "/api/vpn/admin/settings"), ("POST", "/api/members/desktop/code")]:
+    for method, path in [("GET", "/api/members/crew"), ("GET", "/api/members/leaderboard"), ("GET", "/api/vpn/admin/settings"), ("POST", "/api/members/desktop/code")]:
         refused = client.request(method, path)
         assert refused.status_code == 403 and refused.json()["code"] == "desktop_scope", path
     assert client.post("/api/members/logout").status_code == 200

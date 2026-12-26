@@ -77,7 +77,7 @@ test("the plan reads like the website's, and never says it's a free test", async
   assert.equal(planLabel({ kind: "trial", days_left: 1 }), "Free trial · 1 day left");
   assert.equal(planLabel({ kind: "paid", days_left: 30 }), "30 days left");
   assert.equal(planLabel({ kind: "tester", days_left: 2 }), "Tester · 2 days left");
-  assert.equal(planLabel({ kind: "royal" }), "Royal Kiwi");
+  assert.equal(planLabel({ kind: "royal" }), "Royal");
   assert.equal(planLabel({ kind: "owner" }), "Owner");
   assert.equal(planLabel({ kind: "free" }), "Free access");
   assert.equal(planLabel({ kind: "granted" }), "Included");

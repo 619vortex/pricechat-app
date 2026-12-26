@@ -9,6 +9,8 @@ default; TESTNET / LIVE only after they authorized an API wallet on the website)
 
 import asyncio
 import logging
+import re
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -16,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.db.base import utcnow
 from app.models.members import LinkedIdentity, Member
 from app.models.tradingos import TsSignal, TsSignalAction
@@ -24,50 +27,69 @@ from app.tradingos import alerts, chart, market, performance, readout, signals, 
 logger = logging.getLogger(__name__)
 
 SITE = "https://pricechat.live"
-HELP = """<b>Price Chat bot</b>
+# /help (bot declutter, 2026-12-01): short and grouped, the most used first. Was 49 lines. Admin tools aren't listed (admins know them; the bot never mutes since 2026-11-10).
+HELP = """👋 <b>Price Chat bot</b> · here's what I can do
 
-🥝 <b>AI Investment Committee</b> (research only)
-/committee BTC 4h · analysts, bull vs bear, risk check, verdict
-/debate ETH · bull vs bear · /research SOL · the full report
-/risk BTC · risk committee + Kiwi risk engine · /committee status
+<b>Market data</b>
+/price BTC ETH · prices · /markets · today's market
+/TSLA · any ticker: tap what you want to see
+/indicator SUI · /scan KAS · /market BTC · /markets weekly
 
-📈 <b>Market data</b>
-/price BTC ETH SOL · price + 24h move
-/markets · today's movers, volume, funding (/markets weekly)
-SUI indicator · RSI, MACD, EMA 20/50
-/scan KAS · where it trades + a quick read
+<b>Charts</b>
+fc btc · quick chart · /chart BTC 1h rsi · chart and a short read
+/ta BTC · support, resistance and a simple read
+/insider NVDA · /filings TSLA · stocks, from SEC filings
 
-📊 <b>Charts</b>
-/chart BTC 1h · candles, EMAs and a readout
-fc btc · chart only (4h), with buttons for 1m 5m 15m 1h 4h 1d 1w · fc btc 15min
-Add-ons: rsi macd bb ma volume oi funding depth cvd aggoi liq zones heatmap walls twap wide
+<b>Technical analysis</b>
+/signal · best setup now · /signal DOGE · one coin
+/signals · open setups · /record · past results
 
-🔎 <b>Technical analysis</b>
-/signal · the most promising setup right now (top markets)
-/signal DOGE · the best setup on one coin, even without a full signal
-/signals · the bot's open signals
-/record · how /signal ideas played out (hit rate, R)
+<b>AI committee</b> (research)
+/committee BTC 4h · /debate ETH · /research SOL
+/risk BTC · /committee status
 
-🔔 <b>Alerts</b> (DM me)
-/alert BTC 85000 · /alert ETH -5% · /alerts · /alert off 3
+<b>Market Battles</b>
+/predict · today's battle · /stats · /leaderboard
 
-💡 <b>Community ideas</b>
-/idea BTC long tp 72000 inv 64000 why · /ideas (members' views, never traded)
+<b>Alerts and ideas</b>
+/alert BTC 85000 · price alerts in my DMs · /alerts
+/idea BTC long tp 72000 inv 64000 why · /ideas
 
-🤖 <b>Trading bot</b> (here or DM me)
-/status · /connect · /positions · /pnl · /trades
-/risk · /auto · /pause · /resume · /close
-/market BTC · /open BTC long 5x · /long BTC 5x · /short ETH 100 3x tp 3k · /enter (reply to a signal) · /balance · /orders
-/sl · /tp · /cancel · /closeall · /settings (here or in a DM; buttons work only for whoever asked)
-/preview BTC long 100 5x · /mainnet (mainnet preview and readiness, read-only)
+/passport · /rules · /vpn · /aiwithdraw (keeps AI off your messages)
+Your trades: /positions · /close · /pause · Not financial advice."""
+# QA 2026-12-08 (owner: "hide trading promotion and trading commands from the main menus, while preserving access to existing
+# positions, withdrawals and safety controls"): /help has no trading section and no Hyperliquid pitch any more; one line keeps
+# positions, close and pause findable for whoever already trades. The trading commands still work when typed, and "/help
+# trading" still answers (HELP_TRADING): it just isn't advertised.
+# GUMMY's and BAKED's own groups get their own short /help (owner: "simplify menus separately for Price Chat, GUMMY and BAKED").
+HELP_GAME = {
+    "gummy": """🍬 <b>GUMMY</b> · what can I do here?
 
-📜 /rules · the group rules (admins: reply /warn 1-5 to mute, /unmute, /strikes)
+/gummy · see GUMMY and take care of him
+/league · GUMMY VS BAKED, this week's score
+/rules · the group rules
+/aiwithdraw · keep your messages out of AI""",
+    "baked": """💚 <b>BAKED</b> · what can I do here?
 
-🛡 <b>Kiwi VPN</b> (DM me)
-/vpn · your VPN devices · /vpn add phone
+/baked · see BAKED and take care of him
+/league · GUMMY VS BAKED, this week's score
+/rules · the group rules""",  # nothing said in BAKED's group is read or stored (ingestion), so no /aiwithdraw here
+}
+HELP_TRADING = """🤖 <b>Trading bot</b> (paper first: nothing trades without your Confirm)
 
-Coins: BTC · $BTC · BTCUSDT · a contract address, plus binance bybit okx hl spot perp dex
-Timeframes: 1m 5m 15m 30m 1h 4h 1d · Not financial advice."""
+<b>Account</b>
+/status · /connect · /balance · /settings · /risk · /mainnet
+
+<b>Trade</b>
+/long BTC 5x · /short ETH 100 3x tp 3k · /open BTC long 5x
+/enter (reply to a signal) · /preview BTC long 100 5x
+
+<b>Manage</b>
+/positions · /orders · /pnl · /trades
+/sl 12 61000 · /tp 12 64000 · /cancel · /close · /closeall
+/auto · /pause · /resume
+
+Works here or in my DMs; buttons only work for whoever asked."""
 CLOSED = ("TARGET_HIT", "STOP_HIT", "CLOSED", "EXPIRED", "CANCELLED")
 
 
@@ -110,10 +132,15 @@ def _pct(x: float) -> str:
     return f"{x:+.2f}%"
 
 
+def usd(x: float) -> str:
+    """A signed dollar amount the way people read it: +$12.30 · -$4.00 · $0 (was "$+0.00")."""
+    return "$0" if round(x, 2) == 0 else f"{'+' if x > 0 else '-'}${abs(x):,.2f}"
+
+
 # ---------------------------------------------------------------- commands (private chats and groups)
-PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
-          "/committee", "/debate", "/research", "/rules", "/market"}  # groups too ("/risk <coin>" as well: the committee's risk review)
-MARKET_ARGS = {"/fc", "/chart", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research"}
+PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/ta", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
+          "/committee", "/debate", "/research", "/rules", "/market", "/kiwi", "/passport", "/insider", "/filings", "/cool"}  # groups too ("/risk <coin>" as well: the committee's risk review)
+MARKET_ARGS = {"/fc", "/chart", "/ta", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research", "/cool"}
 COMMITTEE = {"/committee", "/debate", "/research"}  # committeecmd.py (Kiwi AI Investment Committee)
 INDICATOR_WORDS = {"indicator", "indicators", "rsi"}  # "SUI indicator" / "sui rsi" -> /indicator SUI
 PRIVATE = ({"/status", "/positions", "/pnl", "/connect", "/trades", "/risk", "/auto", "/pause", "/resume", "/close", "/vpn"} | alerts.COMMANDS
@@ -123,12 +150,12 @@ TRADE_LIMITED = {"/open", "/enter", "/closeall", "/sl", "/tp", "/orders", "/canc
 # Trading also works in groups, in public (owner's decision 2026-11-10). Still private only: wallet linking (/connect), Kiwi VPN,
 # price alerts and AUTO. In a group every trade button only works for the member who typed the command (see _not_yours).
 GROUP_TRADING = PRIVATE - {"/connect", "/vpn", "/auto"} - alerts.COMMANDS
-HEAVY = {"/chart"}  # image replies that chart_routing "bot_chat" moves out of the main community chat
+HEAVY = {"/chart", "/ta"}  # image replies that chart_routing "bot_chat" moves out of the main community chat
 # Per-user throttle for the commands that fetch candles and draw or scan ("fc" is /chart): one per THROTTLE_SECONDS per
 # Telegram user (rate_limit "tg_heavy"), so one person can't keep the listener busy for everyone else (TG-3). Only the
 # commands read from Telegram are throttled (ingestion passes throttle=True). Over the limit: one short reply, then silence
 # until a heavy command of theirs gets through again.
-THROTTLED = {"/chart", "/signal", "/scan"}
+THROTTLED = {"/chart", "/ta", "/signal", "/scan", "/insider", "/filings", "/cool"}
 THROTTLE_SECONDS = 10
 THROTTLE_TEXT = "⏳ One chart, scan or signal every {} seconds, please. Try again in a moment."
 _THROTTLE_WARNED: set[int] = set()  # users told about the limit since their last heavy command went through
@@ -145,16 +172,53 @@ def coin_name(word: str) -> str:
     return NAMES.get(w, w)
 
 
+FC_WORDS = {"fc", "forecast", "fcst", "forcast", "forecst"}  # P0 2026-12-22: "forecast btc", "btc fc 4h", misspelt "forcast"
+FC_FILLER = {"for", "on", "in", "the", "of", "chart", "please", "pls", "plz", "tf", "timeframe", "me", "a", "pls."}
+_TF_UNITS = {"m", "min", "mins", "minute", "minutes", "h", "hr", "hrs", "hour", "hours", "d", "day", "days", "w", "wk", "week", "weeks"}
+
+
+def _fc_words(text: str, chartcmd: Any, tickers: Any) -> list[str]:
+    """The words of a possible fc request, normalised: "forecast"/"fcst" -> "fc", "<coin> fc ..." -> "fc <coin> ...", filler words
+    ("for", "on", "chart", "please") dropped and "4 hours" joined into "4hours". Anything that isn't an fc request comes back as typed."""
+    words = text.strip().split()
+    if not words:
+        return words
+    low = [w.lower().strip(",.!?") for w in words]
+    if low[0] in FC_WORDS:
+        rest = words[1:]
+    elif len(words) >= 2 and low[1] in FC_WORDS and tickers.parse_symbol(words[0]) is not None:
+        rest = [words[0], *words[2:]]
+    else:
+        return words
+    out: list[str] = []
+    for w in rest:
+        lw = w.lower().strip(",.!?")
+        if lw in FC_FILLER:
+            continue
+        if out and out[-1].isdigit() and lw in _TF_UNITS:
+            out[-1] = out[-1] + lw
+            continue
+        out.append(w.strip(",!?"))
+    return ["fc", *out]
+
+
 def fc_command(text: str) -> str | None:
-    """'SUI indicator' / 'sui rsi 1h' -> '/indicator ...' (just those words, so chat isn't caught). 'fc gold', 'FC bitcoin',
+    """'TA BTC' -> '/ta BTC'. 'SUI indicator' / 'sui rsi 1h' -> '/indicator ...' (just those words, so chat isn't caught). 'fc gold', 'FC bitcoin',
     'Fc $SOL 4h', 'fc $BTCUSDT 15m rsi' (another price bot's habit) -> '/fc ...', only when every word after the market is a
     timeframe, chart option or exchange word, so ordinary chat starting with "fc" is left alone. None for anything else."""
     from app.tradingos import chartcmd, tickers
 
-    words = text.strip().split()
+    words = _fc_words(text, chartcmd, tickers)
     if (2 <= len(words) <= 3 and words[1].lower() in INDICATOR_WORDS and tickers.parse_symbol(words[0]) is not None
             and (len(words) == 2 or chartcmd._timeframe(words[2].lower()))):
         return "/indicator " + " ".join([words[0].lstrip("$"), *words[2:]])
+    if 2 <= len(words) <= 3 and words[0].lower() == "ta":  # "TA BTC" / "ta sol 1h" (2026-12-02). "ta" is also a word ("ta mate"), so the
+        coin = words[1]  # coin must be $-marked, written in capitals, or a name we know
+        known = {*NAMES, *NAMES.values(), *HEADLINE}
+        if (tickers.parse_symbol(coin) is not None and (coin.startswith("$") or coin.isupper() or coin.upper() in known)
+                and (len(words) == 2 or chartcmd._timeframe(words[2].lower()))):
+            return "/ta " + " ".join([coin.lstrip("$"), *words[2:]])
+        return None
     if len(words) < 2 or len(words) > 7 or words[0].lower() != "fc":
         return None
     if tickers.parse_symbol(words[1]) is None:
@@ -179,36 +243,45 @@ def esc(t: str) -> str:
 
 
 def _arrow(x: float) -> str:
-    return f"▲ {x:.1f}%" if x > 0 else f"▼ {abs(x):.1f}%" if x < 0 else "0.0%"
+    return f"▲ {x:.1f}%" if round(x, 1) > 0 else f"▼ {abs(x):.1f}%" if round(x, 1) < 0 else "0.0%"
 
 
 def markets_digest(md: Any) -> str:
     """Curated highlights, not a dump: headline prices, the day's biggest movers among liquid markets, the most traded,
-    and funding extremes. Liquid = at least $20M traded in 24h (so thin coins can't top the movers)."""
+    and funding extremes. Liquid = at least $20M traded in 24h (so thin coins can't top the movers).
+    Bot declutter (2026-12-01): prices without needless decimals (signalcard.px), funding as a yearly rate like /market, no
+    command hints (they're in /help)."""
+    from app.tradingos.signalcard import px
+
     _, ms = md.markets()
     liquid = [m for m in ms.values() if m.day_volume >= 20_000_000 and m.mark > 0]
     head = [ms[c] for c in HEADLINE if c in ms]
-    lines = ["<b>Hyperliquid · market overview</b>", ""]
-    lines += [f"<b>{tickers.cashtag(m.coin)}</b>  {market.fmt_price(m.mark)}  {_arrow(m.change_24h)}" for m in head]
+    lines = ["📊 <b>Hyperliquid market overview</b> · 24h"]
+    lines += [f"<b>{tickers.cashtag(m.coin)}</b>  {px(m.mark)}  {_arrow(m.change_24h)}" for m in head]
     movers = sorted(liquid, key=lambda m: m.change_24h)
     up = [m for m in reversed(movers) if m.change_24h > 0][:3]
     down = [m for m in movers if m.change_24h < 0][:3]
+    if up or down:
+        lines.append("")
     if up:
-        lines += ["", "<b>Top gainers</b>  " + " · ".join(f"{tickers.cashtag(m.coin)} {_arrow(m.change_24h)}" for m in up)]
+        lines += ["<b>Up</b>  " + " · ".join(f"{tickers.cashtag(m.coin)} {_arrow(m.change_24h)}" for m in up)]
     if down:
-        lines += ["<b>Top losers</b>  " + " · ".join(f"{tickers.cashtag(m.coin)} {_arrow(m.change_24h)}" for m in down)]
+        lines += ["<b>Down</b>  " + " · ".join(f"{tickers.cashtag(m.coin)} {_arrow(m.change_24h)}" for m in down)]
     vol = sorted(liquid, key=lambda m: -m.day_volume)[:3]
-    lines += ["<b>Most traded</b>  " + " · ".join(f"{tickers.cashtag(m.coin)} ${m.day_volume / 1e9:.1f}B" if m.day_volume >= 1e9 else f"{tickers.cashtag(m.coin)} ${m.day_volume / 1e6:.0f}M" for m in vol)]
+    total = sum(m.day_volume for m in ms.values())
+    lines += ["<b>Top volume</b>  " + " · ".join(tickers.cashtag(m.coin) for m in vol) + f" · ${total / 1e9:.1f}B in all"]
     hot = max(liquid, key=lambda m: m.funding, default=None)
     cold = min(liquid, key=lambda m: m.funding, default=None)
     if hot and cold and (hot.funding > 0.00002 or cold.funding < -0.00002):
-        lines += [f"<b>Funding</b>  {tickers.cashtag(hot.coin)} {hot.funding * 100:+.4f}%/h (longs pay) · {tickers.cashtag(cold.coin)} {cold.funding * 100:+.4f}%/h (shorts pay)"]
-    total = sum(m.day_volume for m in ms.values())
-    lines += ["", f"24h volume ${total / 1e9:.1f}B · /price $BTC · /chart $BTC 1h"]
+        def apr(f: float) -> str:
+            return f"{abs(f) * 24 * 365 * 100:.0f}%/yr"
+        lines += [f"<b>Funding</b>  {tickers.cashtag(hot.coin)} longs pay {apr(hot.funding)} · {tickers.cashtag(cold.coin)} "
+                  + (f"shorts pay {apr(cold.funding)}" if cold.funding < 0 else f"longs pay {apr(cold.funding)}")]
     return "\n".join(lines)
 
 
 SAFETY = "🔒 Never share a private key, seed phrase or API secret here, not even with me."
+SAFETY_SHORT = "🔒 Never share a private key or seed phrase here, not even with me."
 
 
 def welcome_group(names: list[str], bot_username: str) -> tuple[str, list[list[dict[str, str]]]]:
@@ -219,38 +292,40 @@ def welcome_group(names: list[str], bot_username: str) -> tuple[str, list[list[d
     return text, [[{"text": "▶ Start the bot", "url": f"https://t.me/{bot_username}?start=welcome"}]]
 
 
-def onboarding(db: Session, m: Member | None) -> tuple[str, list[list[dict[str, str]]]]:
-    """The private /start: how it works, then THIS member's own setup (Passport, rank, mode, API wallet, AUTO) and the next step."""
-    how = ("<b>How it works</b>\n"
-           "1. Tap ENTER on a signal in @botpricechat: I DM you a preview (size, stop, targets, max loss).\n"
-           "2. Nothing trades until you Confirm. You start in PAPER: real prices, no real money.\n"
-           "3. Go live by connecting a Hyperliquid API wallet on the website (never here). AUTO can trade signals for you; /pause stops it.")
-    site = [{"text": "Open my trading terminal", "url": f"{SITE}/earn"}]
-    if m is None:
-        return (f"👋 <b>Price Chat trading bot</b> 🥝\n\n{how}\n\n<b>Start:</b> link this Telegram to your free Kiwi Passport, then send "
-                f"/start again.\n\n{SAFETY}", [[{"text": "Link my Kiwi Passport", "url": f"{SITE}/passport"}]])
-    from app.tradingbot.service import rank_info, settings as earn_settings
+def _trader_line(db: Session, m: Member) -> str:
+    """For a member who already trades (a held position or AUTO on): one line that keeps their positions, close and pause in
+    reach. Everyone else: '' (trading isn't promoted any more, QA 2026-12-08). Reads only: no trading account is created."""
+    from sqlalchemy import func
 
-    rk = rank_info(db, m, earn_settings(db))
-    acc = _acc(db, m)
-    agent = acc.mainnet_approved_at and "mainnet" or acc.testnet_approved_at and "testnet"
-    auto = (f"ON until {acc.auto_until:%d %b %H:%M} UTC" if acc.auto_until else "ON") if acc.auto_enabled else "off"
-    lines = [f"👋 <b>Hi {esc(m.username)}</b> 🥝", "", how, "", "<b>Your setup</b>",
-             f"{'✅' if rk['ok'] else '❌'} Kiwi Rank {rk['current']['level']}" + ("" if rk["ok"] else f" · trading opens at Rank {rk['required']['level']}"),
-             f"Mode: <b>{acc.mode}</b>" + (" (simulated)" if acc.mode == "PAPER" else " (real money)" if acc.mode == "LIVE" else " (test funds)"),
-             f"{'✅' if agent else '➖'} API wallet: " + (f"approved ({agent})" if agent else "not yet (only needed to go live)"),
-             f"{'✅' if acc.auto_enabled else '➖'} AUTO: {auto}" + (" · NEW TRADES STOPPED" if acc.paused else ""), ""]
-    btn = [site]
-    if not rk["ok"]:
-        nxt = "<b>Next:</b> level up your Kiwi to unlock trading."
-        btn = [[{"text": "Level up my Kiwi", "url": f"{SITE}/passport"}]]
-    elif not acc.auto_enabled and not agent:
-        nxt = "<b>Next:</b> tap ENTER on the next signal to try it in PAPER."
-    elif not acc.auto_enabled:
-        nxt = "<b>Next:</b> tap ENTER on signals, or turn on AUTO in your terminal."
-    else:
-        nxt = f"✅ AUTO trades new signals in {acc.mode}. /trades to follow, /pause to stop."
-    return "\n".join(lines) + nxt + f"\n\n{SAFETY}", btn
+    from app.models.trading import TrAccount, TrPosition
+    from app.tradingos.execution import HELD_STATES
+
+    acc = db.scalar(select(TrAccount).where(TrAccount.member_id == m.id))
+    if acc is None:
+        return ""
+    held = int(db.scalar(select(func.count()).select_from(TrPosition).where(TrPosition.account_id == acc.id,
+                                                                             TrPosition.status.in_(HELD_STATES))) or 0)
+    if not held and not acc.auto_enabled:
+        return ""
+    bits = ([f"{held} open position{'' if held == 1 else 's'}"] if held else []) + (["AUTO on"] if acc.auto_enabled else [])
+    bits += ["NEW TRADES STOPPED"] if acc.paused else []
+    return f"<b>Your trades</b>  {' · '.join(bits)}\n/positions · /close · /pause"
+
+
+def onboarding(db: Session, m: Member | None) -> tuple[str, list[list[dict[str, str]]]]:
+    """The private /start. QA 2026-12-08 (owner: hide trading promotion): what the bot does for everyone (market tools,
+    Market Battles, the Kiwi Passport), no Hyperliquid pitch and no "tap ENTER on a signal". A member who already trades
+    gets one line with their positions, close and pause (those always work)."""
+    tools = ("Try: /price BTC · /chart BTC 1h · /signal · /alert BTC 85000\n"
+             "⚔️ Market Battles: /predict · /stats · /leaderboard\n/help shows everything.")
+    if m is None:
+        return (f"👋 <b>Hi! I'm the Price Chat bot</b>, from @thepricechat\n\n{tools}\n\n"
+                f"<b>Your Price Chat Passport:</b> link this Telegram to your free Passport for XP and rewards.\n\n{SAFETY_SHORT}",
+                [[{"text": "Link my Price Chat Passport", "url": f"{SITE}/passport"}]])
+    trades = _trader_line(db, m)
+    return ("\n".join([f"👋 <b>Hi {esc(m.username)}!</b> Prices, charts and Market Battles from @thepricechat", "", tools,
+                       *(["", trades] if trades else []), "", SAFETY_SHORT]),
+            [[{"text": "Open my Price Chat Passport", "url": f"{SITE}/passport"}]])
 
 
 def _is_main_chat(db: Session, chat_id: int, chat_username: str | None) -> bool:
@@ -258,7 +333,12 @@ def _is_main_chat(db: Session, chat_id: int, chat_username: str | None) -> bool:
     return bool(main) and (main == str(chat_id) or (bool(chat_username) and main.lstrip("@") == (chat_username or "").lower()))
 
 
-CHANNEL_FOOTER = "\n\n📢 Signals: @botpricechat"  # under every command reply (Telegram links the @username itself)
+# Under every command reply (Telegram links the @username itself), with the referral link on the SAME line (bot declutter,
+# 2026-12-01: was two lines with two emojis). Owner rules kept: every command reply and photo carries the bot channel and the
+# Hyperliquid referral link (bbe7ecb, 2026-11-07); the /signal card carries neither (owner, 2026-11-12: no promotional clutter).
+# /start, /help and /connect pitch the referral themselves, so their footer is the channel alone (no second copy of the link).
+CHANNEL_FOOTER = "\n\n📢 Signals: @botpricechat"
+REF_WORDS = "4% off Hyperliquid fees"
 
 
 def referral_url(db: Session) -> str | None:
@@ -290,22 +370,22 @@ def signup_block(db: Session, placement: str = "help") -> str:
     url = tracked_url(db, placement)
     if not url:
         return ""
-    return f"🎁 <b>4% off Hyperliquid fees</b> with our link (the bot trades there): {url}\n\n"
+    return f"🎁 <b>4% off Hyperliquid fees</b> with our link: {url}\n\n"
 
 
 def footer(db: Session) -> str:
-    """The bot channel, then the Hyperliquid referral link below it."""
-    ref = referral_line(db)
-    return CHANNEL_FOOTER + (f"\n{ref}" if ref else "")
+    """One line: the bot channel, then the Hyperliquid referral link."""
+    url = tracked_url(db, "footer")
+    return CHANNEL_FOOTER + (f" · {REF_WORDS}: {url}" if url else "")
 
 
 FC_BOT_LINK = "\n\n🤖 Price Chat bot: @botpricechat"  # "fc" charts: the bot link without the word "signals" (fc never shows them)
 
 
 def fc_footer(db: Session) -> str:
-    """Under an "fc" chart: the Price Chat bot link, then the Hyperliquid referral link."""
-    ref = referral_line(db)
-    return FC_BOT_LINK + (f"\n{ref}" if ref else "")
+    """Under an "fc" chart, one line: the Price Chat bot link, then the Hyperliquid referral link."""
+    url = tracked_url(db, "footer")
+    return FC_BOT_LINK + (f" · {REF_WORDS}: {url}" if url else "")
 
 
 FC_PICKED = "• {} •"  # the timeframe on show
@@ -367,6 +447,157 @@ async def _fc_callback(db: Session, client: Any, cq: dict[str, Any], uid: int, d
         await _answer(client, cq, uid, f"{tf} chart", dm=False)
     finally:
         _FC_BUSY.discard(key)
+
+
+# ---------------------------------------------------------------- /chart: the terminal buttons (owner, 2026-12-05)
+CHART_PREFIX = "ch:"  # ch:t:<tf>:<words> timeframe · ch:f:<tf>:<words> Full Analysis · ch:a:<tf>:<coin> Set Alert (a WAIT)
+# (chat, message) -> (when, timeframe, Full Analysis text): the analysis read with the caption that message shows (a press on a
+# message not remembered here, e.g. after a restart, reads the market again)
+_CHART_ANALYSIS: dict[tuple[Any, Any], tuple[float, str, str]] = {}
+_CHART_ANALYSIS_TTL = 3600.0
+_CHART_SENT: dict[tuple[Any, Any, str], float] = {}  # (chat, message, tf) -> when its Full Analysis went out
+_CHART_BUSY: set[tuple[Any, Any]] = set()
+
+
+def reset_chart_state() -> None:
+    """Forget remembered Full Analysis texts and presses (tests start clean)."""
+    _CHART_ANALYSIS.clear()
+    _CHART_SENT.clear()
+    _CHART_BUSY.clear()
+
+
+def _chart_cb(action: str, tf: str, words: str) -> str | None:
+    data = f"{CHART_PREFIX}{action}:{tf}:{words}"
+    return data if words and len(data.encode()) <= 64 else None
+
+
+def chart_buttons(words: list[str], tf: str, listing: Any, r: Any, trade_url: str | None) -> list[list[dict[str, str]]] | None:
+    """Under a /chart: 15m / 1h / 4h / 1d (the one on show marked; a press redraws this same message), then Full Analysis and
+    Set Alert, then Trade (a URL button: the tracked Hyperliquid sign-up link, never a raw link in the text). Set Alert reuses
+    the alert flows: an active setup's entry-zone alert (alerts.button), else a message when this market turns into a valid
+    LONG or SHORT setup (signalcard.setup_alert, as /signal's Alert Me). Hyperliquid perps only, like every alert; Trade too.
+    Every callback fits Telegram's 64 bytes; a button that wouldn't is left out."""
+    from app.tradingos.chartcmd import CHART_TIMEFRAMES
+
+    words_s = " ".join(words)
+    rows: list[list[dict[str, str]]] = []
+    tfs = [{"text": FC_PICKED.format(t) if t == tf else t, "callback_data": cb} for t in CHART_TIMEFRAMES if (cb := _chart_cb("t", t, words_s))]
+    if len(tfs) == len(CHART_TIMEFRAMES):
+        rows.append(tfs)
+    row2: list[dict[str, str]] = []
+    full = _chart_cb("f", tf, words_s)
+    if full:
+        row2.append({"text": "📊 Full Analysis", "callback_data": full})
+    hl = listing is not None and getattr(listing, "venue", "") == "hyperliquid"
+    if hl and r is not None:
+        alert = None
+        if r.active and r.plan is not None and ":" not in listing.symbol:  # (alerts.parse_button splits on ":")
+            got = alerts.button(listing.symbol, r.plan, tf)
+            alert = got[0][0]["callback_data"] if got else None
+        else:
+            alert = _chart_cb("a", tf, listing.symbol)
+        if alert:
+            row2.append({"text": "🔔 Set Alert", "callback_data": alert})
+    if row2:
+        rows.append(row2)
+    if hl and trade_url:
+        rows.append([{"text": "⚡ Trade on Hyperliquid", "url": trade_url}])
+    return rows or None
+
+
+def _chart_showing(message: dict[str, Any]) -> str | None:
+    for row in ((message.get("reply_markup") or {}).get("inline_keyboard") or []):
+        for b in row:
+            data = str(b.get("callback_data", ""))
+            if str(b.get("text", "")).startswith("•") and data.startswith(CHART_PREFIX + "t:"):
+                return data.split(":")[2]
+    return None
+
+
+def _remember_analysis(chat_id: Any, mid: Any, tf: str, details: str | None) -> None:
+    if not details or chat_id is None or mid is None:
+        return
+    now = time.monotonic()
+    _CHART_ANALYSIS[(str(chat_id), mid)] = (now, tf, details)
+    if len(_CHART_ANALYSIS) > 500:
+        for k in [k for k, (t, _, _) in _CHART_ANALYSIS.items() if now - t > _CHART_ANALYSIS_TTL] or list(_CHART_ANALYSIS)[:250]:
+            _CHART_ANALYSIS.pop(k, None)
+
+
+async def _chart_build(db: Session, md: Any, args: list[str]) -> tuple[Any, bytes, str, str | None, dict[str, Any]]:
+    from app.tradingos import chartcmd
+
+    req = chartcmd.parse(args, set((await _md(md.markets))[1]))
+    meta: dict[str, Any] = {}
+    png, caption, details = await asyncio.to_thread(chartcmd.build_full, db, md, req, venues.client(), signals.settings(db), False, meta)
+    return req, png, caption, details, meta
+
+
+async def _chart_callback(db: Session, client: Any, cq: dict[str, Any], uid: int, data: str) -> None:
+    """A /chart button. Timeframe: the same message is edited in place (picture, caption and buttons: editMessageMedia).
+    Full Analysis: the detailed reasoning as a reply to the chart (a photo caption can't hold it). Set Alert on a WAIT: a
+    message when the market becomes a valid setup (signalcard.setup_alert)."""
+    from app.tradingos import chartcmd
+
+    msg = cq.get("message") or {}
+    chat_id, mid = (msg.get("chat") or {}).get("id"), msg.get("message_id")
+    parts = data.split(":", 3)
+    if len(parts) != 4 or parts[1] not in ("t", "f", "a") or parts[2] not in market.INTERVALS or not parts[3].strip() or chat_id is None or mid is None:
+        await _answer(client, cq, uid, "This chart can't be changed. Type /chart BTC 1h for a new one.", dm=False)
+        return
+    action, tf, words = parts[1], parts[2], parts[3].split()
+    if action == "a":
+        from app.tradingos import signalcard, tickers
+
+        md = market.data()
+        try:
+            listing = await asyncio.to_thread(venues.resolve, tickers.symbol_args(words[:1])[0], md, venues.client())
+        except (market.MarketError, venues.NotFound, venues.Ambiguous, TypeError):
+            await _answer(client, cq, uid, "Couldn't read the market right now. Try again in a moment.", dm=False)
+            return
+        await signalcard.setup_alert(db, client, cq, uid, listing.symbol, listing.tag, tf, float(listing.price or 0))
+        return
+    if action == "f":
+        key = (chat_id, mid, tf)
+        if time.monotonic() - _CHART_SENT.get(key, -1e9) < 60:
+            await _answer(client, cq, uid, "The full analysis is just above.", dm=False)
+            return
+        hit = _CHART_ANALYSIS.get((str(chat_id), mid))
+        details = hit[2] if hit and hit[1] == tf and time.monotonic() - hit[0] <= _CHART_ANALYSIS_TTL else None
+        if details is None:  # not built here recently (a restart): read the market again
+            try:
+                _, _, _, details, _ = await _chart_build(db, market.data(), [*words, tf])
+            except (chartcmd.ChartUsageError, market.MarketError, venues.NotFound, venues.Ambiguous) as e:
+                await _answer(client, cq, uid, f"No analysis right now: {str(e)[:150]}", alert=True, dm=False)
+                return
+            _remember_analysis(chat_id, mid, tf, details)
+        _CHART_SENT[key] = time.monotonic()
+        if len(_CHART_SENT) > 2000:
+            for k in sorted(_CHART_SENT, key=_CHART_SENT.get)[:1000]:  # type: ignore[arg-type]
+                _CHART_SENT.pop(k, None)
+        await client.send_message(chat_id, details or "No analysis available.", reply_to=mid, html=True)
+        await _answer(client, cq, uid, "", dm=False)
+        return
+    if _chart_showing(msg) == tf:
+        await _answer(client, cq, uid, f"Already showing {tf}.", dm=False)
+        return
+    key2 = (chat_id, mid)
+    if key2 in _CHART_BUSY:
+        await _answer(client, cq, uid, "Drawing the chart…", dm=False)
+        return
+    _CHART_BUSY.add(key2)
+    try:
+        try:
+            req, png, caption, details, meta = await _chart_build(db, market.data(), [*words, tf])
+        except (chartcmd.ChartUsageError, market.MarketError, venues.NotFound, venues.Ambiguous) as e:
+            await _answer(client, cq, uid, f"No {tf} chart right now: {str(e)[:150]}", alert=True, dm=False)
+            return
+        buttons = chart_buttons(words, tf, meta.get("listing"), meta.get("readout"), tracked_url(db, "chart"))
+        await client.edit_photo(chat_id, mid, png, caption, buttons, html=True)
+        _remember_analysis(chat_id, mid, tf, details)
+        await _answer(client, cq, uid, f"{tf} chart", dm=False)
+    finally:
+        _CHART_BUSY.discard(key2)
 
 
 def with_referral(db: Session, text: str, placement: str = "footer") -> str:
@@ -458,7 +689,9 @@ async def handle_command(db: Session, client: Any, chat_id: int, user_id: int, t
 async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, text: str, group: bool = False, reply_to: int | None = None,
                           chat_username: str | None = None, author: str | None = None, throttle: bool = False) -> None:
     raw = client
-    client = _Footed(client, footer(db))
+    parts0 = text.strip().split()
+    pitched = parts0 and parts0[0].split("@")[0].lower() in ("/start", "/help", "/connect")  # the channel alone under these (no referral link: 2026-12-08)
+    client = _Footed(client, CHANNEL_FOOTER if pitched else footer(db))
     db.commit()  # (a first run creates settings rows): no write transaction waits on Telegram or an exchange below
     parts = text.strip().split()
     cmd = parts[0].split("@")[0].lower()
@@ -476,11 +709,60 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
         return
     if throttle and cmd in TRADE_LIMITED and await _trade_limited(raw, chat_id, user_id):
         return
+    if cmd == "/services" or (cmd == "/start" and not group and len(parts) > 1 and parts[1].lower().startswith("services")):
+        from app.kiwi import registry as kiwi_registry  # Kiwi Services (app/kiwi/tg.py, KIWI_SERVICES_MODE)
+        from app.kiwi import tg as kiwi_tg
+
+        src = "command" if cmd == "/services" else kiwi_tg.parse_start(parts[1])
+        if src is not None:
+            if group:
+                if kiwi_registry.mode() == "live":
+                    await kiwi_tg.group_reply(db, raw, chat_id, reply_to)
+                    return
+            elif kiwi_registry.open_for(db, user_id):
+                await kiwi_tg.open_menu(db, raw, chat_id, user_id, src)
+                return
+            elif cmd == "/services" and kiwi_registry.mode() != "off":  # in the menu for everyone, open to the preview only
+                from app.vpn import tg as vpn_tg
+
+                vpn_line = " Vortex VPN is open already: /vpn" if vpn_tg.open_for(db, user_id) else ""
+                await raw.send_message(chat_id, "🌀 <b>Vortex AI Services</b> are opening soon for Price Chat members." + vpn_line, html=True)
+                return
+    if cmd == "/vpn" or (cmd == "/start" and not group and len(parts) > 1):  # Kiwi VPN in the bot (app/vpn/tg.py, VPN_TELEGRAM_MODE)
+        from app.vpn import tg as vpn_tg
+
+        src = "command" if cmd == "/vpn" else vpn_tg.parse_start(parts[1])
+        if src is not None:
+            if group:
+                if vpn_tg.mode() == "live":
+                    await vpn_tg.group_reply(db, raw, chat_id, reply_to)
+                    return
+            elif vpn_tg.open_for(db, user_id):
+                await vpn_tg.open_dashboard(db, raw, chat_id, user_id, src)
+                return
+    if cmd == "/start" and not group and len(parts) > 1 and (sym := start_ticker(parts[1])):
+        # a news post's "🔎 $CRCL in the bot" button (t.me/<bot>?start=tk_CRCL, owner 2026-12-22: engagement): the ticker's own menu
+        if await _ticker_menu(client, chat_id, "/" + sym, group, reply_to, db, user_id):
+            return
+    if cmd not in PUBLIC | PRIVATE and len(parts) == 1 and await _ticker_menu(client, chat_id, parts[0], group, reply_to, db, user_id):
+        return
     if cmd not in PUBLIC | PRIVATE:
         if not group:  # in groups an unknown command is usually another bot's: stay quiet
-            await client.send_message(chat_id, f"I don't know {esc(cmd)}. /help lists every command.", html=True)
+            await client.send_message(chat_id, f"🤔 I don't know {esc(cmd)} yet. /help lists what I do.", html=True)
         return
-    if cmd == "/start" and not group:  # the private welcome: how it works + this member's own setup and next step
+    if group and cmd in ("/help", "/rules", "/start") and len(parts) == 1:
+        # QA 2026-12-08: /help and /rules sent 16 times gave 16 long replies. In a group each answers at most once a minute
+        # per chat (the listener's calls only: throttle=True); a repeat inside the minute is ignored, the first is still above.
+        if throttle and _repeat_in_chat(chat_id, "/rules" if cmd == "/rules" else "/help"):
+            return
+        game = game_group(db, chat_id, chat_username)
+        if game:  # GUMMY's and BAKED's own groups: their own short help, the rules, and no Price Chat footer or trading link
+            from app.telegram.moderation import RULES_TEXT
+
+            out = RULES_TEXT.replace("Price Chat group rules", "Group rules") if cmd == "/rules" else HELP_GAME[game]
+            await raw.send_message(chat_id, out, html=True, reply_to=reply_to)
+            return
+    if cmd == "/start" and not group:  # the private welcome: what the bot does, and an existing trader's own positions line
         starter = member_for(db, user_id)
         if starter is not None:
             from app.tradingbot.service import bot_started
@@ -489,11 +771,18 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
                 bot_started(db, starter)  # the website's Telegram step turns done on its own
             except Exception:  # noqa: BLE001 - never blocks the welcome
                 db.rollback()
-        text_, btns = onboarding(db, starter)
-        ref = tracked_url(db, "start")
-        if ref:  # the Hyperliquid sign-up: pitched first, and a button of its own
-            text_ = signup_block(db, "start") + text_
-            btns = [*(btns or []), [{"text": "🎁 Sign up on Hyperliquid · 4% off fees", "url": ref}]]
+        text_, btns = onboarding(db, starter)  # no Hyperliquid pitch or sign-up button any more (owner, 2026-12-08)
+        from app.vpn import tg as vpn_tg
+
+        from app.kiwi import registry as kiwi_registry
+
+        kiwi_row = []
+        if vpn_tg.open_for(db, user_id):  # Kiwi VPN, once it's open (VPN_TELEGRAM_MODE)
+            kiwi_row.append({"text": "🛡️ Get VPN", "callback_data": "vpn:open:menu"})
+        if kiwi_registry.open_for(db, user_id):  # Kiwi Services, once open (KIWI_SERVICES_MODE)
+            kiwi_row.append({"text": "🌀 Vortex AI Services", "callback_data": "svc:menu"})
+        if kiwi_row:
+            btns = [*btns, kiwi_row]
         await client.send_message(chat_id, text_, btns, html=True)
         return
     committee = cmd in COMMITTEE or (cmd == "/risk" and len(parts) > 1)  # "/risk BTC": the committee; "/risk": your limits
@@ -506,6 +795,9 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
         name = get_bot_state(db).bot_username or "cryptopricechatbot"
         what = "Alerts are set" if cmd in alerts.COMMANDS else "Account commands work"
         await client.send_message(chat_id, f"{what} privately: t.me/{name}", reply_to=reply_to)
+        return
+    if cmd == "/help" and len(parts) > 1 and parts[1].lower() in ("trading", "trade", "bot"):  # the trading commands (still answered, not advertised)
+        await client.send_message(chat_id, HELP_TRADING, html=True, reply_to=reply_to)
         return
     if cmd == "/help" and len(parts) > 1 and await _trade_check(db, client, chat_id, user_id, text, reply_to):
         return
@@ -539,10 +831,49 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
         reply = esc(str(e))
     except Exception:  # noqa: BLE001 - a command must never break the ingestion loop
         logger.exception("bot command %s failed", cmd)
-        reply = "Something went wrong, try again in a moment."
+        reply = "Something went wrong on my side. Try again in a moment."
     if reply:
         await client.send_message(chat_id, reply, html=True, reply_to=reply_to)
     logger.info("Bot answered %s in %s chat %s", "fc" if brief else cmd, "a group" if group else "a private", chat_id if group else "-")
+
+
+HELP_GAP_SECONDS = 60
+_HELP_SHOWN: dict[tuple[int, str], float] = {}  # (chat, "/help" or "/rules") -> when it was last answered there (monotonic)
+
+
+def _repeat_in_chat(chat_id: int, what: str, now: float | None = None) -> bool:
+    """True when `what` (/help or /rules) was already answered in this chat less than HELP_GAP_SECONDS ago."""
+    now = time.monotonic() if now is None else now
+    key = (int(chat_id), what)
+    if now - _HELP_SHOWN.get(key, float("-inf")) < HELP_GAP_SECONDS:
+        logger.info("Repeated %s in a group ignored (once per %ss per chat)", what, HELP_GAP_SECONDS)
+        return True
+    if len(_HELP_SHOWN) > 1_000:  # bounded: forgetting only means one more answer
+        _HELP_SHOWN.clear()
+    _HELP_SHOWN[key] = now
+    return False
+
+
+def game_group(db: Session, chat_id: int | str, chat_username: str | None = None) -> str | None:
+    """'gummy' or 'baked' when this chat is GUMMY's or BAKED's own group: GUMMY_LIFE_CHAT / BAKED_LIFE_CHAT (an @username or an
+    id), or the chat his game message lives in. None anywhere else. GUMMY without a chat of his own lives in the Price Chat
+    group, which stays Price Chat's (its help, its menu)."""
+    from app.config.settings import get_settings
+    from app.gummy_game import characters
+    from app.models.exchange import ExSetting
+
+    s = get_settings()
+    uname = (chat_username or "").lstrip("@").lower()
+    for c in characters.ALL.values():
+        conf = str(getattr(s, f"{c.key}_life_chat", "") or "").strip()
+        if not conf:
+            continue
+        if conf == str(chat_id) or (uname and conf.lstrip("@").lower() == uname):
+            return c.key
+        row = db.get(ExSetting, c.state_key)
+        if row is not None and ((row.value or {}).get("msg") or {}).get("chat") == chat_id:
+            return c.key
+    return None
 
 
 async def _throttled(client: Any, chat_id: int, user_id: int, reply_to: int | None) -> bool:
@@ -620,10 +951,8 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
                    brief: bool = False) -> str | None:
     md = market.data()
     m = member_for(db, user_id)
-    if cmd in ("/start", "/help"):
-        if cmd == "/start" and m is None:
-            return f"{signup_block(db, 'start')}Link your Kiwi Passport: {SITE}/passport → Connect Telegram.\n\n{HELP}"
-        return signup_block(db, cmd.lstrip("/")) + HELP
+    if cmd in ("/start", "/help"):  # no Hyperliquid pitch at the top any more (owner, 2026-12-08: trading isn't promoted)
+        return HELP
     if cmd == "/rules":  # the group rules (app/telegram/moderation.py), for anyone, groups too
         from app.telegram.moderation import RULES_TEXT
 
@@ -638,12 +967,12 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
 
             return await asyncio.to_thread(weekly.build, md, db)
         if args:
-            return "Usage: /markets (today) or /markets weekly (the last 7 days)"
+            return "Try: /markets (today) or /markets weekly (the last 7 days)"
         return await _md(markets_digest, md)
     if cmd == "/price":
         sym, _ = tickers.symbol_args(args)
         if sym is None:
-            return "Usage: /price BTC · /price $BTCUSDT · /price $KAS bybit"
+            return "Try: /price BTC · /price $BTCUSDT · /price $KAS bybit"
         words = {w.lower() for w in (*tickers.VENUE_WORDS, *tickers.KIND_WORDS)}
         coins = [a for a in args if tickers.parse_symbol(a) is not None and a.lower() not in words]
         if len(coins) > 1 and len(coins) == len(args):  # "/price btc eth sol": one line each (up to 8), resolved together
@@ -660,28 +989,41 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         return await _indicator(md, args)
     if cmd == "/chart":
         return await _chart(db, client, chat_id, md, args, reply_to, brief=brief)
+    if cmd == "/ta":
+        return await _ta(client, chat_id, md, args, reply_to)
+    if cmd == "/cool":  # the Deep Dive (coolcmd.py): owner-only while it is tested
+        from app.tradingos import coolcmd
+
+        return await coolcmd.command(db, client, chat_id, user_id, args)
+    if cmd in ("/insider", "/filings"):  # SEC EDGAR (edgarcmd.py, owner 2026-12-22)
+        return await _edgar(cmd, args, client, chat_id)
+    if cmd in ("/kiwi", "/passport"):  # the member's Kiwi Passport; with GUMMY Welcome on, the welcome reward card or its status
+        from app.config.settings import get_settings
+        from app.members import gummy_welcome
+
+        await gummy_welcome.send_kiwi(db, client, get_settings(), chat_id, user_id, cmd.lstrip("/"), reply_to)
+        return None
     if cmd == "/scan":
         return await _scan(db, md, args)
     if cmd == "/signals":
         open_ = db.scalars(select(TsSignal).where(TsSignal.status.in_(signals.OPEN), TsSignal.published_at.is_not(None))
                            .order_by(TsSignal.number.desc()).limit(5)).all()
         if not open_:
-            return "No open signals: they're only posted when every rule passes. /signal BTC shows the best setup now."
+            return "No open signals right now. They only go out when every rule passes.\n/signal shows the best setup now."
         return "\n\n".join(esc(signals.card(x)) for x in open_)
     if cmd == "/record":  # the /signal track record (record.py): public, no user data
         from app.tradingos import record, signalcard
 
         if args and args[0].upper() == "IDEAS":  # the earlier plan ideas (before cards), by family
             return record.record_table(db)
-        return signalcard.record_text(db) + "\n/record ideas: the earlier plan ideas, by family"
+        return signalcard.record_text(db)
     if cmd == "/connect":
         join = tracked_url(db, "start")
-        return ("<b>Connect Hyperliquid</b> (2 minutes)\n"
-                + (f"0. New to Hyperliquid? Sign up with our link first (4% off fees): {join}. Trading here is for accounts "
-                   "made with it; we check Hyperliquid's own record\n" if join else "")
+        return ("<b>Connect Hyperliquid</b> · 2 minutes\n"
+                + (f"0. New to Hyperliquid? Sign up with our link (4% off fees; trading here needs it): {join}\n" if join else "")
                 + f"1. {SITE}/earn → <b>Connect Hyperliquid API</b>\n"
                 "2. On Hyperliquid › API, create an API wallet and authorize it\n"
-                "3. Paste its key on the website. You stay in PAPER until you turn on live.\n\n" + SAFETY)
+                "3. Paste its key on the website. You stay in PAPER until you go live.\n\n" + SAFETY_SHORT)
     if cmd == "/signal":  # market analysis only (no account data), so it's answered for anyone, in groups too
         from app.tradingos.chartcmd import _timeframe
 
@@ -692,7 +1034,7 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
             return await _best_signal(db, client, chat_id, reply_to, md, tf)
         sym, _ = tickers.symbol_args(coin_args)
         if sym is None:
-            return "Usage: /signal (the best setup now) · /signal DOGE · /signal $DOGE 1h"
+            return "Try: /signal (the best setup now) · /signal DOGE · /signal $DOGE 1h"
         listing = await _md(venues.resolve, sym, md, venues.client())
         # the card (signalcard.py): the full rules where they run (Hyperliquid perps); elsewhere a chart read, WAIT, never a made-up plan.
         # Sent without the channel/referral footer: the card is the whole message.
@@ -705,18 +1047,19 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         return await alerts.command(db, user_id, cmd, args, md)
     # ---- the private trading service: a linked Kiwi Passport at the required rank
     if m is None:
-        return f"Link your Kiwi Passport first: {SITE}/passport → Connect Telegram."
+        return f"Link your Price Chat Passport first: {SITE}/passport → Connect Telegram."
     if cmd == "/status":
         from app.tradingbot.service import rank_info, settings as earn_settings, wallet_of
 
         rk = rank_info(db, m, earn_settings(db))
         w = wallet_of(db, m)
-        return "\n".join([f"<b>{esc(m.username)}</b>", f"Kiwi Rank {rk['current']['level']} · {esc(rk['current']['name'])}"
+        acc_ = _acc(db, m)
+        return "\n".join([f"<b>{esc(m.username)}</b> · Price Chat Rank {rk['current']['level']} {esc(rk['current']['name'])}"
                           + ("" if rk["ok"] else f" (trading needs Rank {rk['required']['level']})"),
-                          "Telegram: connected", f"Hyperliquid wallet: {'connected' if w else 'not connected · /connect'}",
-                          f"Trading mode: {_acc(db, m).mode}" + (" · NEW TRADES STOPPED" if _acc(db, m).paused else "")])
+                          f"Mode {acc_.mode} · wallet {'connected' if w else 'not connected (/connect)'}"
+                          + (" · NEW TRADES STOPPED" if acc_.paused else "")])
     if not has_access(db, m):
-        return f"The trading service opens at Kiwi Rank {_min_rank(db)}. Level up on {SITE}/passport."
+        return f"The trading service opens at Price Chat Rank {_min_rank(db)}. Level up on {SITE}/passport."
     from app.tradingos import tgtrade
 
     if cmd in tgtrade.COMMANDS:  # /open, /enter, /closeall, /sl, /tp, /orders, /cancel, /balance, /settings
@@ -727,30 +1070,31 @@ async def _command(db: Session, client: Any, chat_id: int, user_id: int, cmd: st
         w = wallet_of(db, m)
         acc_ = _acc(db, m)
         if cmd == "/positions":
-            out = [await _md(tgtrade.bot_positions_text, db, acc_)]
-            if w is not None:  # and the member's own Hyperliquid account (mainnet), as before
-                acc = await _md(md.positions, w.address)
-                rows = [f"<b>{esc(p['coin'])}</b> {p['side']} {abs(p['size'])} @ {market.fmt_price(p['entry'])} · uPnL ${p['pnl']:+,.2f}"
-                        + (f" · liq {market.fmt_price(p['liq'])}" if p["liq"] else "") for p in acc["positions"]]
-                out.append(f"<b>Your Hyperliquid account</b> · equity ${acc['equity']:,.2f}\n" + ("\n".join(rows) if rows else "No open positions."))
-            return "\n\n".join(out)
+            if w is None:
+                return await _md(tgtrade.bot_positions_text, db, acc_)
+            # the bot's positions and the member's own Hyperliquid account (mainnet) are read at the same time (speed, 2026-12-01)
+            first, acc = await asyncio.gather(_md(tgtrade.bot_positions_text, db, acc_), _md(md.positions, w.address))
+            rows = [f"<b>{esc(p['coin'])}</b> {p['side']} {abs(p['size'])} @ {market.fmt_price(p['entry'])} · uPnL {usd(p['pnl'])}"
+                    + (f" · liq {market.fmt_price(p['liq'])}" if p["liq"] else "") for p in acc["positions"]]
+            return first + f"\n\n<b>Your Hyperliquid account</b> · equity ${acc['equity']:,.2f}\n" + ("\n".join(rows) if rows else "No open positions.")
         from app.tradingos import execution
 
         res = execution.results(db, acc_)[acc_.mode]
-        out = [f"<b>Bot results · {acc_.mode}</b>: {res['trades']} closed · net ${res['net']:+,.2f} · fees ${res['fees']:,.2f}"
+        out = [f"<b>Bot results · {acc_.mode}</b>: {res['trades']} closed · net {usd(res['net'])} · fees ${res['fees']:,.2f}"
                + (f" · win rate {res['win_rate']}%" if res["win_rate"] is not None else "")]
         if w is not None:
             from app.tradingbot.hyperliquid import InfoClient, pnl_summary
 
             pn = pnl_summary(await _md(InfoClient().portfolio, w.address))
-            out.append("<b>Your Hyperliquid P&amp;L</b>\n" + ("\n".join(f"{k}: ${v['pnl']:+,.2f}" for k, v in pn.items()) if pn else "No history yet."))
-        return "\n\n".join(out)
+            out.append("<b>Your Hyperliquid P&amp;L</b>  " + (" · ".join(f"{k} {usd(v['pnl'])}" for k, v in pn.items()) if pn else "no history yet"))
+        return "\n".join(out)
     return await _trading_command(db, client, chat_id, m, cmd, args)
 
 
 async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, words: list[str]) -> str | None:
-    """/vpn in the member's private chat: their Kiwi VPN devices. `/vpn add <name> [server]` creates one and sends its
-    WireGuard config as a .conf document (shown once, never stored); `/vpn delete <id>` removes one."""
+    """/vpn in the member's private chat while VPN_TELEGRAM_MODE is off (or for anyone outside the preview): their Kiwi VPN
+    devices as text. `/vpn add <name> [server]` sends a one-time setup link (app/vpn/setup.py): the config, with its private
+    key, is made on that page and never sent in Telegram (owner, 2026-12-17). `/vpn delete <id>` removes one."""
     from app.security.rate_limit import LIMITS
     from app.vpn import service as vpn
 
@@ -758,12 +1102,12 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
         return "Account commands work privately."
     m = member_for(db, user_id)
     if m is None:
-        return f"Link your Kiwi Passport first: {SITE}/passport → Connect Telegram."
+        return f"Link your Price Chat Passport first: {SITE}/passport → Connect Telegram."
     view = await asyncio.to_thread(vpn.overview, db, m)
     sub = words[0].lower() if words else ""
     if sub in ("add", "new", "create"):
         if not view["eligible"]:
-            return esc(view["reason"] or "Kiwi VPN isn't available.")
+            return esc(view["reason"] or "Vortex VPN isn't available.")
         rest = words[1:]
         online = [s for s in view["servers"] if s["online"]]
         server = None
@@ -775,23 +1119,25 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
                 rest = rest[:-1]
         if server is None:
             if not online:
-                return "No Kiwi VPN server is online right now. Try again later."
+                return "No Vortex VPN server is online right now. Try again later."
             server = next((s for s in online if s.get("recommended")), None) or min(online, key=lambda s: (s["load"], s["id"]))
+        from app.vpn import setup as vpn_setup
+
         name = " ".join(rest) or "phone"
+        platform = "ios" if any(w in name.lower() for w in ("iphone", "ipad", "ios")) else "android"
         try:
-            await asyncio.to_thread(vpn.device_precheck, db, m, name, server["id"])  # refused for free, before the rate limit (audit M1)
+            name = vpn.clean_name(name)
+            await asyncio.to_thread(vpn.device_precheck, db, m, name, server["id"])  # refused before the rate limit (audit M1)
         except vpn.VpnError as e:
             return esc(str(e))
-        if LIMITS["vpn_device"].hit(str(m.id)) is not None:
-            return "Too many new devices. Please wait a few minutes."
-        try:
-            dev, config, filename = await asyncio.to_thread(vpn.create_device, db, m, name, server["id"], False, None, "bot")
-        except vpn.VpnError as e:
-            return esc(str(e))
-        await client.send_document(chat_id, config.encode(), filename, html=True,
-                                   caption=(f"🛡 <b>{esc(dev.name)}</b> · {esc(server['name'])}\nImport this file in the free WireGuard app. "
-                                            "It's shown once and holds your private key: keep it to yourself. Lost it? /vpn delete "
-                                            f"{dev.id}, then add a new one."))
+        if LIMITS["vpn_setup_link"].hit(str(user_id)) is not None:
+            return "Too many setup links. Please wait a few minutes."
+        url, row = vpn_setup.create(db, vpn.account_of(db, m), platform, server["id"], name=name)
+        db.commit()
+        await client.send_message(chat_id, (f"🛡️ <b>{esc(row.device_name)}</b> · {esc(server['name'])}\nOpen this link on the device, press "
+                                            "🔐 Get my config and import it in the WireGuard app. It works once, for 15 minutes. "
+                                            "No config or key is ever sent here."),
+                                  [[{"text": "🔐 Get my config", "url": url}]], html=True)
         return None
     if sub in ("delete", "remove", "del"):
         if len(words) < 2 or not words[1].lstrip("#").isdigit():
@@ -801,9 +1147,9 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
         except vpn.VpnError as e:
             return esc(str(e))
         return "Device deleted."
-    lines = ["🛡 <b>Kiwi VPN</b>"]
+    lines = ["🛡 <b>Vortex VPN</b>"]
     if not view["eligible"]:
-        lines.append(esc(view["reason"] or "Kiwi VPN isn't available."))
+        lines.append(esc(view["reason"] or "Vortex VPN isn't available."))
     names = {s["id"]: s["name"] for s in view["servers"]}
     for d in view["devices"]:
         seen = d["last_handshake"][:16].replace("T", " ") + " UTC" if d["last_handshake"] else "never connected"
@@ -818,8 +1164,8 @@ async def vpn_command(db: Session, client: Any, chat_id: int, user_id: int, word
         use = view.get("usage") or {}
         if use.get("paused_until"):
             lines.append(f"⏸ Paused: you've used this month's data. It resumes on {use['paused_until'][:10]} (UTC).")
-        lines.append("/vpn add phone (recommended server) · /vpn add laptop 2 (server 2)\n/vpn delete 3 · Get the free WireGuard app, "
-                     "then import the file I send.")
+        lines.append("/vpn add phone (recommended server) · /vpn add iphone 2 (server 2)\n/vpn delete 3 · Get the WireGuard app, "
+                     "then open the setup link I send.")
     return "\n".join(lines)
 
 
@@ -830,9 +1176,11 @@ def _is_tf(word: str) -> bool:
 
 
 def _price_line(x: Any) -> str:
-    """/price: the asset, its price and the 24h move. Nothing else."""
+    """/price: the asset, its price (without needless decimals: signalcard.px) and the 24h move. Nothing else."""
+    from app.tradingos.signalcard import px
+
     chg = f"  {_arrow(x.change_24h)} 24h" if x.change_24h is not None else ""
-    return f"<b>{esc(tickers.cashtag(x.base) if x.base else x.tag)}</b>  {market.fmt_price(x.price)}{chg}"
+    return f"<b>{esc(tickers.cashtag(x.base) if x.base else x.tag)}</b>  {px(x.price)}{chg}"
 
 
 async def _indicator(md: Any, args: list[str]) -> str:
@@ -842,14 +1190,14 @@ async def _indicator(md: Any, args: list[str]) -> str:
 
     sym, _ = tickers.symbol_args([a for a in args if not _is_tf(a)])
     if sym is None:
-        return "Usage: SUI indicator · /indicator SUI · /indicator $SUI 1h"
+        return "Try: SUI indicator · /indicator SUI · /indicator $SUI 1h"
     tf = next((_timeframe(a.lower()) for a in args if _is_tf(a)), None) or "4h"
     x = await _md(venues.resolve, sym, md, venues.client())
     candles = await _md(venues.candles, x, tf, 120, md, venues.client())
     lines = indicators.main_three_lines(indicators.main_three([c.c for c in signals.closed(candles, tf)]))
     if not lines:
         return _price_line(x) + f"\nNot enough {tf} history for the indicators yet."
-    return "\n".join([_price_line(x), "", *(esc(line) for line in lines), f"<i>{readout.tf_label(tf)} candles</i>"])
+    return "\n".join([_price_line(x) + f" · {readout.tf_label(tf)}", *(esc(line) for line in lines)])
 
 
 SCAN_TOP = 15  # /signal without a coin: how many of the most traded Hyperliquid markets are compared
@@ -910,13 +1258,13 @@ async def best_signal(db: Session, md: Any, tf: str, chat_type: str = "group") -
         listing = await _md(venues.resolve, tickers.symbol_args([setups[0].coin])[0], md, venues.client())
         card, _ = await signalcard.build(db, md, listing, tf, chat_type)
         if card.verdict != "WAIT":  # (a setup can vanish between two reads on a candle close)
-            return card, f"🏆 <b>Best setup of the {len(coins)} most traded markets</b> · {tf}"
+            return card, f"🏆 <b>Best setup of the {len(coins)} most traded markets</b>"
     near = (await _md(_closest, md, reads, tf, st))[:3]
-    lines = [f"⏸ <b>WAIT</b> · none of the {len(coins)} most traded Hyperliquid markets has a valid setup on {tf}"]
+    lines = [f"⏸ <b>WAIT</b> · no trade · none of the top {len(coins)} markets has a setup on {tf}"]
     if near:
-        lines += ["", "<b>Closest</b>", *(f"• {esc(tickers.cashtag(coin))} {side} {met}/{n} · needs {esc(need)}" for _, coin, side, met, n, need in near),
-                  "", f"/signal {near[0][1]} for its card and triggers."]
-    return None, "\n".join([*lines, "", "<i>Not financial advice.</i>"])
+        lines += ["<b>Closest</b>", *(f"• {esc(tickers.cashtag(coin))} {side} {met}/{n} · needs {esc(need)}" for _, coin, side, met, n, need in near),
+                  f"/signal {near[0][1]} for its card."]
+    return None, "\n".join([*lines, "<i>Not financial advice.</i>"])
 
 
 async def _best_signal(db: Session, client: Any, chat_id: int | str, reply_to: int | None, md: Any, tf: str) -> str | None:
@@ -946,13 +1294,16 @@ async def daily_brief(db: Session, client: Any, md: Any = None, now: Any = None)
     if not s.brief_hour <= now.hour < s.brief_hour + BRIEF_WINDOW:
         return f"waiting for {s.brief_hour:02d}:00 UTC"
     md = md or market.data()
-    digest = await _md(markets_digest, md)
-    try:
-        card, lead = await best_signal(db, md, s.timeframe, "brief")
-    except Exception:  # noqa: BLE001 - no setup today: the overview still goes out
-        logger.exception("daily brief: no setup")
+    # the overview and the best setup are read at the same time (speed, 2026-12-01); a failed setup read still sends the overview
+    digest, best = await asyncio.gather(_md(markets_digest, md), best_signal(db, md, s.timeframe, "brief"), return_exceptions=True)
+    if isinstance(digest, BaseException):
+        raise digest
+    if isinstance(best, BaseException):
+        logger.error("daily brief: no setup (%s)", best)
         db.rollback()
         card, lead = None, ""
+    else:
+        card, lead = best
     signals.settings(db).brief_sent_on = today
     db.commit()
     try:
@@ -987,17 +1338,133 @@ async def _chart(db: Session, client: Any, chat_id: int | str, md: Any, args: li
         raw = getattr(client, "_c", client)  # not the usual footer: fc has its own (no "Signals" line)
         await raw.send_photo(chat_id, png, caption + fc_footer(db), fc_buttons(chartcmd.fc_words(args), req.tf), reply_to=reply_to, html=True)
         return None
-    build = chartcmd.build_full  # /chart: chart + readout
-    png, caption, details = await asyncio.to_thread(build, db, md, req, venues.client(), signals.settings(db))
-    if note:  # on top of the caption when it fits, else first in the details message
+    # /chart: the compact terminal (owner, 2026-12-05). The caption and the buttons are the whole message: no footer and no
+    # raw referral link (Trade is a URL button); the reasoning is behind Full Analysis (ch:f), a timeframe press edits it.
+    meta: dict[str, Any] = {}
+    png, caption, details = await asyncio.to_thread(chartcmd.build_full, db, md, req, venues.client(), signals.settings(db), False, meta)
+    if note:  # on top of the caption when it fits, else first in Full Analysis
         line = f"ℹ️ {esc(note)}\n"
         if len(line) + len(caption) <= chartcmd.CAPTION_LIMIT:
             caption = line + caption
         else:
             details = line + (f"\n{details}" if details else "")
+    words = chartcmd.fc_words(args)
+    raw = getattr(client, "_c", client)
+    buttons = chart_buttons(words, req.tf, meta.get("listing"), meta.get("readout"), tracked_url(db, "chart"))
+    sent = await raw.send_photo(chat_id, png, caption, buttons, reply_to=reply_to, html=True)
+    _remember_analysis((((sent or {}).get("chat") or {}).get("id") if isinstance(sent, dict) else None) or chat_id,
+                       sent.get("message_id") if isinstance(sent, dict) else None, req.tf, details)
+    return None
+
+
+# ---------------------------------------------------------------- /TSLA: one asset's menu (owner, 2026-12-22: "user do /tsla and get options")
+TICKER_PREFIX = "tk:"  # tk:<action>:<SYMBOL>
+TICKER_ACTIONS = {"p": ("💲 Price", "/price"), "c": ("📈 Chart", "/fc"), "t": ("📊 TA", "/ta"), "s": ("🎯 Signal", "/signal"),
+                  "f": ("📄 Filings", "/filings"), "i": ("🕵️ Insiders", "/insider"), "d": ("🧪 Deep Dive", "/cool")}
+TICKER_RX = r"[A-Za-z][A-Za-z0-9]{0,9}"
+START_TICKER = "tk_"  # /start tk_CRCL: a channel post's button opens that ticker's menu
+
+
+def start_ticker(payload: str) -> str | None:
+    """The ticker in a /start payload "tk_CRCL", or None for any other payload (vpn, services, welcome, ad_...)."""
+    p = (payload or "").strip()
+    return p[len(START_TICKER):].upper() if p.startswith(START_TICKER) and re.fullmatch(TICKER_RX, p[len(START_TICKER):]) else None
+# other group bots' everyday commands: never read as a ticker in a group (BAN, ID and the like are real coins or stocks too)
+NOT_TICKERS = {"ban", "unban", "warn", "unwarn", "mute", "unmute", "kick", "id", "info", "admin", "admins", "report", "settings", "rank",
+               "top", "gm", "gn", "me", "ping", "mod", "filter", "filters", "notes", "lock", "unlock", "purge", "del", "pin", "unpin",
+               "welcome", "captcha", "verify", "game", "play", "balance", "tip", "wallet", "airdrop", "buybot", "ca", "chart"}
+
+
+def ticker_buttons(sym: str, market: bool, company: bool, owner: bool = False) -> list[list[dict[str, str]]]:
+    codes = (["p", "c", "t"] if market else []) + (["s"] if market else []) + (["f", "i"] if company else []) + (["d"] if owner else [])
+    keys = [{"text": TICKER_ACTIONS[c][0], "callback_data": f"{TICKER_PREFIX}{c}:{sym}"} for c in codes]
+    return [keys[i:i + 3] for i in range(0, len(keys), 3)]
+
+
+async def _ticker_menu(client: Any, chat_id: int | str, word: str, group: bool, reply_to: int | None, db: Any = None,
+                       user_id: int | None = None) -> bool:
+    """A bare unknown command that names an asset ("/TSLA", "/btc"): its price and buttons for what to see. False when it names
+    nothing (the caller then answers as for any unknown command), and in a group for another bot's command ("/ban", "/x@otherbot")."""
+    from app.tradingos import edgarcmd
+
+    head, _, at = word.lstrip("/").partition("@")
+    if not re.fullmatch(TICKER_RX, head) or (group and (at or head.lower() in NOT_TICKERS)):
+        return False
+    sym = head.upper()
+    listing = None
+    try:
+        one, _ = tickers.symbol_args([sym])
+        listing = await _md(venues.resolve, one, market.data(), venues.client())
+    except Exception:  # noqa: BLE001 - no market: maybe still a company
+        listing = None
+    name = None
+    coin = listing is not None and not str(getattr(listing, "symbol", "")).startswith("xyz:")  # stocks trade as trade.xyz markets
+    if listing is not None and getattr(listing, "base", None) and re.fullmatch(TICKER_RX, str(listing.base)):
+        sym = str(listing.base).upper()  # "/NVIDIA" -> NVDA: the SEC and every button know the ticker, not the name
+    try:  # a coin keeps its own buttons: BTC is also the SEC ticker of a Bitcoin ETF
+        name = None if coin else (await asyncio.to_thread(edgarcmd.company, sym))[1]
+    except Exception:  # noqa: BLE001 - not a US-listed company, or SEC unreachable
+        name = None
+    if listing is None and name is None:
+        return False
+    top = _price_line(listing) if listing is not None else f"<b>${esc(sym)}</b>"
+    text = top + (f"\n{esc(name)}" if name else "") + "\nWhat do you want to see?"
+    from app.tradingos import coolcmd
+
+    owner = db is not None and user_id is not None and coolcmd.is_owner(db, user_id)  # the Deep Dive is still the owner's test
+    await client.send_message(chat_id, text, ticker_buttons(sym, listing is not None, name is not None, owner), html=True, reply_to=reply_to)
+    return True
+
+
+async def _ticker_callback(db: Session, client: Any, cq: dict[str, Any], uid: int, data: str) -> None:
+    """A button under a /TSLA menu: runs that command for the asset in the same chat, as if typed (same limits, same replies)."""
+    msg = cq.get("message") or {}
+    chat = msg.get("chat") or {}
+    parts = data.split(":")
+    if len(parts) != 3 or parts[1] not in TICKER_ACTIONS or not re.fullmatch(TICKER_RX, parts[2]) or chat.get("id") is None:
+        await _answer(client, cq, uid, EXPIRED, dm=False)
+        return
+    label, cmd = TICKER_ACTIONS[parts[1]]
+    await _answer(client, cq, uid, label.split(" ", 1)[1] + "…", dm=False)
+    await _handle_command(db, client, chat["id"], uid, f"{cmd} {parts[2]}", group=chat.get("type") in ("group", "supergroup"),
+                          reply_to=msg.get("message_id"), chat_username=chat.get("username"), throttle=True)
+
+
+async def _edgar(cmd: str, args: list[str], client: Any = None, chat_id: int | str | None = None) -> str:
+    """/insider NVDA, /filings TSLA: from SEC EDGAR (edgarcmd.py). US-listed companies only; a coin gets a plain pointer to fc and /ta."""
+    from app.growth.primary import FetchError
+    from app.tradingos import edgarcmd
+
+    words = [a for a in args if a.strip()]
+    if not words or not re.fullmatch(r"\$?[A-Za-z][A-Za-z0-9.\-]{0,9}", words[0]):
+        return edgarcmd.USAGE_INSIDER if cmd == "/insider" else edgarcmd.USAGE_FILINGS
+    if client is not None and chat_id is not None:  # the first read of a busy company takes several seconds: show "typing..."
+        try:
+            await client.send_chat_action(chat_id, "typing")
+        except Exception:  # noqa: BLE001 - only a courtesy
+            pass
+    try:
+        return await asyncio.to_thread(edgarcmd.insider_text if cmd == "/insider" else edgarcmd.filings_text, words[0])
+    except edgarcmd.NotACompany as e:
+        return esc(str(e))
+    except (FetchError, OSError, ValueError, KeyError):
+        logger.warning("%s %s: SEC EDGAR unreadable", cmd, words[0], exc_info=True)
+        return "SEC EDGAR couldn't be read just now. Try again in a minute."
+
+
+async def _ta(client: Any, chat_id: int | str, md: Any, args: list[str], reply_to: int | None) -> str | None:
+    """/ta BTC [tf]: a basic technical analysis (ta.py), 4H by default: one chart with levels and trendlines, plain text, no
+    entries, stops or targets (that's /signal)."""
+    from app.tradingos import ta
+
+    words, tf = ta.parse_tf(args)
+    sym, _ = tickers.symbol_args(words)
+    if sym is None:
+        return ta.USAGE
+    vs = venues.client()
+    listing = await _md(venues.resolve, sym, md, vs)
+    png, caption = await asyncio.to_thread(ta.build, md, listing, tf, vs)
     await client.send_photo(chat_id, png, caption, reply_to=reply_to, html=True)
-    if details:
-        await client.send_message(chat_id, details, html=True)
     return None
 
 
@@ -1006,7 +1473,7 @@ async def _scan(db: Session, md: Any, args: list[str]) -> str:
     liquid first, with the readout of the most liquid one. Real tickers only; exchanges that can't be read are named."""
     sym, _ = tickers.symbol_args([a for a in args if not _is_tf(a)])
     if sym is None:
-        return "Usage: /scan $KAS · /scan $BTCUSDT · /scan 0x… (a DEX token)"
+        return "Try: /scan $KAS · /scan $BTCUSDT · /scan 0x… (a DEX token)"
     from app.tradingos.chartcmd import _timeframe
 
     tf = next((_timeframe(a.lower()) or "4h" for a in args if _is_tf(a)), "4h")
@@ -1014,25 +1481,28 @@ async def _scan(db: Session, md: Any, args: list[str]) -> str:
     head = f"🔎 <b>{esc(tickers.cashtag(sym.base) if sym.base else sym.display)}</b> · where it trades"
     if not found:
         return head + "\nNo market found." + "".join(f"\n· {esc(v)}: {esc(e)}" for v, e in errors.items())
+    from app.tradingos.signalcard import px
+
     rows = []
     for x in found[:6]:
         chg = f" ({x.change_24h:+.1f}%)" if x.change_24h is not None else ""
-        vol = f" · vol {readout.usd_short(x.volume_24h)}" if x.volume_24h else ""
-        rows.append(f"{esc(x.headline)}  {market.fmt_price(x.price)}{chg}{vol}")
+        vol = f" · {readout.usd_short(x.volume_24h)}" if x.volume_24h else ""
+        rows.append(f"{esc(x.headline)}  {px(x.price)}{chg}{vol}")
     best = found[0]
     lines = [head, *rows]
     lines += [f"{esc(v)}: {esc(e)}" for v, e in errors.items()]
+    chart_hint = best.token_address if best.venue == "dex" else f"{best.tag} {best.venue}"
     try:
         c = await _md(venues.candles, best, tf, 200, md, venues.client())
         r = await _md(readout.read, best, c, tf, md, signals.settings(db))
-        lines += ["", f"<b>{esc(best.tag)}</b> {readout.tf_label(tf)} · {esc(best.label)}", f"Trend: {r.trend}",
-                  *(f"· {esc(x)}" for x in r.indicators),
-                  f"Support: {market.fmt_price(r.support) if r.support else 'n/a'} · Resistance: {market.fmt_price(r.resistance) if r.resistance else 'n/a'}",
-                  f"Signal: {r.signal} ({r.rules})" + (f" · {esc(r.signal_note)}" if r.signal == "WAIT" else ""), f"Kiwi Take: {esc(r.take)}"]
+        verdict = f"<b>{r.signal}</b> · " + (f"no trade · {esc(r.signal_note)}" if r.signal == "WAIT" else "passes every rule")
+        lines += ["", f"<b>{esc(best.tag)}</b> {readout.tf_label(tf)} · {esc(best.label)}: {verdict} ({r.rules})",
+                  esc(r.short or f"trend {r.trend.lower()}"),
+                  f"Support {px(r.support) if r.support else 'n/a'} · Resistance {px(r.resistance) if r.resistance else 'n/a'}",
+                  f"💡 {esc(r.take)}"]
     except market.MarketError as e:
         lines += ["", f"Readout unavailable: {esc(str(e))}"]
-    chart_hint = best.token_address if best.venue == "dex" else f"{best.tag} {best.venue}"
-    lines += [f"Updated: {utcnow():%Y-%m-%d %H:%M} UTC · /chart {esc(chart_hint)} {tf}"]
+    lines += [f"Chart: /chart {esc(chart_hint)} {tf}"]
     return "\n".join(lines)
 
 
@@ -1063,7 +1533,7 @@ def _acc(db: Session, m: Member) -> Any:
 def _pos_line(p: Any) -> str:
     f = market.fmt_price
     if p.status == "CLOSED":
-        return f"#{p.id} {esc(p.coin)} {p.side} · closed ({esc(p.close_reason or '')}) · ${p.realized_pnl:+,.2f}"
+        return f"#{p.id} {esc(p.coin)} {p.side} · closed ({esc(p.close_reason or '')}) · {usd(p.realized_pnl)}"
     return (f"#{p.id} <b>{esc(p.coin)}</b> {p.side} {p.size:g} @ {f(p.entry_px or 0)} · stop {f(p.stop)} · TP1 {f(p.tp1)}"
             + (" ✓" if p.tp1_done else "") + f" · TP2 {f(p.tp2)} · {p.status}")
 
@@ -1075,11 +1545,11 @@ async def _trading_command(db: Session, client: Any, chat_id: int, m: Member, cm
     acc = _acc(db, m)
     if cmd == "/risk":
         return "\n".join([f"<b>Mode: {acc.mode}</b>" + (" (real money)" if acc.mode == "LIVE" else ""),
-                          f"Max leverage {acc.max_leverage}x (isolated)", f"Max loss per trade ${acc.max_loss_per_trade_usd:,.2f}",
-                          f"Max margin per trade {acc.max_allocation_pct:g}% of equity", f"Max open positions {acc.max_positions}",
-                          f"Daily loss limit ${acc.daily_loss_limit_usd:,.2f} (today ${execution.daily_pnl(db, acc):+,.2f})",
-                          f"Contracts: {esc(acc.allowed_coins) or 'any published signal'}",
-                          "New trades: " + ("STOPPED · /resume" if acc.paused else "on · /pause"), "", f"Change them on {SITE}/earn"])
+                          f"Max leverage {acc.max_leverage}x (isolated) · max loss per trade ${acc.max_loss_per_trade_usd:,.2f}",
+                          f"Max margin per trade {acc.max_allocation_pct:g}% of equity · max open positions {acc.max_positions}",
+                          f"Daily loss limit ${acc.daily_loss_limit_usd:,.2f} (today {usd(execution.daily_pnl(db, acc))})",
+                          f"Contracts: {esc(acc.allowed_coins) or 'any published signal'} · new trades "
+                          + ("STOPPED (/resume)" if acc.paused else "on (/pause)"), "Change them: /settings"])
     if cmd == "/auto":
         if not acc.auto_enabled:
             return f"AUTO is off. Turn it on, with your limits, at {SITE}/earn."
@@ -1113,17 +1583,17 @@ async def _trading_command(db: Session, client: Any, chat_id: int, m: Member, cm
                     return "Usage: /close 12"
                 except execution.TradeError as e:
                     return esc(str(e))
-                return f"Closed #{pos.id} {esc(pos.coin)} · ${pos.realized_pnl:+,.2f}"
+                return f"Closed #{pos.id} {esc(pos.coin)} · {usd(pos.realized_pnl)}"
             if not live:
                 return "No open bot positions."
             await client.send_message(chat_id, "Close which position? (market, reduce-only; only this bot's position and its own orders)",
                                       [[{"text": f"Close #{p.id} {p.coin} {p.side}", "callback_data": f"cl:{p.id}"}] for p in live])
             return None
         res = execution.results(db, acc)[acc.mode]
-        head = (f"<b>{acc.mode} results</b>: {res['trades']} closed · net ${res['net']:+,.2f} · fees ${res['fees']:,.2f}"
+        head = (f"<b>{acc.mode} results</b>: {res['trades']} closed · net {usd(res['net'])} · fees ${res['fees']:,.2f}"
                 + (f" · win rate {res['win_rate']}%" if res["win_rate"] is not None else ""))
-        return head + "\n\n" + ("\n".join(_pos_line(p) for p in rows) if rows else "No bot trades yet. Press ENTER on a signal.")
-    return "Unknown command. Send /help."
+        return head + "\n" + ("\n".join(_pos_line(p) for p in rows) if rows else "No bot trades yet. Tap ENTER on a signal.")
+    return "I don't know that one. /help lists everything."
 
 
 # ---------------------------------------------------------------- the buttons on signal cards
@@ -1142,6 +1612,30 @@ async def _answer(client: Any, cq: dict[str, Any], uid: int, text: str, alert: b
             logger.warning("Button result not delivered (%s: %s)", type(exc).__name__, str(exc)[:160])
 
 
+EXPIRED = "This button has expired."
+
+
+async def _tell(db: Session, client: Any, cq: dict[str, Any], uid: int, text: str, group_text: str | None = None) -> None:
+    """A trade button's result, to the member privately. QA 2026-12-08: a member who never pressed Start confirmed a trade in a
+    group; Telegram refused the private message, so the trade happened and they saw nothing. Now, when the private message
+    fails for a button pressed in a group, the result goes to that group under the same message (group_text when the private
+    text holds more than the group already saw), with a hint to press Start. In a private chat a failure is raised as before."""
+    try:
+        await client.send_message(uid, text, html=True)
+        return
+    except Exception as exc:  # noqa: BLE001 - decided below
+        msg = cq.get("message") or {}
+        chat = msg.get("chat") or {}
+        if chat.get("type", "private") == "private" or chat.get("id") is None:
+            raise
+        logger.info("Trade result not sent privately (%s); posted in the group instead", type(exc).__name__)
+    from app.telegram.ingestion import get_bot_state
+
+    name = get_bot_state(db).bot_username or "cryptopricechatbot"
+    await client.send_message(chat["id"], f"{group_text or text}\n\nPress Start in t.me/{name} to get your trade results privately.",
+                              html=True, reply_to=msg.get("message_id"))
+
+
 async def _enter_from_group(db: Session, client: Any, chat_id: int, user_id: int, args: list[str], reply_to: int | None) -> None:
     """/enter replying to a signal card in a group: the preview goes to the member's private chat; the group hears only that."""
     from app.telegram.ingestion import get_bot_state
@@ -1150,7 +1644,7 @@ async def _enter_from_group(db: Session, client: Any, chat_id: int, user_id: int
     name = get_bot_state(db).bot_username or "cryptopricechatbot"
     m = member_for(db, user_id)
     if m is None or not has_access(db, m):
-        await client.send_message(chat_id, f"Trading works privately for linked Kiwi Passports: t.me/{name}", reply_to=reply_to)
+        await client.send_message(chat_id, f"Trading works privately for linked Price Chat Passports: t.me/{name}", reply_to=reply_to)
         return
     try:
         reply = await tgtrade.command(db, client, user_id, m, "/enter", args)
@@ -1196,16 +1690,22 @@ async def _handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None
 
         m = member_for(db, uid)
         if m is None:
-            await _answer(client, cq, uid, "Connect your Kiwi Passport first.", alert=True)
+            await _answer(client, cq, uid, "Connect your Price Chat Passport first.", alert=True)
             return
         await _answer(client, cq, uid, "Working…", dm=False)
-        await client.send_message(uid, await tgtrade.callback(db, client, m, uid, data), html=True)
+        await _tell(db, client, cq, uid, await tgtrade.callback(db, client, m, uid, data))
         return
     if data[:3] in ("cf:", "cx:", "cl:") and uid:
         await _trade_callback(db, client, cq, uid, data)
         return
     if data.startswith("fc:") and uid:  # a timeframe button under an "fc" chart
         await _fc_callback(db, client, cq, uid, data)
+        return
+    if data.startswith(CHART_PREFIX) and uid:  # a /chart button: timeframe, Full Analysis, Set Alert (a WAIT)
+        await _chart_callback(db, client, cq, uid, data)
+        return
+    if data.startswith(TICKER_PREFIX) and uid:  # a /TSLA menu button
+        await _ticker_callback(db, client, cq, uid, data)
         return
     if data.startswith("cm:") and uid:  # the committee's views (committeecmd.py)
         from app.tradingos import committeecmd
@@ -1221,11 +1721,14 @@ async def _handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None
         await alerts.callback(db, client, cq, uid, data)
         return
     if not data.startswith("sig:") or not uid:
+        # QA 2026-12-08: an unknown or stale button (an old keyboard, a retired game's) was never answered, so it kept spinning
+        await _answer(client, cq, uid, EXPIRED, dm=False)
         return
     try:
         _, sid, action = data.split(":")
         sig = db.get(TsSignal, int(sid))
     except ValueError:
+        await _answer(client, cq, uid, EXPIRED, dm=False)
         return
     if sig is None or action not in ("enter", "reject", "auto"):
         await _answer(client, cq, uid, "This signal isn't available.", dm=False)
@@ -1236,7 +1739,7 @@ async def _handle_callback(db: Session, client: Any, cq: dict[str, Any]) -> None
     m = member_for(db, uid)
     verified = has_access(db, m)
     if not verified or m is None:
-        await _answer(client, cq, uid, f"Connect your Kiwi Passport (Rank {_min_rank(db)}) first: {SITE}/earn", alert=True)
+        await _answer(client, cq, uid, f"Connect your Price Chat Passport (Rank {_min_rank(db)}) first: {SITE}/earn", alert=True)
         return
     if action == "enter":
         from app.tradingos import tgtrade
@@ -1306,7 +1809,7 @@ async def _trade_callback(db: Session, client: Any, cq: dict[str, Any], uid: int
 
     m = member_for(db, uid)
     if m is None:
-        await _answer(client, cq, uid, "Connect your Kiwi Passport first.", alert=True)
+        await _answer(client, cq, uid, "Connect your Price Chat Passport first.", alert=True)
         return
     kind, arg = data[:2], data[3:]
     from app.tradingos import tgtrade
@@ -1324,7 +1827,8 @@ async def _trade_callback(db: Session, client: Any, cq: dict[str, Any], uid: int
         if kind == "cl":
             await _answer(client, cq, uid, "Closing…", dm=False)
             pos = await asyncio.to_thread(execution.close_position, db, m, int(arg))
-            await client.send_message(uid, f"Closed #{pos.id} {esc(pos.coin)} · ${pos.realized_pnl:+,.2f}", html=True)
+            await _tell(db, client, cq, uid, f"Closed #{pos.id} {esc(pos.coin)} · ${pos.realized_pnl:+,.2f}",
+                        group_text=f"Closed #{pos.id} {esc(pos.coin)}.")  # the P&L only privately
             return
         await _answer(client, cq, uid, "Sending the order…", dm=False)  # a refused answer never stops the order or its result
         pos = await asyncio.to_thread(execution.confirm, db, m, arg)
@@ -1404,15 +1908,15 @@ def announcement(sig: TsSignal, before: str) -> str | None:
     manual = " · ✍️ Manual setup" if sig.strategy in ("test", "manual") else ""
     now = f" @ {market.fmt_price(sig.last_price)}" if sig.last_price else ""
     res = f"\nSignal result: {sig.model_pnl_pct:+.2f}% (no leverage, after fees)" if sig.model_pnl_pct is not None else ""
-    watch = f"\n\n👀 Watch the Kiwi: {SITE.replace('https://', '')}/earn"
+    watch = f"\n\n👀 Watch the bot: {SITE.replace('https://', '')}/earn"
     if sig.status == "ACTIVE" and before in ("WAITING", "PENDING_REVIEW"):
         return (f"{'🟢' if sig.side == 'LONG' else '🔴'} {tag} is OPEN{manual}\nPrice reached the entry zone "
                 f"{market.fmt_price(sig.entry_lo)} – {market.fmt_price(sig.entry_hi)}{now}.\n"
                 f"🛑 Stop {market.fmt_price(sig.stop)} · ✅ TP1 {market.fmt_price(sig.target)}{watch}")
     if sig.status == "TARGET_HIT":
-        return f"✅ {tag} CLOSED · TARGET HIT{now}{manual}{res}\n\nKIWI EATS TONIGHT 🥝{watch}"
+        return f"✅ {tag} CLOSED · TARGET HIT{now}{manual}{res}{watch}"
     if sig.status == "STOP_HIT":
-        return f"🛑 {tag} CLOSED · STOP HIT{now}{manual}{res}\n\nTHE BIRD LIVES ANOTHER DAY 💀{watch}"
+        return f"🛑 {tag} CLOSED · STOP HIT{now}{manual}{res}{watch}"
     if sig.status == "CLOSED":
         return f"⏱ {tag} CLOSED after 48 hours{now}{manual}{res}{watch}"
     if sig.status == "EXPIRED" and before in ("WAITING", "PENDING_REVIEW") and sig.published_at:
@@ -1437,27 +1941,27 @@ def kitchen_announcement(sig: TsSignal, before: str) -> str | None:
     """The kitchen's group notifications. Every number is the signal record's; results are the signal's own (unlevered,
     after fees), never anyone's account: members' trades follow their own settings."""
     tag = f"#{sig.number:03d} {tickers.cashtag(sig.coin)} {sig.side}"
-    watch = f"\n\n👀 Watch the Kiwi cook: {SITE.replace('https://', '')}/earn"
+    watch = f"\n\n👀 Watch the bot: {SITE.replace('https://', '')}/earn"
     now = f" @ {market.fmt_price(sig.last_price)}" if sig.last_price else ""
     if sig.status == "ACTIVE" and before in ("WAITING", "PENDING_REVIEW"):
         an = sig.analysis if isinstance(sig.analysis, dict) else {}
         entry = (f"⚡ Opened at market {market.fmt_price((sig.entry_lo + sig.entry_hi) / 2)}" if an.get("market_entry") else
                  f"Entry {market.fmt_price(sig.entry_lo)} – {market.fmt_price(sig.entry_hi)}{now}")
         hold = f" · max {an['max_hold_min']} min, then closed at market" if an.get("max_hold_min") else ""
-        brain = (f"🧠 Kiwi ML: {an['ml_p'] * 100:.0f}% estimated chance of profit{'' if an.get('ml_filter') else ' (advisory)'}\n"
+        brain = (f"🧠 Setup Score: {an['ml_p'] * 100:.0f}% estimated chance of profit{'' if an.get('ml_filter') else ' (advisory)'}\n"
                  if isinstance(an.get("ml_p"), (int, float)) else "")
         rt = an.get("risk_team") if isinstance(an.get("risk_team"), dict) else None
         brain += f"🛡️ AI Risk Team: {rt['reason']}\n" if rt and rt.get("verdict") == "APPROVE" else ""
-        return (f"🥝 ORDER UP! {tickers.cashtag(sig.coin)} {sig.side} is served!\n{tag} · {_model_label(sig)}\n"
+        return (f"{'🟢' if sig.side == 'LONG' else '🔴'} TRADE OPENED: {tickers.cashtag(sig.coin)} {sig.side}\n{tag} · {_model_label(sig)}\n"
                 f"{entry}{hold}\n"
                 f"🛑 Stop {market.fmt_price(sig.stop)} · ✅ TP1 {market.fmt_price(sig.target)}\n{brain}"
                 f"Signal, not an account: your trades follow your own Earn settings.{watch}")
     if sig.status in ("TARGET_HIT", "STOP_HIT", "CLOSED"):
         how = {"TARGET_HIT": "TARGET HIT ✅", "STOP_HIT": "STOP HIT 🛑", "CLOSED": "time's up ⏱ closed at market"}[sig.status]
         res = f"\nSignal result: {sig.model_pnl_pct:+.2f}% (no leverage, after fees)" if sig.model_pnl_pct is not None else ""
-        return f"🍽️ KIWI FINISHED COOKING! {tag} · {how}{now}{res}{watch}"
+        return f"🏁 TRADE CLOSED: {tag} · {how}{now}{res}{watch}"
     if sig.status == "EXPIRED" and before in ("WAITING", "PENDING_REVIEW") and sig.published_at:
-        return f"🔥 {tag} burnt: the entry zone was never reached, so nothing opened."
+        return f"⌛ {tag} EXPIRED: the entry zone was never reached, so nothing opened."
     return None
 
 
@@ -1465,7 +1969,7 @@ ANNOUNCE_WINDOW = timedelta(hours=2)  # only recent position changes are announc
 
 
 def position_open_text(pos: Any, sig: TsSignal | None) -> str:
-    return (f"🥝 ORDER UP! {tickers.cashtag(pos.coin)} {pos.side} is served!\n{MODE_LABEL.get(pos.mode, pos.mode)}\n"
+    return (f"{'🟢' if pos.side == 'LONG' else '🔴'} TRADE OPENED: {tickers.cashtag(pos.coin)} {pos.side}\n{MODE_LABEL.get(pos.mode, pos.mode)}\n"
             f"Entry {market.fmt_price(pos.entry_px or 0)} · size {pos.size:g} · {pos.leverage}x\n"
             f"🛑 Stop {market.fmt_price(pos.stop)} · ✅ TP1 {market.fmt_price(pos.tp1)} · TP2 {market.fmt_price(pos.tp2)}\n"
             + ("Your own trade (/open)" if sig is not None and sig.status == "MANUAL" else
@@ -1475,7 +1979,7 @@ def position_open_text(pos: Any, sig: TsSignal | None) -> str:
 
 def position_close_text(pos: Any, sig: TsSignal | None) -> str:
     sim = " (simulated)" if pos.mode == "PAPER" else ""
-    return (f"🍽️ KIWI FINISHED COOKING! {tickers.cashtag(pos.coin)} {pos.side} closed ({pos.close_reason or 'closed'})\n{MODE_LABEL.get(pos.mode, pos.mode)}\n"
+    return (f"🏁 TRADE CLOSED: {tickers.cashtag(pos.coin)} {pos.side} ({pos.close_reason or 'closed'})\n{MODE_LABEL.get(pos.mode, pos.mode)}\n"
             f"Entry {market.fmt_price(pos.entry_px or 0)} → exit {market.fmt_price(pos.exit_px or 0)}\n"
             f"Realized P&L after fees{sim}: ${pos.realized_pnl:+,.2f} (fees ${pos.fees:,.2f})\n"
             + ("Your own trade (/open)" if sig is not None and sig.status == "MANUAL" else f"Strategy: {_model_label(sig) if sig else '—'}")
@@ -1681,32 +2185,89 @@ async def announce(db: Session, client: Any, sig: TsSignal, before: str) -> bool
     return True
 
 
-MENU_PRIVATE = [("rules", "The group rules"), ("market", "One perp: price, funding, OI, e.g. /market BTC"), ("open", "Trade: /open BTC long 100 5x (preview first)"),
-                ("preview", "Mainnet order preview (read-only), e.g. /preview BTC long 50 3x"), ("mainnet", "Your mainnet readiness"),
-                ("balance", "Your balance"), ("orders", "Open orders"), ("settings", "Your trading limits and mode"),
-                ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
-                ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
-                ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
-                ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),
-                ("research", "Full committee report, e.g. /research SOL"),
-                ("record", "How /signal ideas played out"), ("idea", "Share an idea: /idea BTC long tp 72000"), ("ideas", "Community ideas"), ("status", "Your account"),
-                ("positions", "Your bot and Hyperliquid positions"), ("pnl", "Your Hyperliquid P&L"), ("trades", "Your bot trades and results"),
-                ("risk", "Your limits · /risk BTC: committee risk review"), ("pause", "STOP NEW TRADES"), ("close", "Close a bot position"), ("connect", "Connect Hyperliquid"),
-                ("vpn", "Kiwi VPN: your devices and configs"), ("help", "All commands")]
-MENU_GROUP = [("rules", "The group rules"), ("markets", "Market overview · /markets weekly"), ("price", "Price, e.g. /price BTC ETH SOL"),
-              ("indicator", "RSI, MACD, EMAs, e.g. /indicator SUI"), ("scan", "Where a coin trades, e.g. /scan KAS"),
-              ("chart", "Chart, e.g. /chart BTC 15m rsi bb oi"), ("signals", "Latest signals"), ("signal", "Analyze a coin, e.g. /signal DOGE"),
-              ("committee", "AI Investment Committee, e.g. /committee BTC 4h"), ("debate", "Bull vs bear, e.g. /debate ETH"),
-              ("research", "Full committee report, e.g. /research SOL"), ("risk", "Committee risk review, e.g. /risk BTC"),
-              ("record", "How /signal ideas played out"), ("idea", "Share an idea: /idea BTC long tp 72000"), ("ideas", "Community ideas"), ("help", "All commands")]
+# The "/" menus (QA 2026-12-08, owner: "hide trading promotion and trading commands from the main menus" and "simplify menus
+# separately for Price Chat, GUMMY and BAKED"): short, one per place, only commands that answer there. Nothing here changes
+# what works: every trading, account and safety command (/positions /close /closeall /pause /orders...) still answers when
+# typed, and /help keeps positions, close and pause findable for whoever already trades.
+MENU_PRIVATE = [("price", "Price, e.g. /price BTC ETH SOL"), ("chart", "Chart, e.g. /chart BTC 1h"), ("signal", "Best setup now, or one coin: /signal DOGE"),
+                ("alert", "Price alert, e.g. /alert BTC 85000"), ("markets", "Market overview · /markets weekly"),
+                ("predict", "Today's Market Battle"), ("stats", "Your Market Battles record"), ("leaderboard", "This week's best players"),
+                ("passport", "Your Price Chat Passport and rewards"), ("aiwithdraw", "Keep your messages out of AI"), ("help", "All commands")]
+MENU_GROUP = [("price", "Price, e.g. /price BTC ETH SOL"), ("chart", "Chart, e.g. /chart BTC 1h"), ("ta", "4H technical analysis, e.g. /ta BTC"),
+              ("signal", "Best setup now, or one coin: /signal DOGE"), ("markets", "Market overview · /markets weekly"),
+              ("alert", "Price alerts (set in my DMs)"), ("predict", "Today's Market Battle"), ("stats", "Your Market Battles record"),
+              ("leaderboard", "This week's best players"), ("rules", "The group rules"), ("help", "All commands")]  # @thepricechat and other groups
+MENU_GAME = {"gummy": [("gummy", "See GUMMY and take care of him"), ("league", "GUMMY VS BAKED: this week's score"),
+                       ("rules", "The group rules"), ("help", "What I do here")],
+             "baked": [("baked", "See BAKED and take care of him"), ("league", "GUMMY VS BAKED: this week's score"),
+                       ("rules", "The group rules"), ("help", "What I do here")]}
 _menu_set = False
+MENU_VPN = ("vpn", f"{brand.VPN_MARK} {brand.VPN} · private browsing for members")
+MENU_SERVICES = ("services", f"{brand.AI_MARK} {brand.AI_SERVICES} · all tools, one account")
+# Taken out of the private "/" menu to make room for /services and /vpn (owner 2026-12-17: both in the menu, QA cap 12). Each still
+# answers when typed: /leaderboard is one tap away under /stats and stays in the group menu, where Market Battles are played.
+MENU_PRIVATE_DROPPED = ("leaderboard",)
 
 
-async def ensure_menu(client: Any) -> None:
-    """Register the "/" command menus once per process (private chats: everything; groups: the public commands)."""
+def private_menu() -> list[tuple[str, str]]:
+    """MENU_PRIVATE, plus "/services" (Kiwi Services, the main entry) and "/vpn" (KiwiVPN directly) before /help as soon as either
+    KIWI_SERVICES_MODE or VPN_TELEGRAM_MODE is on (preview or live). To stay at the QA cap of 12, MENU_PRIVATE_DROPPED leave the
+    private menu then (they still work when typed). Someone outside a preview who types /services is told it opens soon; /vpn
+    answers everyone (the dashboard, or the plain device list outside the preview)."""
+    from app.kiwi import registry as kiwi_registry
+    from app.vpn import tg as vpn_tg
+
+    if kiwi_registry.mode() == "off" and vpn_tg.mode() == "off":
+        return MENU_PRIVATE
+    base = [x for x in MENU_PRIVATE if x[0] not in MENU_PRIVATE_DROPPED]
+    return [*base[:-1], MENU_SERVICES, MENU_VPN, base[-1]]
+
+
+def menu_chats(db: Session | None) -> list[tuple[list[tuple[str, str]], int | str]]:
+    """(menu, chat) for each group that gets a menu of its own: @thepricechat (the community group, as Admin knows it), and
+    GUMMY's and BAKED's groups (where each game message lives, else GUMMY_LIFE_CHAT / BAKED_LIFE_CHAT). A game that lives in
+    the community group (GUMMY without a chat of his own) adds nothing: that group keeps Price Chat's menu."""
+    if db is None:
+        return []
+    from app.config.settings import get_settings
+    from app.gummy_game import characters
+    from app.models.exchange import ExSetting
+
+    out: list[tuple[list[tuple[str, str]], int | str]] = []
+    try:
+        from app.community.reconnect import community_ids
+
+        community = community_ids(db)[0]
+    except Exception:  # noqa: BLE001 - unknown community: the all-groups menu covers it
+        community = None
+    if community:
+        out.append((MENU_GROUP, community))
+    s = get_settings()
+    for c in characters.ALL.values():
+        conf = str(getattr(s, f"{c.key}_life_chat", "") or "").strip()
+        if not conf:
+            continue
+        row = db.get(ExSetting, c.state_key)
+        chat = ((row.value or {}).get("msg") or {}).get("chat") if row is not None else None
+        chat = chat or (conf if conf.startswith("@") else int(conf) if conf.lstrip("-").isdigit() else None)
+        if chat and chat != community:
+            out.append((MENU_GAME[c.key], chat))
+    return out
+
+
+async def ensure_menu(client: Any, db: Session | None = None) -> None:
+    """Register the "/" command menus once per process: private chats, groups in general (Price Chat's), then one per group
+    (Telegram's chat scope wins over all_group_chats). A group the bot can't set a menu for (not a member yet) is skipped
+    and logged; the others still get theirs."""
     global _menu_set
     if _menu_set:
         return
-    await client.set_commands(MENU_PRIVATE, "default")
+    await client.set_commands(private_menu(), "default")
+    await client.set_commands(private_menu(), "all_private_chats")
     await client.set_commands(MENU_GROUP, "all_group_chats")
+    for menu, chat in menu_chats(db):
+        try:
+            await client.set_commands(menu, {"type": "chat", "chat_id": chat})
+        except Exception as exc:  # noqa: BLE001 - cosmetic: that group keeps the all-groups menu
+            logger.warning("Command menu not set for chat %s (%s: %s)", chat, type(exc).__name__, str(exc)[:160])
     _menu_set = True

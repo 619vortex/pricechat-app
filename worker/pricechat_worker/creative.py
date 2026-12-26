@@ -11,7 +11,7 @@ STYLES = {  # visual templates: same brand, different look
     "crypto": "Crypto market news: headline straps, grid, source first",
     "trading": "Trading and price analysis: counters, charts, green/red",
     "viral": "Viral financial stories: big kinetic type, fast cuts",
-    "community": "Community highlights: Kiwi up front, warm accents, confetti",
+    "community": "Community highlights: the mascot up front, warm accents, confetti",
 }
 
 # Kokoro voices (local, free). A narrator is a voice + delivery: speed and how long it pauses.

@@ -7,7 +7,7 @@ job idempotency, isolation (no order code, no tr_* / member rows changed) and th
 import asyncio
 import copy
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -113,7 +113,7 @@ def test_approved_gate_sizes_on_the_paper_equity_and_counts_todays_trades(db: Se
     assert ex["status"] == "APPROVED", ex["reasons"]
     sz = ex["sizing"]
     assert sz["equity"] == 10_000.0 and sz["risk_pct"] == 0.5 and sz["max_loss_usd"] <= 50.0 and sz["notional"] > 10
-    now = datetime.now().astimezone()
+    now = datetime.now(timezone.utc)  # UTC, like the gate's "today" (was the machine's local zone)
     for i in range(12):
         db.add(CmPaperTrade(symbol=f"X{i}", side="LONG", status="expired", decided_at=now))
     db.commit()

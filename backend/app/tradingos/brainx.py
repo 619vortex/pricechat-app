@@ -32,7 +32,7 @@ from app.models.trading import TrAccount, TrPosition
 from app.models.tradingos import KbConfig, KbEvent, TsSignal
 from app.tradingos import brain, execution, market, risk, signals, terminal
 
-STRATEGIES = {"trend_pullback_v1": "Trend pullback (1h)", "breakout_4h_v1": "4h breakout", "intraday_15m_v1": "15m / 30m intraday (Kiwi Kitchen)",
+STRATEGIES = {"trend_pullback_v1": "Trend pullback (1h)", "breakout_4h_v1": "4h breakout", "intraday_15m_v1": "15m / 30m intraday (15-minute Signals)",
               "test": "Manual setup", "manual": "Manual setup"}
 
 
@@ -455,7 +455,7 @@ def replay(db: Session, member: Member, md: market.MarketData, signal_id: int | 
     gap = None
     first_ev = db.scalar(select(func.min(KbEvent.at)))
     if first_ev and _aware(first_ev) > start:
-        gap = ("This signal predates the Kiwi Brain log (started 16 Oct 2026): its strategy evaluation snapshot wasn't recorded, so only the "
+        gap = ("This signal predates the Trading Lab log (started 16 Oct 2026): its strategy evaluation snapshot wasn't recorded, so only the "
                "events that exist are shown. Indicators on the chart are recomputed from the candles available at each step.")
     return {"signal": {"id": sig.id, "number": sig.number, "coin": sig.coin, "side": sig.side, "entry": [sig.entry_lo, sig.entry_hi], "stop": sig.stop,
                        "target": sig.target, "created_at": _iso(sig.created_at), "activated_at": _iso(sig.activated_at), "closed_at": _iso(sig.closed_at),
@@ -540,7 +540,7 @@ def save_config(db: Session, member: Member, config: dict[str, Any], note: str |
     clean = validate_config(config)
     v = int(db.scalar(select(func.coalesce(func.max(KbConfig.version), 0)).where(KbConfig.member_id == member.id)) or 0) + 1
     db.add(KbConfig(member_id=member.id, version=v, config=clean, note=(note or "")[:500] or None))
-    brain.log(db, "system", f"Kiwi config v{v} saved", member_id=member.id, source="teach-your-kiwi", data={"version": v, "config": clean, "note": note})
+    brain.log(db, "system", f"Bot config v{v} saved", member_id=member.id, source="teach-your-kiwi", data={"version": v, "config": clean, "note": note})
     db.commit()
     return current_config(db, member)
 
@@ -611,7 +611,7 @@ def evidence(db: Session, member: Member, md: market.MarketData) -> tuple[str, s
     lim = ov["limits"]
     add("L", f"Risk limits: max leverage {lim['max_leverage']}x, max loss per trade ${lim['max_loss_per_trade_usd']}, max positions "
              f"{lim['max_positions']}, daily loss limit ${lim['daily_loss_limit_usd']}, allowed coins '{lim['allowed_coins'] or 'any'}'.")
-    add("C", f"Kiwi config: {ov['config']}")
+    add("C", f"Bot config: {ov['config']}")
     for p in ov["positions"]:
         add(f"P{p['id']}", f"OPEN {p['mode']} {p['coin']} {p['side']} size {p['size']} entry {p['entry_px']} mark {p['mark']} uPnL {p['upnl']} "
                            f"stop {p['stop']} ({p['protection']['label']}) TP1 {p['tp1']} TP2 {p['tp2']} liq {p['liq_px']} fees {p['fees']} "
@@ -657,7 +657,7 @@ def signal_facts(db: Session, md: market.MarketData, sig: TsSignal) -> dict[str,
 
     facts = {"SIG": f"Signal #{sig.number:03d} {sig.coin} {sig.side}, {sig.timeframe}, strategy {STRATEGIES.get(sig.strategy, sig.strategy)}, status {sig.status}. "
                     f"Entry {sig.entry_lo}-{sig.entry_hi}, stop {sig.stop} ({pct(sig.stop)}), TP1 {sig.target} ({pct(sig.target)}), R/R 1:{sig.rr:.1f}, "
-                    f"leverage {sig.lev_lo}-{sig.lev_hi}x, last tracked price {sig.last_price}. Kiwi's reason: {sig.reason or 'manual setup, none recorded'}."}
+                    f"leverage {sig.lev_lo}-{sig.lev_hi}x, last tracked price {sig.last_price}. The bot's reason: {sig.reason or 'manual setup, none recorded'}."}
     rec = performance.record_of(db, sig)
     if rec:
         judge = "" if rec["enough"] else f"Too few to judge (needs {rec['min_sample']}+). "

@@ -184,7 +184,7 @@ async def test_fleet_alerts_repeated_sync_failures_one_message_each_then_one_rec
     for _ in range(4):
         await run()
     assert len(outbox) == 4
-    assert any("Kiwi VPN server A is online again" in t for t in outbox[2:]) and any("2 healthy public servers again" in t for t in outbox[2:])
+    assert any("Vortex VPN server A is online again" in t for t in outbox[2:]) and any("2 healthy public servers again" in t for t in outbox[2:])
 
 
 def test_owner_alerts_self_check_at_every_restart_sends_nothing(db: Session, outbox: list[str]) -> None:

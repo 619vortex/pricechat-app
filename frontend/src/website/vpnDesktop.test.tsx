@@ -37,12 +37,12 @@ describe("signing in to the desktop app", () => {
     serve(true);
     const phone = render(<VpnDesktopPage search={`${GOOD}&client=android`} go={vi.fn()} />);
     await settle();
-    expect(phone.container.textContent).toMatch(/Kiwi VPN for Android/);
+    expect(phone.container.textContent).toMatch(/Vortex VPN for Android/);
     expect(phone.container.textContent).toMatch(/this phone/);
     phone.unmount();
     const pc = render(<VpnDesktopPage search={GOOD} go={vi.fn()} />);
     await settle();
-    expect(pc.container.textContent).toMatch(/Kiwi VPN for Windows/);
+    expect(pc.container.textContent).toMatch(/Vortex VPN for Windows/);
     expect(pc.container.textContent).toMatch(/this PC/);
   });
 
@@ -54,7 +54,7 @@ describe("signing in to the desktop app", () => {
     const go = vi.fn();
     const page = render(<VpnDesktopPage search={`${GOOD}&client=ios`} go={go} />);
     await settle();
-    expect(page.container.textContent).toMatch(/Kiwi VPN for iPhone/);
+    expect(page.container.textContent).toMatch(/Vortex VPN for iPhone/);
     expect(page.container.textContent).toMatch(/this iPhone/);
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     await settle();
@@ -133,7 +133,7 @@ describe("signing in to the desktop app", () => {
     await settle();
     expect(posted[0]).toContain(CHALLENGE);
     expect(go).toHaveBeenCalledWith(`http://127.0.0.1:49152/callback?code=abc%2B1&state=${STATE}`);
-    expect(document.querySelector(".vpn")!.textContent).toMatch(/go back to Kiwi VPN/);
+    expect(document.querySelector(".vpn")!.textContent).toMatch(/go back to Vortex VPN/);
   });
 
 });

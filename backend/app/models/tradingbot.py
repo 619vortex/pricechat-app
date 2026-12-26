@@ -8,6 +8,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, Float, ForeignKey, Index, Inte
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
+from app.telegram import destinations
 
 
 class TbSettings(IdMixin, TimestampMixin, Base):
@@ -23,7 +24,7 @@ class TbSettings(IdMixin, TimestampMixin, Base):
     referral_code: Mapped[str] = mapped_column(String(64), default="BANTER,KLGXFMNI", server_default="BANTER", nullable=False)
     referral_url: Mapped[str] = mapped_column(String(200), default="https://app.hyperliquid.xyz/join/BANTER", nullable=False)
     # the VIP group: its @username (public group with "Approve new members" on) or its chat id (-100...)
-    telegram_group_id: Mapped[str | None] = mapped_column(String(33), default="@botpricechat")
+    telegram_group_id: Mapped[str | None] = mapped_column(String(33), default=destinations.SIGNALS)
     auto_verify: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     manual_approval: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
     applications_per_day: Mapped[int] = mapped_column(Integer, default=50, server_default="50", nullable=False)  # all members

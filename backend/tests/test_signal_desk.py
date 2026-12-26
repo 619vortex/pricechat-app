@@ -61,7 +61,7 @@ def test_real_money_and_practice_are_counted_apart_and_small_totals_stay_hidden(
     position(db, sig, kiwi(db, 4, "807"), "LIVE", status="CLOSED", size=0)
     n = signals.participation(db, sig)
     assert n["live"] == 4 and n["live_open_usd"] == 700  # closed: was in, no longer open
-    assert signals.crowd_line(n) == "👥 4 Kiwis with real money (≈$700 open) · 2 practising"
+    assert signals.crowd_line(n) == "👥 4 members with real money (≈$700 open) · 2 practising"
     assert signals.crowd_line({"practice": 1}) == "👥 1 practising"
     assert signals.crowd_line({"live": 0, "practice": 0}) is None
     assert "2 practising" in signals.card(sig, n)

@@ -33,22 +33,28 @@ def _aware(d: datetime) -> datetime:
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
+AUDIENCES = ("owner", "public")
+
+
 def create(db: Session, *, role: str, tier: str, system: str, prompt: str, schema: dict[str, Any] | None, max_tokens: int,
-           temperature: float, run_id: int | None = None) -> CmLlmJob:
+           temperature: float, run_id: int | None = None, audience: str = "public") -> CmLlmJob:
+    """audience "owner" = only the owner's own Vortex token may claim it (the Admin ask); "public" = committee calls."""
+    if audience not in AUDIENCES:
+        raise ValueError(audience)
     job = CmLlmJob(public_id="l_" + secrets.token_hex(8), run_id=run_id, role=role[:24], tier=tier, status="pending",
                    system=system, prompt=prompt, schema=schema, max_tokens=max_tokens, temperature=temperature, claims=0,
-                   created_at=utcnow())
+                   created_at=utcnow(), audience=audience)
     db.add(job)
     db.commit()
     return job
 
 
-def claim(db: Session, max_jobs: int, now: datetime | None = None) -> list[dict[str, Any]]:
-    """Up to max_jobs pending jobs (or claimed ones whose lease ran out), still within TIMEOUT, leased for LEASE."""
+def claim(db: Session, max_jobs: int, now: datetime | None = None, audiences: tuple[str, ...] = AUDIENCES) -> list[dict[str, Any]]:
+    """Up to max_jobs pending jobs (or claimed ones whose lease ran out) of these audiences, still within TIMEOUT, leased for LEASE."""
     now = now or utcnow()
-    if max_jobs <= 0:
+    if max_jobs <= 0 or not audiences:
         return []
-    q = (select(CmLlmJob).where(CmLlmJob.status.in_(OPEN), CmLlmJob.created_at > now - TIMEOUT,
+    q = (select(CmLlmJob).where(CmLlmJob.status.in_(OPEN), CmLlmJob.created_at > now - TIMEOUT, CmLlmJob.audience.in_(audiences),
                                 (CmLlmJob.status == "pending") | (CmLlmJob.leased_until < now))
          .order_by(CmLlmJob.id).limit(max_jobs).with_for_update(skip_locked=True))
     out = []
@@ -127,10 +133,10 @@ async def wait(public_id: str, timeout: float, poll: float = 0.5) -> dict[str, A
                 return {"text": job.answer or "", "model": job.model or "vortex", "tokens_in": job.tokens_in or 0,
                         "tokens_out": job.tokens_out or 0}
             if job.status in ("failed", "expired"):
-                raise RemoteError(f"Vortex {job.status} the call")
+                raise RemoteError(f"Vortex AI {job.status} the call")
             if loop.time() >= deadline:
                 _take(db, job, "expired", utcnow())
-                raise RemoteError("Vortex timed out")
+                raise RemoteError("Vortex AI timed out")
         finally:
             db.close()
         await asyncio.sleep(poll)

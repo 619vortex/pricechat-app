@@ -75,7 +75,7 @@ def create(db: Session, member: Member, kind: str, message: str, app_version: st
 
 def alert_text(member: Member, row: VpnSupportReport) -> str:
     version = f" (app {row.app_version})" if row.app_version else ""
-    return f"Kiwi VPN: new {row.kind} report from {member.username or f'member #{member.id}'}{version}. Admin › Kiwi VPN › Support."
+    return f"Vortex VPN: new {row.kind} report from {member.username or f'member #{member.id}'}{version}. Admin › Vortex VPN › Support."
 
 
 async def notify(text: str) -> None:
@@ -87,7 +87,7 @@ async def notify(text: str) -> None:
         with SessionLocal() as db:
             await notify_owner(db, ALERT_KEY, text)
     except Exception as exc:  # noqa: BLE001 - notify_owner already swallows its own errors; this guards opening the session
-        logger.warning("Kiwi VPN support alert failed (%s)", type(exc).__name__)
+        logger.warning("Vortex VPN support alert failed (%s)", type(exc).__name__)
 
 
 def out(row: VpnSupportReport, username: str | None) -> dict[str, Any]:

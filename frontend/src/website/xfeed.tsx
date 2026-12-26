@@ -92,7 +92,7 @@ export function XFeedSection({ reload, rewardFrom }: {
                         onEarned={(xp) => setFeed((f) => f && { ...f, today: { ...f.today, earned: f.today.earned + xp, read: (f.today.read ?? 0) + 1 } })} />
             ) : (
               <div className="xf-empty">
-                <p className="xf-empty-title">You're caught up 🥝</p>
+                <p className="xf-empty-title">You're caught up</p>
                 <p className="site-note">Come back when Price Chat posts again.</p>
               </div>
             )}
@@ -112,7 +112,7 @@ export function XFeedSection({ reload, rewardFrom }: {
                 </ul>
               </div>
             )}
-            <p className="xf-foot">Reading here earns Kiwi XP. Likes, replies and reposts are support only: X's rules don't allow rewards for them.</p>
+            <p className="xf-foot">Reading here earns Price Chat XP. Likes, replies and reposts are support only: X's rules don't allow rewards for them.</p>
           </>
         )}
       </div>
@@ -133,7 +133,7 @@ function ConnectX() {
     <div className="xf-connect-card">
       <span className="xf-connect-mark" aria-hidden>𝕏</span>
       <p className="xf-connect-title">Connect X to start Read &amp; Earn</p>
-      <p className="site-note">Read Price Chat's latest posts right here and earn Kiwi XP for each one.{write ? " Reply and repost without leaving your Passport." : ""}</p>
+      <p className="site-note">Read Price Chat's latest posts right here and earn Price Chat XP for each one.{write ? " Reply and repost without leaving your Passport." : ""}</p>
       <ConnectButton provider="x" label="Connect X" className="site-button xf-connect-btn" />
       <small className="xf-connect-fine">You sign in on X's own page. Price Chat never sees your password and never posts without you pressing a button.</small>
     </div>

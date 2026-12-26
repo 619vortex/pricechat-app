@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.routing import ModelRouter
 from app.ai.structured import StructuredOutputError, complete_structured, unit_score
+from app.community import ai_consent
 from app.community import provenance
 from app.community.formatting import format_messages, strip_citations, valid_ids
 from app.db.base import utcnow
@@ -90,6 +91,8 @@ async def extract_memories(
     limit: int = 3,
 ) -> ExtractionReport:
     report = ExtractionReport()
+    if not ai_consent.reuse_on():  # memories go into the agent's knowledge, used outside the chat: off unless COMMUNITY_AI_REUSE=on
+        return report
     pending = list(
         db.scalars(
             select(CommunitySummary)
@@ -104,7 +107,11 @@ async def extract_memories(
     knowledge = KnowledgeService(db, agent_id, embedder)
     store = MemoryStore(db, agent_id)
     for summary in pending:
-        messages = provenance.messages_for(db, DerivedKind.SUMMARY, summary.id, limit=80)
+        if not ai_consent.gated_summary(summary):  # written before the consent gate: never read by a model again
+            summary.memories_extracted_at = utcnow()
+            db.commit()
+            continue
+        messages = ai_consent.allowed(db, provenance.messages_for(db, DerivedKind.SUMMARY, summary.id, limit=80))
         text, included = format_messages(messages, char_budget=9000, max_chars_each=300)
         known = store.list(MemoryFilters(layers=(MemoryLayer.COMMUNITY,)), limit=40)
         known_text = "\n".join(f"- {m.title or m.content[:80]}" for m in known) or "(nothing yet)"

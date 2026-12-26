@@ -87,7 +87,7 @@ fun QuickPickChips(picks: List<QuickPick>, selected: Set<String>, onChange: (Set
                 label = { Text(pick.label) },
                 leadingIcon = { AppIcon(pick.packages.first(), 18) },
                 modifier = Modifier.semantics {
-                    contentDescription = "${pick.label} uses Kiwi VPN"
+                    contentDescription = "${pick.label} uses Vortex VPN"
                     stateDescription = if (on) "On" else "Off"
                 },
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Kiwi.Lime, selectedLabelColor = Kiwi.Ink, labelColor = Kiwi.Text),
@@ -118,7 +118,7 @@ fun AppRow(app: InstalledApp, usesVpn: Boolean, onChange: (Boolean) -> Unit) {
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(10.dp))
             .toggleable(value = usesVpn, role = Role.Switch, onValueChange = onChange)
             .semantics(mergeDescendants = true) {
-                contentDescription = "${app.label}, ${if (usesVpn) "uses Kiwi VPN" else "uses your normal connection"}"
+                contentDescription = "${app.label}, ${if (usesVpn) "uses Vortex VPN" else "uses your normal connection"}"
             }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

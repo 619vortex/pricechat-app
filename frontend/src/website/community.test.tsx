@@ -9,7 +9,7 @@ import { RankKiwi } from "./RankKiwi";
 import { refreshSession } from "./members";
 
 const art = (treatment: string, placeholder: string | null = null, slot: string | null = null) => ({ treatment, overlay: null, placeholder, slot });
-const scout = { level: 4, key: "scout", name: "Scout Kiwi", min_xp: 400, description: "", art: art("none", "🎒", "back") };
+const scout = { level: 4, key: "scout", name: "Scout", min_xp: 400, description: "", art: art("none", "🎒", "back") };
 const home = {
   sections: { latest: true, trending: true, whats_it_worth: true, price_board: true, originals: true, community: true, story: true },
   latest: [], trending: [], whats_it_worth: [], originals: [], price_board: [], categories: [],
@@ -18,13 +18,13 @@ const home = {
 const passport = {
   member: { id: "m1", username: "KiwiKing", display_name: "KiwiKing", username_chosen: true, joined_at: "2026-09-01T10:00:00+00:00", xp: 612,
             bonus_xp: 0, leaderboard_opt_out: false, xp_suspended: false },
-  rank: { current: scout, next: { ...scout, level: 5, key: "warrior", name: "Warrior Kiwi", min_xp: 900 }, xp_to_next: 288, progress: 0.424 },
+  rank: { current: scout, next: { ...scout, level: 5, key: "warrior", name: "Warrior", min_xp: 900 }, xp_to_next: 288, progress: 0.424 },
   linked: [
     { platform: "telegram", label: "Telegram", connected: true, username: "kiwiking", verified_at: "2026-09-02T10:00:00+00:00" },
     { platform: "x", label: "X", connected: false, username: null, verified_at: null },
     { platform: "google", label: "Google / YouTube", connected: false, username: null, verified_at: null },
   ],
-  badges: [{ key: "early_kiwi", name: "Early Kiwi", description: "", awarded_at: "2026-09-01T10:00:00+00:00", awarded_by: "automatic" }],
+  badges: [{ key: "early_kiwi", name: "Early Member", description: "", awarded_at: "2026-09-01T10:00:00+00:00", awarded_by: "automatic" }],
   entitlements: [],
   recent: [
     { id: 2, event_type: "identity.telegram_linked", xp: 20, category: "reputation", source: "telegram", reason: "Connected Telegram",
@@ -76,9 +76,9 @@ describe("header account link", () => {
     const login = container.querySelector<HTMLAnchorElement>(".site-login")!;
     expect(login.textContent).toBe("Login");
     expect(login.getAttribute("href")).toBe("/website/join");
-    expect(container.querySelector(".site-joincta .site-button")!.textContent).toBe("Join Price Chat");
+    expect(container.querySelector(".site-joincta .site-button")!.textContent).toBe("Get your free Price Chat Passport");
     // a first-time visitor reads what joining gets them, right by the button
-    expect(container.querySelector(".site-joincta-note")!.textContent).toContain("unlock rewards as your Kiwi ranks up");
+    expect(container.querySelector(".site-joincta-note")!.textContent).toContain("unlock rewards as you rank up");
     expect(container.querySelector(".site-joincta-note")!.textContent).not.toMatch(/every rank/i);  // audit UX-7: 4 of 10 ranks have no reward yet
   });
 
@@ -88,7 +88,7 @@ describe("header account link", () => {
     const chip = container.querySelector<HTMLAnchorElement>(".site-account-member")!;
     expect(chip.getAttribute("href")).toBe("/passport");
     expect(chip.textContent).toContain("KiwiKing");
-    expect(chip.textContent).toContain("Scout Kiwi");
+    expect(chip.textContent).toContain("Scout");
     expect(chip.querySelector("img")!.getAttribute("src")).toBe("/brand/kiwi.webp");
     expect(container.querySelector(".site-login")).toBeNull();
     expect(container.querySelector(".site-joincta-note")).toBeNull();  // members aren't sold what they have
@@ -215,7 +215,7 @@ describe("join page", () => {
   });
 });
 
-describe("Kiwi Passport", () => {
+describe("Price Chat Passport", () => {
   it("shows rank, XP progress, linked accounts and every XP award with its reason", async () => {
     serve({
       "/api/members/session": { signed_in: true, member: { id: "m1", username: "KiwiKing", xp: 612, rank: scout } },
@@ -223,7 +223,7 @@ describe("Kiwi Passport", () => {
     });
     const { container } = await show(<ProfilePage />);
     expect(container.querySelector(".pp-user")!.textContent).toBe("KiwiKing");
-    expect(container.querySelector(".pp-to-next")!.textContent).toBe("288 XP to Warrior Kiwi");
+    expect(container.querySelector(".pp-to-next")!.textContent).toBe("288 XP to Warrior");
     expect(container.querySelector<HTMLElement>(".pp-bar-fill")!.style.getPropertyValue("--p")).toBe("0.424");  // a transform, not a width
     expect(container.querySelector(".pp-bar-track")!.getAttribute("aria-valuenow")).toBe("42");
     const linked = container.querySelector(".pp-accounts")!.textContent!;
@@ -251,7 +251,7 @@ describe("invite links", () => {
     );
     expect(calls).toContain("POST /api/members/referrals/visit");
     expect(container.querySelector(".lb-invited")!.textContent).toBe(
-      "🥝 A friend invited you. Create your Kiwi Passport and do one real thing in Price Chat to get a +10 XP welcome bonus.");
+      "🤝 A friend invited you. Create your Price Chat Passport and do one real thing in Price Chat to get a +10 XP welcome bonus.");
   });
 });
 
@@ -267,7 +267,7 @@ describe("leaderboard", () => {
     const { container } = await show(<LeaderboardPage />);
     const rows = [...container.querySelectorAll(".lb-list li")];
     expect(rows[0].textContent).toContain("KiwiKing");
-    expect(rows[0].textContent).toContain("Scout Kiwi");
+    expect(rows[0].textContent).toContain("Scout");
     expect(rows[0].textContent).toContain("561 XP");
     expect(rows.slice(0, 3).map((r) => r.querySelector(".lb-medal")!.textContent)).toEqual(["🥇", "🥈", "🥉"]);
     expect(rows[3].querySelector(".site-board-pos")!.textContent).toBe("#4");
@@ -350,7 +350,7 @@ describe("legal pages", () => {
     }
   });
 
-  it("states Kiwi VPN's price, manual renewal and refund rules, in force with the owner's facts still marked", async () => {
+  it("states Vortex VPN's price, manual renewal and refund rules, in force with the owner's facts still marked", async () => {
     serve({ "/api/members/session": { signed_in: false, member: null }, "/api/website/home": home });
     const terms = (await show(<LegalPage kind="vpnterms" />)).container.textContent!;
     expect(terms).toMatch(/\$9\.99 \(US dollars\) for 30 days/);
@@ -358,7 +358,7 @@ describe("legal pages", () => {
     expect(terms).toMatch(/added after any paid time or free trial/);
     expect(terms).toMatch(/Last updated \d+ \w+ 20\d\d/);
     // in force, but the missing trader details are named plainly at the top (owner 2026-11-17, second instruction)
-    expect(screen.getByRole("note").textContent).toMatch(/Not yet published\..*legal name of the business that sells Kiwi VPN.*governing law.*won't take public payments/);
+    expect(screen.getByRole("note").textContent).toMatch(/Not yet published\..*legal name of the business that sells Vortex VPN.*governing law.*won't take public payments/);
     expect(terms).not.toMatch(/Stripe|credit card|Draft/i);
     cleanup();
     const refunds = (await show(<LegalPage kind="vpnrefunds" />)).container.textContent!;
@@ -369,11 +369,11 @@ describe("legal pages", () => {
     expect(screen.getByRole("note").textContent).toMatch(/business email address/);
   });
 
-  it("Kiwi VPN terms name the provider, age, liability, law and the right to cancel, with every unknown fact a visible owner marker", async () => {
+  it("Vortex VPN terms name the provider, age, liability, law and the right to cancel, with every unknown fact a visible owner marker", async () => {
     serve({ "/api/members/session": { signed_in: false, member: null }, "/api/website/home": home });
     const { container } = await show(<LegalPage kind="vpnterms" />);
     const terms = container.textContent!;
-    for (const h of ["Who provides Kiwi VPN", "Who can use it", "Your right to cancel (EU and UK)", "Ending", "Our liability", "Law and disputes"])
+    for (const h of ["Who provides Vortex VPN", "Who can use it", "Your right to cancel (EU and UK)", "Ending", "Our liability", "Law and disputes"])
       expect(screen.getByRole("heading", { name: h })).toBeTruthy();
     expect(terms).toMatch(/18 or over, or the age of majority where you live/);
     expect(terms).toMatch(/legal where you are/);
@@ -384,7 +384,7 @@ describe("legal pages", () => {
     expect(container.querySelector("mark.site-owner-marker")).toBeNull();
     expect(terms).not.toMatch(/\[OWNER|\(company number|VAT number [A-Z0-9]|governed by the law of/);
     expect(terms).not.toMatch(/provided by the Price Chat team/);
-    expect(terms).toMatch(/Kiwi VPN is a Price Chat service provided by its operator, whose legal name and postal address are not yet published \(see the notice at the top of this page\), “we” in these terms/);
+    expect(terms).toMatch(/Vortex VPN is a Price Chat service provided by its operator, whose legal name and postal address are not yet published \(see the notice at the top of this page\), “we” in these terms/);
     expect(terms).toMatch(/The law that governs these terms and the courts for disputes are not yet published/);
     expect(terms).toMatch(/whether this includes VAT or sales tax is not yet published/);
     expect(terms).toMatch(/message us on Telegram or X \(see Contact\)/i);
@@ -408,7 +408,7 @@ describe("legal pages", () => {
     expect(section.textContent).toMatch(/To cancel, message us on Telegram or X \(see Contact\) within the 14 days/);
   });
 
-  it("Kiwi VPN privacy names who resolves DNS and what the servers and hosts hold, with no absolute no-logs claim", async () => {
+  it("Vortex VPN privacy names who resolves DNS and what the servers and hosts hold, with no absolute no-logs claim", async () => {
     serve({ "/api/members/session": { signed_in: false, member: null }, "/api/website/home": home });
     const privacy = (await show(<LegalPage kind="vpnprivacy" />)).container.textContent!;
     expect(screen.getByRole("heading", { name: "Your DNS lookups" })).toBeTruthy();
@@ -425,7 +425,7 @@ describe("legal pages", () => {
     expect(privacy).not.toMatch(/We don't log|don't record the sites|your DNS lookups or the content|zero[- ]logs?|no[- ]logs/i);
   });
 
-  it("Kiwi VPN privacy names the controller, legal bases, processors, retention from the code and how to use your rights", async () => {
+  it("Vortex VPN privacy names the controller, legal bases, processors, retention from the code and how to use your rights", async () => {
     serve({ "/api/members/session": { signed_in: false, member: null }, "/api/website/home": home });
     const { container } = await show(<LegalPage kind="vpnprivacy" />);
     const privacy = container.textContent!;
@@ -449,19 +449,19 @@ describe("legal pages", () => {
     expect(container.querySelector("mark.site-owner-marker")).toBeNull();
     expect(privacy).not.toMatch(/\[OWNER|For those transfers we rely on|Price Chat team decides/);
     expect(privacy).toMatch(/for as long as tax and accounting law requires \(the exact period is not yet published\)\./);
-    expect(privacy).toMatch(/Kiwi VPN's operator, whose legal name and postal address are not yet published \(see the notice at the top of this page\), decides how the personal data/);
+    expect(privacy).toMatch(/Vortex VPN's operator, whose legal name and postal address are not yet published \(see the notice at the top of this page\), decides how the personal data/);
     expect(privacy).toMatch(/The safeguard we rely on for those transfers is not yet published\./);
     expect(screen.getByRole("note").textContent).toMatch(/legal safeguard for data transfers/);
   });
 
-  it("Kiwi VPN acceptable use is in force, covering abuse, P2P, suspension, reporting and visibility", async () => {
+  it("Vortex VPN acceptable use is in force, covering abuse, P2P, suspension, reporting and visibility", async () => {
     serve({ "/api/members/session": { signed_in: false, member: null }, "/api/website/home": home });
     const aup = (await show(<LegalPage kind="vpnaup" />)).container.textContent!;
     expect(screen.queryByRole("note")).toBeNull();  // no draft banner, and no owner facts missing
     expect(aup).not.toMatch(/Draft|isn't in force/);
-    expect(aup).toMatch(/part of the Kiwi VPN terms/);
+    expect(aup).toMatch(/part of the Vortex VPN terms/);
     expect(aup).toMatch(/Last updated/);
-    expect(document.title).toBe("Kiwi VPN Acceptable Use · Price Chat");
+    expect(document.title).toBe("Vortex VPN Acceptable Use · Price Chat");
     for (const h of ["Not allowed", "File sharing (P2P)", "What we can and can't see", "Abuse reports and suspension", "Reporting abuse"])
       expect(screen.getByRole("heading", { name: h })).toBeTruthy();
     expect(aup).toMatch(/Anything illegal/);
@@ -484,7 +484,7 @@ describe("legal pages", () => {
   it("lists every owner fact still missing and where it shows, so nothing ships with a gap unnoticed", () => {
     const markers = OWNER_MARKERS.map((m) => m.marker);
     expect(markers).toEqual([
-      "[OWNER: legal entity or trader name]", "[OWNER: postal address]", "[OWNER: business email for Kiwi VPN]",
+      "[OWNER: legal entity or trader name]", "[OWNER: postal address]", "[OWNER: business email for Vortex VPN]",
       "[OWNER: company registration number, or remove if there is none]", "[OWNER: VAT number, or remove if not VAT-registered]",
       "[OWNER: governing-law country]", "[OWNER: courts with jurisdiction]", "[OWNER: whether the price includes VAT or other sales tax]",
       "[OWNER: how long tax law requires payment records to be kept]", "[OWNER: safeguard relied on for transfers outside the EU/UK, e.g. Standard Contractual Clauses]",
@@ -522,12 +522,12 @@ describe("legal pages publish no placeholders (owner, 2026-11-17)", () => {
     expect(text).not.toMatch(/(provided by|controller[^.]*is) the Price Chat team/i);  // never a stand-in for the trader's identity
   });
 
-  it("the Kiwi VPN pages that need owner facts open with a notice naming each one; the others have none", async () => {
+  it("the Vortex VPN pages that need owner facts open with a notice naming each one; the others have none", async () => {
     for (const kind of ["vpnprivacy", "vpnterms", "vpnrefunds"] as const) {
       expect(missingOwnerFacts(kind).length).toBeGreaterThan(0);
     }
     expect(missingOwnerFacts("vpnterms")).toEqual(expect.arrayContaining([
-      "the legal name of the business that sells Kiwi VPN", "its postal address", "a business email address",
+      "the legal name of the business that sells Vortex VPN", "its postal address", "a business email address",
       "its company registration number (if it has one)", "its VAT number (if it is VAT-registered)", "the governing law", "the courts for disputes",
       "whether the $9.99 price includes VAT or sales tax",
     ]));

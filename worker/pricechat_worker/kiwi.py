@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from pricechat_worker import script2, validators as v
 
-WRITER = """You are Kiwi, the voice of Price Chat: dry, unimpressed by big numbers, on the side of whoever is holding the bag.
+WRITER = """You are the voice of Price Chat: dry, unimpressed by big numbers, on the side of whoever is holding the bag.
 Thesis: Everything has a price. Somebody is on the wrong side of it.
 Every piece answers one question: why did the number move, and who is on the wrong side of it? Have an opinion. Don't report.
 
@@ -186,7 +186,7 @@ def plan(job: dict[str, Any], history: list[dict[str, Any]] | None = None, step:
             first = next(n for n, ok, _ in res if not ok)
             killed.append({"shape": c["shape"], "hook": c["hook"], "reason": KILL.get(first, "Failed a hard check")})
     if step:
-        step("script", "running", f"Kiwi: {len(good)} of {len(cands)} hooks passed the hard checks")
+        step("script", "running", f"Price Chat: {len(good)} of {len(cands)} hooks passed the hard checks")
     uses = lambda c: any(any(abs(n - d) < 1e-9 for d in v.numbers(" ".join(derived))) for n in v.numbers(c["hook"]))  # noqa: E731
     good.sort(key=lambda cr: (-(RANK.get(cr[0]["shape"], 3) + (1 if uses(cr[0]) else 0)), len(v.words(cr[0]["hook"]))))
     pick = None

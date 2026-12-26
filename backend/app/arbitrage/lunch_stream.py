@@ -106,7 +106,7 @@ async def _run(api_key: str | None = None) -> None:
     url = f"{URL}?api-key={api_key}" if api_key else URL
     while True:
         try:
-            async with websockets.connect(url, open_timeout=15, ping_interval=20) as ws:
+            async with websockets.connect(url, open_timeout=15, ping_interval=20, ping_timeout=60) as ws:  # 60 s: a busy loop is not a dead link
                 await ws.send(json.dumps({"method": "subscribeNewToken"}))
                 _state["connected"], attempt = True, 0
                 _subscribed.clear()
@@ -130,7 +130,7 @@ async def _run(api_key: str | None = None) -> None:
             _state["reconnects"] += 1
             attempt += 1
             delay = min(120.0, 2 ** attempt) * (0.5 + random.random() / 2)
-            logger.info("pumpportal stream dropped (%s); reconnecting in %.0fs", type(exc).__name__, delay)
+            logger.info("pumpportal stream dropped (%s: %s); reconnecting in %.0fs", type(exc).__name__, str(exc)[:160], delay)
             await asyncio.sleep(delay)
 
 
