@@ -23,3 +23,13 @@ class GroupCaptcha(Base):
     message_id: Mapped[int | None] = mapped_column(BigInteger)  # the captcha message with the button
     join_message_id: Mapped[int | None] = mapped_column(BigInteger)  # Telegram's "X joined the group" line, removed on a kick
     deadline: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)
+
+
+class GroupLock(Base):
+    """/underattack (owner, 2026-12-26): while a row exists for a group, everyone who joins it is removed at once (ban + unban)."""
+
+    __tablename__ = "group_locks"
+
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    by_user: Mapped[int | None] = mapped_column(BigInteger)
+    since: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False)

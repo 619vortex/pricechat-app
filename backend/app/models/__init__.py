@@ -2,7 +2,7 @@ from app.models.activity import ActivityLog
 from app.models.admin import AdminSession
 from app.models.agent import AgentConfig, AgentGoal
 from app.models.brand import BrandProfile
-from app.models.captcha import GroupCaptcha
+from app.models.captcha import GroupCaptcha, GroupLock
 from app.models.community import CommunityQuestion, CommunitySummary, CommunityTopic, ContentOpportunity, ProvenanceLink
 from app.models.content import Content
 from app.models.content_items import ContentItem, ContentItemMetric
@@ -40,6 +40,7 @@ from app.models.telegram import TelegramAccount, TelegramBotState, TelegramMessa
 
 __all__ = [
     "GroupCaptcha",
+    "GroupLock",
     "TgStrike",
     "PokemonCard",
     "PokemonListing",

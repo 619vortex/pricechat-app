@@ -141,3 +141,33 @@ def test_the_bot_loop_mutes_a_joiner_and_a_tap_lets_them_in(db: Session, monkeyp
 
 def test_off_leaves_joins_alone(db: Session) -> None:
     assert captcha.enabled(ON) and not captcha.enabled(SimpleNamespace(community_captcha="off"))
+
+
+def test_underattack_removes_every_joiner_until_sent_again(db: Session) -> None:
+    c = Client()
+    asyncio.run(captcha.on_joins(db, c, ON, [(CHAT, USER, "Ann", None)]))  # joined just before the attack, hasn't tapped
+    msg = asyncio.run(captcha.toggle_lock(db, c, CHAT, 1))
+    assert "ON" in msg and ("remove", USER) in c.calls and db.scalar(select(GroupCaptcha)) is None
+    c.calls.clear()
+    asyncio.run(captcha.on_joins(db, c, ON, [(CHAT, OTHER, "Bot", 56)]))
+    assert c.calls == [("remove", OTHER), ("delete", 56)] and db.scalar(select(GroupCaptcha)) is None
+    assert "OFF" in asyncio.run(captcha.toggle_lock(db, c, CHAT, 1))
+    c.calls.clear()
+    asyncio.run(captcha.on_joins(db, c, ON, [(CHAT, OTHER, "Bob", None)]))
+    assert ("restrict", OTHER, False) in c.calls  # open again: back to the captcha
+
+
+def test_only_admins_can_send_underattack(db: Session) -> None:
+    from app.telegram import moderation as mod
+
+    class Admins(Client):
+        async def get_chat_administrators(self, chat_id: Any) -> list[dict]:
+            return [{"user": {"id": 1}}]
+
+    mod._admins.clear()
+    c = Admins()
+    assert \
+        "Only group admins" in asyncio.run(mod.command(db, c, CHAT, 5, False, "/underattack", [], None, None, None, 9))
+    assert not captcha.locked(db, CHAT)
+    assert "ON" in asyncio.run(mod.command(db, c, CHAT, 1, False, "/underattack", [], None, None, None, 9))
+    assert captcha.locked(db, CHAT)
