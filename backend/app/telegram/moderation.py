@@ -48,7 +48,7 @@ RULES_TEXT = ("📜 <b>Price Chat group rules</b>\n\n"
 RULE_NAMES = {1: "advertising without admin permission", 2: "sexual, porn or disturbing images", 3: "politics, harassment or abuse",
               4: "the group rules", 5: "scams or a language other than English"}
 LADDER: tuple[timedelta | None, ...] = (timedelta(hours=12), timedelta(hours=24), None)  # None: for good
-COMMANDS = ("/warn", "/unmute", "/strikes", "/underattack", "/kickcyrillic")  # /underattack: app/community/captcha.toggle_lock
+COMMANDS = ("/warn", "/unmute", "/strikes", "/underattack", "/kickcyrillic", "/kickjoined")  # /underattack: app/community/captcha.toggle_lock
 # owner, 2026-12-22: "allow members of the chat to post links and forward messages, the bot restricts them". Links (and the
 # forwards that carry them) stay up; scams are an admin's call (/warn 5). False turns the automatic link check back on.
 LINKS_ALLOWED = True
@@ -239,14 +239,14 @@ async def command(db: Session, client: Any, chat_id: int, issuer_id: int, anonym
         from app.community import captcha
 
         return await captcha.toggle_lock(db, client, chat_id, None if anonymous else issuer_id)
-    if cmd == "/kickcyrillic":
+    if cmd in ("/kickcyrillic", "/kickjoined"):
         from app.community import captcha
 
         try:
             hours = min(max(float(words[0]), 0.5), 72.0) if words else 12.0
         except ValueError:
             hours = 12.0
-        return await captcha.kick_cyrillic(db, client, chat_id, hours)
+        return await captcha.kick_cyrillic(db, client, chat_id, hours, everyone=cmd == "/kickjoined")
     target, rest = _target_and_rest(cmd, words, reply_author_id)
     if target is None:
         return {"/warn": "Reply to the message that broke a rule: /warn 1-5 [reason]",
