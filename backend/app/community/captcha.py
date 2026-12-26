@@ -88,7 +88,7 @@ async def toggle_lock(db: Session, client: Any, chat_id: int, by_user: int | Non
 CYRILLIC = re.compile(r"[\u0400-\u04FF\u0500-\u052F]")
 
 
-async def kick_cyrillic(db: Session, client: Any, chat_id: int, hours: float) -> str:
+async def kick_cyrillic(db: Session, client: Any, chat_id: int, hours: float, everyone: bool = False) -> str:
     """/kickcyrillic [hours] (owner, 2026-12-26, during a raid): everyone who joined this group in the last `hours` (default 12)
     with Cyrillic letters in their name or username is removed (ban + unban: they can join again). Admins and bots never."""
     from app.models.workers import WkJoin
@@ -96,7 +96,9 @@ async def kick_cyrillic(db: Session, client: Any, chat_id: int, hours: float) ->
 
     since = utcnow() - timedelta(hours=hours)
     rows = db.scalars(select(WkJoin).where(WkJoin.chat_id == chat_id, WkJoin.joined_at >= since, WkJoin.is_bot.is_(False)))
-    users = {r.tg_user_id for r in rows if CYRILLIC.search(f"{r.first_name or ''} {r.username or ''}")}
+    rows = list(rows)
+    seen = {r.tg_user_id for r in rows}
+    users = seen if everyone else {r.tg_user_id for r in rows if CYRILLIC.search(f"{r.first_name or ''} {r.username or ''}")}
     removed = 0
     for uid in sorted(users):
         try:
@@ -106,7 +108,9 @@ async def kick_cyrillic(db: Session, client: Any, chat_id: int, hours: float) ->
             removed += 1
         except Exception as exc:  # noqa: BLE001 - already gone, or Telegram refused: the rest still go
             log.info("kickcyrillic: %s not removed (%s)", uid, type(exc).__name__)
-    return f"Removed {removed} account{'s' if removed != 1 else ''} with Cyrillic names that joined in the last {hours:g} hours."
+    which = "" if everyone else " with Cyrillic names"
+    return (f"Removed {removed} account{'s' if removed != 1 else ''}{which}. {len(seen)} joined in the last {hours:g} hours"
+            f" (as the bot saw them). They can join again; /underattack keeps new ones out.")
 
 
 async def on_joins(db: Session, client: Any, settings: Any, items: list[tuple[int, int, str, int | None]]) -> int:

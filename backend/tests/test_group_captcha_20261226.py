@@ -193,3 +193,21 @@ def test_kickcyrillic_removes_recent_cyrillic_joiners_only(db: Session) -> None:
     reply = asyncio.run(mod.command(db, c, CHAT, 1, False, "/kickcyrillic", [], None, None, None, 9))
     assert sorted(x[1] for x in c.calls if x[0] == "remove") == [101, 102] and "Removed 2" in reply
     assert "Only group admins" in asyncio.run(mod.command(db, c, CHAT, 5, False, "/kickcyrillic", [], None, None, None, 9))
+
+
+def test_kickjoined_removes_every_recent_joiner_but_admins_and_bots(db: Session) -> None:
+    from app.models.workers import WkJoin
+    from app.telegram import moderation as mod
+
+    class Admins(Client):
+        async def get_chat_administrators(self, chat_id: Any) -> list[dict]:
+            return [{"user": {"id": 1}}, {"user": {"id": 103}}]
+
+    now = utcnow()
+    for i, (uid, ago, bot) in enumerate([(101, 1, False), (102, 2, False), (103, 1, False), (105, 30, False), (106, 1, True)]):
+        db.add(WkJoin(event_key=f"j{i}", chat_id=CHAT, tg_user_id=uid, first_name="John", is_bot=bot, joined_at=now - timedelta(hours=ago)))
+    db.commit()
+    mod._admins.clear()
+    c = Admins()
+    reply = asyncio.run(mod.command(db, c, CHAT, 1, False, "/kickjoined", ["6"], None, None, None, 9))
+    assert sorted(x[1] for x in c.calls if x[0] == "remove") == [101, 102] and reply.startswith("Removed 2 accounts.")
