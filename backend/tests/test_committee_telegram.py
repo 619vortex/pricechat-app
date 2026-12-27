@@ -466,7 +466,7 @@ def test_committee_status_reuses_the_status_route(db: Session, tg: TG, world: li
 
 
 def test_help_and_menus_list_the_new_commands() -> None:
-    for c in ("/committee BTC 4h", "/debate ETH", "/research SOL", "/risk BTC", "/committee status"):
+    for c in ("/analyze BTC 4h", "/debate ETH", "/research SOL", "/risk BTC", "/committee status"):  # /analyze is /committee under the name the owner asked for (2026-12-27)
         assert c in bot.HELP
     for c in ("/signal DOGE", "/chart BTC 1h", "/vpn", "/alert BTC 85000"):  # nothing removed
         assert c in bot.HELP
@@ -700,3 +700,21 @@ def test_html_report_says_shared_reasons_once() -> None:
     run = _with_reasons(["no trade proposed", "long scenario now: " + "; ".join(LIQ), "short scenario now: " + "; ".join(LIQ)])
     html_ = report.render(run)
     assert html_.count("24h volume $12M below the $50M minimum") == 1 and "Both setups blocked" in html_
+
+
+# ---------------------------------------------------------------- /analyze (owner, 2026-12-27): another name for /committee <coin>
+@pytest.mark.parametrize("cmd", ["/analyze", "/analyse", "/analysis", "/analyze@botpricechat"])
+def test_analyze_is_the_committee_summary_in_groups(db: Session, tg: TG, world: list[str], cmd: str) -> None:
+    say(db, tg, f"{cmd} doge 4h")
+    assert world == ["DOGE 4h"]
+    assert "Vortex AI Committee is meeting on <b>DOGE 4h</b>" in tg.of("send")[0]["text"]
+    assert tg.of("edit")[0]["text"].startswith("🌀 <b>VORTEX AI INVESTMENT COMMITTEE</b> · <b>DOGE 4H</b>")
+
+
+def test_analyze_without_a_coin_is_the_usage(db: Session, tg: TG, world: list[str]) -> None:
+    say(db, tg, "/analyze")
+    assert "Usage: /committee BTC" in tg.of("send")[0]["text"] and world == []
+
+
+def test_help_names_analyze() -> None:
+    assert "/analyze BTC" in bot.HELP

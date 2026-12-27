@@ -45,7 +45,7 @@ fc btc · quick chart · /chart BTC 1h rsi · chart and a short read
 /signals · open setups · /record · past results
 
 <b>AI committee</b> (research)
-/committee BTC 4h · /debate ETH · /research SOL
+/analyze BTC 4h · /debate ETH · /research SOL
 /risk BTC · /committee status
 
 <b>Market Battles</b>
@@ -139,9 +139,10 @@ def usd(x: float) -> str:
 
 # ---------------------------------------------------------------- commands (private chats and groups)
 PUBLIC = {"/start", "/help", "/markets", "/price", "/indicator", "/fc", "/chart", "/ta", "/scan", "/signals", "/signal", "/record", "/idea", "/ideas",
-          "/committee", "/debate", "/research", "/rules", "/market", "/kiwi", "/passport", "/insider", "/filings", "/cool"}  # groups too ("/risk <coin>" as well: the committee's risk review)
+          "/committee", "/debate", "/research", "/analyze", "/analyse", "/analysis", "/rules", "/market", "/kiwi", "/passport", "/insider", "/filings", "/cool"}  # groups too ("/risk <coin>" as well: the committee's risk review)
 MARKET_ARGS = {"/fc", "/chart", "/ta", "/scan", "/signal", "/price", "/indicator", "/committee", "/debate", "/research", "/cool"}
 COMMITTEE = {"/committee", "/debate", "/research"}  # committeecmd.py (Kiwi AI Investment Committee)
+ANALYZE = {"/analyze", "/analyse", "/analysis"}  # another name for /committee <coin>, in groups too
 INDICATOR_WORDS = {"indicator", "indicators", "rsi"}  # "SUI indicator" / "sui rsi" -> /indicator SUI
 PRIVATE = ({"/status", "/positions", "/pnl", "/connect", "/trades", "/risk", "/auto", "/pause", "/resume", "/close", "/vpn"} | alerts.COMMANDS
            | {"/open", "/enter", "/closeall", "/sl", "/tp", "/orders", "/cancel", "/balance", "/settings", "/preview", "/mainnet"})  # DMs only (tgtrade.py)
@@ -695,6 +696,8 @@ async def _handle_command(db: Session, client: Any, chat_id: int, user_id: int, 
     db.commit()  # (a first run creates settings rows): no write transaction waits on Telegram or an exchange below
     parts = text.strip().split()
     cmd = parts[0].split("@")[0].lower()
+    if cmd in ANALYZE:  # "/analyze btc" (owner, 2026-12-27): the AI committee's summary, the same as "/committee btc"
+        cmd, parts = "/committee", ["/committee", *parts[1:]]
     if cmd in ("/long", "/short", "/buy", "/sell") and len(parts) > 1:  # "/long btc 20x" = "/open btc long 20x"
         parts = ["/open", parts[1], "long" if cmd in ("/long", "/buy") else "short", *parts[2:]]
         cmd = "/open"
