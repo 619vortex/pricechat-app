@@ -254,8 +254,8 @@ PUBLIC_EXACT = {
     ("GET", "/api/health/live"),
     ("GET", "/api/health/public"),  # uptime monitors (HEAD too): ok/error words only, rate-limited
     ("GET", "/api/website/home"),
-    ("GET", "/api/kiwi/services"),
-    ("GET", "/api/partners/public"),  # the website's partner offers: names, one line each, tracked links (no numbers)  # the Services page: names, limits, what is open (no member or worker data)
+    ("GET", "/api/kiwi/services"),  # the Services page: names, limits, what is open (no member or worker data)
+    ("GET", "/api/partners/public"),  # the website's partner offers: names, one line each, tracked links (no numbers)
     ("GET", "/api/website/latest"),
     ("GET", "/api/website/content"),
     ("GET", "/api/website/chat"),  # read-only preview of the public Telegram group (chat bubble)
