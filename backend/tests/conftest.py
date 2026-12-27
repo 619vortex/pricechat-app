@@ -16,6 +16,7 @@ os.environ["MODEL_TIER_FAST"] = "fast-model"
 os.environ["MODEL_TIER_STRONG"] = "strong-model"
 os.environ["SCHEDULER_ENABLED"] = "false"
 os.environ["OWNER_ALERT_DIGEST"] = "false"  # alerts immediate in tests; test_reliability_20261129 turns the digest on
+os.environ["OWNER_REPORT"] = "legacy"  # the older alert tests expect every alert at once; test_owner_report_20261227 turns executive on
 os.environ["SCHEDULER_DISABLED_JOBS"] = ""  # this machine's .env may switch jobs off (production runs them): tests see every job
 os.environ["SCHEDULER_ONLY_JOBS"] = ""
 for _k in ("RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID", "RAILWAY_ENVIRONMENT_ID", "SCHEDULER_NODE_ROLE", "SCHEDULER_NODE_TOKEN",

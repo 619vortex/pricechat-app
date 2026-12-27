@@ -740,7 +740,7 @@ async def daily_digest(db: Session, settings: Any, now: datetime | None = None) 
     from app import alerts
 
     now = now or utcnow()
-    if now.hour < 7:
+    if now.hour < 7 or alerts.executive(settings):  # owner, 2026-12-27: the count and top headlines are in the executive report; the queue in Terminal › Findings
         return False
     pend = queue(db, "pending", limit=8)
     o = originality(db, now, 1)

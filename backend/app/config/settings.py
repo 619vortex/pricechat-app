@@ -528,6 +528,10 @@ class Settings(BaseSettings):
     # 2026-11-29: repetitive owner alerts (slow jobs, feeds, slots, brand, VPN traffic) wait for one daily health digest;
     # critical ones stay immediate (app/alerts.is_digest). false = every alert immediate, as before
     owner_alert_digest: bool = True
+    # 2026-12-27 (owner: "one concise daily executive report at 10 AM Dubai"): executive = the only scheduled owner message is the 06:00 UTC
+    # executive report (app/terminal/dailyops); only the critical allow-list (app/alerts.CRITICAL_KEYS) is sent at once; everything else,
+    # the editor / findings / X growth reports and the health digest go to the Admin dashboard. legacy = every report and alert as before
+    owner_report: str = Field("executive", pattern="^(executive|legacy)$")
     # Trending Topics (app/trending): scan + publish tick, and Reddit's app-only OAuth (optional; without it Reddit is off unless the
     # owner opts in to the public JSON endpoints in Admin). The writer uses newsdesk_model.
     job_trending_seconds: int = Field(300, ge=120)

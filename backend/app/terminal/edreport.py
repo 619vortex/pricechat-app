@@ -273,6 +273,8 @@ async def tick(db: Session, now: datetime, settings: Any, state: dict[str, Any])
         return "refreshed"
     state["report_sent"] = y
     prev = next((x for x in reports if x["day"] == (now.date() - timedelta(days=2)).isoformat()), None)
+    if alerts.executive(settings):  # owner, 2026-12-27: one executive report a day; this one stays on the dashboard (view / Terminal › AI Editor)
+        return "kept"
     await alerts.notify_owner(db, f"editor:report:{y}", message(r, state["trend"], prev), settings=settings, now=now, cooldown=False)
     return "sent"
 

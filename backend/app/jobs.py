@@ -1004,7 +1004,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 s.job_pulse_seconds, pulse, initial_delay_seconds=260, timeout_seconds=180),
         JobSpec("newsdesk.pulse_metrics", "Telegram Pulse: own channel", "Our channel's subscriber count (hourly), reaction totals, views when PULSE_OWN_VIEWS, snapshots at 1/6/24/72 h (off until PULSE_OWN_METRICS)",
                 s.job_pulse_metrics_seconds, pulse_metrics, initial_delay_seconds=280, timeout_seconds=120),
-        JobSpec("newsdesk.daily_report", "Terminal: daily reports", "The owner's two daily Telegram reports at 08:00 UTC (operations and editorial), each once a day; never publishes",
+        JobSpec("newsdesk.daily_report", "Terminal: daily reports", "The owner's one daily executive report at 06:00 UTC (10:00 Dubai: growth, news, ads, community, approvals, critical problems, priorities); the detailed reports are on the dashboard (OWNER_REPORT=legacy: the two 08:00 UTC reports as before); never publishes",
                 600, daily_report, initial_delay_seconds=320, timeout_seconds=120),
         JobSpec("newsdesk.editor", "Terminal: AI editor (shadow)", "The model decides which stories are worth publishing; deterministic checks verify; records what it would publish and when (never posts; off until TERMINAL_EDITOR=shadow)",
                 s.job_editor_seconds, editor, initial_delay_seconds=200, timeout_seconds=50),
@@ -1203,7 +1203,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         await alerts.discover_owner_chat(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)  # no chat set: find it (30 min)
         out = await alerts.check_brand_accounts(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
         out["invite_manager"] = await alerts.check_invite_manager(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
-        # the daily health digest (2026-11-29): the repetitive alerts of the last day in one message, from 05:00 UTC
+        # the daily health digest (2026-11-29): the repetitive alerts of the last day in one message, from 05:00 UTC; with OWNER_REPORT=executive
+        # (2026-12-27) nothing is sent: the items stay on the dashboard (GET /system/alerts/feed)
         out["digest"] = await alerts.send_digest(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
         return out
 
