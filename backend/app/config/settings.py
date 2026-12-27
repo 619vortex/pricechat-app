@@ -203,6 +203,9 @@ class Settings(BaseSettings):
     x_oauth2_revoke_url: str = "https://api.x.com/2/oauth2/revoke"
     # Combot (official API v5, group admin's API key) for legacy Telegram reputation
     combot_api_key: SecretStr | None = None
+    # Surfshark's affiliate platform (TUNE / HasOffers) Affiliate API: the network id and the affiliate API key (Admin › System › API keys)
+    surfshark_tune_network_id: SecretStr | None = None
+    surfshark_tune_api_key: SecretStr | None = None
     # --- Brand Manager (docs/BRAND_MANAGER.md): the AI social media manager, TikTok first ---
     # TikTok app (developers.tiktok.com): Client key + Client secret saved on Settings › API keys (or TIKTOK_CLIENT_KEY /
     # TIKTOK_CLIENT_SECRET). Redirect URI to register: {members_public_url}/api/brand-manager/tiktok/callback
@@ -406,6 +409,12 @@ class Settings(BaseSettings):
     # "I'm human"; no tap in time and they are removed (ban + unban at once, so they can join again). off: joins are left alone.
     community_captcha: str = Field("on", pattern="^(off|on)$")
     community_captcha_seconds: int = Field(180, ge=30, le=3600)
+    # Affiliate partners (owner, 2026-12-27; app/partners). PARTNERS_TELEGRAM_MODE: the promo every 12 hours (pinned silently) and the
+    # thank-you for a confirmed partner sign-up, both in the COMMUNITY GROUP only (never the news channel). off: nothing is sent; preview:
+    # the owner's private chat only; live: the group. PARTNERS_WELCOME_MODE: the welcome after a new member passes the captcha (same
+    # three modes). Jobs partners.sync / partners.promo also need adding to SCHEDULER_ONLY_JOBS in production.
+    partners_telegram_mode: str = Field("off", pattern="^(off|preview|live)$")
+    partners_welcome_mode: str = Field("off", pattern="^(off|preview|live)$")
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.

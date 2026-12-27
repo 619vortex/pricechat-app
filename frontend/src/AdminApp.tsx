@@ -39,6 +39,7 @@ const TelegramPulsePage = lazy(() => import("./pages/TelegramPulse").then((m) =>
 const BakedBrainPage = lazy(() => import("./pages/GummyBrain").then((m) => ({ default: m.BakedBrainPage })));
 const TelegramAdsPage = lazy(() => import("./pages/TelegramAds").then((m) => ({ default: m.TelegramAdsPage })));
 const GummyBrainPage = lazy(() => import("./pages/GummyBrain").then((m) => ({ default: m.GummyBrainPage })));
+const PartnersAdminPage = lazy(() => import("./pages/PartnersAdmin").then((m) => ({ default: m.PartnersAdminPage })));
 const TradingOSPage = lazy(() => import("./pages/TradingOS").then((m) => ({ default: m.TradingOSPage })));
 /** The internal dashboard, under /admin, behind the owner login (the server protects every admin API either way). */
 export function AdminApp() {
@@ -71,6 +72,7 @@ export function AdminApp() {
             <Route path="community" element={<CommunityHub />} />
             <Route path="trading-bot" element={<CommunityHub />} />
             <Route path="affiliate" element={<Overview />} />
+            <Route path="partners" element={<PartnersAdminPage />} />
             <Route path="workers" element={<CommunityHub />} />
             <Route path="rank-rewards" element={<CommunityHub />} />
             <Route path="realm" element={<RealmAdminPage />} />

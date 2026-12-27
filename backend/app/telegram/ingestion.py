@@ -228,7 +228,11 @@ class TelegramIngestor:
             from app.community import captcha
             from app.config.settings import get_settings
 
-            cgroup = captcha.group_username(get_settings()) if captcha.enabled(get_settings()) else ""
+            from app.partners import registry as partners_registry
+
+            # joins are read while the captcha is on, or while the partners welcome is on (it welcomes on join when the captcha is off)
+            cgroup = (captcha.group_username(get_settings())
+                      if captcha.enabled(get_settings()) or partners_registry.welcome_mode() != "off" else "")
             for update in updates:
                 report.updates += 1
                 if cgroup:
@@ -721,15 +725,27 @@ class TelegramIngestor:
 
         joins, self._captcha_joins = self._captcha_joins, []
         settings = get_settings()
-        if not captcha.enabled(settings):
-            return
-        try:
-            if joins:
-                await captcha.on_joins(self.db, self.client, settings, joins)
-            await captcha.expire(self.db, self.client)
+        if captcha.enabled(settings):
+            try:
+                if joins:
+                    await captcha.on_joins(self.db, self.client, settings, joins)
+                await captcha.expire(self.db, self.client)
+            except Exception as exc:  # noqa: BLE001 - never breaks the sync
+                self.db.rollback()
+                logger.warning("Group captcha not handled (%s)", type(exc).__name__)
+        try:  # the partners welcome (app/partners/welcome.py): on join while the captcha is off; batched; old welcomes deleted
+            from app.partners import welcome
+
+            if not captcha.enabled(settings):
+                seen: set[tuple[int, int]] = set()
+                for chat_id, user_id, name, _ in joins:
+                    if (chat_id, user_id) not in seen:
+                        seen.add((chat_id, user_id))
+                        welcome.queue(self.db, chat_id, name)
+            await welcome.flush(self.db, self.client)
         except Exception as exc:  # noqa: BLE001 - never breaks the sync
             self.db.rollback()
-            logger.warning("Group captcha not handled (%s)", type(exc).__name__)
+            logger.warning("Partners welcome not handled (%s)", type(exc).__name__)
 
     async def _captcha_answers(self, cbs: list[dict]) -> None:
         from app.community import captcha

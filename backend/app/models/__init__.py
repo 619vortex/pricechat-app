@@ -132,3 +132,4 @@ from app.models.growth_center import GcJoin, GcLesson, GcLink, GcSalt, GcSignup,
 from app.models.kiwi import KiwiActiveDay, KiwiEvent, KiwiJob, KiwiNotify, KiwiUsage  # noqa: E402,F401  (Kiwi Services 0152, jobs 0153)
 from app.models.datasources import DataSource  # noqa: E402,F401  (Data Sources registry 0155)
 from app.models.investigations import InvCase, InvDraft, InvEvidence, InvStep  # noqa: E402,F401  (investigations 0156)
+from app.models.partners import PtAnnouncement, PtClick, PtConversion, PtOffer, PtPartner, PtPromoPost  # noqa: E402,F401  (affiliate partners 0161)

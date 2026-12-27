@@ -356,6 +356,13 @@ def ads_numbers(db: Session, settings: Any) -> dict[str, Any] | None:
     return {"spend": spend, "joined": joined, "per_join": round(spend / joined, 2) if joined else None}
 
 
+def affiliates(db: Session, now: datetime) -> dict[str, Any] | None:
+    """Affiliate partner commissions (app/partners/stats.executive): None while no partner API is connected ("not connected")."""
+    from app.partners import stats
+
+    return stats.executive(db, now)
+
+
 def community(db: Session, now: datetime) -> dict[str, Any] | None:
     """Messages and active members (people, not bots) in the authorised chats: last 24 h against the 7-day daily average, and returning
     posters (of last week's posters, the share who posted again this week). None when no message at all was recorded in 7 days: ingestion
@@ -402,7 +409,7 @@ def needs_you(db: Session, now: datetime) -> list[dict[str, Any]]:
 def collect(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
     """Every number the executive report shows. A section that fails is recorded as failed (rendered "no data"), never raised."""
     parts: dict[str, Any] = {"tg": lambda: tg_growth(db, now), "x": lambda: x_growth(db, now), "news": lambda: news(db, now, settings),
-                             "ads": lambda: ads_numbers(db, settings), "community": lambda: community(db, now),
+                             "ads": lambda: ads_numbers(db, settings), "partners": lambda: affiliates(db, now), "community": lambda: community(db, now),
                              "awaiting": lambda: awaiting(db, settings), "needs": lambda: needs_you(db, now)}
     out: dict[str, Any] = {"failed": []}
     for name, fn in parts.items():
@@ -413,6 +420,19 @@ def collect(db: Session, now: datetime, settings: Any) -> dict[str, Any]:
             out[name] = None
             out["failed"].append(f"{name}: {type(e).__name__}")
     return out
+
+
+def partners_line(p: dict[str, Any] | None) -> str:
+    """🤝 Partners: $X confirmed · $Y pending · N sales 24h (7d M). A commission the partner doesn't report is "—", never $0."""
+    if not p:
+        return "🤝 Partners: not connected"
+
+    def usd(v: float | None) -> str:
+        return "—" if v is None else f"${v:,.2f}"
+
+    cur = f" {p['currency']}" if p.get("currency") and p["currency"] != "USD" else ""
+    return (f"🤝 Partners: {usd(p.get('approved'))}{cur} confirmed · {usd(p.get('pending'))} pending · "
+            f"{p.get('sales_24h', 0)} sales 24h (7d {p.get('sales_7d', 0)}) · {p.get('clicks_24h', 0)} clicks")
 
 
 def _num(v: int | float | None) -> str:
@@ -519,6 +539,7 @@ def render(d: dict[str, Any], now: datetime) -> str:
     a = d.get("ads")
     L.append("💰 Ads: not tracked yet" if not a else
              f"💰 Ads: ${_num(a['spend'])} spent · {a['joined']} joined · " + (f"${a['per_join']:.2f}/joiner" if a.get("per_join") is not None else "cost/joiner —"))
+    L.append(partners_line(d.get("partners")))
     c = d.get("community")
     if not c:
         L.append(f"👥 Community: {NO_DATA}")

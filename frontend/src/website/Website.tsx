@@ -12,6 +12,7 @@ import { RankKiwi } from "./RankKiwi";
 import { openLogin } from "./emailLogin";
 import { Icon, NETWORK_ORDER, navLabel, SiteFooter, SiteHeader, useStored } from "./siteChrome";
 import { KiwiFlight } from "./KiwiFlight";
+import { PartnerOffers } from "./partners";
 import { KiwiRig, useKiwiIdle } from "./KiwiRig";
 import { reducedMotion, useInViewOnce, usePointerParallax, useReveal } from "./motion";
 
@@ -46,6 +47,7 @@ export function Website() {
         {show("originals") && <Originals items={home!.originals} />}
         {(home === null || show("story")) && <Story />}
         {show("community") && <Community links={home!.links} growth={home!.growth} />}
+        <PartnerOffers placement="site_home" />
       </main>
       <SiteFooter home={home} />
     </div>
