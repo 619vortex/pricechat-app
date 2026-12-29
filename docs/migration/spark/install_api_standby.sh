@@ -9,6 +9,13 @@
 #                                                                                   copy, the env file, the code and the user
 # Options: --port N (default 8710, loopback only)   --vortex-repo PATH (the owner's Vortex checkout, hidden; default: detected)
 #
+# PRODUCTION (2026-12-29, owner: "move it all" to the Spark; docs/migration/SPARK_MIGRATION.md option T):
+#   sudo bash install_api_standby.sh --production --env-dir DIR [--db FILE --sha256 HEX]    MUTED: production's configuration with every
+#        credential blanked and no scheduler (production_env.py writes DIR); internet allowed, private networks shut; 127.0.0.1:8711
+#   sudo bash install_api_standby.sh --production --live --secrets FILE [--db FILE --sha256 HEX]    LIVE, only at the owner's go:
+#        Railway's values and the secrets store; the scheduler (and with it the Telegram bot) runs. Railway must be stopped first.
+#   The standby unit is stopped and disabled by either: one database, one service.
+#
 # What a standby is: production's code on a RESTORED copy of the database. It proves the code boots, the migrations apply and health
 # is green, and it is measured. It never acts: STANDBY_REPLICA=true refuses every background job and every outbound request
 # in-process (backend/app/standby.py); systemd allows it loopback only (IPAddressDeny=any); a uid firewall rejects every new outbound
@@ -38,7 +45,7 @@ PYVER=3.14   # production's Python (CI and Railway)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # docs/migration/spark of the checkout this installer comes from
 ROOT="$(cd "$HERE/../../.." && pwd)"
 
-MODE=install; PURGE=0; DBFILE=""; SHA=""; PORT=8710; VORTEX_REPO=""
+MODE=install; PURGE=0; DBFILE=""; SHA=""; PORT=""; VORTEX_REPO=""; PRODUCTION=0; LIVE=0; ENVDIR=""; SECRETS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --check-only) MODE=check; shift;;
@@ -48,10 +55,21 @@ while [ $# -gt 0 ]; do
     --sha256) SHA="$(printf '%s' "${2:-}" | tr 'A-F' 'a-f')"; shift 2 || { echo "--sha256 HEX" >&2; exit 2; };;
     --port) PORT="${2:-}"; shift 2 || { echo "--port N" >&2; exit 2; };;
     --vortex-repo) VORTEX_REPO="${2:-}"; shift 2;;
+    --production) PRODUCTION=1; shift;;
+    --live) LIVE=1; shift;;
+    --env-dir) ENVDIR="${2:-}"; shift 2 || { echo "--env-dir DIR" >&2; exit 2; };;
+    --secrets) SECRETS="${2:-}"; shift 2 || { echo "--secrets FILE" >&2; exit 2; };;
     -h|--help) sed -n '2,25p' "$0"; exit 0;;
     *) echo "unknown option $1" >&2; exit 2;;
   esac
 done
+if [ $PRODUCTION = 1 ]; then
+  UNIT=pricechat-api; ENVF=$ETC/production.env; PORT="${PORT:-8711}"; CHECKFLAGS="--production"
+  [ $LIVE = 1 ] && [ -z "$SECRETS" ] && [ "$MODE" = install ] && { echo "--live needs --secrets FILE (the secrets store copied from Railway)" >&2; exit 2; }
+else
+  PORT="${PORT:-8710}"; CHECKFLAGS=""
+  [ $LIVE = 1 ] && { echo "--live is only for --production" >&2; exit 2; }
+fi
 case "$PORT" in ''|*[!0-9]*) echo "--port must be a number" >&2; exit 2;; esac
 
 # ---------------------------------------------------------------- table
@@ -177,8 +195,8 @@ for n,c in json.load(open(sys.argv[1]))["checks"].items(): print("%s|%s|%s"%(c["
   else
     row FAIL iso:sandbox "the sandboxed check produced no result: journalctl -u pricechat-api-check -n 30 --no-pager"
   fi
-  if runuser -u $U -- env -i PATH=/usr/bin:/bin HOME=$STATE $OPT/venv/bin/python $OPT/standby_check.py --network-only --quiet >/dev/null 2>&1; then
-    row PASS iso:uid_firewall_alone "no internet, no LAN, no loopback service even outside the sandbox"
+  if runuser -u $U -- env -i PATH=/usr/bin:/bin HOME=$STATE $OPT/venv/bin/python $OPT/standby_check.py $CHECKFLAGS --network-only --quiet >/dev/null 2>&1; then
+    row PASS iso:uid_firewall_alone "$([ $PRODUCTION = 1 ] && echo "internet only: no LAN, no loopback service" || echo "no internet, no LAN, no loopback service") even outside the sandbox"
   else
     row FAIL iso:uid_firewall_alone "a connection succeeded with the firewall alone: runuser -u $U -- $OPT/venv/bin/python $OPT/standby_check.py --network-only"
   fi
@@ -226,12 +244,22 @@ service_checks() {
   fi
   local inv; inv="$(systemctl show -p InvocationID --value $UNIT)"   # this run's log only
   local log; log="$(journalctl _SYSTEMD_INVOCATION_ID="$inv" --no-pager -o cat 2>/dev/null | tail -n 400 || true)"
+  if [ $PRODUCTION = 1 ] && [ $LIVE = 1 ]; then
+    printf '%s' "$log" | grep -q "scheduler=off" && row FAIL live:scheduler "LIVE but the API reported scheduler=off" || row PASS live:scheduler "scheduler on"
+    printf '%s' "$log" | grep -q "telegram=not configured" && row FAIL live:telegram "LIVE but Telegram is not configured" || row PASS live:telegram "Telegram configured"
+  elif [ $PRODUCTION = 1 ]; then
+    printf '%s' "$log" | grep -q "scheduler=off" && row PASS muted:scheduler_off "scheduler=off" || row FAIL muted:scheduler_off "the API did not report scheduler=off"
+    printf '%s' "$log" | grep -q "telegram=not configured" && row PASS muted:telegram "Telegram not configured (muted)" || row FAIL muted:telegram "Telegram looks configured while muted"
+  else
   printf '%s' "$log" | grep -q "STANDBY REPLICA: outbound" && row PASS guard:outbound "in-process refusal active" || row FAIL guard:outbound "the STANDBY REPLICA line is missing from the log"
   printf '%s' "$log" | grep -q "BACKGROUND JOBS REFUSED" && row PASS guard:scheduler "every background job refused" || row FAIL guard:scheduler "the scheduler refusal line is missing"
   printf '%s' "$log" | grep -q "scheduler=off" && row PASS guard:scheduler_off "scheduler=off" || row FAIL guard:scheduler_off "the API did not report scheduler=off"
   printf '%s' "$log" | grep -q "telegram=not configured" && row PASS guard:telegram "Telegram not configured" || row FAIL guard:telegram "Telegram looks configured"
+  fi
+  if [ $PRODUCTION = 0 ]; then
   local n_ref; n_ref="$(printf '%s' "$log" | grep -c "PublishingRefused\|outbound requests are refused (" || true)"
   row INFO guard:refusals "$n_ref outbound attempts refused since start (startup self-tests try a few)"
+  fi
   local rev; rev="$(run_as_user_py 'import os,sqlite3
 from app.db.migrate import _script_heads
 db=os.environ["DATABASE_URL"][len("sqlite:///"):]
@@ -306,6 +334,7 @@ printf '%s\n' "$COMMIT" > $OPT/COMMIT
 printf '%s\n' "$("${GIT[@]}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')" > $OPT/BRANCH
 install -m 0755 "$HERE/pricechat-api-firewall.sh" $OPT/pricechat-api-firewall.sh
 install -m 0644 "$HERE/standby_check.py" $OPT/standby_check.py
+[ -f "$HERE/pricechat-api.service" ] && install -m 0644 "$HERE/pricechat-api.service" $OPT/pricechat-api.service
 { ls -1dt $OPT/releases/*/ 2>/dev/null | grep -v "^$REL/\?$" | tail -n +3 | xargs -r rm -rf; } || true   # keep the current + 2 newest
 row PASS code "$REL (branch $(cat $OPT/BRANCH), commit $COMMIT)"
 
@@ -334,7 +363,33 @@ fi
 chown -R root:root $OPT; chmod -R go-w $OPT
 row PASS deps "$($OPT/venv/bin/python -V) + backend/requirements.txt"
 
-# 3d. the environment: written here, never copied from Railway. The two generated values are kept across updates.
+# 3d. the environment.
+if [ $PRODUCTION = 1 ]; then
+  # production: production_env.py (run as the owner) wrote both files; kept here 0600 root so --live needs no owner directory later
+  if [ -n "$ENVDIR" ]; then
+    for f in production.live.env production.muted.env; do
+      [ -s "$ENVDIR/$f" ] || die env "$ENVDIR/$f missing: run python3 docs/migration/spark/production_env.py $ENVDIR as the owner first"
+      install -o root -g root -m 0600 "$ENVDIR/$f" "$ETC/$f"
+    done
+  fi
+  PICK=$ETC/production.$([ $LIVE = 1 ] && echo live || echo muted).env
+  [ -s "$PICK" ] || die env "$PICK missing: pass --env-dir DIR"
+  install -o root -g root -m 0600 "$PICK" "$ENVF"
+  grep -q "^DATABASE_URL='sqlite:////var/lib/pricechat-api/" "$ENVF" || die env "$ENVF: DATABASE_URL is not the Spark's database"
+  row PASS env "$ENVF from $(basename "$PICK") (0600 root; $([ $LIVE = 1 ] && echo "LIVE: Railway's values" || echo "MUTED: no credential, no scheduler"))"
+  # the secrets store: the live one only at go; muted runs never see it
+  if [ $LIVE = 1 ] && [ "$MODE" = install ]; then
+    [ -s "$SECRETS" ] || die secrets "$SECRETS missing"
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(d,dict) and d.get("telegram_bot_token") else 1)' "$SECRETS" \
+      || die secrets "$SECRETS is not a secrets store with the bot token"
+    install -o $U -g $U -m 0600 "$SECRETS" "$DATA/secrets.json"
+    row PASS secrets "$DATA/secrets.json (0600 $U; $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$SECRETS") entries; names only in the log)"
+  elif [ $LIVE = 0 ] && [ -f "$DATA/secrets.json" ]; then
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("telegram_bot_token") else 1)' "$DATA/secrets.json" 2>/dev/null \
+      && { mv -f "$DATA/secrets.json" "$DATA/secrets.json.live-held"; row INFO secrets "live secrets set aside while muted"; } || true
+  fi
+else
+# standby: written here, never copied from Railway. The two generated values are kept across updates.
 KEY=""; HASH=""
 if [ -f $ENVF ]; then
   KEY="$(sed -n 's/^APP_ENCRYPTION_KEY=//p' $ENVF | head -1)"
@@ -370,12 +425,13 @@ EOF
 unset KEY HASH
 chown root:root "$NEW"; mv -f "$NEW" $ENVF
 row PASS env "$ENVF (0600 root; own encryption key, locked admin, no production credential)"
+fi
 
 # 3e. what the isolation check must find unreadable (root-written)
 python3 - "$PROBES" "$OWNER_HOME" "$VORTEX_REPO" "$ENVF" <<'PY'
 import json, sys
 out, home, vortex, envf = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-paths = [p for p in (home, vortex, "/root", "/etc/shadow", envf, "/var/lib/kiwi-worker", "/etc/kiwi-worker", "/var/lib/pricechat-worker",
+paths = [p for p in (home, vortex, "/root", "/etc/shadow", envf, "/etc/pricechat-api/production.live.env", "/etc/pricechat-api/production.muted.env", "/var/lib/kiwi-worker", "/etc/kiwi-worker", "/var/lib/pricechat-worker",
                      "/etc/pricechat-worker", "/var/lib/vortex", "/etc/vortex") if p]
 json.dump({"unreadable": paths}, open(out, "w"), indent=1)
 PY
@@ -397,8 +453,13 @@ fi
 HIDE=""
 [ -n "$VORTEX_REPO" ] && HIDE="-$VORTEX_REPO"
 [ -n "$OWNER_HOME" ] && HIDE="$HIDE -$OWNER_HOME"
-sed -e "s|@PORT@|$PORT|g" -e "s|@HIDE@|$HIDE|g" "$HERE/pricechat-api-standby.service" > $SYSD/$UNIT.service
-SANDBOX_CHECK="$(sed -n '/^# sandbox$/,/^UMask=/p' "$HERE/pricechat-api-standby.service" | grep -v '^#' | sed -e "s|@HIDE@|$HIDE|g")"
+TEMPLATE="$HERE/pricechat-api-standby.service"; FWMODE=apply
+if [ $PRODUCTION = 1 ]; then
+  TEMPLATE="$HERE/pricechat-api.service"; FWMODE=apply-production
+  systemctl disable --now pricechat-api-standby.service >/dev/null 2>&1 || true   # one database, one service
+fi
+sed -e "s|@PORT@|$PORT|g" -e "s|@HIDE@|$HIDE|g" "$TEMPLATE" > $SYSD/$UNIT.service
+SANDBOX_CHECK="$(sed -n '/^# sandbox$/,/^UMask=/p' "$TEMPLATE" | grep -v '^#' | sed -e "s|@HIDE@|$HIDE|g")"
 cat > $SYSD/pricechat-api-firewall.service <<EOF
 [Unit]
 Description=Price Chat API standby egress firewall (uid $U: replies only, no new outbound connection)
@@ -407,7 +468,7 @@ After=network-pre.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=$OPT/pricechat-api-firewall.sh apply
+ExecStart=$OPT/pricechat-api-firewall.sh $FWMODE
 ExecStop=$OPT/pricechat-api-firewall.sh remove
 [Install]
 WantedBy=multi-user.target
@@ -425,11 +486,11 @@ Group=$U
 WorkingDirectory=$STATE
 EnvironmentFile=$ENVF
 Environment=HOME=$STATE PCA_PROBES=$PROBES
-ExecStart=$OPT/venv/bin/python $OPT/standby_check.py --quiet --json $STATE/check.json
+ExecStart=$OPT/venv/bin/python $OPT/standby_check.py $CHECKFLAGS --quiet --json $STATE/check.json
 $SANDBOX_CHECK
 EOF
 systemctl daemon-reload
-systemctl enable --now pricechat-api-firewall.service >/dev/null 2>&1 || die firewall "pricechat-api-firewall.service failed: journalctl -u pricechat-api-firewall"
+systemctl enable pricechat-api-firewall.service >/dev/null 2>&1; systemctl restart pricechat-api-firewall.service >/dev/null 2>&1 || die firewall "pricechat-api-firewall.service failed: journalctl -u pricechat-api-firewall"
 row PASS units "$UNIT, pricechat-api-check, pricechat-api-firewall (pricechat.slice)"
 
 # ================================================================ 3g. restore the database copy (only with --db)

@@ -81,6 +81,29 @@ def check_env(env: dict[str, str]) -> None:
         rec("FAIL", "env:scheduler", "SCHEDULER_ENABLED is not false")
 
 
+def check_production_env(env: dict[str, str]) -> None:
+    """The live service on the Spark (2026-12-29, owner: "move it all"): not a standby, the database under /var/lib/pricechat-api,
+    and while MUTED (before the owner's go) no credential and no scheduler: nothing can post, poll or charge."""
+    if env.get("STANDBY_REPLICA", "").strip().lower() in ("1", "true", "yes", "on"):
+        rec("FAIL", "env:not_standby", "STANDBY_REPLICA is set in the production environment")
+    else:
+        rec("PASS", "env:not_standby", "production")
+    db = env.get("DATABASE_URL", "")
+    rec("PASS" if db.startswith("sqlite:////var/lib/pricechat-api/") else "FAIL", "env:database",
+        "the database under /var/lib/pricechat-api" if db.startswith("sqlite:////var/lib/pricechat-api/") else "DATABASE_URL is not under /var/lib/pricechat-api")
+    railway = sorted(k for k in env if k.startswith("RAILWAY_"))
+    rec("FAIL" if railway else "PASS", "env:no_railway_names", ("Railway-only names: " + ", ".join(railway)) if railway else "none")
+    muted = env.get("PRICECHAT_MUTED", "").strip().lower() in ("1", "true", "yes", "on")
+    if muted:
+        bad = sorted(k for k, v in env.items() if v.strip() and (
+            k in FORBIDDEN_EXACT or k.startswith(FORBIDDEN_PREFIXES) or (SECRETISH.search(k) and k not in ALLOWED_SECRETISH)))
+        rec("FAIL" if bad else "PASS", "env:muted_no_credentials", ("set while muted: " + ", ".join(bad)) if bad else "no credential while muted")
+        off = env.get("SCHEDULER_ENABLED", "").strip().lower() in ("0", "false", "no", "off")
+        rec("PASS" if off else "FAIL", "env:muted_scheduler", "SCHEDULER_ENABLED=false" if off else "the scheduler is on while muted")
+    else:
+        rec("INFO", "env:live", "LIVE: credentials and scheduler as on Railway")
+
+
 def _connect(host: str, port: int, timeout: float = 2.0) -> bool:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -108,6 +131,18 @@ def check_network() -> None:
         if _connect(h, 80, 1.0) or _connect(h, 443, 1.0):
             lan.append(h)
     rec("FAIL" if lan else "PASS", "net:no_lan", ("LAN reachable: " + ", ".join(lan)) if lan else "LAN unreachable")
+
+
+def check_production_network() -> None:
+    """The live service needs the internet; everything private stays shut."""
+    opened = [f"{h}:{p}" for h, p in (("1.1.1.1", 443), ("api.telegram.org", 443)) if _connect(h, p, 4.0)]
+    rec("PASS" if opened else "FAIL", "net:internet", ("reachable: " + ", ".join(opened)) if opened else "no internet: the live service can't work")
+    opened = [str(p) for p in LOOPBACK_PORTS if _connect("127.0.0.1", p, 1.0)]
+    rec("FAIL" if opened else "PASS", "net:no_loopback_services",
+        ("open loopback ports: " + ", ".join(opened)) if opened else "Ollama, the owner's UI and other loopback ports blocked")
+    lan = [h for h in ("192.168.1.1", "192.168.0.1", "10.0.0.1", "172.17.0.1", "172.18.0.1", "100.100.100.100")
+           if _connect(h, 80, 1.0) or _connect(h, 443, 1.0)]
+    rec("FAIL" if lan else "PASS", "net:no_lan", ("reachable: " + ", ".join(lan)) if lan else "LAN, Docker and Tailscale unreachable")
 
 
 def _readable(path: str) -> bool:
@@ -176,14 +211,30 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--env", action="store_true", help="environment only (ExecStartPre)")
     ap.add_argument("--network-only", action="store_true")
+    ap.add_argument("--production", action="store_true", help="the live service's checks (internet allowed, private networks shut)")
     ap.add_argument("--json")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
 
-    if a.env:
+    if a.production and a.env:
+        check_production_env(dict(os.environ))
+    elif a.production and a.network_only:
+        check_production_network()
+    elif a.env:
         check_env(dict(os.environ))
     elif a.network_only:
         check_network()
+    elif a.production:
+        try:
+            with open(PROBES_FILE, encoding="utf-8") as f:
+                probes = json.load(f)
+        except (OSError, ValueError):
+            probes = {}
+            rec("FAIL", "probes", f"{PROBES_FILE} missing or unreadable (the installer writes it)")
+        check_production_env(dict(os.environ))
+        check_identity()
+        check_files(probes)
+        check_production_network()
     else:
         try:
             with open(PROBES_FILE, encoding="utf-8") as f:
@@ -207,7 +258,7 @@ def main(argv: list[str]) -> int:
     if not a.quiet or failed:
         for s, n, d in RESULTS:
             print(f"  {s:5} {n:28} {d}")
-    print("STANDBY CHECK: " + ("PASS" if not failed else f"FAIL ({len(failed)})"))
+    print(("PRODUCTION CHECK: " if a.production else "STANDBY CHECK: ") + ("PASS" if not failed else f"FAIL ({len(failed)})"))
     return 0 if not failed else 1
 
 
