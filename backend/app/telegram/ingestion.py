@@ -99,6 +99,7 @@ class TelegramIngestor:
         self._captcha_joins: list[tuple[int, int, str, int | None]] = []  # group captcha: people who just joined the community
         self._pin_lines: list[tuple[int, int, str, int]] = []  # Predictions: "bot pinned a message" lines (chat, line id, @name, pinned id)
         self._moderation: list[tuple] = []  # group rules (app/telegram/moderation.py): admin commands and messages with links
+        self._spam: list[tuple] = []  # spam guard (app/telegram/spamguard.py): (chat, user, message, text, links) from the GUMMY/BAKED groups
         self._commands: list[tuple[int, int, str, bool, int | None]] = []  # Trading OS: (chat, user, "/cmd args", in a group?, message id)
         self._followups: list[tuple[int, int, str, int, int]] = []  # Vortex trade checks: (chat, user, text, message id, replied-to id)
         self._kiwi_inputs: list[tuple[int, int, str, object]] = []  # Kiwi AI services: (private chat, user, text, document), never stored
@@ -173,6 +174,7 @@ class TelegramIngestor:
             await self._captcha()  # group captcha first: a new member is muted before anything else happens
             await self._delete_secrets()
             await self._moderate()
+            await self._spamguard()
             await self._send_confirmations()
             await self._crew_starts()
             await self._link_owner()
@@ -317,6 +319,13 @@ class TelegramIngestor:
         if self._member_sign_in(parsed):
             report.ignored_other += 1  # a website sign-in; never stored as a message
             return
+        if (isinstance(parsed, ParsedMessage) and parsed.author_id and not parsed.author_is_bot and not parsed.as_group
+                and not parsed.channel_post and not parsed.automatic_forward and parsed.chat.chat_id not in sources):
+            from app.config.settings import get_settings
+            from app.telegram import spamguard
+
+            if spamguard.guarded(get_settings(), parsed.chat):  # checked after the commit; nothing from these groups is stored
+                self._spam.append((parsed.chat.chat_id, parsed.author_id, parsed.message_id, parsed.text or "", tuple(parsed.link_urls)))
         # rule 5 (links, hidden text links included) and banned words, on EVERY group message: commands and edits too (QA 12-08:
         # "/airdrop claim at <link>", or "/gm" edited into a link, used to skip the check). A command in such a message is held and
         # runs only if its author turns out to be exempt (a group admin, checked after the commit); otherwise it's deleted unanswered.
@@ -597,6 +606,22 @@ class TelegramIngestor:
                 self.db.rollback()
                 logger.warning("Group rule action not done (%s)", type(exc).__name__)
 
+    async def _spamguard(self) -> None:
+        """The GUMMY/BAKED groups' spam guard (app/telegram/spamguard.py). Never raises."""
+        pending, self._spam = self._spam, []
+        if not pending:
+            return
+        from app.config.settings import get_settings
+        from app.telegram import spamguard
+
+        try:
+            res = await spamguard.run(self.db, self.client, get_settings(), pending)
+            if res.get("deleted") or res.get("shadow"):
+                logger.info("spam guard: %s", res)
+        except Exception as exc:  # noqa: BLE001 - the guard never stops the sync
+            self.db.rollback()
+            logger.warning("spam guard not done (%s)", type(exc).__name__)
+
     async def _send_confirmations(self) -> None:
         """Ask "Sign in to Price Chat on <device>?" for each valid Start press just seen, with [Yes] / [No] buttons. Pressing
         Start alone never signs anyone in: a link someone else created must not take over (or link) an account by one tap."""
@@ -663,6 +688,10 @@ class TelegramIngestor:
         key="gummy_life": the same for GUMMY's own group, where his menu (/gummy, /league, /help, /rules) must answer too."""
         from app.models.exchange import ExSetting
 
+        from app.config.settings import get_settings
+
+        if get_settings().games_removed:  # owner 2026-12-29: the games are removed, their menus with them
+            return False
         row = self.db.get(ExSetting, key)
         return row is not None and ((row.value or {}).get("msg") or {}).get("chat") == getattr(chat, "chat_id", None)
 

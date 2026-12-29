@@ -1606,6 +1606,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              120, gummy_payouts, initial_delay_seconds=150, timeout_seconds=110))
     for spec in specs:
         spec.describe = JOB_SUMMARIES.get(spec.name)
+    if s.games_removed:  # owner 2026-12-29: the GUMMY/BAKED games are removed; their market samplers and trade posts with them
+        specs = [j for j in specs if not j.name.startswith(("earn.gummy", "earn.baked", "community.gummy"))]
     return specs
 
 

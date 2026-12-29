@@ -385,6 +385,8 @@ def create_app(
         telegram, telegram_account, community, opportunities, jobs, x, social, growth, analytics, youtube, website,
         members, members_admin, admin, brand_manager, newsdesk, newsdesk_worker, intel, intel_worker, investigations, originals, trending, terminal, desktop, short_market, invites, invite_manager, system, tradingbot, tradingos, trading, kiwibrain, arbitrage, burner, workers, rewards, home, seo, vpn, kiwi_services, kiwi_worker, vortex, committee, webhooks, kalshi, predictions, reconnect, earn_gummy, gummy_welcome, gummy_brain, tg_ads, finance, pulse, growth_center, datasources, partners,
     ):
+        if app_settings.games_removed and module in (earn_gummy, gummy_welcome, gummy_brain):
+            continue  # owner 2026-12-29: the GUMMY/BAKED games are removed, their pages' API with them
         app.include_router(module.router, prefix="/api")
 
     from app.observability import ErrorWindow, RequestObserver
