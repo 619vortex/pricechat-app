@@ -7,12 +7,35 @@
 # Every NEW outbound connection is REJECTED: the internet, DNS, the LAN, Ollama, the owner's Vortex UI, every other loopback port.
 # Nothing inbound is opened (the API binds 127.0.0.1 only).
 #
-#   pricechat-api-firewall.sh apply | remove | status
+#   pricechat-api-firewall.sh apply | apply-production | remove | status
 set -euo pipefail
 USER_NAME=pricechat-api
 CHAIN=PRICECHAT_API_OUT
 
 uid() { id -u "$USER_NAME"; }
+
+# Production (2026-12-29, owner: "move it all"): the API IS the live service, so it needs the internet (Telegram, X, the data sources,
+# the bucket, payments). It still may not reach the LAN, Tailscale, Docker or any other loopback service (Ollama, the owner's Vortex,
+# the workers); DNS only through the local resolver. Replies to cloudflared's requests on 127.0.0.1 stay allowed (ESTABLISHED).
+V4_PRIVATE="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 0.0.0.0/8"
+V6_PRIVATE="fc00::/7 fe80::/10 ff00::/8"
+
+apply_production_one() { # apply_production_one iptables|ip6tables
+  local t="$1" U; U=$(uid)
+  command -v "$t" >/dev/null || return 0
+  "$t" -N "$CHAIN" 2>/dev/null || "$t" -F "$CHAIN"
+  "$t" -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  if [ "$t" = iptables ]; then
+    for p in udp tcp; do "$t" -A "$CHAIN" -d 127.0.0.53/32 -p $p --dport 53 -j ACCEPT; done
+    "$t" -A "$CHAIN" -d 127.0.0.0/8 -j REJECT
+    for n in $V4_PRIVATE; do "$t" -A "$CHAIN" -d "$n" -j REJECT; done
+  else
+    "$t" -A "$CHAIN" -d ::1/128 -j REJECT
+    for n in $V6_PRIVATE; do "$t" -A "$CHAIN" -d "$n" -j REJECT; done
+  fi
+  "$t" -A "$CHAIN" -j ACCEPT
+  "$t" -C OUTPUT -m owner --uid-owner "$U" -j "$CHAIN" 2>/dev/null || "$t" -I OUTPUT 1 -m owner --uid-owner "$U" -j "$CHAIN"
+}
 
 apply_one() { # apply_one iptables|ip6tables
   local t="$1" U; U=$(uid)
@@ -45,7 +68,8 @@ status() {
 
 case "${1:-}" in
   apply) apply_one iptables; apply_one ip6tables; status ;;
+  apply-production) apply_production_one iptables; apply_production_one ip6tables; status ;;
   remove) remove ;;
   status) status ;;
-  *) echo "usage: $0 apply|remove|status" >&2; exit 2 ;;
+  *) echo "usage: $0 apply|apply-production|remove|status" >&2; exit 2 ;;
 esac
