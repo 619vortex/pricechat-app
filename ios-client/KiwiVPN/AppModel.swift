@@ -253,7 +253,7 @@ final class AppModel: ObservableObject {
         selected = nil
         clearSignedInState()
         error = nil
-        notice = "Your Price Chat account has been deleted, and Kiwi VPN has been removed from this iPhone."
+        notice = "Your Price Chat account has been deleted, and Vortex VPN has been removed from this iPhone."
         return nil
     }
 }

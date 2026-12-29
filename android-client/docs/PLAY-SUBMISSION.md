@@ -1,4 +1,4 @@
-# Google Play submission pack for Kiwi VPN 0.2.0
+# Google Play submission pack for Vortex VPN 0.2.0
 
 **Docs only. Nothing has been submitted, uploaded or published.** Answers are derived from the code on `feat/kiwi-android-selective` (Android app and `backend/`) on 2026-11-20. Google's forms and policies change: re-read each linked page on the day you submit. `GOOGLE-PLAY.md` has the earlier readiness notes and sources.
 
@@ -20,21 +20,21 @@ Nothing below can be submitted until this exists. **Owner action.**
 | Question | Answer |
 |---|---|
 | Does the app use VpnService? | Yes |
-| Is VPN the app's core functionality? | Yes. Kiwi VPN is a VPN client and nothing else: it connects the phone, or the apps the person chooses, to Price Chat's own WireGuard servers |
+| Is VPN the app's core functionality? | Yes. Vortex VPN is a VPN client and nothing else: it connects the phone, or the apps the person chooses, to Price Chat's own WireGuard servers |
 | Is traffic encrypted to the VPN endpoint? | Yes: WireGuard (Curve25519, ChaCha20-Poly1305), via the official `com.wireguard.android:tunnel` library |
 | Does the app collect personal or sensitive data through the VPN? | No. The app doesn't inspect, log or modify traffic. It never reads which sites or apps are used. |
 | Does the app manipulate ads or redirect traffic for monetization? | **Must be checked first.** The app doesn't. But a server's resolver may have an `adblock` option (`vpn_servers.adblock`). If any server blocks ads, Google's rule ("manipulation of ads that can impact monetization") is a rejection risk. **Recommendation: turn adblock off on every server the Play build can reach, or don't submit.** Owner decision |
 | Per-app VPN | "Only apps I choose" uses Android's `addAllowedApplication`; "All apps except" uses `addDisallowedApplication`. The list is chosen by the user, stored only on the phone, never sent anywhere |
 
-**Store listing must say** it's a VPN, and must describe VpnService use, e.g.: *"Kiwi VPN uses Android's VpnService to create an encrypted WireGuard tunnel to Kiwi VPN servers. You choose whether all apps or only the apps you pick (for example WhatsApp, Telegram or Signal) use the tunnel."*
+**Store listing must say** it's a VPN, and must describe VpnService use, e.g.: *"Vortex VPN uses Android's VpnService to create an encrypted WireGuard tunnel to Vortex VPN servers. You choose whether all apps or only the apps you pick (for example WhatsApp, Telegram or Signal) use the tunnel."*
 
 ### Demo video (90 seconds or less, unlisted YouTube link)
 Record on a real phone, screen recording plus voice-over or captions:
-1. (0-10 s) Open Kiwi VPN, press Sign in, finish in the browser (blur the email).
-2. (10-25 s) "Choose what uses Kiwi VPN": show the two choices, pick **Only apps I choose**, show the Telegram quick pick with its icon, search "what", switch WhatsApp on. Show Save disabled with nothing chosen, then save.
+1. (0-10 s) Open Vortex VPN, press Sign in, finish in the browser (blur the email).
+2. (10-25 s) "Choose what uses Vortex VPN": show the two choices, pick **Only apps I choose**, show the Telegram quick pick with its icon, search "what", switch WhatsApp on. Show Save disabled with nothing chosen, then save.
 3. (25-35 s) Press Connect, show Android's VPN consent dialog, accept.
-4. (35-50 s) Home: connected to Germany, "only 2 selected". Pull down the notification: the key icon and Kiwi's notification.
-5. (50-65 s) Chrome (not selected) on an IP check site: your own address. Then Kiwi Home/Diagnostics: the server's exit address.
+4. (35-50 s) Home: connected to Germany, "only 2 selected". Pull down the notification: the key icon and Vortex VPN's notification.
+5. (50-65 s) Chrome (not selected) on an IP check site: your own address. Then Vortex VPN Home/Diagnostics: the server's exit address.
 6. (65-80 s) Settings > App-Based VPN: the same choice, switch to All Apps, save, it reconnects.
 7. (80-90 s) Disconnect. The key icon disappears.
 
@@ -43,7 +43,7 @@ Record on a real phone, screen recording plus voice-over or captions:
 |---|---|
 | Permission | `FOREGROUND_SERVICE_SYSTEM_EXEMPTED` (type `systemExempted`) |
 | Feature | The VPN connection's persistent notification and keeping the tunnel's process alive with the screen off |
-| Justification | Android's foreground service documentation lists **VPN apps** (apps whose VPN service is the user's active VPN, configured through Settings > VPN) among those allowed to use `systemExempted`. Kiwi VPN starts this service only while its VpnService is running with the user's VPN consent, and stops it when the VPN disconnects. It's user-initiated (Connect) and user-visible (ongoing notification with a Disconnect button). |
+| Justification | Android's foreground service documentation lists **VPN apps** (apps whose VPN service is the user's active VPN, configured through Settings > VPN) among those allowed to use `systemExempted`. Vortex VPN starts this service only while its VpnService is running with the user's VPN consent, and stops it when the VPN disconnects. It's user-initiated (Connect) and user-visible (ongoing notification with a Disconnect button). |
 | Video | Use the demo video, steps 3 and 4 |
 | Evidence so far | Android 16 emulator: the event log shows the service started with type 1024 (systemExempted) and was allowed (`test-evidence/2026-11-20/`). **Not yet seen on a real phone.** |
 
@@ -70,8 +70,8 @@ From what the app and backend really do. "Collected" means sent off the phone to
 - Independent security review: No.
 
 ## 5. Account deletion
-- **In-app path:** Settings > Account > **Delete account** (also Account tab > Delete account). Lists what's deleted and kept, asks for the username typed exactly, calls `DELETE /api/members/me`, and on success erases everything Kiwi VPN stored on the phone and returns to sign-in. Unit-tested with a fake API and the real HTTP client; a backend test proves an app session can delete the account and that its VPN account and devices cascade.
-- **Web URL for the Play form: `https://pricechat.live/vpn/delete-account`** (built 2026-11-20 on `feat/kiwi-mobile`, **not deployed**; the app's `ACCOUNT_DELETION_WEB_URL` now points there). It's a public page titled "Delete your Kiwi VPN account" that names the app and Price Chat. It gives the Android and iPhone in-app paths, and lists what's deleted and kept, the same lists as the app's screen. It deletes in place once signed in (the same `DELETE /api/members/me` with the typed username), and has a request path for people who can't sign in (contact page, ownership checked, answer within one month). Tests: `frontend/src/website/vpnDelete.test.tsx`.
+- **In-app path:** Settings > Account > **Delete account** (also Account tab > Delete account). Lists what's deleted and kept, asks for the username typed exactly, calls `DELETE /api/members/me`, and on success erases everything Vortex VPN stored on the phone and returns to sign-in. Unit-tested with a fake API and the real HTTP client; a backend test proves an app session can delete the account and that its VPN account and devices cascade.
+- **Web URL for the Play form: `https://pricechat.live/vpn/delete-account`** (built 2026-11-20 on `feat/kiwi-mobile`, **not deployed**; the app's `ACCOUNT_DELETION_WEB_URL` now points there). It's a public page titled "Delete your Vortex VPN account" that names the app and Price Chat. It gives the Android and iPhone in-app paths, and lists what's deleted and kept, the same lists as the app's screen. It deletes in place once signed in (the same `DELETE /api/members/me` with the typed username), and has a request path for people who can't sign in (contact page, ownership checked, answer within one month). Tests: `frontend/src/website/vpnDelete.test.tsx`.
 - **What's deleted** (from `backend/app/members/service.py` `delete_member` and the database's `ON DELETE CASCADE`): the member, sign-in identities, sessions, XP history, badges, missions, referral code; the VPN account (plan, trial, time), all VPN devices (servers drop their peers at the next sync), browser-extension logins, support reports. **Kept:** salted one-way hashes that a trial or one-time reward was used (`vpn_trial_claims`, `xp_claims`), payment records with the account link set to null, an audit line with no identity.
 
 ## 6. Privacy policy: what pricechat.live/vpn/privacy must add or confirm

@@ -8,7 +8,7 @@ private let log = Logger(subsystem: "live.pricechat.kiwivpn.tunnel", category: "
 
 enum TunnelStartError: String, Error, LocalizedError {
     case noProfile = "The saved VPN configuration can't be read."
-    case noKey = "This device's key isn't available. Open Kiwi VPN and connect again."
+    case noKey = "This device's key isn't available. Open Vortex VPN and connect again."
     case badProfile = "The saved connection details can't be used."
     case startFailed = "WireGuard couldn't start."
     var errorDescription: String? { rawValue }

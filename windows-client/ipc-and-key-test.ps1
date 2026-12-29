@@ -21,7 +21,7 @@ function Connected { (Run $Svc "status").Text -match "state: Connected" }
 if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw "Run this in a normal PowerShell, not as administrator." }
 foreach ($need in $Fake, $Svc) { if (-not (Test-Path $need)) { throw "Missing $need. Run build-app-in-vm.ps1 first." } }
 
-Write-Host "Open Kiwi VPN from the Start menu, sign in, choose a country and press Connect. Waiting up to 5 minutes for Connected..." -ForegroundColor Yellow
+Write-Host "Open Vortex VPN from the Start menu, sign in, choose a country and press Connect. Waiting up to 5 minutes for Connected..." -ForegroundColor Yellow
 $until = (Get-Date).AddMinutes(5)
 while (-not (Connected) -and (Get-Date) -lt $until) { Start-Sleep 2 }
 if (-not (Connected)) { throw "It never reported Connected." }
@@ -34,7 +34,7 @@ Check "another program can't disconnect it" ($r.Code -eq 0 -and $r.Text -match "
 $r = Run $Fake "connect"
 Check "another program can't point it at another server" ($r.Code -eq 0 -and $r.Text -match "REFUSED") $r.Text
 $r = Run $Svc "disconnect"
-Check "the service's own command-line tool can't either, without administrator rights" ($r.Code -ne 0 -and $r.Text -match "Only the Kiwi VPN app") $r.Text
+Check "the service's own command-line tool can't either, without administrator rights" ($r.Code -ne 0 -and $r.Text -match "Only the Vortex VPN app") $r.Text
 
 $spoofDir = Join-Path $env:TEMP "kiwi-spoof"
 New-Item -ItemType Directory -Force $spoofDir | Out-Null

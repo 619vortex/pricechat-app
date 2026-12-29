@@ -186,7 +186,7 @@ export function EmailLogin({ purpose = "login", onDone, autoFocus = true }: { pu
         <form className="lg-form" onSubmit={(e) => { e.preventDefault(); if (!busy && nameNote?.ok) void saveName(); }}>
           {info && <p className="lg-info">{info}</p>}
           <label className="lg-label" htmlFor="lg-username">Username</label>
-          <input id="lg-username" className="lg-input" autoComplete="username" autoFocus maxLength={20} placeholder="e.g. KiwiCollector"
+          <input id="lg-username" className="lg-input" autoComplete="username" autoFocus maxLength={20} placeholder="e.g. CardCollector"
                  value={username} onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))} disabled={busy} />
           <p className={`lg-hint${nameNote ? (nameNote.ok ? " is-ok" : " is-bad") : ""}`}>{nameNote?.text ?? "3-20 letters, numbers or underscores. Public on the leaderboard."}</p>
           <button className="site-button lg-submit" type="submit" disabled={busy || !nameNote?.ok}>{busy ? "Saving…" : "Start earning XP"}</button>
@@ -252,7 +252,7 @@ export function LoginPanel({ available, onDone }: {
     <div className="lg-panel">
       <img className="lg-kiwi" src="/brand/kiwi.webp" alt="" width={56} height={56} />
       <h2 className="lg-title" id="lg-title">Welcome to Price Chat</h2>
-      <p className="lg-sub">Free to join. Earn XP for watching, reading and chatting, and rank up your Kiwi to unlock rewards.</p>
+      <p className="lg-sub">Free to join. Earn XP for watching, reading and chatting, and rank up to unlock rewards.</p>
       <SocialSignIn onTelegramDone={telegramDone} />
       <WalletSignIn />
       {available && <><p className="lg-or"><span>or with your email</span></p><EmailLogin onDone={onDone} autoFocus={false} /></>}

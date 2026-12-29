@@ -1,0 +1,107 @@
+{
+ "replayed_hours": 72,
+ "ticks": 145,
+ "reports": 471,
+ "wall_seconds": 48.8,
+ "pass_seconds": {
+  "median": 0.285,
+  "p95": 0.738,
+  "max": 0.916
+ },
+ "slowest_steps": [
+  [
+   "contradictions",
+   0.09,
+   0.612
+  ],
+  [
+   "ingest",
+   0.023,
+   0.46
+  ],
+  [
+   "thread",
+   0.04,
+   0.425
+  ],
+  [
+   "graph",
+   0.004,
+   0.165
+  ],
+  [
+   "narratives",
+   0.041,
+   0.123
+  ],
+  [
+   "early",
+   0.012,
+   0.094
+  ],
+  [
+   "briefing",
+   0.0,
+   0.038
+  ],
+  [
+   "catalysts",
+   0.006,
+   0.016
+  ]
+ ],
+ "rows": {
+  "rd_items": 342,
+  "rd_entities": 46,
+  "rd_mentions": 704,
+  "rd_threads": 97,
+  "rd_narratives": 14,
+  "rd_contradictions": 18,
+  "rd_claims": 0,
+  "rd_early": 9,
+  "rd_viral": 0,
+  "rd_edges": 77,
+  "rd_catalysts": 0
+ },
+ "bytes": {
+  "rd_items": 127128,
+  "rd_entities": 6152,
+  "rd_mentions": 23300,
+  "rd_threads": 25992,
+  "rd_narratives": 47222,
+  "rd_contradictions": 7864,
+  "rd_claims": 0,
+  "rd_early": 21518,
+  "rd_viral": 0,
+  "rd_edges": 72626,
+  "rd_catalysts": 0
+ },
+ "rows_per_day": {
+  "rd_items": 114.0,
+  "rd_entities": 15.3,
+  "rd_mentions": 234.7,
+  "rd_threads": 32.3,
+  "rd_narratives": 4.7,
+  "rd_contradictions": 6.0,
+  "rd_claims": 0.0,
+  "rd_early": 3.0,
+  "rd_viral": 0.0,
+  "rd_edges": 25.7,
+  "rd_catalysts": 0.0
+ },
+ "bytes_per_day": {
+  "rd_items": 42376,
+  "rd_entities": 2050,
+  "rd_mentions": 7766,
+  "rd_threads": 8664,
+  "rd_narratives": 15740,
+  "rd_contradictions": 2621,
+  "rd_claims": 0,
+  "rd_early": 7172,
+  "rd_viral": 0,
+  "rd_edges": 24208,
+  "rd_catalysts": 0
+ },
+ "db_file_bytes": 4292608,
+ "peak_python_memory_mb": 37.5
+}

@@ -50,9 +50,9 @@ fun readCallback(requestLine: String, state: String): String? {
 }
 
 private const val BACK = "kiwivpn://signed-in"
-private val PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Kiwi VPN</title>
+private val PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Vortex VPN</title>
 <body style="background:#070b09;color:#f6f8f4;font:18px system-ui;display:grid;place-items:center;height:90vh;text-align:center">
-<div><p>You're signed in.</p><p><a href="$BACK" style="color:#bef264">Return to Kiwi VPN</a></p></div><script>location.href="$BACK"</script>""".trimIndent()
+<div><p>You're signed in.</p><p><a href="$BACK" style="color:#bef264">Return to Vortex VPN</a></p></div><script>location.href="$BACK"</script>""".trimIndent()
 
 /** Listens on the loopback address only, on a port Android picks. Other requests are refused and the wait goes on. */
 class LoopbackListener : AutoCloseable {

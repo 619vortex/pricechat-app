@@ -1,4 +1,4 @@
-# OWNER-RUN. Physical-phone test kit for Kiwi VPN's App-Based VPN ("Only apps I choose"). Needs a phone on USB with USB debugging on, and nothing else attached.
+# OWNER-RUN. Physical-phone test kit for Vortex VPN's App-Based VPN ("Only apps I choose"). Needs a phone on USB with USB debugging on, and nothing else attached.
 #   powershell -ExecutionPolicy Bypass -File android-client\tools\phone-test.ps1 -Apk C:\AI\pc-wt\kiwi-release\android\0.2.0\KiwiVPN-0.2.0-<commit>.apk
 # It installs the APK (unless -SkipInstall), records the phone, then walks you through: sign in, choose Telegram only (or -Selected <package>), connect. At each step it gathers evidence by itself and
 # writes a report to android-client\test-evidence\phone-<date>-<model>\REPORT.md. It never signs in, never talks to Price Chat, and never changes the phone's settings except airplane mode and
@@ -97,7 +97,7 @@ function Shell-Path([string]$Label) {
 }
 
 # --- 1. phone and install ---------------------------------------------------------------------------------------------
-Note "# Kiwi VPN phone test, $Stamp"
+Note "# Vortex VPN phone test, $Stamp"
 Note ""
 Note "**Run by the owner on a physical phone.** Raw files are beside this report."
 Note ""
@@ -121,13 +121,13 @@ Flush
 
 # --- 2. sign in, choose, connect ------------------------------------------------------------------------------------
 Note ""; Note "## Only apps I choose"
-Ask "On the phone: open Kiwi VPN, sign in. On 'Choose what uses Kiwi VPN' pick 'Only apps I choose', leave ONLY $Selected switched on (switch off the other suggestions), save. Then connect to any country and wait for Protected."
+Ask "On the phone: open Vortex VPN, sign in. On 'Choose what uses Vortex VPN' pick 'Only apps I choose', leave ONLY $Selected switched on (switch off the other suggestions), save. Then connect to any country and wait for Protected."
 Load-Uids
 $line = Snapshot "connected"
 if ($line) {
   $r = @(Get-UidRanges $line)
   $ok = (Test-Covered $r $Selected) -and (Test-Covered $r $Package) -and -not (Test-Covered $r $Unselected)
-  Note "  - **Result:** $(if ($ok) { 'PASS: only the selected app and Kiwi are on the VPN' } else { 'CHECK: the routed list is not what was chosen' })"
+  Note "  - **Result:** $(if ($ok) { 'PASS: only the selected app and Vortex VPN are on the VPN' } else { 'CHECK: the routed list is not what was chosen' })"
 }
 Shell-Path "connected"
 Flush
@@ -140,20 +140,20 @@ $b1 = Get-TunBytes
 Ask "Now open $Selected (selected) and send a message with a photo, or scroll a busy channel for 20 seconds."
 $b2 = Get-TunBytes
 if ($null -ne $b0 -and $null -ne $b1 -and $null -ne $b2) {
-  Note "- Tunnel bytes while using the UNSELECTED app: $($b1 - $b0) (expect small: only Kiwi's own checks and keepalives)"
+  Note "- Tunnel bytes while using the UNSELECTED app: $($b1 - $b0) (expect small: only Vortex VPN's own checks and keepalives)"
   Note "- Tunnel bytes while using the SELECTED app: $($b2 - $b1) (expect clearly larger)"
 } else { Note "- tun0 counters weren't readable on this phone (some makers hide them). Use the ipleak.net check below." }
 if (-not $NoPrompts) {
   $ipOwn = Read-Host "What IP did ipleak.net show in $Unselected? (Enter to skip)"
-  $ipVpnApp = Read-Host "In Kiwi VPN, what exit address does Home or Diagnostics show? (Enter to skip)"
-  Note "- ipleak.net in the unselected app showed: ``$ipOwn``; Kiwi's exit address: ``$ipVpnApp``. They should differ."
+  $ipVpnApp = Read-Host "In Vortex VPN, what exit address does Home or Diagnostics show? (Enter to skip)"
+  Note "- ipleak.net in the unselected app showed: ``$ipOwn``; Vortex VPN's exit address: ``$ipVpnApp``. They should differ."
 }
 Save "netstats-after-traffic.txt" (Sh "dumpsys netstats detail" 90)
 Flush
 
 # --- 4. reconnects --------------------------------------------------------------------------------------------------
 Note ""; Note "## Reconnects"
-Ask "In Kiwi VPN press Disconnect, then Connect again straight away. Wait for Protected."
+Ask "In Vortex VPN press Disconnect, then Connect again straight away. Wait for Protected."
 Snapshot "after-reconnect" | Out-Null
 Note "- Airplane mode on for 30 s, then off (done by this script)."
 Note "  - airplane on: ``$(Sh 'cmd connectivity airplane-mode enable' 20)``"
@@ -163,7 +163,7 @@ $back = $null
 for ($i = 0; $i -lt 24; $i++) { Start-Sleep 5; $back = Get-VpnLine; if ($back -and (Sh "ping -c 1 -W 3 1.1.1.1" 15) -match " 1 received") { break } }
 Note "  - VPN network after airplane mode: $(if ($back) { "back after about $([int](($i + 1) * 5)) s" } else { 'NOT BACK within 2 minutes' })"
 Snapshot "after-airplane" | Out-Null
-Ask "Check Kiwi VPN: does it say Protected again (or Reconnecting, then Protected)? Note what it showed."
+Ask "Check Vortex VPN: does it say Protected again (or Reconnecting, then Protected)? Note what it showed."
 Flush
 
 # --- 5. DNS ---------------------------------------------------------------------------------------------------------
@@ -174,14 +174,14 @@ Flush
 
 # --- 6. Block connections without VPN ---------------------------------------------------------------------------
 Note ""; Note "## Always-on and Block connections without VPN"
-Ask "Phone Settings > Network > VPN > gear beside Kiwi VPN: turn on Always-on VPN and Block connections without VPN. Keep Only apps I choose with $Selected. Come back here."
+Ask "Phone Settings > Network > VPN > gear beside Vortex VPN: turn on Always-on VPN and Block connections without VPN. Keep Only apps I choose with $Selected. Come back here."
 Note "- always_on_vpn_app=``$((Sh 'settings get secure always_on_vpn_app').Trim())`` lockdown=``$((Sh 'settings get secure always_on_vpn_lockdown').Trim())``"
 Snapshot "lockdown-connected" | Out-Null
 Shell-Path "lockdown-connected"
 Note "  - Under lockdown, Google says apps outside the VPN lose their connection; on the emulator the unselected shell got no reply."
-Ask "Open $Unselected and try a page. Does it load? (Expected: no, it's cut off.) Then in Kiwi VPN press Disconnect, and try $Selected and ${Unselected}: both should have no internet."
+Ask "Open $Unselected and try a page. Does it load? (Expected: no, it's cut off.) Then in Vortex VPN press Disconnect, and try $Selected and ${Unselected}: both should have no internet."
 Shell-Path "lockdown-disconnected"
-Ask "Now turn Block connections without VPN and Always-on VPN OFF again in phone Settings, and reconnect Kiwi VPN if you want."
+Ask "Now turn Block connections without VPN and Always-on VPN OFF again in phone Settings, and reconnect Vortex VPN if you want."
 Note "- restored: always_on_vpn_app=``$((Sh 'settings get secure always_on_vpn_app').Trim())`` lockdown=``$((Sh 'settings get secure always_on_vpn_lockdown').Trim())``"
 Flush
 

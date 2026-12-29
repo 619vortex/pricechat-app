@@ -48,7 +48,7 @@ function Flag({ code }: { code: string }) {
   return <span className="flag" aria-hidden><img src={`/flags/${code.toLowerCase()}.svg`} alt="" onError={() => setBroken(true)} /></span>;
 }
 
-const PLAN: Record<string, string> = { trial: "Free trial", royal: "Royal Kiwi", paid: "Paid", tester: "Tester", granted: "Included", owner: "Owner", free: "Free while we test" };
+const PLAN: Record<string, string> = { trial: "Free trial", royal: "Royal", paid: "Paid", tester: "Tester", granted: "Included", owner: "Owner", free: "Free while we test" };
 
 function Toggle({ label, hint, on, off, onChange }: { label: string; hint?: string; on: boolean; off?: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -75,8 +75,8 @@ const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(
 function detail(phase: Phase, answer: Answer | null, slow: boolean): string {
   const age = answer?.status?.handshake_age_seconds ?? null;
   switch (phase) {
-    case "loading": return "Asking the Kiwi VPN service.";
-    case "no-service": return answer?.message ?? "The Kiwi VPN service isn't running.";
+    case "loading": return "Asking the Vortex VPN service.";
+    case "no-service": return answer?.message ?? "The Vortex VPN service isn't running.";
     case "off": return "Sites see your normal address.";
     case "connecting": return slow ? "The server hasn't answered yet. You can keep waiting or disconnect." : "Waiting for the server to answer.";
     case "on": return age === null ? "" : `The server answered ${age === 0 ? "just now" : `${age} s ago`}.`;
@@ -304,7 +304,7 @@ export function App() {
   else button = { label: phase === "failed" ? "Try again" : "Connect", run: () => void connect(picked) };
 
   const note = signedOut && !offline ? (action === "sign-in" ? "Finish signing in in your browser." : "Sign in to choose a country and connect.")
-    : locked && !account?.trial?.available ? account?.reason ?? "Your account doesn't include Kiwi VPN right now."
+    : locked && !account?.trial?.available ? account?.reason ?? "Your account doesn't include Vortex VPN right now."
     : view?.error ?? (account && !locked && !picked ? "No servers are available right now. Please try again soon." : null);
 
   if (tools) {
@@ -334,13 +334,13 @@ export function App() {
             <div className="toggles">
               <Toggle label="Launch when Windows starts" on={prefs.launch_at_startup} onChange={(v) => change({ launch_at_startup: v, auto_connect: v && prefs.auto_connect })} />
               <Toggle label="Connect when Windows starts" hint="Uses your last country." on={prefs.auto_connect} off={!prefs.launch_at_startup} onChange={(v) => change({ auto_connect: v })} />
-              <Toggle label="Keep running in the system tray" hint="Closing the window leaves Kiwi VPN in the tray." on={prefs.minimize_to_tray} onChange={(v) => change({ minimize_to_tray: v })} />
+              <Toggle label="Keep running in the system tray" hint="Closing the window leaves Vortex VPN in the tray." on={prefs.minimize_to_tray} onChange={(v) => change({ minimize_to_tray: v })} />
               <Toggle label="Notifications" hint="When you connect, or the connection drops." on={prefs.notifications} onChange={(v) => change({ notifications: v })} />
             </div>
           )}
           {prefs && <ConnectionSettings prefs={prefs} change={change} connected={tunnelUp} killSwitchReady={!!diag?.features?.includes("kill_switch")}
                                         strictReady={!!diag?.features?.includes("strict_kill_switch")} dotReady={!!diag?.features?.includes("dot_guard")} />}
-          {view?.signed_in && <button type="button" className="row" onClick={() => void logout()}>Sign out of Kiwi VPN</button>}
+          {view?.signed_in && <button type="button" className="row" onClick={() => void logout()}>Sign out of Vortex VPN</button>}
           <button type="button" className="row" onClick={() => void openSite("devices")}>My Devices on pricechat.live</button>
           <details className="advanced" onToggle={(e) => { if (e.currentTarget.open) void diagnostics().then(setDiag).catch(() => setDiag(null)); }}>
             <summary>Advanced</summary>
@@ -369,7 +369,7 @@ export function App() {
     <main className={`app is-${phase}`}>
       <header className="bar">
         <img src="/kiwi.webp" alt="" />
-        <span className="brand">Kiwi VPN</span>
+        <span className="brand">Vortex VPN</span>
         <span className="tag">Public beta</span>
         <button type="button" className="link" onClick={() => setTools(true)}>Tools</button>
         <button type="button" className="link" onClick={() => { setSettings(true); void diagnostics().then(setDiag).catch(() => setDiag(null)); }}>Settings</button>
@@ -383,10 +383,10 @@ export function App() {
         <h1 aria-live="polite">{HEADLINE[phase]}</h1>
         <p className="detail" role={phase === "failed" || phase === "no-service" ? "alert" : "status"}>{note && !tunnelUp && !offline ? note : detail(phase, answer, slow)}</p>
         {problem && <p className="problem" role="alert">{problem}</p>}
-        {guarding && live && <p className="guard is-on">{strictBlock ? "Strict kill switch on: nothing leaves outside the VPN, even if Kiwi VPN stops." : "Kill switch on: nothing leaves outside the VPN."}</p>}
+        {guarding && live && <p className="guard is-on">{strictBlock ? "Strict kill switch on: nothing leaves outside the VPN, even if Vortex VPN stops." : "Kill switch on: nothing leaves outside the VPN."}</p>}
         {guarding && !live && <p className="guard" role="status">{strictBlock ? "The strict kill switch is blocking all internet traffic until you connect or press Disconnect." : "The kill switch is blocking internet traffic until the VPN reconnects."}</p>}
         {guarding && !live && !tunnelUp && action === null && <button type="button" className="link" onClick={() => void disconnect()}>Disconnect and unblock</button>}
-        {switchedTo && tunnelUp && <p className="detail" role="status">The server stopped answering, so Kiwi VPN moved you to {switchedTo}.</p>}
+        {switchedTo && tunnelUp && <p className="detail" role="status">The server stopped answering, so Vortex VPN moved you to {switchedTo}.</p>}
         {unchanged && <p className="problem" role="alert">Your public IP is the same as before connecting, so traffic may not be leaving through the server.</p>}
         {locked && !closed && !account?.trial?.available && <button type="button" className="link" onClick={() => void openSite("plans")}>See plans</button>}
         {problem?.includes("My Devices") && <button type="button" className="link" onClick={() => void openSite("devices")}>Open My Devices</button>}

@@ -97,7 +97,7 @@ class TunnelService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, TunnelService::class.java).setAction(ACTION_DISCONNECT), PendingIntent.FLAG_IMMUTABLE)
         val builder = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_kiwi)
-            .setContentTitle("Kiwi VPN")
+            .setContentTitle("Vortex VPN")
             .setContentText(summary(app, state))
             .setContentIntent(open)
             .setOngoing(true)

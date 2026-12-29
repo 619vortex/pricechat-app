@@ -1,4 +1,4 @@
-# Kiwi VPN: store submission kit
+# Vortex VPN: store submission kit
 
 Everything to paste or upload. Packages are in `dist/` (not in git; `python vpn-extension/build.py` recreates them), images in `assets/`.
 
@@ -13,42 +13,42 @@ Checked against the code: `manifest.json`, `background.js`, `lib.js`, `popup.js`
 - [ ] https://pricechat.live/vpn/privacy has passed legal review, and its Draft banner has been removed.
 - [ ] Publisher name, support email and the owner's legal details are confirmed.
 - [ ] The Chrome store id is in `VPN_EXTENSION_ORIGINS` on the Railway `api` service. Until then the store version gets 403 when it asks for a login.
-- [ ] The owner has decided whether Kiwi VPN stays open to members during review.
+- [ ] The owner has decided whether Vortex VPN stays open to members during review.
 
 ## Chrome Web Store: Store listing tab
 
 **Name and summary:** come from the uploaded package and can't be edited in the dashboard without a new upload.
 
-Summary: Private browsing with Kiwi VPN, from Price Chat. One switch sends your browser's traffic through an encrypted connection.
+Summary: Private browsing with Vortex VPN, from Price Chat. One switch sends your browser's traffic through an encrypted connection.
 
 **Description (paste as is):**
 
-Kiwi VPN — Private Browsing, One Click Away
+Vortex VPN — Private Browsing, One Click Away
 
-Kiwi VPN by Price Chat sends your browser's traffic through an encrypted connection to a Kiwi VPN server, so websites see the server's address instead of yours. It works as an encrypted proxy for this browser. It doesn't create a device-wide VPN tunnel.
+Vortex VPN by Price Chat sends your browser's traffic through an encrypted connection to a Vortex VPN server, so websites see the server's address instead of yours. It works as an encrypted proxy for this browser. It doesn't create a device-wide VPN tunnel.
 
 Features:
 - One-click connection and disconnection.
-- Encrypted connection between this browser and the Kiwi VPN server.
+- Encrypted connection between this browser and the Vortex VPN server.
 - Clear connection status, including the address websites see.
-- Works with your Kiwi Passport, your Price Chat account.
+- Works with your Price Chat Passport, your Price Chat account.
 - Limits WebRTC while connected, so it can't reveal your real address outside the proxy.
 - If the connection is lost, browser traffic stops until it's back or you switch off.
-- If another extension takes over the browser's proxy or WebRTC setting, Kiwi VPN tells you and doesn't claim to protect you.
+- If another extension takes over the browser's proxy or WebRTC setting, Vortex VPN tells you and doesn't claim to protect you.
 - On public Wi-Fi, the network can't read browser traffic sent through this encrypted connection.
 
 How it works:
-1. Install the Kiwi VPN extension.
-2. Sign in to your Kiwi Passport on pricechat.live.
-3. Click the Kiwi VPN icon and choose a server.
+1. Install the Vortex VPN extension.
+2. Sign in to your Price Chat Passport on pricechat.live.
+3. Click the Vortex VPN icon and choose a server.
 4. Press the switch to connect. Press it again to go back to your normal connection.
 
-Kiwi VPN must be open to your account. Each account gets one free 30-day trial, started on the Kiwi VPN page. After that it's $9.99 for 30 days when paid plans are open, renewed by hand with no automatic billing, and free for members with Royal Kiwi rank or higher. Nothing can be bought inside the extension.
+Vortex VPN must be open to your account. Each account gets one free 30-day trial, started on the Vortex VPN page. After that it's $9.99 for 30 days when paid plans are open, renewed by hand with no automatic billing, and free for members with Royal Price Chat rank or higher. Nothing can be bought inside the extension.
 
 Important:
-- Kiwi VPN covers this browser only, not other apps. For a whole device, use the Kiwi VPN apps.
+- Vortex VPN covers this browser only, not other apps. For a whole device, use the Vortex VPN apps.
 - pricechat.live always uses your normal connection, so the extension can reach your account and explain a problem even when the VPN is down. Price Chat therefore sees your real IP address. Addresses on your own network don't go through it either.
-- Incognito (private) windows aren't covered unless you allow Kiwi VPN in incognito in the browser's extension settings.
+- Incognito (private) windows aren't covered unless you allow Vortex VPN in incognito in the browser's extension settings.
 - Your traffic passes through our server. Pages on plain http aren't encrypted beyond our server.
 - It doesn't guarantee complete anonymity, and it doesn't protect you from malware or from websites you sign in to.
 
@@ -70,7 +70,7 @@ Learn more: https://pricechat.live/vpn
 ## Chrome Web Store: Privacy tab
 
 **Single purpose:**
-Sends the browser's web traffic through an encrypted proxy on a Kiwi VPN server, switched on and off by the user.
+Sends the browser's web traffic through an encrypted proxy on a Vortex VPN server, switched on and off by the user.
 
 ### Permission justifications
 
@@ -81,7 +81,7 @@ Sends the browser's web traffic through an encrypted proxy on a Kiwi VPN server,
 | `webRequestAuthProvider` | Answers that password request with the login issued to this browser. Only the proxy's own challenge is answered, never a website's. |
 | `privacy` | Sets WebRTC to use only the proxy while connected, so it can't reveal the user's real address, and restores it on disconnect. |
 | `storage` | Keeps the on/off state and chosen server on the device, so the connection comes back after a browser restart. The proxy password is kept only in session storage (memory, cleared when the browser closes); after a restart a fresh login is requested with the user's Price Chat session. |
-| Host access `<all_urls>` | Chrome only passes the proxy's password request, and a refused login, to an extension for sites it has access to. The proxy carries every site, so the extension needs access to every site to sign in to it and to notice when the login is refused (otherwise it can't tell the user the connection stopped). It also reaches the Kiwi VPN account API on pricechat.live, and `http://check.kiwi-vpn.invalid/`, an address that exists only inside the proxy, to confirm traffic goes through it and show the exit IP. It doesn't read or change page content, and no content scripts run on any page. |
+| Host access `<all_urls>` | Chrome only passes the proxy's password request, and a refused login, to an extension for sites it has access to. The proxy carries every site, so the extension needs access to every site to sign in to it and to notice when the login is refused (otherwise it can't tell the user the connection stopped). It also reaches the Vortex VPN account API on pricechat.live, and `http://check.kiwi-vpn.invalid/`, an address that exists only inside the proxy, to confirm traffic goes through it and show the exit IP. It doesn't read or change page content, and no content scripts run on any page. |
 
 **Remote code:** No, I am not using remote code.
 
@@ -91,7 +91,7 @@ The owner certifies these, so read them against https://pricechat.live/vpn/priva
 
 | Dashboard category | Tick? | Why |
 |---|---|---|
-| Authentication information | Yes | Sends the Kiwi Passport session cookie to pricechat.live, and uses a proxy login (its password held in memory only). |
+| Authentication information | Yes | Sends the Price Chat Passport session cookie to pricechat.live, and uses a proxy login (its password held in memory only). |
 | Web history | Yes | The address of each site passes through the proxy in transit. The proxy code doesn't record it. |
 | Website content | Yes | Page traffic passes through the proxy in transit: encrypted for https, readable by the server for plain http. The proxy code doesn't store it. |
 | Location | Yes, if its definition includes IP address | The server necessarily sees the user's IP address to carry traffic, and system or firewall logs can record it. |
@@ -132,7 +132,7 @@ npx @railway/cli variables --project c2a48c3b-60de-4eec-80a3-1e7cf5ff3e26 --envi
 - **Logo:** `assets/logo-300x300.png`
 - **Screenshots (up to 6, 1280x800):** same four files
 - **Small / large promotional tiles:** `assets/promo-small-440x280.png`, `assets/promo-marquee-1400x560.png`
-- **Search terms (up to 7):** vpn, privacy, proxy, secure browsing, kiwi vpn
+- **Search terms (up to 7):** vpn, privacy, proxy, secure browsing, vortex vpn
 - **Notes for certification:** the reviewer steps above
 - Add the Edge id to `VPN_EXTENSION_ORIGINS` as well.
 

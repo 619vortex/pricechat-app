@@ -16,7 +16,7 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: 14) {
                 HStack {
-                    Text("KIWI VPN").font(.headline)
+                    Text("VORTEX VPN").font(.headline)
                     Spacer()
                     BetaChip()
                 }
@@ -87,7 +87,7 @@ struct HomeView: View {
             case .waitingForServer: return "Waiting for \(target.name) to answer"
             }
         case .disconnecting: return "Closing the tunnel"
-        case .disconnected(let notice): return notice ?? "Your traffic isn't going through Kiwi VPN."
+        case .disconnected(let notice): return notice ?? "Your traffic isn't going through Vortex VPN."
         case .failed(let message, _): return message
         }
     }

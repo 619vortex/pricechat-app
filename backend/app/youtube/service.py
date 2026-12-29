@@ -509,7 +509,7 @@ async def sync(db: Session, settings: Settings, rt: YouTubeRuntime) -> SyncRepor
     _set_caps(db, channel=ch, sync={"last_sync_at": now.isoformat(), **report.as_dict()})
     state.status, state.last_success_at, state.last_error = "connected", now, None
     db.commit()
-    from app.pokemon import history
+    from app.services import cache as history
 
     history.forget(("website-home",))  # the website's cached homepage (api/routes/website.py HOME_KEY): new uploads show at once
     log = ActivityLogger(db)

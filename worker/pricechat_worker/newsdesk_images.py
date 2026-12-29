@@ -41,14 +41,17 @@ import os
 import signal
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
 import httpx
 
+from pricechat_worker import spark_gate
+
 log = logging.getLogger("newsdesk_images")
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.2.1"
+VERSION = "1.5.0"  # 1.5.0: the post copy runs inside the unit's lease, its Ollama calls carry it (X-GPU-Lease); 1.4.0: GPU units under Spark GPU broker leases (no unadmitted breaking renders); 1.3.0: Linux/DGX Spark runtime
 STOP = False
 CANVAS = (1536, 864)
 MAX_AI_AREA_PCT = 40.0  # extend: more invented scenery than this and the picture is no longer the photo
@@ -418,9 +421,12 @@ def _gpu_name() -> str | None:
     return _cuda(lambda t: t.cuda.get_device_name(0))
 
 
-def process(job: dict[str, Any], renderer: Any, ocr: Any = None, tries: int = 3, fetch: Callable[[str], bytes] | None = None) -> tuple[bytes, dict[str, Any]]:
+def process(job: dict[str, Any], renderer: Any, ocr: Any = None, tries: int = 3, fetch: Callable[[str], bytes] | None = None,
+            deadline: float | None = None, clock: Callable[[], float] = time.time) -> tuple[bytes, dict[str, Any]]:
     """Do one job: (JPEG bytes, result). Raises JobError (or anything else) for a failure the server should hear about.
-    renderer needs .repo, .edits and .paint(prompt, width, height, seed, image=, negative=) -> (PIL image, meta)."""
+    renderer needs .repo, .edits and .paint(prompt, width, height, seed, image=, negative=) -> (PIL image, meta).
+    deadline (epoch s, optional): another try is not started when the last one's duration would run past it (the server's lease is
+    6 minutes; a slower GPU such as the DGX Spark's must not render on after the job went back to the queue)."""
     started = time.time()
     _cuda(lambda t: t.cuda.reset_peak_memory_stats())
     task = str(job.get("task") or "generate")
@@ -479,8 +485,13 @@ def process(job: dict[str, Any], renderer: Any, ocr: Any = None, tries: int = 3,
         raise JobError(f"unknown task {task!r} (generate or edit)")
 
     found: list[str] = []
+    last_s = 0.0
     for attempt in range(max(1, tries)):
+        if attempt and deadline is not None and clock() + last_s > deadline:
+            raise JobError(f"lettering in the picture and no lease time left for another try: {', '.join(found[:3])}")
+        t_try = clock()
         img, meta = once(seed)
+        last_s = clock() - t_try
         problems, measured = image_quality(img)
         if problems:  # dark, flat or blurry: reported; the server tries a fresh direction or uses its own visual
             raise JobError("quality: " + "; ".join(problems))
@@ -516,8 +527,11 @@ def _ollama_chat(model: str, system: str, user: str, keep_alive: Any, post: Call
 
     body = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "format": "json",
             "stream": False, "keep_alive": keep_alive, "options": {"temperature": 0.4, "num_predict": COPY_MAX_TOKENS}}
+    if _shared(model):  # a model the owner's Vortex also uses (the Spark): its residency is the owner's, never changed from here
+        body.pop("keep_alive")
     if post is None:
-        r = httpx.post(f"{OLLAMA}/api/chat", json=body, timeout=COPY_TIMEOUT_S)
+        # X-GPU-Lease: the unit's lease (GateBusy without one on the Spark: the call is not made; write_copy reports it)
+        r = httpx.post(f"{OLLAMA}/api/chat", json=body, timeout=COPY_TIMEOUT_S, headers=spark_gate.ollama_headers())
         r.raise_for_status()
         data = r.json()
     else:
@@ -526,6 +540,12 @@ def _ollama_chat(model: str, system: str, user: str, keep_alive: Any, post: Call
     if not isinstance(out, dict):
         raise ValueError("the model's reply isn't a JSON object")
     return out
+
+
+def _shared(model: str) -> bool:
+    from pricechat_worker.intel import is_shared
+
+    return is_shared(model)
 
 
 def write_copy(req: dict[str, Any], *, post: Callable[..., Any] | None = None, free_gb: Callable[[], float | None] | None = None,
@@ -552,6 +572,12 @@ def write_copy(req: dict[str, Any], *, post: Callable[..., Any] | None = None, f
                 free = measure()
             if free is not None and free < COPY_VRAM_GB:
                 return {"draft": None, "error": "no vram", "model": model, "seconds": round(time.time() - t, 2)}
+        if post is None:  # the Spark: never make the shared Ollama evict a model (possibly the owner's) to load ours
+            from pricechat_worker.intel import Config, Ollama
+
+            full = Ollama(Config(token="", ollama=OLLAMA)).would_evict(model)
+            if full:
+                return {"draft": None, "error": full, "model": model, "seconds": round(time.time() - t, 2)}
         used = True
         draft = _ollama_chat(model, system, user, "2m", post)
         check = _ollama_chat(model, FACT_CHECK, f"REPORTING:\n{user}\n\nDRAFT:\n{json.dumps(draft, ensure_ascii=False)}", "2m", post)
@@ -568,11 +594,11 @@ def write_copy(req: dict[str, Any], *, post: Callable[..., Any] | None = None, f
     except Exception as exc:  # noqa: BLE001 - copy never fails the picture job
         return {"draft": None, "error": f"{type(exc).__name__}: {exc}"[:300], "model": model, "seconds": round(time.time() - t, 2)}
     finally:
-        if used:  # free the LLM's VRAM now, not in 2 minutes
+        if used and not _shared(model):  # free the LLM's VRAM now, not in 2 minutes (never a model shared with the owner)
             try:
                 body = {"model": model, "keep_alive": 0}
                 if post is None:
-                    httpx.post(f"{OLLAMA}/api/generate", json=body, timeout=30.0)
+                    httpx.post(f"{OLLAMA}/api/generate", json=body, timeout=30.0, headers=spark_gate.ollama_headers())
                 else:
                     post(f"{OLLAMA}/api/generate", body)
             except Exception:  # noqa: BLE001
@@ -645,6 +671,9 @@ class Health:
         out: dict[str, Any] = {"version": VERSION, "model": MODELS[self.default][0], "models": sorted(MODELS), "on_disk": self.available(),
                                "loaded": loaded, "gpu": self.gpu, "ocr": self.ocr, "done": self.done, "failed": self.failed,
                                "last_s": self.last_seconds}
+        gate = spark_gate.get()
+        if gate.enabled:
+            out["spark_gate"] = gate.state()
         mem = _cuda(lambda t: t.cuda.mem_get_info())
         if mem:
             out["vram_free_gb"], out["vram_total_gb"] = round(mem[0] / 1e9, 1), round(mem[1] / 1e9, 1)
@@ -664,8 +693,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-ocr", action="store_true")
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[logging.StreamHandler(), logging.FileHandler(ROOT / "newsdesk_images.log", encoding="utf-8")])
+    from pricechat_worker.intel import log_handlers
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=log_handlers("newsdesk_images.log"))
     logging.getLogger("httpx").setLevel(logging.WARNING)  # a poll every few seconds: only problems are worth a line
     if not a.token:
         print("No worker token (PRICECHAT_WORKER_TOKEN in worker.env, or --token)", file=sys.stderr)
@@ -682,6 +712,13 @@ def main(argv: list[str] | None = None) -> int:
     renderers: dict[str, Renderer] = {name: Renderer(name) for name in MODELS}
     ocr = None if a.no_ocr else TextCheck()
     health = Health(a.model, ocr is not None)
+    frac = os.environ.get("PCW_CUDA_MEM_FRACTION")  # the Spark: a hard cap inside the shared 128 GB (cgroups may not see CUDA memory)
+    if frac:
+        _cuda(lambda t: t.cuda.set_per_process_memory_fraction(float(frac)))
+    gate = spark_gate.get()
+    lease_s = float(os.environ.get("PCW_LEASE_S", "360"))  # app/newsdesk/render_queue.py LEASE
+    max_yield = float(os.environ.get("PCW_BATCH_MAX_YIELD_S", "900"))
+    yielding_since: float | None = None
     log.info("newsdesk images ready: %s", health.info(None))
 
     def loaded() -> str | None:
@@ -695,6 +732,24 @@ def main(argv: list[str] | None = None) -> int:
 
     backoff = a.idle
     while not STOP:
+        why = gate.batch_wait_reason(me="images")  # the Spark's shared gate; None off the Spark
+        if why:
+            now = time.time()
+            if yielding_since is None:
+                yielding_since = now
+                log.info("spark gate: not claiming (%s)", why)
+                if loaded() is not None:  # give the memory back while we wait
+                    for r in renderers.values():
+                        r.unload()
+                    if ocr is not None:
+                        ocr.unload()
+            if now - yielding_since < max_yield:
+                time.sleep(a.idle)
+                continue
+            log.info("spark gate: waited %.0fs; claiming one job anyway (batch is never starved)", now - yielding_since)
+            yielding_since = now
+        else:
+            yielding_since = None
         try:
             job = server.claim(health.info(loaded()))
         except httpx.HTTPError as exc:
@@ -713,29 +768,40 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             time.sleep(a.idle)
             continue
+        claimed_at = time.time()
         renderer = renderer_for(pick_model(job, a.model))
+        breaking = renderer.name == "klein"  # render_queue.MODEL_BREAKING: breaking stories; qwen (MODEL_SLOT) renders slots ahead
         log.info("job %s (event %s, %s, %s%s): %s", job["id"], job.get("event_id"), renderer.name, job.get("task") or "generate",
                  f"/{job['edit']}" if job.get("edit") else "", job.get("scene"))
         t = time.time()
         copy = None
-        if isinstance(job.get("copy_request"), dict):  # the post's words first, on the local LLM, then the picture
-            copy = write_copy(job["copy_request"], unload_image_model=lambda: [r.unload() for r in renderers.values()])
-            log.info("job %s: copy %s in %.1fs", job["id"], "ok" if copy.get("ok") else (copy.get("error") or f"problems {copy.get('problems')}"),
-                     copy.get("seconds") or 0)
         try:
-            data, result = process(job, renderer, ocr, a.tries)
+            deadline = claimed_at + lease_s - 20.0
+            # a Spark GPU broker lease for the unit (no-op off the Spark): breaking = class "service", ahead of batch; no lease
+            # within the wait = the job fails and the post uses its own visual (no work bypasses admission)
+            wait = 120.0 if breaking else max(0.0, min(240.0, deadline - time.time() - 120.0))
+            with gate.heavy(wait, required=not breaking, stop=lambda: STOP, kind=f"image:{renderer.name}",
+                            label=f"newsdesk-{job['id']}"):
+                # the post's words first, on the local LLM, then the picture: both under this unit's lease (the Spark's
+                # Price Chat Ollama proxy forwards only calls carrying it, X-GPU-Lease from spark_gate.ollama_headers)
+                if isinstance(job.get("copy_request"), dict):
+                    copy = write_copy(job["copy_request"], unload_image_model=lambda: [r.unload() for r in renderers.values()])
+                    log.info("job %s: copy %s in %.1fs", job["id"], "ok" if copy.get("ok") else (copy.get("error") or f"problems {copy.get('problems')}"),
+                             copy.get("seconds") or 0)
+                with gate.breaking("images") if breaking else nullcontext(False):
+                    data, result = process(job, renderer, ocr, a.tries, deadline=deadline)
             if copy is not None:
                 result["copy"] = copy
         except Exception as exc:  # noqa: BLE001 - reported; the server retries or the post uses its own visual
             health.failed += 1
             health.last_seconds = round(time.time() - t, 1)
-            if isinstance(exc, JobError):
+            if isinstance(exc, (JobError, spark_gate.GateBusy)):
                 log.warning("job %s failed: %s", job["id"], exc)
             else:
                 log.exception("job %s failed", job["id"])
             _cuda(lambda t: t.cuda.empty_cache())
             try:
-                server.fail(job["id"], str(exc) if isinstance(exc, JobError) else f"{type(exc).__name__}: {exc}")
+                server.fail(job["id"], str(exc) if isinstance(exc, (JobError, spark_gate.GateBusy)) else f"{type(exc).__name__}: {exc}")
             except httpx.HTTPError:
                 pass
             continue

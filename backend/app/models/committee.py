@@ -70,6 +70,9 @@ class CmLlmJob(IdMixin, Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, nullable=False)
     leased_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
     answered_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # who may claim it (migration 0152): "owner" = the owner's own Admin ask (only the owner's Vortex token); "public" = committee
+    # calls (the customer token, and the owner token while VORTEX_PUBLIC_ON_OWNER_TOKEN is on). app/api/routes/vortex.py
+    audience: Mapped[str] = mapped_column(String(8), default="public", server_default="public", nullable=False)
 
 
 class CmUsage(IdMixin, Base):

@@ -143,7 +143,7 @@ def terminal(db: Session, member: Member) -> dict[str, Any]:
         overview.update(equity=round(eq, 2), available=round(eq - margin, 2), margin_used=round(margin, 2), unrealized=round(upnl, 2),
                         exposure=round(exposure, 2))
     elif not acc.master_address:
-        sync["error"] = "No verified wallet: connect it in Kiwi Passport."
+        sync["error"] = "No verified wallet: connect it in Price Chat Passport."
     else:
         data, at, err = snapshot(mode, acc.master_address)
         sync.update(at=at, error=err)

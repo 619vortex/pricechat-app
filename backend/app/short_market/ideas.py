@@ -3,7 +3,7 @@ the story must stick to. Nothing here is generated: every fact has a source.
 
 Sources: crypto and finance news feeds (headlines + summaries, linked, never copied in full), CoinGecko (movers, the
 whole market, what people search for), the Crypto Fear & Greed Index, Wikipedia's "on this day" (money history),
-the hand-checked fact bank, Price Chat's Pokémon market, and posts already collected from X. No API keys, no sign-in.
+the hand-checked fact bank and posts already collected from X. No API keys, no sign-in.
 A source that is down is skipped; it never stops the others.
 """
 
@@ -230,8 +230,7 @@ async def gather(db: Session, transport: Any = None, now: datetime | None = None
             found += [Idea("markets", t.topic, t.key, t.score, t.brief) for t in await discovery.crypto_market(client, now)]
         except Exception:  # noqa: BLE001
             logger.exception("short market source crypto_market")
-    for name, fn in (("pokemon", lambda: [Idea("collectibles", t.topic, t.key, t.score, t.brief) for t in discovery.pokemon(db, now)]),
-                     ("facts", lambda: fact_stories(now)), ("x", lambda: x_buzz(db, now))):
+    for name, fn in (("facts", lambda: fact_stories(now)), ("x", lambda: x_buzz(db, now))):
         try:
             found += fn()
         except Exception:  # noqa: BLE001

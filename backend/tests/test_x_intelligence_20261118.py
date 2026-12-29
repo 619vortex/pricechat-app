@@ -310,6 +310,13 @@ async def test_the_pilot_starts_once_when_the_budget_supports_it(db: Session, mo
     connect_x_user(db)
     _budget(monkeypatch)
     _spend(db, 0.1, 1.47)
+    # Calendar-independent (failed from 1 Dec 2026, and near any month's end): pin 10 days left and $1.47 spent this month, as the test
+    # below does; the fixture's "yesterday" spend falls in the previous month on the 1st.
+    from app.social.budget import PlatformBudget
+
+    monkeypatch.setattr(xintel, "_days_left", lambda now: 10)
+    real_month = PlatformBudget.month
+    monkeypatch.setattr(PlatformBudget, "month", lambda self: {**real_month(self), "cost": 1.47})
     web = XWeb(NOW)
     with caplog.at_level(logging.INFO, logger="app.trending.engine"):
         await tick(db, web)
@@ -326,9 +333,17 @@ async def test_the_pilot_starts_once_when_the_budget_supports_it(db: Session, mo
 
 
 async def test_the_pilot_does_not_start_without_room_in_the_month(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.social.budget import PlatformBudget
+    from app.terminal import xintel
+
     connect_x_user(db)
     _budget(monkeypatch)
     _spend(db, 0.1, 25.0)
+    # Calendar-independent (failed on 30 Nov 2026): on a month's last day $5 left covers 1 day at $1 plus the $4 reserve, and on the 1st
+    # the fixture's "yesterday" spend falls in the previous month. Pin 10 days left and $25 spent this month.
+    monkeypatch.setattr(xintel, "_days_left", lambda now: 10)
+    real_month = PlatformBudget.month
+    monkeypatch.setattr(PlatformBudget, "month", lambda self: {**real_month(self), "cost": 25.0})
     await tick(db, XWeb(NOW))
     from app.trending import sources
 
@@ -381,3 +396,40 @@ def test_posts_from_before_the_pilot_never_count_as_discoveries() -> None:
     xintel.pilot_ledger(xi, [T()], NOW)
     m = xintel.pilot_metrics(xi, NOW, set())
     assert m["stories"] == 0 and m["x_led"] == 0 and m["useful_discoveries"] == 0
+
+
+class RenamedWeb(XWeb):
+    """X's answer when none of the looked-up accounts exists: 200 with errors only (no "data"), which the client raises as not found."""
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.x.com" and request.url.path == "/2/users/by":
+            names = dict(request.url.params)["usernames"].split(",")
+            self.lookups.append(names)
+            data = [{"id": USERS[n], "username": n} for n in names if n in USERS]
+            errors = [{"value": n, "detail": f"Could not find user with usernames: [{n}].", "title": "Not Found Error",
+                       "type": "https://api.twitter.com/2/problems/resource-not-found"} for n in names if n not in USERS]
+            return httpx.Response(200, json={**({"data": data} if data else {}), **({"errors": errors} if errors else {})})
+        return super().handler(request)
+
+
+async def test_one_renamed_account_does_not_stop_the_reads(db: Session, xweb: XWeb) -> None:
+    """2026-11-26/27 production: @DeptofDefense no longer exists; looking it up alone raised not-found and every hourly read stopped there
+    (0 posts read for days). It is now marked missing (asked again in a week) and the other accounts are read."""
+    web = RenamedWeb(NOW)
+    turn_on(db)
+    await tick(db, web)  # every watched account is known after this
+    turn_on(db, accounts=[*WATCH, {"handle": "GoneAccount", "group": "geopolitics", "tier": "A"}])
+    web.x_posts = [post(20, "zachxbt", HACK, 5)]
+    await tick(db, web, NOW + timedelta(minutes=6))
+    assert web.lookups[-1] == ["GoneAccount"]
+    st = engine.settings_row(db).state["x_intel"]
+    assert "goneaccount" in st["missing"]
+    assert db.scalars(select(TtSignal).where(TtSignal.external_id == "xpost:20")).first() is not None  # the others were still read
+    await tick(db, web, NOW + timedelta(minutes=12))
+    assert web.lookups[-1] == ["GoneAccount"] and len([x for x in web.lookups if x == ["GoneAccount"]]) == 1  # not asked again for a week
+
+
+def test_a_renamed_handle_is_read_with_its_new_name() -> None:
+    rows = xintel.clean_watchlist([{"handle": "@DeptofDefense", "group": "geopolitics", "tier": "A"}, {"handle": "DeptofWar", "group": "geopolitics", "tier": "A"}])
+    assert [r["handle"] for r in rows] == ["DeptofWar"]  # mapped, and not listed twice
+    assert "deptofwar" in xintel.PILOT

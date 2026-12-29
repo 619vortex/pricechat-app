@@ -65,7 +65,7 @@ class GoTunnelDriver(private val context: Context) : TunnelDriver {
         } catch (e: Exception) {
             // Mostly Android refusing to start the VPN service from the background.
             Diag.event("start_error", "type" to e.javaClass.simpleName)
-            throw TunnelFailure("Android wouldn't start the VPN right now. Open Kiwi VPN and press Connect.")
+            throw TunnelFailure("Android wouldn't start the VPN right now. Open Vortex VPN and press Connect.")
         }
     }
 
@@ -104,7 +104,7 @@ class GoTunnelDriver(private val context: Context) : TunnelDriver {
     }
 
     private fun friendly(reason: BackendException.Reason): String = when (reason) {
-        BackendException.Reason.VPN_NOT_AUTHORIZED -> "Kiwi VPN needs your permission to create a VPN. Open the app and press Connect."
+        BackendException.Reason.VPN_NOT_AUTHORIZED -> "Vortex VPN needs your permission to create a VPN. Open the app and press Connect."
         BackendException.Reason.UNABLE_TO_START_VPN -> "Android didn't start the VPN service. Please try again."
         BackendException.Reason.TUN_CREATION_ERROR -> "Android refused to create the VPN. Another VPN app may be set as always-on."
         BackendException.Reason.DNS_RESOLUTION_FAILURE -> "Couldn't find the server. Check your connection."

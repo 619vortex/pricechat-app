@@ -1,4 +1,4 @@
-# Releasing Kiwi VPN to the Chrome Web Store
+# Releasing Vortex VPN to the Chrome Web Store
 
 `release.mjs` uses Google's Chrome Web Store API v2 to build, version, test and upload. It never submits or publishes by
 itself: `submit` and `go-live` only run for a person at a real terminal who types the approval phrase for that exact package.

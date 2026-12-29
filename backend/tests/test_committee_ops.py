@@ -75,7 +75,7 @@ def test_auto_picks_router_when_its_provider_answers_and_rules_otherwise(db: Ses
 def test_auto_prefers_vortex_when_it_was_seen(db: Session) -> None:
     from app.tradingos import assist
 
-    assist.mark_seen(db)
+    assist.mark_seen(db, who="customer")
     db.commit()
     b, _ = asyncio.run(llm.choose(db, CommitteeProvider()))
     assert b.name == "vortex"

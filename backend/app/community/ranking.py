@@ -13,6 +13,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.community import ai_consent
 from app.community.vectors import normalise
 from app.db.base import utcnow
 from app.learning.feedback import PreferenceModel, features_for
@@ -69,6 +70,8 @@ async def rank_opportunities(
     db: Session, agent_id: int, embedder: EmbeddingProvider | None, now: datetime | None = None, ids: list[int] | None = None
 ) -> int:
     now = now or utcnow()
+    if not ai_consent.reuse_on():  # embeds chat-derived content ideas: off unless COMMUNITY_AI_REUSE=on (app/community/ai_consent.py)
+        return 0
     stmt = select(ContentOpportunity).where(ContentOpportunity.status.in_(OPEN))
     if ids:
         stmt = select(ContentOpportunity).where(ContentOpportunity.id.in_(ids))

@@ -203,7 +203,7 @@ def test_ask_kiwi_without_an_ai_model_answers_common_questions_from_records(clie
     r = client.post("/api/members/kiwi-brain/ask", json={"question": "what is my current risk exposure?"}).json()
     assert "If every stop is hit" in r["answer"] and any(c.startswith("P") for c in r["cited"])
     res = client.post("/api/members/kiwi-brain/ask", json={"question": "write me a poem"})
-    assert res.status_code == 503 and "Without it Kiwi can answer" in res.json()["detail"]  # never a made-up answer
+    assert res.status_code == 503 and "Without it the bot can answer" in res.json()["detail"]  # never a made-up answer
 
 
 def test_main_chat_notices_are_independent_and_can_be_switched_off(db: Session, md: MD) -> None:

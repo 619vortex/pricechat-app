@@ -12,6 +12,7 @@ local budget and its estimated cost is reported through `on_usage`.
 """
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
@@ -43,8 +44,16 @@ PRICE_POST_READ = 0.005
 PRICE_USER_READ = 0.010
 PRICE_OWNED_READ = 0.001
 PRICE_TRENDS_REQUEST = 0.010  # per request, whatever it returns
-# Writes: Price Chat's own configurable estimate (settings.x_write_cost_estimate_usd); X does not report it per request.
-DEFAULT_WRITE_COST_ESTIMATE = 0.01
+# Writes: X's published per-request prices (settings.x_write_cost_estimate_usd for a plain post, x_write_url_cost_usd for a post whose
+# text has a link: $0.015 and $0.200 on 2026-12-05); X does not report the charge per request.
+DEFAULT_WRITE_COST_ESTIMATE = 0.015
+DEFAULT_WRITE_URL_COST = 0.200
+_URL = re.compile(r"(https?://|www\.)\S+", re.I)
+
+
+def has_url(text: str) -> bool:
+    """Does this post's text contain a link (X charges "Post: Create (with URL)" for it)?"""
+    return bool(_URL.search(text or ""))
 
 TWEET_FIELDS = "created_at,author_id,conversation_id,in_reply_to_user_id,referenced_tweets,public_metrics,lang"
 USER_FIELDS = "username,name,public_metrics,verified"
@@ -64,6 +73,7 @@ class XClient:
         on_usage: UsageCallback | None = None,
         budget_check: BudgetCheck | None = None,
         write_cost_estimate: float = DEFAULT_WRITE_COST_ESTIMATE,
+        write_url_cost: float = DEFAULT_WRITE_URL_COST,
     ) -> None:
         if not creds.configured:
             raise XNotConfiguredError("X is not configured: add a Bearer token on the X › Connection page.")
@@ -74,6 +84,7 @@ class XClient:
         self.budget_check = budget_check
         self.rate_limits: dict[str, dict[str, Any]] = {}
         self.write_cost_estimate = write_cost_estimate
+        self.write_url_cost = write_url_cost
         # OAuth 1.0a access level X reports for user-context requests ("read", "read-write", ...), if any.
         self.access_level: str | None = None
 
@@ -153,16 +164,26 @@ class XClient:
         return await self._get(f"/2/tweets/{post_id}/retweeted_by", {"max_results": str(n), "user.fields": "username"},
                                est_cost=PRICE_USER_READ * n, endpoint="tweets/retweeted_by", count_users=True)
 
+    async def users_by_ids(self, ids: list[str]) -> dict[str, Any]:
+        """Accounts by id with their follower counts (GET /2/users): $0.010 per user returned (Viral Radar: only the top few authors)."""
+        ids = [i for i in ids if i][:100]
+        return await self._get("/2/users", {"ids": ",".join(ids), "user.fields": "username,public_metrics"}, est_cost=PRICE_USER_READ * len(ids),
+                               endpoint="users/lookup", count_users=True)
+
     async def public_posts(self, ids: list[str]) -> dict[str, Any]:
         """Look up public posts by id (app-only Bearer is enough)."""
         params = {"ids": ",".join(ids[:100]), "tweet.fields": "created_at,public_metrics", "expansions": "author_id", "user.fields": "username,name"}
         return await self._get("/2/tweets", params, est_cost=PRICE_POST_READ * len(ids[:100]), endpoint="tweets/lookup", count_posts=True)
 
-    async def own_post_metrics(self, ids: list[str]) -> dict[str, Any]:
-        """Public + private metrics for our own recent posts (user context; X provides private metrics for ~30 days)."""
+    async def own_post_metrics(self, ids: list[str], media: bool = False) -> dict[str, Any]:
+        """Public + private metrics for our own recent posts (user context; X provides private metrics for ~30 days).
+        media: also which photos / video the post carried (attachments expansion; X bills the posts returned, not their fields)."""
         if not self.has_user_context:
             raise XNotConfiguredError("Account (user-context) keys are needed for private metrics.")
-        params = {"ids": ",".join(ids[:100]), "tweet.fields": f"public_metrics,{PRIVATE_FIELDS},created_at"}
+        params = {"ids": ",".join(ids[:100]), "tweet.fields": f"public_metrics,{PRIVATE_FIELDS},created_at" + (",attachments" if media else "")}
+        if media:
+            params["expansions"] = "attachments.media_keys"
+            params["media.fields"] = "type,url,preview_image_url,width,height"
         return await self._get("/2/tweets", params, est_cost=PRICE_OWNED_READ * len(ids[:100]), endpoint="tweets/lookup",
                                count_posts=True, user=True, owned=True)
 
@@ -273,8 +294,9 @@ class XClient:
         c = self._creds
         if not c.user_context:
             raise XNotConfiguredError("X write actions need user-context credentials (Access Token and Access Token Secret).")
+        cost = self.write_url_cost if has_url(str(body.get("text") or "")) else self.write_cost_estimate  # a link costs ~13x (owner, 12-05)
         if self.budget_check is not None:
-            self.budget_check(self.write_cost_estimate)
+            self.budget_check(cost)
         url = f"{self.api_base}{path}"
         headers = {
             "User-Agent": "PriceChat/0.5",
@@ -293,7 +315,7 @@ class XClient:
         self._note_access_level(response)
         out = self._parse(response, endpoint)
         if self.on_usage is not None:
-            self.on_usage(f"write/{endpoint}", 0, 0, self.write_cost_estimate)
+            self.on_usage(f"write/{endpoint}", 0, 0, cost)
         return out
 
     def _note_access_level(self, response: httpx.Response) -> None:

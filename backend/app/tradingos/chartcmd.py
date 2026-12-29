@@ -7,6 +7,7 @@ Market-structure options (cvd, aggoi, liq, zones, heatmap, walls, twap) come fro
 observed, aggregated, model estimate or inferred.
 When a panel's data isn't available, the caption says why instead of drawing something made up."""
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,17 +34,22 @@ STRUCTURE = {"cvd", "aggoi", "liq", "walls"}  # what "structure" turns on
 INDICATORS = {"rsi", "macd", "ma"}  # what "indicators" turns on: the three main ones (RSI, MACD, EMA 20/50 on price)
 NUMERIC_TF = {"1": "1m", "5": "5m", "15": "15m", "30": "30m", "60": "1h", "240": "4h", "1440": "1d"}
 WORD_TF = {"h": "1h", "1h": "1h", "60m": "1h", "4h": "4h", "d": "1d", "1d": "1d", "daily": "1d", "day": "1d",
-           "hourly": "1h", "weekly": "1w", "week": "1w"}  # never a bare "w" or "m": W and M are coins
+           "hourly": "1h", "weekly": "1w", "week": "1w",
+           "h1": "1h", "h4": "4h", "d1": "1d", "w1": "1w"}  # never a bare "w" or "m": W and M are coins. h4/d1: the trading-terminal spelling
 # "15min", "15MIN", "15 mins", "1hr", "4hours", "1day", "1wk", "60m", "24h", "7d": a number and a unit, accepted whenever the
 # length is a timeframe we chart (so "2h" or "3d" stay unknown words instead of becoming a different chart)
 _TF_WORD = re.compile(r"(\d{1,4})(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)")
 _UNIT_S = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 FC_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d", "1w")  # the buttons under an "fc" chart
-USAGE = ("Usage: /chart BTC 15m [options]\n"
+CHART_TIMEFRAMES = ("15m", "1h", "4h", "1d")  # the buttons under a /chart (owner, 2026-12-05)
+TERMINAL_SHOW = 80  # candles on a /chart (wide: TERMINAL_SHOW_WIDE): fewer, larger candles for a phone screen
+TERMINAL_SHOW_WIDE = 140
+USAGE = ("Try: /chart BTC 1h · or add extras: /chart BTC 1h rsi volume\n"
          "Timeframes: 1m 5m 15m 30m 1h 4h 1d 1w\n"
-         "Options: indicators (RSI + MACD + EMAs) · rsi · bb · macd · ma · volume · oi · funding · depth · wide\n"
-         "Market structure: cvd · aggoi · liq · zones · heatmap · walls · twap · structure (= cvd aggoi liq walls)\n"
-         "e.g. fc BTC indicators · /chart BTC 15m bb oi funding · /chart ETH 1h macd volume · /chart BTC 15m cvd liq heatmap")
+         "Extras: indicators · rsi · bb · macd · ma · volume · oi · funding · depth · wide\n"
+         "Order flow: cvd · aggoi · liq · zones · heatmap · walls · twap · structure")
+logger = logging.getLogger(__name__)
+
 DEFAULT_TF = "1h"
 
 
@@ -114,6 +120,9 @@ def parse(args: list[str], markets: set[str] | None = None) -> ChartRequest:
         unknown.append(raw)
     if unknown:
         raise ChartUsageError(f"I didn't understand: {', '.join(w.lower() for w in unknown[:5])}.\n\n{USAGE}")
+    if sym is None and quals.get("venue") == "hyperliquid" and any(w.lower().strip(",") == "hyperliquid" for w in rest):
+        sym = tickers.parse_symbol("hyperliquid")  # "fc hyperliquid": the coin (HYPE), not the exchange with no coin
+        quals.pop("venue")
     if sym is None:
         raise ChartUsageError(USAGE)
     try:
@@ -127,7 +136,7 @@ def _stamp(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-CAPTION_LIMIT = 1024 - 160  # Telegram's photo-caption limit, minus the footer added under every reply (bot channel + referral line, ~130)
+CAPTION_LIMIT = 1024 - 160  # Telegram's photo-caption limit with room to spare (a note on top, emoji counted twice)
 DETAILS_LIMIT = 3600  # the follow-up message, well inside Telegram's 4096
 HL_ONLY = {"funding": "Funding", "oi": "OI history", "depth": "Order book depth"}  # Hyperliquid panels
 
@@ -140,9 +149,12 @@ def build(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = None)
 
 def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = None, settings: Any = None,
                brief: bool = False, meta: dict[str, Any] | None = None) -> tuple[bytes, str, str | None]:
-    """(PNG, caption, details). The caption is the compact readout (Telegram HTML); the layer list, data-basis lines and
-    notes go under it when everything fits a photo caption, otherwise into `details` for a message right after the chart
-    (nothing is cut off). `brief` ("fc sui"): no signal or plan on the chart or in the caption (/signal gives those).
+    """(PNG, caption, details). /chart (owner, 2026-12-05: compact, mobile-first): the caption is readout.compact_caption
+    (price, 24h, trend, signal status, the setup or watch idea, RSI, OI, funding) plus any note about a requested panel that
+    couldn't be drawn when it fits; `details` is the Full Analysis text (readout.full_analysis, then the layer list, the
+    data-basis lines, every note and the market's other venues: nothing is cut off). With `meta`, meta["listing"] and
+    meta["readout"] are what was charted (the bot builds the buttons from them).
+    `brief` ("fc sui"): no signal or plan on the chart or in the caption (/signal gives those); details as before.
     Raises venues.NotFound / venues.Ambiguous / MarketError. Blocking: call it in a thread."""
     from app.tradingos.bot import esc
 
@@ -152,7 +164,9 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
         meta["listing"] = listing
     hl = listing.venue == "hyperliquid"
     m = md.market(listing.symbol) if hl else None
-    show = 200 if req.wide else 120
+    if hl:  # owner, 2026-12-05 (/chart speed): the independent reads at once, warming the cache the steps below read from
+        _warm(md, listing.symbol, req.tf, brief)
+    show = (200 if req.wide else 120) if brief else (TERMINAL_SHOW_WIDE if req.wide else TERMINAL_SHOW)
     warm = 210 if "ma" in req.opts else 60  # extra candles so the indicators (EMA 200 with "ma") are settled at the left edge
     candles = venues.candles(listing, req.tf, show + warm, md, vs)
     if len(candles) < 2:
@@ -212,20 +226,24 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
     r = readout.read(listing, candles, req.tf, md, settings, signal=not brief)  # fc never runs the signal rules
     busy = bool(layers.get("zones") or layers.get("walls"))  # structure levels already crowd the price panel
     change = m.change_24h if m else listing.change_24h
+    if meta is not None:
+        meta["readout"] = r
+    terminal = {} if brief else {"terminal": True, "status": r.status}
     png = chart.render_study(candles, title, sub, show=show, interval_ms=INTERVALS[req.tf] * 1000, wide=req.wide,
                              ma="ma" in req.opts, bb="bb" in req.opts, panels=panels, depth=depth, source=listing.label,
-                             levels=None if busy else (r.support, r.resistance), plan=None if brief else r.plan, change=change, **layers)
+                             levels=None if busy else (r.support, r.resistance), plan=None if brief else r.plan, change=change,
+                             **terminal, **layers)
     drawn = {k for k, _ in panels} | {k for k in ("zones", "walls", "twap") if layers.get(k)} | ({"heatmap"} if layers.get("heat") else set())
     shown = [o for o in ("rsi", "bb", "macd", "ma", "volume", "funding", "oi", "depth", *STRUCTURE_ORDER) if o in req.opts
              and (o not in ("funding", "oi", *STRUCTURE_ORDER) or o in drawn) and (o != "depth" or depth)]
-    caption = readout.caption(listing, req.tf, r, brief)
     extra = ([f"Layers: {' · '.join(shown)}"] if shown else []) + [esc(b) for b in basis] + [f"ℹ️ {esc(n)}" for n in notes]
     if listing.alternatives:
         extra.append(f"Also trades on: {esc(', '.join(listing.alternatives))}")
     if listing.venue == "dex":
         extra.append(f"Pool {esc(listing.pool_name or '')} · token <code>{esc(listing.token_address or '')}</code> · liquidity {readout.usd_short(listing.liquidity)}")
-    if r.rules == "chart rules" and not brief:
-        extra.append("Chart rules: trend, pullback, RSI, MACD and levels from this market's candles")
+    if not brief:
+        return png, _terminal_caption(listing, req.tf, r, notes), _analysis(listing, req.tf, r, extra)
+    caption = readout.caption(listing, req.tf, r, brief)
     if not extra:
         return png, caption, None
     together = caption + "\n\n" + "\n".join(extra)
@@ -241,6 +259,51 @@ def build_full(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = 
     return png, caption, f"<b>{esc(listing.tag)}</b> {readout.tf_label(req.tf)} · chart details\n" + "\n".join(kept)
 
 
+def _warm(md: MarketData, coin: str, tf: str, brief: bool) -> None:
+    """Fetch the chart's candles, the order book and BTC's candles (the signal rules' market filter) in parallel. A failure here is
+    ignored: the step that needs the data fetches it again and reports its own error."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = [lambda: md.candles(coin, tf, 201), lambda: md.book(coin)]
+    if not brief and coin.upper() != "BTC":
+        jobs.append(lambda: md.candles("BTC", tf, 121))
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        for f in [pool.submit(j) for j in jobs]:
+            try:
+                f.result(timeout=20)
+            except Exception:  # noqa: BLE001 - warming only
+                pass
+
+
+def _terminal_caption(listing: Any, tf: str, r: Any, notes: list[str]) -> str:
+    """The compact caption, then the notes about requested panels that couldn't be drawn, whole lines, while they fit."""
+    from app.tradingos.bot import esc
+
+    caption = readout.compact_caption(listing, tf, r)
+    for n in notes:
+        line = f"\nℹ️ {esc(n)}"
+        if len(caption) + len(line) > CAPTION_LIMIT:
+            break
+        caption += line
+    return caption
+
+
+def _analysis(listing: Any, tf: str, r: Any, extra: list[str]) -> str:
+    """Full Analysis: the readout's reasoning, then every layer / basis / note line (whole lines; past DETAILS_LIMIT the rest
+    is counted, never cut mid-tag)."""
+    head = readout.full_analysis(listing, tf, r)
+    if not extra:
+        return head
+    kept, size = [], len(head) + 2
+    for i, line in enumerate(extra):
+        if size + len(line) > DETAILS_LIMIT:
+            kept.append(f"… and {len(extra) - i} more notes")
+            break
+        kept.append(line)
+        size += len(line) + 1
+    return head + "\n\n" + "\n".join(kept)
+
+
 def build_chart_response(db: Session | None, md: MarketData, req: ChartRequest, vs: Any = None, settings: Any = None) -> tuple[bytes, str, str | None]:
     """"fc btc": the chart only (owner's rule, 2026-11-07). The caption is one title line: no readout, no details, never a
     signal (the signal rules don't run and no plan is drawn). /signal BTC is the trade analysis (bot._send_signal). The bot
@@ -250,7 +313,21 @@ def build_chart_response(db: Session | None, md: MarketData, req: ChartRequest, 
     meta: dict[str, Any] = {}
     png, _caption, _details = build_full(db, md, req, vs, settings, brief=True, meta=meta)
     listing = meta["listing"]
-    return png, f"📊 <b>{esc(listing.tag)}</b> | {readout.tf_label(req.tf)} | {esc(listing.label)}", None
+    caption = f"📊 <b>{esc(listing.tag)}</b> | {readout.tf_label(req.tf)} | {esc(listing.label)}"
+    move = _expected_move(listing, req.tf, md, vs or venues.client())  # owner 2026-12-22: arch's volatility forecast (expected_move.py)
+    return png, caption + (f"\n{esc(move)}" if move else ""), None
+
+
+def _expected_move(listing: Any, tf: str, md: MarketData, vs: Any) -> str:
+    """The expected-move line for an fc chart, or "" (never fails the chart)."""
+    from app.tradingos import expected_move
+
+    try:
+        closes = [c.c for c in venues.candles(listing, tf, expected_move.CANDLES_WANTED, md, vs)]
+        return expected_move.line(expected_move.estimate(closes), readout.tf_label(tf), fmt_price)
+    except Exception:  # noqa: BLE001 - a missing line is better than a missing chart
+        logger.info("expected move unavailable for %s %s", getattr(listing, "tag", "?"), tf, exc_info=True)
+        return ""
 
 
 def fc_words(args: list[str]) -> list[str]:

@@ -121,7 +121,7 @@ fun HomeScreen(ui: UiState, state: ConnectionState, onConnect: () -> Unit, onDis
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("KIWI VPN", style = MaterialTheme.typography.titleMedium, color = Kiwi.Text)
+            Text("VORTEX VPN", style = MaterialTheme.typography.titleMedium, color = Kiwi.Text)
             BetaChip()
         }
         Spacer(Modifier.height(30.dp))
@@ -180,7 +180,7 @@ private fun detailOf(state: ConnectionState): String = when (state) {
         ConnectionState.Connecting.Step.WAITING_FOR_SERVER -> "Waiting for ${state.target.name} to answer"
     }
     is ConnectionState.Disconnecting -> "Closing the tunnel"
-    is ConnectionState.Disconnected -> state.notice ?: "Your traffic isn't going through Kiwi VPN."
+    is ConnectionState.Disconnected -> state.notice ?: "Your traffic isn't going through Vortex VPN."
     is ConnectionState.Failed -> state.message
 }
 

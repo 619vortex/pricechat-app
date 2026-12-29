@@ -124,6 +124,7 @@ async def test_a_news_desk_event_on_the_same_story_is_shown_once(db: Session) ->
 # --- Telegram from the story panel -----------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("stand_in_photo")  # a stand-in licensed photo: this test is not about pictures
 async def test_owner_sends_a_verified_story_to_telegram_once(db: Session) -> None:
     t = await verified_topic(db)
     tg = Tg()

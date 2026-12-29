@@ -14,8 +14,10 @@ from pydantic import field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.db.singleton import get_or_create
 from app.api.deps import DbSession, Runtime
 from app.api.schemas import StrictInput
+from app.config.settings import get_settings
 from app.connectors.state import get_connector_state
 from app.analytics.community import growth as community_growth
 from app.db.base import utcnow
@@ -70,8 +72,7 @@ def _card(i: ContentItem) -> dict[str, Any]:
 def _settings(db: Session) -> WebsiteSettings:
     row = db.get(WebsiteSettings, 1)
     if row is None:
-        row = WebsiteSettings(id=1, sections={}, links={})
-        db.add(row)
+        row = get_or_create(db, WebsiteSettings, lambda: WebsiteSettings(id=1, sections={}, links={}))
         db.commit()
     return row
 
@@ -135,11 +136,27 @@ def _home(db: Session) -> dict[str, Any]:
         "originals": [_card(i) for i in originals],
         "price_board": price_board_quotes(db),
         "categories": [c for c in CATEGORIES if c in categories],
-        "links": (links := _links(db, row)),
+        "links": (links := _with_join(db, _links(db, row))),
         "growth": community_growth(db, links),  # real counts and history per linked network; None = not measured yet
         "site_url": row.site_url,
         "trading_bot": _trading_bot_open(db),  # the TRADING BOT tab shows only once the owner opens the funnel
+        "predictions": get_settings().predictions_mode == "live",  # the Predictions link shows only once the owner turns it live
+        "telegram_join": _join_link(db),  # Growth Center: the website's own named invite link (joins from the site are attributed)
     }
+
+
+def _with_join(db: Session, links: dict[str, str | None]) -> dict[str, str | None]:
+    """Growth Center: the website's Telegram buttons use the named "website" invite link, so joins from the site are attributed."""
+    join = _join_link(db)
+    return {**links, "telegram": join} if join and links.get("telegram") else links
+
+
+def _join_link(db: Session) -> str | None:
+    if get_settings().growth_center_mode != "on":
+        return None
+    from app.growth_center import service as gc
+
+    return gc.website_link(db)
 
 
 def _trading_bot_open(db: Session) -> bool:
@@ -155,14 +172,14 @@ HOME_KEY = ("website-home",)
 @router.get("/website/home")
 def home(db: DbSession) -> dict[str, Any]:
     """Everything the homepage needs in one read. Empty lists mean "hide that section"."""
-    from app.pokemon import history
+    from app.services import cache as history
 
     return history.cached(HOME_KEY, lambda: _home(db), ttl=HOME_TTL)
 
 
 def _home_changed() -> None:
     """A dashboard edit shows on the next homepage read, not after HOME_TTL."""
-    from app.pokemon import history
+    from app.services import cache as history
 
     history.forget(HOME_KEY)
 
@@ -337,7 +354,7 @@ def website_chat(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     """The latest messages of the PUBLIC Price Chat Telegram group, read-only, for the website's chat bubble. Only a
     public group (one with a @username, so anyone can already read it in Telegram) is ever shown; first names only;
     bot accounts and /commands left out. Members chat in Telegram itself (the link)."""
-    from app.pokemon import history
+    from app.services import cache as history
     from app.models.social_intel import GrowthSnapshot
     from app.models.telegram import TelegramMessage, TelegramSource
 

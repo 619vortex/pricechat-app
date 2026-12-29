@@ -37,6 +37,8 @@ from app.models.telegram import TelegramMessage, TelegramSource
 from app.providers.errors import ProviderUnavailableError
 from tests.conftest import FakeEmbedder, FakeProvider
 
+pytestmark = pytest.mark.usefixtures("all_consented")  # community AI features: consent + COMMUNITY_AI_REUSE assumed (tests/conftest.py)
+
 NOW = datetime(2026, 10, 3, 12, 0, tzinfo=timezone.utc)
 TUNING = CommunityTuning()
 

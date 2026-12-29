@@ -13,10 +13,10 @@ import "./vpn.css";
  */
 
 export const WHAT_IS_DELETED = [
-  "Your Price Chat account (Kiwi Passport): username, display name, profile and sign-in methods (email, Google, X, Telegram)",
+  "Your Price Chat account (your Passport): username, display name, profile and sign-in methods (email, Google, X, Telegram)",
   "Your XP, rank history, badges, missions and referral code",
-  "Your Kiwi VPN account: plan, free trial and any time left on it, which ends straight away",
-  "Every Kiwi VPN device on this account, on every phone and PC. They stop working; servers drop them at their next check",
+  "Your Vortex VPN account: plan, free trial and any time left on it, which ends straight away",
+  "Every Vortex VPN device on this account, on every phone and PC. They stop working; servers drop them at their next check",
   "Browser extension logins and support reports you sent",
   "Every signed-in session, in the apps and in browsers",
 ];
@@ -60,10 +60,10 @@ export function VpnDeleteAccountPage() {
   return (
     <SitePage {...pageHead("vpn/delete-account")}>
       <article className="site-legal site-reveal">
-        <h1 className="site-display site-h1">Delete your Kiwi VPN account</h1>
+        <h1 className="site-display site-h1">Delete your Vortex VPN account</h1>
         <p className="site-body">
-          Kiwi VPN (Android, iPhone, Windows and the browser extension), by Price Chat, uses your Price Chat account, also called your Kiwi Passport.
-          Deleting that account deletes your Kiwi VPN account with it. It can't be undone.
+          Vortex VPN (Android, iPhone, Windows and the browser extension), by Price Chat, uses your Price Chat account, also called your Price Chat Passport.
+          Deleting that account deletes your Vortex VPN account with it. It can't be undone.
         </p>
 
         <section id="in-the-app" aria-labelledby="del-app">
@@ -78,12 +78,12 @@ export function VpnDeleteAccountPage() {
         <section id="on-the-web" className="vpn-card vpn-start" aria-labelledby="del-web">
           <h2 id="del-web">Delete it here</h2>
           {done ? (
-            <p className="site-muted" role="status">Your account has been deleted. Kiwi VPN on your devices stops working at the servers' next check. You can close this page.</p>
+            <p className="site-muted" role="status">Your account has been deleted. Vortex VPN on your devices stops working at the servers' next check. You can close this page.</p>
           ) : me === "loading" ? (
             <p className="site-muted" role="status">Checking your account…</p>
           ) : me === null ? (
             <>
-              <p className="site-muted">Sign in with the account you use for Kiwi VPN. This page updates once you're signed in.</p>
+              <p className="site-muted">Sign in with the account you use for Vortex VPN. This page updates once you're signed in.</p>
               <button className="site-button" onClick={openLogin}>Sign in</button>
             </>
           ) : (
@@ -102,7 +102,7 @@ export function VpnDeleteAccountPage() {
           <ul className="site-body">{WHAT_IS_DELETED.map((t) => <li key={t}>{t}</li>)}</ul>
           <h2 className="site-legal-h">What's kept</h2>
           <ul className="site-body">{WHAT_IS_KEPT.map((t) => <li key={t}>{t}</li>)}</ul>
-          <p className="site-muted">Deletion happens straight away. Nothing else is kept afterwards, apart from our hosting providers' ordinary request logs, kept for as long as those providers keep their logs (see the <a className="site-link" href="/vpn/privacy">Kiwi VPN privacy page</a>).</p>
+          <p className="site-muted">Deletion happens straight away. Nothing else is kept afterwards, apart from our hosting providers' ordinary request logs, kept for as long as those providers keep their logs (see the <a className="site-link" href="/vpn/privacy">Vortex VPN privacy page</a>).</p>
         </section>
 
         <section id="cant-sign-in" aria-labelledby="del-help">

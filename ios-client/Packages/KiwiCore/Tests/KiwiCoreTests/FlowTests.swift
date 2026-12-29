@@ -374,7 +374,7 @@ final class ConnectionTests: XCTestCase {
 
     func testDecliningIOSsPromptIsShownAndTheNextTryWorks() async {
         let c = coordinator()
-        driver.installError = NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "Kiwi VPN needs your permission"])
+        driver.installError = NSError(domain: "x", code: 1, userInfo: [NSLocalizedDescriptionKey: "Vortex VPN needs your permission"])
         await c.connect(germany)
         guard case .failed(let message, _) = c.state else { return XCTFail("\(c.state)") }
         XCTAssertTrue(message.contains("permission"))

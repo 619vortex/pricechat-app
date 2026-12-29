@@ -1,0 +1,25 @@
+/* Admin › Growth Center (measurement only). Built on the dashboard's own tokens (styles.css): surfaces, border, accent and the tone colours. */
+.gc .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }
+.gc-top { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+.gc-switch { display: inline-flex; gap: 8px; align-items: center; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); }
+.gc .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 900px) { .gc .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.gc-scroll { overflow-x: auto; }
+.gc-sources td { vertical-align: top; }
+.gc-link { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.gc-code { font: 12px var(--mono); overflow-wrap: anywhere; }
+.gc-defs { margin-top: 10px; }
+.gc-defs dl { display: grid; gap: 6px; margin: 8px 0 0; }
+.gc-defs dl > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; }
+.gc-defs dt { font-weight: 600; font-size: 13px; text-transform: capitalize; }
+.gc-defs dd { margin: 0; color: var(--muted); font-size: 13px; }
+.gc-lessons { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.gc-lessons > li { padding-bottom: 14px; border-bottom: 1px solid var(--border); display: grid; gap: 6px; }
+.gc-lessons > li:last-child { border-bottom: 0; }
+.gc-lesson-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gc-statement { margin: 0; font-weight: 600; }
+.gc-evidence { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.gc-beforeafter { margin: 0; font-family: var(--mono); }
+.gc-note { margin: 12px 0 0; }
+.gc-perms { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.gc-perms li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: start; }

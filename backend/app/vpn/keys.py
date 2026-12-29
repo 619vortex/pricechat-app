@@ -44,10 +44,10 @@ def _slug(text: str, limit: int) -> str:
 
 
 def filename(server_name: str, device_name: str) -> str:
-    """kiwi-vpn-<server>-<name>.conf; the stem stays within 32 characters (the WireGuard apps' tunnel-name limit)."""
+    """vortex-vpn-<server>-<name>.conf (files saved before 2026-12-20 are named kiwi-vpn-...); the stem stays within 32 characters (the WireGuard apps' tunnel-name limit)."""
     server = _slug(server_name, 10)
-    name = _slug(device_name, 32 - len("kiwi-vpn-") - len(server) - 1)
-    return f"kiwi-vpn-{server}-{name}.conf"
+    name = _slug(device_name, 32 - len("vortex-vpn-") - len(server) - 1)
+    return f"vortex-vpn-{server}-{name}.conf"
 
 
 def ipv6_for(pool4: str, ip: str, pool6: str | None) -> str | None:

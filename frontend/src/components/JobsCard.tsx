@@ -112,9 +112,9 @@ function Monitors({ items }: { items: JobMonitor[] }) {
 function group(name: string): string {
   const [head] = name.split(".");
   const map: Record<string, string> = {
-    tradingos: "Trading", tradingbot: "Trading", exchange: "Trading", telegram: "Telegram", community: "Telegram", combot: "Telegram", invites: "Telegram",
-    workers: "Members", members: "Members", x: "X / Twitter", cross: "X / Twitter", youtube: "YouTube", pokemon: "Pokémon", vault: "Pokémon", market: "Pokémon",
-    marketplace: "Pokémon", portfolio: "Pokémon", brand: "Social media", short: "Social media", growth: "Website", content: "Content & AI", knowledge: "Content & AI",
+    tradingos: "Trading", tradingbot: "Trading", telegram: "Telegram", community: "Telegram", combot: "Telegram", invites: "Telegram",
+    workers: "Members", members: "Members", x: "X / Twitter", cross: "X / Twitter", youtube: "YouTube",
+    brand: "Social media", short: "Social media", growth: "Website", content: "Content & AI", knowledge: "Content & AI",
     opportunities: "Content & AI", topic: "Telegram", approvals: "Content & AI",
   };
   return map[head] ?? map[head.split("_")[0]] ?? "Other";

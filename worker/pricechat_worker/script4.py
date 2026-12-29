@@ -233,7 +233,7 @@ def run(job: dict[str, Any], writer: str, history: list[dict[str, Any]]) -> dict
     facts, derived = kiwi.facts_of(job["brief"]), kiwi.derived_of(job["brief"])
     gates = validators.gate({"hook": hook, "on_screen_text": screen, "caption": script.get("description", ""), "shape": script.get("shape", "")},
                             facts, derived, history)
-    used = "new" if script.get("writer") == "new" else ("old (Kiwi held: " + str((plan or {}).get("reason")) + ")" if writer == "new" else "old")
+    used = "new" if script.get("writer") == "new" else ("old (writer held: " + str((plan or {}).get("reason")) + ")" if writer == "new" else "old")
     return {"writer_used": used, "hook": hook, "on_screen_text": screen, "caption": script.get("description", ""), "title": script.get("title"),
             "shape": script.get("shape"), "visual_format": script.get("visual_format"), "first_3_seconds": script.get("first_3_seconds"),
             "killed": script.get("killed"), "pick_reason": script.get("pick_reason"),
@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     from pathlib import Path
 
-    ap = argparse.ArgumentParser(description="Price Chat script writer (old: script v4; new: Kiwi hook layer + validators + critic)")
+    ap = argparse.ArgumentParser(description="Price Chat script writer (old: script v4; new: hook layer + validators + critic)")
     ap.add_argument("--writer", choices=("old", "new"), default="old")
     ap.add_argument("--ab", action="store_true", help="run both writers on the same stories and write ab_compare.json")
     ap.add_argument("--stories", default=None, help="bench_stories.json")

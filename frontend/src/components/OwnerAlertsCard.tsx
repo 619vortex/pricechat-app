@@ -32,7 +32,7 @@ export function OwnerAlertsCard() {
       )}
       <p className="muted">
         A private Telegram message from the bot when a background job fails 3 runs in a row (the nightly backup and the weekly restore test: their first failure),
-        when it works again, when the newest backup is older than 26 h, when a Kiwi VPN server goes offline, fills up or nears its traffic allowance,
+        when it works again, when the newest backup is older than 26 h, when a Vortex VPN server goes offline, fills up or nears its traffic allowance,
         and when a Brand Manager TikTok account signs out while AUTO is on. The same alert at most once every 6 h.
         Your numeric Telegram user id (ask @userinfobot); press Start in a private chat with the bot once.
       </p>

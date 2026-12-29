@@ -13,7 +13,6 @@ interface ApiKey {
   source: "dashboard" | "env" | null;
   saved_at: string | null;
   in_env_file: boolean;
-  test_key: string | null;
 }
 type ApiKeys = { keys: ApiKey[]; env_file: string; env_writable: boolean };
 
@@ -23,26 +22,14 @@ const keysApi = {
     request<ApiKeys & { written: string }>("/settings/api-keys/env", { method: "PUT", body: JSON.stringify({ name, value }) }),
   save: (name: string, value: string) => request<ApiKeys>(`/settings/api-keys/${name}`, { method: "PUT", body: JSON.stringify({ value }) }),
   remove: (name: string) => request<ApiKeys>(`/settings/api-keys/${name}`, { method: "DELETE" }),
-  test: (key: string) => request<{ ok: boolean; message: string }>(`/pokemon/sources/${key}/test`, { method: "POST" }),
 };
 
-/** Pokémon data provider keys. Saved encrypted on the backend (priority over .env); values are never shown again. */
+/** Provider keys managed from the dashboard (Anthropic, Resend, TikTok). Saved encrypted on the backend (priority over .env); values are never shown again. */
 export function ApiKeysCard() {
   const { data, failure, setData } = useApi(keysApi.list);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [tests, setTests] = useState<Record<string, { ok: boolean; message: string } | "running">>({});
-
-  async function test(key: string) {
-    setTests((t) => ({ ...t, [key]: "running" }));
-    try {
-      const r = await keysApi.test(key);
-      setTests((t) => ({ ...t, [key]: r }));
-    } catch (e) {
-      setTests((t) => ({ ...t, [key]: { ok: false, message: e instanceof Error ? e.message : "The test request failed." } }));
-    }
-  }
 
   async function run(name: string, action: () => Promise<ApiKeys>) {
     setBusy(name);
@@ -57,12 +44,11 @@ export function ApiKeysCard() {
     }
   }
 
-  if (!data) return <Card title="Pokémon API keys">{failure ? <ApiErrorBanner error={failure} /> : <Loading />}</Card>;
+  if (!data) return <Card title="API keys">{failure ? <ApiErrorBanner error={failure} /> : <Loading />}</Card>;
   return (
-    <Card title="Pokémon API keys">
+    <Card title="API keys">
       <p className="muted small">
-        Keys for the Pokémon market data sources. Saved keys are encrypted on this server, take priority over <code>.env</code> and are never shown
-        again. Test a source with its Test connection button (the check runs on the server; keys never reach this page).
+        Saved keys are encrypted on this server, take priority over <code>.env</code> and are never shown again (keys never reach this page).
       </p>
       <ApiErrorBanner error={error} />
       <table className="table">
@@ -74,7 +60,7 @@ export function ApiKeysCard() {
           </tr>
         </thead>
         <tbody>
-          {data.keys.map((k, i) => (
+          {data.keys.map((k) => (
             <Fragment key={k.name}>
             <tr>
               <td>
@@ -129,21 +115,6 @@ export function ApiKeysCard() {
                 </form>
               </td>
             </tr>
-            {k.test_key && data.keys[i + 1]?.provider !== k.provider && (
-              <tr className="api-key-test">
-                <td colSpan={3}>
-                  <div className="btn-group" style={{ alignItems: "center" }}>
-                    <button type="button" className="btn btn-sm" disabled={tests[k.test_key] === "running"} onClick={() => void test(k.test_key!)}>
-                      {tests[k.test_key] === "running" ? "Testing…" : `Test ${k.provider} connection`}
-                    </button>
-                    {tests[k.test_key] && tests[k.test_key] !== "running" && (() => {
-                      const r = tests[k.test_key!] as { ok: boolean; message: string };
-                      return <span role="status"><Badge tone={r.ok ? "good" : "warn"}>{r.ok ? "PASS" : "FAIL"}</Badge> <span className="small">{r.message}</span></span>;
-                    })()}
-                  </div>
-                </td>
-              </tr>
-            )}
             </Fragment>
           ))}
         </tbody>

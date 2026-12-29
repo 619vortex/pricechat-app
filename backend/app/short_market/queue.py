@@ -56,8 +56,10 @@ def _payload(db: Session, s: SmShort, lease: int) -> dict[str, Any]:
 def claim(db: Session, settings: Any, w: BmWorker, info: dict[str, Any] | None, now: datetime | None = None) -> dict[str, Any] | None:
     now = now or utcnow()
     w.last_seen_at = now
-    if info:
-        w.info = {k: info[k] for k in list(info)[:20]}
+    if info:  # keeps the News Desk GPU worker's keys (render_queue.keep_newsdesk)
+        from app.newsdesk.render_queue import keep_newsdesk
+
+        w.info = keep_newsdesk(w.info, {k: info[k] for k in list(info)[:20]})
     expire_leases(db, now)
     db.commit()
     for s in db.scalars(select(SmShort).where(SmShort.status == "queued", (SmShort.run_after.is_(None)) | (SmShort.run_after <= now))

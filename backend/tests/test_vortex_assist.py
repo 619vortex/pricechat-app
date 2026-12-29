@@ -39,7 +39,7 @@ def md(monkeypatch: pytest.MonkeyPatch) -> FakeMD:
 def token() -> str:
     from app.security.credentials import secret_store
 
-    secret_store().set("vortex_assist_token", TOKEN)
+    secret_store().set("vortex_customer_token", TOKEN)  # trade checks are customer jobs: the customer worker takes them
     return TOKEN
 
 
@@ -79,7 +79,7 @@ def ask(db: Session, tg: TG, text: str, user: int = 42, chat: int = 42, msg: int
 
 
 def online(db: Session) -> None:
-    assist.mark_seen(db)
+    assist.mark_seen(db, who="customer")
     db.commit()
 
 
@@ -301,7 +301,7 @@ def test_sanitize_strips_markup_links_and_mentions() -> None:
         assert bad not in t, bad
     assert t.startswith("Risk 8/10") and "[link removed]" in t and t.endswith("Bye a < b & c")
     h = assist.answer_html(t, {"coin": "BTC", "side": "long"})
-    assert "a &lt; b &amp; c" in h and h.endswith("<i>Not financial advice · Vortex 🌀</i>")
+    assert "a &lt; b &amp; c" in h and h.endswith("<i>Not financial advice · Vortex AI 🌀</i>")
     assert len(assist.sanitize("x" * 5000)) == assist.MAX_ANSWER
     prose = "Invalidation: a close < 78,000 (support); above > 80,100 it is fine."
     assert assist.sanitize(prose) == prose  # comparisons are not tags (Vortex's validator lets them through)
@@ -334,7 +334,7 @@ def test_claim_marks_vortex_seen(client: TestClient, db: Session, token: str) ->
     assert not assist.online(db)
     assert api(client, "claim", {"wait": 0}).json() == {"jobs": []}
     db.expire_all()
-    assert assist.online(db) and assist.config(db)["last_seen"]
+    assert assist.online(db) and not assist.owner_online(db)
 
 
 def test_claim_long_polls_without_a_session(client: TestClient, db: Session, md: FakeMD, token: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -344,9 +344,9 @@ def test_claim_long_polls_without_a_session(client: TestClient, db: Session, md:
     real = vortex._claim_once
     monkeypatch.setattr(vortex, "POLL_EVERY", 0.05)
 
-    def counting(n: int, seen: bool) -> list[dict[str, Any]]:
+    def counting(n: int, seen: bool, who: str = "owner") -> list[dict[str, Any]]:
         looks.append(seen)
-        return real(n, seen)
+        return real(n, seen, who)
     monkeypatch.setattr(vortex, "_claim_once", counting)
     assert api(client, "claim", {"wait": 1}).json() == {"jobs": []}
     assert len(looks) > 5 and looks[0] is True and not any(looks[1:])

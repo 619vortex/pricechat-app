@@ -46,7 +46,7 @@ export function CrewCard() {
     try { before = Number(localStorage.getItem(SEEN) ?? c.verified); localStorage.setItem(SEEN, String(c.verified)); } catch { /* private mode */ }
     if (c.verified > before) {
       const n = c.verified - before;
-      setCheer(`🥝 ${n === 1 ? "A friend" : `${n} friends`} joined your crew! +${n * c.reward_xp} XP`);
+      setCheer(`🤝 ${n === 1 ? "A friend" : `${n} friends`} joined your crew! +${n * c.reward_xp} XP`);
       playSound("levelup");
       if (card.current && !reducedMotion()) burst(card.current, 22, 120, true);
       window.setTimeout(() => setCheer(null), 5000);
@@ -77,7 +77,7 @@ export function CrewCard() {
                   setCopied(ok ? "ok" : "fail");
                   if (ok) { pop(b, 1.05); playSound("coin"); }
                   window.setTimeout(() => setCopied("idle"), 1800);
-                }}>{copied === "ok" ? "Copied 🥝" : "Copy invite link"}</button>
+                }}>{copied === "ok" ? "Copied ✓" : "Copy invite link"}</button>
       </div>
       {copied === "fail" && <p className="pp-problem" role="alert">Couldn't copy. Long-press to copy: <span className="crew-raw">{c.link}</span></p>}
       <dl className="crew-stats" aria-label="Your crew">
@@ -114,7 +114,7 @@ export function VipStatus({ level }: { level: number }) {
   const min = s.rules.min_rank_level;
   const state = s.flow?.first_trade || s.access?.bot ? "open" : (s.rank?.ok ?? level >= min) ? "ready" : "locked";
   // locked: the rank by the server's own name (it follows the owner's setting) and how much XP is left
-  const need = `Kiwi Rank ${min}${s.rank?.required?.name ? ` (${s.rank.required.name})` : ""}`;
+  const need = `Price Chat Rank ${min}${s.rank?.required?.name ? ` (${s.rank.required.name})` : ""}`;
   const left = s.rank?.remaining ? ` · ${s.rank.remaining.toLocaleString("en-GB")} XP to go` : "";
   return (
     <a className={`pp-vip is-${state}`} href="/earn">

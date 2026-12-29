@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import Field
 from sqlalchemy.orm import Session
 
+from app import brand
 from app.api.deps import DbSession
 from app.api.routes.members import SessionToken, _current, _require
 from app.api.schemas import StrictInput
@@ -122,7 +123,7 @@ def realm_ticket(request: Request, db: DbSession, pc_session: SessionToken = Non
 
     member, staff = _current(db, pc_session), _staff(db, pc_admin)
     if not realm.allowed(db, member, staff):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Vortex Realm unlocks at Warrior Kiwi.")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"{brand.REALM} unlocks at Warrior.")
     name = member.username if member else "Price Chat"
     ws_url = get_settings().realm_ws_url or f"{'wss' if request.url.scheme == 'https' else 'ws'}://{request.url.netloc}/api/members/realm/ws"
     return {"ticket": realm_online.hub.mint(member.id if member else None, name), "ws_url": ws_url, "name": name,
@@ -154,7 +155,7 @@ async def realm_ws(ws: WebSocket, ticket: str = "") -> None:
 def realm_file(name: str, request: Request, db: DbSession, pc_session: SessionToken = None, pc_admin: AdminToken = None) -> Response:
     """The game's files, only for players who've unlocked it. Stored gzipped and sent as-is (Content-Encoding: gzip)."""
     if not realm.allowed(db, _current(db, pc_session), _staff(db, pc_admin)):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Vortex Realm unlocks at Warrior Kiwi.")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"{brand.REALM} unlocks at Warrior.")
     db.close()  # get_db closes only after the response is sent: don't hold a pooled connection while the game (MBs) streams out
     path = realm.game_file(name)
     if path is None:

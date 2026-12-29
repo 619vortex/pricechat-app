@@ -72,9 +72,9 @@ def test_alert_parsing(db: Session, md: MarksMD, text: str, kind: str, price: fl
     assert a.expires_at - utcnow() > timedelta(days=29)
 
 
-@pytest.mark.parametrize("text,needle", [("/alert", "Usage"), ("/alert BTC", "Usage"), ("/alert BTC lots", "Usage"),
+@pytest.mark.parametrize("text,needle", [("/alert", "Set one:"), ("/alert BTC", "Set one:"), ("/alert BTC lots", "Set one:"),
                                          ("/alert NOPE 5", "Hyperliquid perps"), ("/alert BTC binance 90000", "Hyperliquid perps"),
-                                         ("/alert ETH 5%", "sign"), ("/alert BTC perp", "Usage")])
+                                         ("/alert ETH 5%", "sign"), ("/alert BTC perp", "Set one:")])
 def test_alert_bad_input_explains(db: Session, md: MarksMD, text: str, needle: str) -> None:
     assert needle in say(db, text) and not mine(db)
 

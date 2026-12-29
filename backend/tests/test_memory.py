@@ -19,6 +19,9 @@ from app.models.memory import MemoryEmbedding
 from app.providers.base import ChatResult
 from app.providers.errors import ProviderUnavailableError
 from tests.conftest import FakeEmbedder
+import pytest
+
+pytestmark = pytest.mark.usefixtures("all_consented")  # community AI features: consent + COMMUNITY_AI_REUSE assumed (tests/conftest.py)
 
 
 def _seed_memories(store: MemoryStore) -> None:

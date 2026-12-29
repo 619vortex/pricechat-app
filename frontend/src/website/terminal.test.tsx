@@ -63,7 +63,7 @@ describe("Signal desk", () => {
   const rec = { closed: 12, wins: 5, losses: 7, win_rate: 41.7, avg_pct_after_costs: -0.12, enough: false, min_sample: 30, label: "Model signal results" };
   const openDesk = async (routes: Record<string, unknown>) => {
     await open({ [T]: term({ positions: [], signals: {} }), [S]: { items: [sig({ record: rec, participation: { live: 3, practice: 2, live_open_usd: 1200 } })] }, ...CAND, ...routes });
-    fireEvent.click(screen.getAllByRole("button", { name: /Open chart & ask Kiwi/ })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /Open chart & ask Vortex AI/ })[0]);
     await flush(20);
     return screen.findByRole("dialog", { name: "SOL LONG chart, discussion and trade" });
   };
@@ -109,16 +109,16 @@ describe("Signal desk", () => {
   });
 });
 
-describe("Kiwi trading bot", () => {
+describe("Price Chat trading bot", () => {
   it("leads with Kiwi's chat: the real signal as a message, Kiwi's own reason, and no developer controls", async () => {
     const { container } = await open({ [T]: term(), [S]: { items: [sig({ reason: "Uptrend on 1h, pullback to EMA20.", timeframe: "1h", tp2: 160.5 })] } });
-    const chat = screen.getByLabelText("Kiwi trading bot chat");
-    expect(within(chat).getByRole("heading", { level: 1 }).textContent).toBe("KIWI TRADING BOT");
+    const chat = screen.getByLabelText("Price Chat trading bot chat");
+    expect(within(chat).getByRole("heading", { level: 1 }).textContent).toBe("PRICE CHAT TRADING BOT");
     expect(chat.textContent).toMatch(/Online/);
     const card = within(chat).getAllByLabelText("Signal 004 SOL LONG")[0].textContent!;
     expect(card).toMatch(/Entry\$144–\$146/); expect(card).toMatch(/Stop Loss\$140/); expect(card).toMatch(/Take Profit 1\$155/);
     expect(card).toMatch(/Take Profit 2≈ \$160\.5/); expect(card).toMatch(/Leverage2–3x/); expect(card).toMatch(/Risk\/Reward1:2\.1/);
-    expect(card).toMatch(/Kiwi says: “Uptrend on 1h, pullback to EMA20\.”/);
+    expect(card).toMatch(/Quick take: “Uptrend on 1h, pullback to EMA20\.”/);
     expect(card).toMatch(/👥 2 real money · 1 practice/);  // real money and practice never added together
     expect(card).toMatch(/New setup: no closed signals yet/);  // no record is said plainly, nothing is made up
     expect(within(chat).getAllByRole("link", { name: "VIEW POSITION" })[0].getAttribute("href")).toBe("#kt-pos-5");  // already entered
@@ -141,7 +141,7 @@ describe("Kiwi trading bot", () => {
     await open({ [T]: term(), [S]: { items: [] } });
     const row = screen.getByLabelText("SOL LONG position");
     expect(row.textContent).toMatch(/SOL.*LONG 3x.*\$300\.00.*145.*150.*\+\$10\.00.*\+10\.34% ROE.*99\.5/);
-    expect(screen.getByLabelText("Kiwi trading bot chat").textContent).toMatch(/LIVE · REAL MONEY/);  // a live account says so up top
+    expect(screen.getByLabelText("Price Chat trading bot chat").textContent).toMatch(/LIVE · REAL MONEY/);  // a live account says so up top
     expect(row.textContent).not.toMatch(/Margin/);
     fireEvent.click(within(row).getByRole("button", { expanded: false }));
     expect(row.textContent).toMatch(/Margin\$96\.67/); expect(row.textContent).toMatch(/Contracts2 SOL/); expect(row.textContent).toMatch(/Funding\$0\.02/);
@@ -337,7 +337,7 @@ describe("Connect Hyperliquid", () => {
     expect(t).toMatch(/EXISTING ACCOUNT/); expect(t).toMatch(/already linked to another referral \(OTHERCODE\)/); expect(t).toMatch(/doesn't allow changing/);
   });
 
-  it("shows KIWI IS CONNECTED only when the server says every step is verified, with AUTO off", async () => {
+  it("shows THE BOT IS CONNECTED only when the server says every step is verified, with AUTO off", async () => {
     await open({ [T]: paper(), [S]: { items: [] }, [C]: conn0({ eligible: true, connected: true, referral: { ...conn0().referral, status: "VERIFIED" },
       authorization: { status: "ACTIVE", agent: "0xabcdef0000000000000000000000000000001234", approved_at: "2026-10-16T02:00:00+00:00", valid_until: null, revoke_url: "" },
       live: { enabled: true, mode: "LIVE" } }) });
@@ -345,7 +345,7 @@ describe("Connect Hyperliquid", () => {
     fireEvent.click(screen.getByRole("button", { name: "ENABLE LIVE TRADING" }));
     await flush();
     const t = screen.getByRole("dialog", { name: "Connect Hyperliquid" }).textContent!;
-    expect(t).toMatch(/KIWI IS CONNECTED/); expect(t).toMatch(/ReferralVerified/); expect(t).toMatch(/Trading authorizationActive/); expect(t).toMatch(/Kiwi's trading key0xabcd…1234/); expect(t).toMatch(/never holds\s+money/);
+    expect(t).toMatch(/THE BOT IS CONNECTED/); expect(t).toMatch(/ReferralVerified/); expect(t).toMatch(/Trading authorizationActive/); expect(t).toMatch(/The bot's trading key0xabcd…1234/); expect(t).toMatch(/never holds\s+money/);
     expect(t).toMatch(/Auto tradingOFF/);
     expect(screen.getByRole("button", { name: "OPEN TRADING TERMINAL" })).toBeTruthy();
   });
@@ -380,7 +380,7 @@ describe("Connect Hyperliquid", () => {
     const t = screen.getByRole("dialog", { name: "Deposit USDC" }).textContent!;
     expect(t).toContain("0x1234567890abcdef1234567890abcdef12345678");  // the member's Hyperliquid account
     expect(t).not.toContain("0x1c21d8bb4ae7d5ebace054733041be50d4512c11");  // never the trading key
-    expect(t).toMatch(/USDC only/); expect(t).toMatch(/Kiwi trades from Perps/);
+    expect(t).toMatch(/USDC only/); expect(t).toMatch(/The bot trades from Perps/);
   });
 
   it("a unified account shows its USDC as one trading balance, with no 'move to Perps' advice", async () => {

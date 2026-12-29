@@ -12,7 +12,8 @@ from app.db.seed import DEFAULT_AGENT_SLUG, seed_defaults
 from app.memory.conversation import SqlConversationMemory
 from app.memory.embeddings import EmbeddingIndex, QueryEmbeddingCache
 from app.memory.retrieval.hybrid import HybridRetriever
-from app.memory.store import APPROVED_ONLY, MemoryStore, clean_text
+from app.memory.store import APPROVED_ONLY, MemoryFilters, MemoryStore, clean_text
+from app.models.enums import MemoryLayer
 from app.models.agent import AgentConfig
 from app.providers.base import EmbeddingProvider
 from app.providers.errors import ProviderError, ProviderUnavailableError
@@ -28,6 +29,17 @@ def get_agent_config(db: Session) -> AgentConfig:
     return config or seed_defaults(db)
 
 
+def _without_community(filters: MemoryFilters | None) -> MemoryFilters | None:
+    """Memories learned from Telegram chats (layer community) are recalled only with COMMUNITY_AI_REUSE=on (app/community/ai_consent.py)."""
+    from app.community import ai_consent
+
+    if ai_consent.reuse_on():
+        return filters
+    layers = tuple(l for l in MemoryLayer if l != MemoryLayer.COMMUNITY)
+    f = filters or MemoryFilters()
+    return MemoryFilters(layers=layers, kinds=f.kinds, source_types=f.source_types, tag=f.tag, review_statuses=f.review_statuses)
+
+
 def build_retriever(
     db: Session, runtime: AppRuntime, agent_id: int, approved_only: bool = True, embedder: EmbeddingProvider | None = None
 ) -> HybridRetriever:
@@ -38,7 +50,7 @@ def build_retriever(
         store,
         index,
         min_similarity=runtime.settings.retrieval_min_similarity,
-        base_filters=APPROVED_ONLY if approved_only else None,
+        base_filters=_without_community(APPROVED_ONLY if approved_only else None),
     )
 
 

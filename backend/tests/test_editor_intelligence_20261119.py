@@ -1,8 +1,6 @@
-"""Editorial intelligence (owner, 2026-11-19): the AI Editor-in-Chief in shadow (no paid call without approval), one-click story feedback,
+"""Editorial intelligence (owner, 2026-11-19): one-click story feedback,
 persistent story memory across lanes with X Intelligence leads, normalized post performance, photo gaps and the optional second look."""
-import json
 from datetime import timedelta
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -11,9 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
-from app.models.newsdesk import NdEvent, NdPost, NdStoryline, NdValidation
+from app.models.newsdesk import NdEvent, NdPost, NdStoryline
 from app.models.trending import TtTopic
-from app.newsdesk import chief, feedback, memory, newsworthy, performance, validation
+from app.newsdesk import feedback, memory, newsworthy, performance, validation
 
 
 def event(db: Session, title: str, **kw: Any) -> NdEvent:
@@ -26,75 +24,7 @@ def event(db: Session, title: str, **kw: Any) -> NdEvent:
 
 
 def boom(request: httpx.Request) -> httpx.Response:
-    raise AssertionError(f"no paid call may be made while the AI editor is off: {request.url}")
-
-
-ON = SimpleNamespace(newsdesk_chief_enabled=True, newsdesk_chief_model="claude-opus-5-5", newsdesk_chief_daily_usd=1.0, newsdesk_chief_effort="low")
-OFF = SimpleNamespace(newsdesk_chief_enabled=False, newsdesk_chief_model="claude-opus-5-5", newsdesk_chief_daily_usd=1.0, newsdesk_chief_effort="low")
-
-
-# ------------------------------------------------------------------------------------------------------------------ AI editor
-async def test_the_ai_editor_is_off_by_default_and_never_calls(db: Session) -> None:
-    from app.config.settings import Settings
-
-    assert Settings().newsdesk_chief_enabled is False
-    e = event(db, "Binance receives Abu Dhabi court order to freeze assets after $6.3B heist")
-    chief.shortlist(db, e, {"decision": "PUBLISH", "interest": 90, "why": "the $6.3B heist case", "evidence": "two outlets"}, None, settings=OFF)
-    db.commit()
-    row = db.scalar(select(NdValidation).where(NdValidation.kind == "chief"))
-    assert row.data["status"] == "off" and "$6.3B heist" in row.data["packet"] and row.data["tokens_in_est"] > 300
-    assert "PUBLISH" not in row.data["packet"] and "interest" not in row.data["packet"]  # an independent judgment: no gate verdict shown
-    assert set(row.data["cost_est"]) == set(chief.PRICES)
-    out = await chief.tick(db, settings=OFF, transport=httpx.MockTransport(boom))
-    assert out["reviewed"] == 0 and out["off"].startswith("off")
-    ev = chief.evaluation(db, settings=OFF)
-    assert ev["enabled"] is False and ev["shortlisted"] == 1 and ev["cost"]["by_model"]["claude-opus-5-5"]["per_review"] > 0
-
-
-async def test_when_approved_it_reviews_in_shadow_within_its_cap(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.security import credentials
-
-    monkeypatch.setattr(credentials, "resolve", lambda name, settings=None: "chief-key" if name == "newsdesk_chief_api_key" else None)
-    seen: list[dict[str, Any]] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        seen.append(body)
-        assert request.headers["x-api-key"] == "chief-key" and body["output_config"]["format"]["type"] == "json_schema"
-        verdict = {"verdict": "publish", "why_care": "Binance customers learn a court has frozen assets tied to the $6.3B heist, so recovery is now possible.",
-                   "scores": dict.fromkeys(chief.SCORES, 8), "risks": [], "best_angle": "a court froze the stolen funds"}
-        return httpx.Response(200, json={"content": [{"type": "text", "text": json.dumps(verdict)}], "usage": {"input_tokens": 1200, "output_tokens": 400},
-                                         "stop_reason": "end_turn"})
-
-    e = event(db, "Binance receives Abu Dhabi court order to freeze assets after $6.3B heist")
-    chief.shortlist(db, e, {"decision": "PUBLISH", "evidence": "two outlets"}, None, settings=ON)
-    db.commit()
-    out = await chief.tick(db, settings=ON, transport=httpx.MockTransport(answer))
-    row = db.scalar(select(NdValidation).where(NdValidation.kind == "chief"))
-    assert out["reviewed"] == 1 and row.data["status"] == "reviewed" and row.data["verdict"] == "publish" and row.data["problems"] == []
-    assert row.data["cost_usd"] == pytest.approx(1200 / 1e6 * 4 + 400 / 1e6 * 20)
-    assert db.get(NdEvent, e.id).status == "candidate"  # shadow: nothing about the event changed
-    # the hard daily cap
-    for i in range(3):
-        x = event(db, f"Second story number {i} about Tether reserves")
-        chief.shortlist(db, x, {"decision": "REJECT", "evidence": "two outlets"}, None, settings=ON)
-    db.commit()
-    tight = SimpleNamespace(**{**vars(ON), "newsdesk_chief_daily_usd": chief.spent_today(db, utcnow()) + 0.001})
-    out = await chief.tick(db, settings=tight, transport=httpx.MockTransport(answer))
-    assert out["reviewed"] == 0 and "cap" in out["capped"]
-
-
-@pytest.mark.parametrize("why,evidence,verdict,problem", [
-    ("This is a significant development that markets may react to in the coming days.", "two outlets", "invalid", "generic"),
-    ("Binance customers learn a court froze $9B tied to the heist, so recovery is possible.", "two outlets", "publish", "figure not in the sources"),
-    ("Binance customers learn a court froze assets tied to the $6.3B heist, so recovery is possible.", "single outlet", "skip", "unverified"),
-    ("Binance customers learn a court froze assets tied to the $6.3B heist, so recovery is possible.", "two outlets", "publish", ""),
-])
-def test_the_editor_must_give_a_specific_true_reason_and_cannot_beat_the_evidence(why: str, evidence: str, verdict: str, problem: str) -> None:
-    text = "HEADLINE: Binance receives Abu Dhabi court order to freeze assets after $6.3B heist\nEVIDENCE: two outlets"
-    out = chief.check({"verdict": "publish", "why_care": why, "scores": {}, "risks": []}, text, evidence)
-    assert out["verdict"] == verdict
-    assert any(problem in p for p in out["problems"]) if problem else out["problems"] == []
+    raise AssertionError(f"no paid call may be made while the second look is off: {request.url}")
 
 
 # ------------------------------------------------------------------------------------------------------------------ feedback
@@ -187,7 +117,7 @@ def test_terminal_feedback_insight_and_the_validation_page(client: Any, db: Sess
     assert client.post("/api/terminal/feedback", json={"target": f"event:{e.id}", "verdict": "wrong_image"}).status_code == 409
     assert client.post("/api/terminal/feedback", json={"target": "nope", "verdict": "great"}).status_code == 422
     i = client.get(f"/api/terminal/insight?target=event:{e.id}").json()
-    assert i["feedback"] == ["missed"] and i["published"] is False
+    assert i["feedback"] == ["missed"] and i["published"] is False and "chief" not in i
     v = client.get("/api/terminal/validation").json()
-    assert v["chief"]["enabled"] is False and v["feedback"]["counts"]["missed"] == 1 and "leads" in v["memory"] and "telegram" in v["performance"]
+    assert "chief" not in v and v["feedback"]["counts"]["missed"] == 1 and "leads" in v["memory"] and "telegram" in v["performance"]
     assert v["vision"] == "off" and "photo_gaps" in v

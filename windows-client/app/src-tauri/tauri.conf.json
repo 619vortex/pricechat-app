@@ -14,7 +14,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "Kiwi VPN",
+        "title": "Vortex VPN",
         "width": 440,
         "height": 720,
         "minWidth": 400,

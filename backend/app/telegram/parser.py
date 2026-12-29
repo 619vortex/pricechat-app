@@ -61,6 +61,21 @@ class ParsedMessage:
     as_channel: bool = False
     # the text of the message this one replies to (its caption for a photo): "/enter" reads the signal card being replied to
     reply_text: str = ""
+    # the addresses behind hidden links ("click here" with a text_link entity): the link rule reads them like visible links
+    link_urls: tuple[str, ...] = ()
+    # the handle (file_id, name, MIME type, size) of a document, voice message or audio file: only Kiwi Documents and Transcribe read it, in a private chat, to fetch the file the
+    # person sent for analysis. Nothing of it is stored (the file itself is never kept as a message).
+    document: tuple[str, str, str, int] | None = None
+
+
+def _hidden_links(msg: dict[str, Any]) -> tuple[str, ...]:
+    """The url of every text_link entity, in the text or the caption."""
+    out = []
+    for key in ("entities", "caption_entities"):
+        for e in msg.get(key) or ():
+            if isinstance(e, dict) and e.get("type") == "text_link" and isinstance(e.get("url"), str) and e["url"].strip():
+                out.append(e["url"].strip()[:500])
+    return tuple(out[:20])
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +128,16 @@ def _forward(msg: dict[str, Any]) -> tuple[str | None, datetime | None]:
         )
         return (str(name)[:256] if name else "unknown"), _ts(msg.get("forward_date"))
     return None, None
+
+
+def _document(msg: dict[str, Any]) -> tuple[str, str, str, int] | None:
+    # a voice message or an audio file too (Kiwi Transcribe); they carry no name of their own when recorded in Telegram
+    d = msg.get("document") or msg.get("voice") or msg.get("audio")
+    if not isinstance(d, dict) or not isinstance(d.get("file_id"), str):
+        return None
+    size = d.get("file_size")
+    return (d["file_id"][:256], str(d.get("file_name") or "")[:128], str(d.get("mime_type") or "")[:80],
+            int(size) if isinstance(size, int) else 0)
 
 
 def parse_update(update: dict[str, Any]) -> ParsedMessage | MembershipChange | None:
@@ -175,4 +200,6 @@ def parse_update(update: dict[str, Any]) -> ParsedMessage | MembershipChange | N
         as_group=bool(sender_chat.get("id")) and sender_chat.get("id") == chat_id,
         as_channel=bool(sender_chat.get("id")) and sender_chat.get("id") != chat_id and not auto,
         reply_text=str(reply.get("text") or reply.get("caption") or "")[:2000],
+        link_urls=_hidden_links(msg),
+        document=_document(msg),
     )

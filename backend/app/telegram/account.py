@@ -275,6 +275,16 @@ class TelethonGateway:
             raise
         return out if forward else list(reversed(out))  # oldest first
 
+    async def message_stats(self, chat: DialogInfo, ids: list[int]) -> dict[int, dict[str, int | None]]:
+        """Views and forwards of these messages (Telegram Pulse: our OWN channel's posts only; the caller passes our channel)."""
+        entity = await self._entity(chat)
+        msgs = await self._call(self._client.get_messages(entity, ids=list(ids)))
+        out: dict[int, dict[str, int | None]] = {}
+        for m in msgs or []:
+            if m is not None:
+                out[int(m.id)] = {"views": getattr(m, "views", None), "forwards": getattr(m, "forwards", None)}
+        return out
+
     async def estimate_since(self, chat: DialogInfo, since: datetime) -> int | None:
         entity = await self._entity(chat)
         latest = await self._call(self._client.get_messages(entity, limit=1))

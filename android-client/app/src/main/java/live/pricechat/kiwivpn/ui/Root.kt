@@ -130,7 +130,7 @@ private fun Welcome(ui: UiState, onSignIn: () -> Unit, onCancel: () -> Unit) {
     ) {
         Image(painterResource(R.drawable.kiwi), contentDescription = null, Modifier.size(132.dp))
         Spacer(Modifier.height(20.dp))
-        Text("KIWI VPN", style = MaterialTheme.typography.displaySmall, color = Kiwi.LimeBright)
+        Text("VORTEX VPN", style = MaterialTheme.typography.displaySmall, color = Kiwi.LimeBright)
         Spacer(Modifier.height(8.dp))
         Text("Protects every app on your phone, or only the apps you choose. Sign in with your Price Chat account, choose a country and connect.", color = Kiwi.Soft, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
@@ -144,7 +144,7 @@ private fun Welcome(ui: UiState, onSignIn: () -> Unit, onCancel: () -> Unit) {
         } else {
             Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Sign in") }
             Spacer(Modifier.height(10.dp))
-            Text("Opens your browser. Kiwi VPN never sees your password.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Muted, textAlign = TextAlign.Center)
+            Text("Opens your browser. Vortex VPN never sees your password.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Muted, textAlign = TextAlign.Center)
         }
         ui.error?.let {
             Spacer(Modifier.height(14.dp))

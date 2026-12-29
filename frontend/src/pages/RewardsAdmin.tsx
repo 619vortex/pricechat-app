@@ -2,6 +2,7 @@ import { useState } from "react";
 import { request } from "../api/client";
 import { useApi } from "../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Loading, PageHeader, Tabs, relativeTime, type Tone } from "../components/ui";
+import { GummyWelcomeTab } from "./GummyWelcomeAdmin";
 
 /** Admin → Rank Rewards: what each Kiwi rank unlocks, the Kiwi Chick lessons, the Knight trading reward
  *  (funding, terms, claims) and Royal WhatsApp VIP access. Every change is in the history tab. The WhatsApp link is write-only
@@ -21,7 +22,7 @@ interface Claim {
 }
 interface Audit { id: number; at: string; actor: string; action: string; member_id: number | null; claim_id: number | null; details: Record<string, unknown> }
 
-type Tab = "rewards" | "content" | "knight" | "royal" | "history";
+type Tab = "rewards" | "content" | "knight" | "royal" | "gummy" | "history";
 const TONE: Record<string, Tone> = { PENDING: "warn", APPROVED: "good", FULFILLED: "good", REJECTED: "bad", REVOKED: "bad", ACTIVE: "good", PAUSED: "warn", NOT_CONFIGURED: "neutral" };
 const put = <T,>(path: string, body: unknown) => request<T>(path, { method: "PUT", body: JSON.stringify(body) });
 const post = <T,>(path: string, body: unknown = {}) => request<T>(path, { method: "POST", body: JSON.stringify(body) });
@@ -31,11 +32,12 @@ export function RewardsAdminPage() {
   const ov = useApi(() => request<Overview>("/rewards-admin/overview"));
   return (
     <div className="page">
-      <PageHeader title="Rank rewards" subtitle="What each Kiwi rank unlocks, and reward claims waiting for you." />
+      <PageHeader title="Rank rewards" subtitle="What each Price Chat rank unlocks, and reward claims waiting for you." />
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[
-        { key: "rewards", label: "Rewards" }, { key: "knight", label: "$10 claims" }, { key: "royal", label: "VIP requests" },
+        { key: "rewards", label: "Rewards" }, { key: "knight", label: "$10 claims" }, { key: "royal", label: "VIP requests" }, { key: "gummy", label: "GUMMY welcome" },
         { key: "content", label: "Beginner lessons" }, { key: "history", label: "History", more: true },
       ]} />
+      {tab === "gummy" ? <GummyWelcomeTab /> : <>
       <ApiErrorBanner error={ov.failure} />
       {!ov.data ? <Loading /> : (
         <>
@@ -46,13 +48,14 @@ export function RewardsAdminPage() {
           {tab === "history" && <HistoryTab />}
         </>
       )}
+      </>}
     </div>
   );
 }
 
 const RANK_NAME: Record<string, string> = {
-  egg: "The Egg", chick: "Kiwi Chick", kiwi: "Kiwi", scout: "Scout Kiwi", warrior: "Warrior Kiwi", knight: "Knight Kiwi", royal: "Royal Kiwi",
-  golden: "Golden Kiwi", legend: "Kiwi Legend", mythic: "Mythic Kiwi",
+  egg: "The Egg", chick: "Newcomer", kiwi: "Member", scout: "Scout", warrior: "Warrior", knight: "Knight", royal: "Royal",
+  golden: "Golden", legend: "Legend", mythic: "Mythic",
 };
 
 function RewardsTab({ rewards, reload }: { rewards: Reward[]; reload: () => Promise<void> }) {
@@ -102,7 +105,7 @@ function ContentTab({ items, reload }: { items: Content[]; reload: () => Promise
   return (
     <>
       <Card title="New beginner lesson">
-        <p className="muted small">Shown at /learn to Kiwi Chicks and above, only once published. Until something is published members see "Coming soon".</p>
+        <p className="muted small">Shown at /learn to Newcomers and above, only once published. Until something is published members see "Coming soon".</p>
         <ContentForm onSaved={reload} />
       </Card>
       <Card title={`Lessons (${items.length})`}>
@@ -224,7 +227,7 @@ function RoyalTab({ s, reload }: { s: Settings; reload: () => Promise<void> }) {
   return (
     <>
       <Card title="WhatsApp VIP group">
-        <p className="muted small">The invite link is stored encrypted and only shown to members whose request you approved (while they're Royal Kiwi or above).
+        <p className="muted small">The invite link is stored encrypted and only shown to members whose request you approved (while they're Royal or above).
           It's never displayed here again. Describe the group with what you can confirm: don't name experts or investors unless they've agreed.</p>
         <form className="rwa-form" onSubmit={(e) => { e.preventDefault(); void save({ vip_invite_url: link, vip_description: desc }); }}>
           <label>Invite link {s.vip_invite_set ? <Badge tone="good">set</Badge> : <Badge tone="warn">not set</Badge>}

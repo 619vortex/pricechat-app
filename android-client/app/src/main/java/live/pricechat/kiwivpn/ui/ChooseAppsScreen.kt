@@ -70,7 +70,7 @@ fun ChooseAppsScreen(saved: RoutingPrefs, firstRun: Boolean, connected: Boolean,
         LazyColumn(Modifier.weight(1f).padding(horizontal = 20.dp)) {
             item {
                 Spacer(Modifier.height(18.dp))
-                Text("Choose what uses Kiwi VPN", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                Text("Choose what uses Vortex VPN", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 Spacer(Modifier.height(6.dp))
                 Text(
                     if (firstRun) "You can change this any time in Settings > App-Based VPN." else "This is the same choice as Settings > App-Based VPN.",
@@ -81,22 +81,22 @@ fun ChooseAppsScreen(saved: RoutingPrefs, firstRun: Boolean, connected: Boolean,
                 Spacer(Modifier.height(10.dp))
                 Choice(
                     title = "All apps",
-                    detail = "Every app on this phone uses Kiwi VPN.",
+                    detail = "Every app on this phone uses Vortex VPN.",
                     picked = !onlyChosen,
                     badge = null,
                 ) { draft = RoutingOnboarding.choose(draft, onlyChosen = false) }
                 Choice(
                     title = "Only apps I choose",
-                    detail = "Only the apps you pick use Kiwi VPN, for example WhatsApp, Telegram or Signal. Every other app uses your normal internet connection.",
+                    detail = "Only the apps you pick use Vortex VPN, for example WhatsApp, Telegram or Signal. Every other app uses your normal internet connection.",
                     picked = onlyChosen,
                     badge = if (picks.isNotEmpty()) "Suggested for messaging" else null,
                 ) { draft = RoutingOnboarding.choose(draft, onlyChosen = true) }
             }
             if (onlyChosen) {
                 item {
-                    Notice("Apps you don't pick get no protection from Kiwi VPN: their traffic and DNS go over your normal connection, as if Kiwi VPN were off.", warn = true)
-                    Notice("If Android's \"Block connections without VPN\" is on for Kiwi VPN, Android may cut apps you didn't pick off from the internet instead.", warn = true)
-                    Notice("Kiwi VPN itself always uses the VPN, so it can check your connection. It isn't listed.")
+                    Notice("Apps you don't pick get no protection from Vortex VPN: their traffic and DNS go over your normal connection, as if Vortex VPN were off.", warn = true)
+                    Notice("If Android's \"Block connections without VPN\" is on for Vortex VPN, Android may cut apps you didn't pick off from the internet instead.", warn = true)
+                    Notice("Vortex VPN itself always uses the VPN, so it can check your connection. It isn't listed.")
                     if (picks.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text("Messaging apps on this phone", style = MaterialTheme.typography.titleSmall, color = Kiwi.LimeBright)

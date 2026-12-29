@@ -41,13 +41,13 @@ their own machine. This file is the contract both sessions follow. If an instruc
 
 | Path | What | Runs where |
 |---|---|---|
-| `backend/` | FastAPI app (`app/`), Alembic migrations, tests, the Vortex Realm build (`realm/*.gz`, tracked on purpose) | Railway service `api` (`api.pricechat.live`); migrations run at start (`railway.json`) |
+| `backend/` | FastAPI app (`app/`), Alembic migrations, tests, the Price Chat Realm build (`realm/*.gz`, tracked on purpose) | Railway service `api` (`api.pricechat.live`); migrations run at start (`railway.json`) |
 | `backend/app/newsdesk/` | News Desk: collects feeds, scores, editorial and newsworthy gates, safety limits, Telegram + X delivery | production scheduler |
 | `backend/app/` (other) | members/passport, portfolio, pokemon, tradingos/trading bot, trending, terminal, brand_manager, vpn, kalshi, ... | Railway |
 | `frontend/` | React + Vite + TypeScript: the website, Admin, Terminal, member pages | Vercel project `pricechat` (`pricechat.live`) |
 | `worker/` | PC worker: AI jobs, News Desk GPU images, World Monitor; reads `worker/worker.env` | the owner's PC (scheduled tasks) |
 | `fundarb/`, `backend/fundarb/` | funding-arbitrage research tools | local only |
-| `android-client/`, `ios-client/`, `windows-client/`, `vpn-extension/`, `vpn-node/` | Kiwi VPN apps, Chrome extension, server agent | stores, users' devices, VPN servers |
+| `android-client/`, `ios-client/`, `windows-client/`, `vpn-extension/`, `vpn-node/` | Vortex VPN apps, Chrome extension, server agent | stores, users' devices, VPN servers |
 | `ops/`, `scripts/`, `docs/` | runbooks, setup scripts, audits, incident records, release notes | |
 
 Production runs only the jobs in `SCHEDULER_ONLY_JOBS`; a local backend has its own SQLite database (`data/price_chat.db`),
@@ -78,7 +78,7 @@ cd ..\frontend; npm ci; npx vitest run; npx tsc -b
 - The News Desk publishes to Telegram `@Pricechatupdates` and X `@thepricechat`. Market-data posts are paused until the owner
   resumes them; X spending caps are set by the owner and are never raised by code or by a session.
 - Telegram group moderation deletes rule-breaking messages and never mutes members.
-- Kiwi VPN: customers share the VPN servers on `wg1`; `wg0` is the owner's personal peer; never run `install.sh` on a live server.
+- Vortex VPN: customers share the VPN servers on `wg1`; `wg0` is the owner's personal peer; never run `install.sh` on a live server.
   Payments are off until the owner switches them on.
 - Releases and incidents are documented in `docs/incidents/` and `docs/hardening/`; read the latest before touching the News Desk
   or Kiwi infrastructure.

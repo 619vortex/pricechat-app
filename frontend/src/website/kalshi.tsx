@@ -251,11 +251,11 @@ export function LifetimeStats({ a }: { a: Account }) {
 
 /** The header line, from the bot's own reported mode (never hard-coded). */
 export function botLine(state: BotState): string {
-  return state === "live" ? "Kiwi's Kalshi bot is trading live with real money: it scans every market, weighs each bet against Kalshi's fees and buys when the numbers pay."
-    : state === "paper" ? "Kiwi's Kalshi bot is in paper mode: it scans every market and weighs each bet against Kalshi's fees, but places no real orders."
-    : state === "halted" ? "Kiwi's Kalshi bot is halted: its kill switch is on and it places no orders."
-    : state === "stale" ? "Kiwi's Kalshi bot has stopped reporting; nothing below is current until it reports again."
-    : "Kiwi's Kalshi bot hasn't reported yet.";
+  return state === "live" ? "The Kalshi bot is trading live with real money: it scans every market, weighs each bet against Kalshi's fees and buys when the numbers pay."
+    : state === "paper" ? "The Kalshi bot is in paper mode: it scans every market and weighs each bet against Kalshi's fees, but places no real orders."
+    : state === "halted" ? "The Kalshi bot is halted: its kill switch is on and it places no orders."
+    : state === "stale" ? "The Kalshi bot has stopped reporting; nothing below is current until it reports again."
+    : "The Kalshi bot hasn't reported yet.";
 }
 
 function WatchBoard({ w }: { w: NonNullable<Watch> }) {
@@ -265,7 +265,7 @@ function WatchBoard({ w }: { w: NonNullable<Watch> }) {
   return (
     <div className="arb-cols">
       <section className="arb-card">
-        <h2>What Kiwi's Kalshi bot watches</h2>
+        <h2>What the Kalshi bot watches</h2>
         <p className="arb-muted">Last sweep {when(w.received_at)}: <b>{(w.markets ?? 0).toLocaleString()}</b> open markets, {(w.two_sided ?? 0).toLocaleString()} with
           prices on both sides, {(w.with_volume_24h ?? 0).toLocaleString()} traded in the last day.</p>
         <div className="ks-cats">{cats.map(([k, n]) => (
@@ -317,7 +317,7 @@ export function KalshiSection() {
       <BotBrain onState={setBot} />
       {!s ? (!err && <div className="tb-skel" aria-busy="true" />)
         : !s.available ? <section className="arb-card"><h2>Coming soon</h2><p>Kalshi on Earn opens to members soon.</p></section>
-        : !s.signed_in ? <section className="arb-card"><h2>Sign in first</h2><p>Your Kalshi link belongs to your Kiwi Passport.</p>
+        : !s.signed_in ? <section className="arb-card"><h2>Sign in first</h2><p>Your Kalshi link belongs to your Price Chat Passport.</p>
             <button className="tb-btn" onClick={openLogin}>Sign in</button></section>
         : s.link ? <LiveAccount link={s.link} onDisconnect={load} />
         : <Connect onDone={load} />}

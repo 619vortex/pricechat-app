@@ -9,6 +9,9 @@ calls are in app.vpn.service, not here. A device's config (with its private key)
 import json
 from typing import Any, Literal
 
+import anyio
+import anyio.from_thread
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response, status
 from pydantic import Field, field_validator
 
@@ -19,7 +22,7 @@ from app.members.desktop_scope import DESKTOP_TOKEN_PREFIX
 from app.models.vpn import VpnAccount
 from app.security import admin_auth, client_ip, rate_limit
 from app.security.rate_limit import LIMITS
-from app.vpn import billing, service, support, trial_guard, unified
+from app.vpn import billing, community, service, support, trial_guard, unified
 from app.vpn.billing import BillingError
 from app.vpn.service import VpnError
 
@@ -65,12 +68,40 @@ def _payments_on(db: DbSession, request: Request, acct: VpnAccount | None = None
         raise HTTPException(403, "Payments aren't open yet.")
 
 
+def _community_due(db: DbSession, member_id: int) -> bool:
+    """Free for the community: this Passport's cached "in the group" answer is missing or old enough to ask Telegram again."""
+    s = service.settings(db)
+    return (service.is_free(s) and service.community_only() or service.members_free(s)) and community.needs_check(db, member_id)
+
+
+def _community_now(db: DbSession, member_id: int) -> None:
+    """Adding a device: the member is waiting for this answer, so ask Telegram now (a few seconds at most) when it's due.
+    Telegram slow or down: the last answer stands and the refusal says so."""
+    if not _community_due(db, member_id):
+        return
+    db.commit()  # no open transaction while the check writes from its own session
+
+    async def bounded() -> None:
+        with anyio.move_on_after(6):
+            await community.refresh_member(member_id)
+
+    try:
+        anyio.from_thread.run(bounded)
+    except RuntimeError:  # not inside the server's worker thread (a direct call): the job and the page refresh it instead
+        pass
+
+
 # --- member -------------------------------------------------------------------------------------------------------
 
 
 @router.get("/members/vpn")
-def my_vpn(request: Request, db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
-    return service.overview(db, _require(db, pc_session), _preview(db, request))
+def my_vpn(request: Request, background: BackgroundTasks, db: DbSession, pc_session: SessionToken = None) -> dict[str, Any]:
+    member = _require(db, pc_session)
+    out = service.overview(db, member, _preview(db, request))
+    if _community_due(db, member.id):  # after the response: the page shows "checking" and asks again in a few seconds
+        background.add_task(community.refresh_member, member.id)
+    db.commit()
+    return out
 
 
 @router.get("/members/vpn/stats", dependencies=[Depends(rate_limit.limit("earn"))])
@@ -111,6 +142,7 @@ def create_device(payload: DeviceInput, request: Request, db: DbSession, pc_sess
     key, server and name again (a retry whose answer was lost) returns that device; anything else with it is refused (409),
     free either way. Replacing a device the member just deleted is charged to its own small bucket (rate_limit.device_charge)."""
     member = _require(db, pc_session)
+    _community_now(db, member.id)
     if payload.public_key is not None:
         mine = service.own_device_with_key(db, member, payload.public_key)
         db.commit()
@@ -146,9 +178,14 @@ def device_peer(device_id: int, db: DbSession, pc_session: SessionToken = None) 
 
 
 @router.get("/members/vpn/v1/state", dependencies=[Depends(rate_limit.limit("earn"))])
-def unified_state(db: DbSession, runtime: Runtime, platform: str | None = Query(None, max_length=16), version: str | None = Query(None, max_length=40), pc_session: SessionToken = None) -> dict[str, Any]:
+def unified_state(background: BackgroundTasks, db: DbSession, runtime: Runtime, platform: str | None = Query(None, max_length=16), version: str | None = Query(None, max_length=40), pc_session: SessionToken = None) -> dict[str, Any]:
     """One account, the same on every client: see app.vpn.unified. Writes no XP and starts no trial."""
-    return unified.state(db, _require(db, pc_session), runtime.settings.members_public_url, platform, version)
+    member = _require(db, pc_session)
+    out = unified.state(db, member, runtime.settings.members_public_url, platform, version)
+    if _community_due(db, member.id):
+        background.add_task(community.refresh_member, member.id)
+    db.commit()
+    return out
 
 
 @router.get("/members/vpn/v1/capabilities", dependencies=[Depends(rate_limit.limit("earn"))])
@@ -258,12 +295,12 @@ class UsdtInput(StrictInput):
     start_now: bool = False
 
 
-START_NOW_NEEDED = "Tick the box to start your Kiwi VPN time as soon as your payment is confirmed. It explains your right to cancel."
+START_NOW_NEEDED = "Tick the box to start your Vortex VPN time as soon as your payment is confirmed. It explains your right to cancel."
 
 
 def _usdt(db: DbSession, acct: VpnAccount, payload: UsdtInput) -> dict[str, Any]:
     if service.access(db, acct) == "blocked":  # a blocked account, or a banned member: it couldn't use what it paid for
-        raise HTTPException(403, "This account can't use Kiwi VPN, so it can't be charged.")
+        raise HTTPException(403, "This account can't use Vortex VPN, so it can't be charged.")
     if not payload.start_now:
         raise HTTPException(400, START_NOW_NEEDED, headers={"X-Kiwi-Reason": "start_now"})
     try:
@@ -280,8 +317,11 @@ def public_info(request: Request, db: DbSession) -> dict[str, Any]:
     enabled, payments = s.enabled, service.can_pay(s, None, preview)  # payments' test mode: a signed-out visitor sees none
     db.commit()
     trial = (enabled or preview) and s.trial_enabled
-    free = service.is_free(s)
-    return {"enabled": enabled or preview, "test_mode": preview and not enabled, "payments": payments, "trial": trial, "free": free, "billing": billing.options() if payments else None}
+    free = service.is_free(s) or service.members_free(s)  # members_free: no payment and no trial for verified members
+    out = {"enabled": enabled or preview, "test_mode": preview and not enabled, "payments": payments, "trial": trial, "free": free, "billing": billing.options() if payments else None}
+    if free and service.community_only():  # free, but only for community members: the page says so before sign-in
+        out["community"] = {"join_url": community.join_url(), "cap_gb": s.monthly_cap_gb}
+    return out
 
 
 @router.post("/members/vpn/usdt", dependencies=[Depends(rate_limit.limit("vpn_pay"))])
@@ -425,7 +465,55 @@ def anon_check_payment(payment_id: int, db: DbSession, acct: VpnAccount = Depend
         raise _fail(e) from e
 
 
+# --- the Telegram bot's one-time setup links (app/vpn/setup.py) --------------------------------------------------------------
+
+
+def _setup_response(status_code: int, body: str, nonce: str) -> Response:
+    from fastapi.responses import HTMLResponse
+
+    from app.vpn import setup
+
+    return HTMLResponse(body, status_code=status_code, headers=setup.headers(nonce))
+
+
+@router.get("/members/vpn/setup/{token}", dependencies=[Depends(rate_limit.limit("vpn_key"))], include_in_schema=False)
+def setup_page(token: str, db: DbSession) -> Response:
+    """Opening the link: shows one button and never spends the token (link previews and scanners open links too)."""
+    import secrets as _secrets
+
+    from app.vpn import setup
+
+    nonce = _secrets.token_urlsafe(12)
+    code, body = setup.get_page(db, token, nonce)
+    db.commit()
+    return _setup_response(code, body, nonce)
+
+
+@router.post("/members/vpn/setup/{token}", dependencies=[Depends(rate_limit.limit("vpn_key"))], include_in_schema=False)
+def setup_make(token: str, db: DbSession) -> Response:
+    """Pressing the button: spends the token once and answers with the config (QR + download) in this one response only."""
+    import secrets as _secrets
+
+    from app.vpn import setup
+
+    nonce = _secrets.token_urlsafe(12)
+    row = setup.find(db, token)
+    if row is not None and row.member_id is not None:
+        _community_now(db, row.member_id)  # is this Telegram account still in the group? asked now when the answer is due
+    code, body = setup.post_page(db, token, nonce)
+    return _setup_response(code, body, nonce)
+
+
 # --- admin (owner login) ------------------------------------------------------------------------------------------
+
+
+@router.get("/vpn/admin/telegram")
+def admin_telegram(db: DbSession) -> dict[str, Any]:
+    """Kiwi VPN's Telegram launch: registrations, real daily / weekly / monthly users, connected now, bandwidth, server health,
+    promo posts, clicks by source and the click > registered > first connect funnel (app/vpn/launch.py)."""
+    from app.vpn import launch
+
+    return launch.admin_report(db)
 
 
 @router.get("/vpn/admin/overview")

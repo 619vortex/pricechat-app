@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 
-from app.newsdesk import brief, checks, clean
+from app.newsdesk import brief, checks, clean, vehicles
 from app.newsdesk.writer import ANTHROPIC_URL
 from app.security import credentials
 from app.trending import sensitive
@@ -73,7 +73,7 @@ def with_one_cashtag(text: str, source_text: str) -> str:
     for rx, tag in clean.established(source_text or ""):
         if tag in text:
             return text
-        m = rx.search(text)
+        m = rx.search(vehicles.mask(text))  # no "$BTC" beside a fund's or a company's figure (2026-12-02)
         if m:
             return f"{text[:m.end()]} ({tag}){text[m.end():]}"
     return text

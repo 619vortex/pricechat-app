@@ -22,8 +22,8 @@ export function isOurChallenge(details, login) {
 
 /** Why this account can't connect, from its /members/vpn answer. null = it can. */
 export function refusal(account) {
-  if (!account.enabled) return "Kiwi VPN isn't open yet.";
-  if (!account.eligible) return account.reason || "Your account can't use Kiwi VPN.";
+  if (!account.enabled) return "Vortex VPN isn't open yet.";
+  if (!account.eligible) return account.reason || "Your account can't use Vortex VPN.";
   if (!browserServers(account).length) return "No servers are ready for the browser yet. Try again soon.";
   return null;
 }
@@ -47,7 +47,7 @@ export function planLabel(plan) {
     case "trial": return days != null ? `Free trial · ${left(days)}` : "Free trial";
     case "paid": return days != null ? left(days) : "Active";
     case "tester": return days != null ? `Tester · ${left(days)}` : "Tester";
-    case "royal": return "Royal Kiwi";
+    case "royal": return "Royal";
     case "owner": return "Owner";
     case "free": return "Free access";
     case "granted": return "Included";
@@ -105,10 +105,10 @@ export function flag(cc) {
 
 /** What the toolbar badge shows for a state: off (nothing), connected, or a problem while traffic is held back. */
 export function badge(state) {
-  if (!state.on) return { text: "", color: "#000000", title: "Kiwi VPN: off" };
-  if (state.conflict) return { text: "!", color: "#d92d20", title: `Kiwi VPN: not protected. ${state.conflict.text}` };
-  if (state.problem) return { text: "!", color: "#d92d20", title: `Kiwi VPN: ${state.problem}` };
-  return { text: "ON", color: "#00a86b", title: "Kiwi VPN: connected" };
+  if (!state.on) return { text: "", color: "#000000", title: "Vortex VPN: off" };
+  if (state.conflict) return { text: "!", color: "#d92d20", title: `Vortex VPN: not protected. ${state.conflict.text}` };
+  if (state.problem) return { text: "!", color: "#d92d20", title: `Vortex VPN: ${state.problem}` };
+  return { text: "ON", color: "#00a86b", title: "Vortex VPN: connected" };
 }
 
 // ----- who really holds the browser's proxy and WebRTC settings -----
@@ -117,8 +117,8 @@ export function badge(state) {
 export const HELD = "controlled_by_this_extension";
 export const FREE = "controllable_by_this_extension";
 
-const PROXY_TAKEN = "Another extension controls this browser's proxy settings, so Kiwi VPN can't protect it. Turn that extension off in chrome://extensions.";
-const PROXY_POLICY = "This browser's proxy settings are managed by your organization, so Kiwi VPN can't protect it.";
+const PROXY_TAKEN = "Another extension controls this browser's proxy settings, so Vortex VPN can't protect it. Turn that extension off in chrome://extensions.";
+const PROXY_POLICY = "This browser's proxy settings are managed by your organization, so Vortex VPN can't protect it.";
 const WEBRTC_TAKEN = "Another extension controls this browser's WebRTC setting, so websites may see your real IP address through WebRTC. Turn that extension off in chrome://extensions.";
 const WEBRTC_POLICY = "This browser's WebRTC setting is managed by your organization, so websites may see your real IP address through WebRTC.";
 

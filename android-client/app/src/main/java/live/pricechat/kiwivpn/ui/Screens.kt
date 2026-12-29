@@ -163,7 +163,7 @@ fun AccountScreen(model: AppViewModel, ui: UiState, state: ConnectionState, open
         ui.passport?.let { p ->
             Card {
                 Text(p.displayName.ifBlank { p.username }, style = MaterialTheme.typography.titleMedium)
-                Text("Kiwi Passport: ${p.rank.current.name}, level ${p.rank.current.level}", color = Kiwi.LimeBright, style = MaterialTheme.typography.bodySmall)
+                Text("Price Chat Passport: ${p.rank.current.name}, level ${p.rank.current.level}", color = Kiwi.LimeBright, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(progress = { p.rank.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = Kiwi.Lime, trackColor = Kiwi.Forest3)
                 Spacer(Modifier.height(6.dp))
@@ -239,20 +239,20 @@ fun SettingsScreen(
     val s = ui.settings
     Page("Settings") {
         Card {
-            Toggle("Connect when the app opens", "Connects to your last country each time you open Kiwi VPN.", s.autoConnect) { on -> model.changeSettings { it.copy(autoConnect = on) } }
+            Toggle("Connect when the app opens", "Connects to your last country each time you open Vortex VPN.", s.autoConnect) { on -> model.changeSettings { it.copy(autoConnect = on) } }
             Toggle("Show the country in the notification", "Otherwise the notification only says you're protected.", s.notificationShowsCountry) { on -> model.changeSettings { it.copy(notificationShowsCountry = on) } }
         }
         Card {
             Text("Always-on VPN", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
-            Text("Android can keep Kiwi VPN running from startup, and can block all traffic when the VPN isn't connected. Open VPN settings, press the gear beside Kiwi VPN, and turn on Always-on VPN and, if you want it, Block connections without VPN.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Soft)
-            Text("Those are Android's own controls. Kiwi VPN doesn't have a kill switch of its own, and this combination hasn't finished testing.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Warn)
+            Text("Android can keep Vortex VPN running from startup, and can block all traffic when the VPN isn't connected. Open VPN settings, press the gear beside Vortex VPN, and turn on Always-on VPN and, if you want it, Block connections without VPN.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Soft)
+            Text("Those are Android's own controls. Vortex VPN doesn't have a kill switch of its own, and this combination hasn't finished testing.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Warn)
             LinkRow("Open VPN settings") { openIntent(Intent(Settings.ACTION_VPN_SETTINGS)) }
         }
         if (ui.capabilities["app_routing_enabled"] != false) {
             Card {
                 LinkRow("App-Based VPN", RoutingPolicy.modeName(s.routing.mode) + if (s.routing.mode == RoutingMode.ALL_APPS) "" else ": " + RoutingPolicy.countText(s.routing), onClick = onAppRouting)
-                LinkRow("Choose what uses Kiwi VPN", "Quick setup: all apps, or only apps you choose, such as WhatsApp, Telegram or Signal", onClick = onChooseApps)
+                LinkRow("Choose what uses Vortex VPN", "Quick setup: all apps, or only apps you choose, such as WhatsApp, Telegram or Signal", onClick = onChooseApps)
             }
         }
         // Not in the Google Play build at all: see the "play" flavor in app/build.gradle.kts
@@ -266,7 +266,7 @@ fun SettingsScreen(
         }
         Card {
             Text("Account", style = MaterialTheme.typography.titleMedium)
-            LinkRow("Delete account", "Deletes your Price Chat account, Kiwi VPN devices and trial, and erases this phone's copy", onClick = onDeleteAccount)
+            LinkRow("Delete account", "Deletes your Price Chat account, Vortex VPN devices and trial, and erases this phone's copy", onClick = onDeleteAccount)
         }
         OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
     }
@@ -299,7 +299,7 @@ private fun AutoCallCard(model: AppViewModel, ui: UiState, openIntent: (Intent) 
         }
         if (s.autoCallEnabled) {
             if (!access) {
-                Text("Kiwi VPN needs Notification access to notice calls.", color = Kiwi.Warn, style = MaterialTheme.typography.bodySmall)
+                Text("Vortex VPN needs Notification access to notice calls.", color = Kiwi.Warn, style = MaterialTheme.typography.bodySmall)
                 LinkRow("Open Notification access") { openIntent(AutoCallController.accessSettings()) }
                 Text("If Android says it's a restricted setting: open the app's page in Settings, use the menu at the top right, choose Allow restricted settings, and try again. That applies to apps installed from an APK.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Muted)
                 LinkRow("Open this app's page in Settings") { openIntent(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
@@ -317,10 +317,10 @@ private fun AutoCallCard(model: AppViewModel, ui: UiState, openIntent: (Intent) 
     if (consent) {
         AlertDialog(
             onDismissRequest = { consent = false },
-            title = { Text("Let Kiwi VPN read notifications?") },
+            title = { Text("Let Vortex VPN read notifications?") },
             text = {
                 Text(
-                    "To notice calls, Android has to give Kiwi VPN access to the notifications on this phone.\n\n" +
+                    "To notice calls, Android has to give Vortex VPN access to the notifications on this phone.\n\n" +
                         "It looks only at notifications from WhatsApp and Telegram, and only at whether they're a call. It doesn't read names, numbers or messages. Nothing about your notifications or calls is saved or leaves this phone.\n\n" +
                         "You can turn this off here, or withdraw access in Android's settings, at any time.",
                 )

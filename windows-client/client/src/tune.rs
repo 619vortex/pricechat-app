@@ -94,7 +94,7 @@ pub fn apply(config: &str, exclude: &[Cidr], dns: Option<&[&str]>) -> Result<Zer
     let routes = if exclude.is_empty() { None } else { Some(allowed_excluding(exclude)) };
     if let Some(r) = &routes {
         if r.len() > MAX_ROUTES {
-            return Err(format!("Those ranges split the connection into {} pieces; Kiwi VPN allows {MAX_ROUTES}. Use fewer or wider ranges.", r.len()));
+            return Err(format!("Those ranges split the connection into {} pieces; Vortex VPN allows {MAX_ROUTES}. Use fewer or wider ranges.", r.len()));
         }
     }
     let mut out = Zeroizing::new(String::with_capacity(config.len() + 256)); // it holds the private key

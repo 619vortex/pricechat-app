@@ -19,6 +19,7 @@ from app.api.deps import DbSession, Runtime
 from app.api.routes.members import SessionToken, _current, _require
 from app.api.schemas import StrictInput
 from app.security import admin_auth
+from app.telegram import destinations
 from app.tradingbot import service
 from app.tradingbot.hyperliquid import InfoClient
 
@@ -256,7 +257,7 @@ def kitchen_state(response: Response, db: DbSession) -> dict[str, Any]:
     return kitchen.snapshot(db)
 
 
-KITCHEN_STREAMS_PER_MEMBER = 3  # open live Kitchen views (tabs) per member; each polls the database every 2 s
+KITCHEN_STREAMS_PER_MEMBER = 3  # open live signal views (tabs) per member; each polls the database every 2 s
 _STREAM_TTL = 660.0  # streams end after 600 s: an older slot was never released (e.g. the stream never started) and is dropped
 _streams: dict[int, list[float]] = {}
 _streams_lock = threading.Lock()
@@ -311,7 +312,7 @@ async def kitchen_stream(request: Request, db: DbSession, pc_session: SessionTok
     db.close()
     slot = _stream_slot(member_id)
     if slot is None:  # the browser falls back to reading the snapshot
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"At most {KITCHEN_STREAMS_PER_MEMBER} live Kitchen views at once.")
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"At most {KITCHEN_STREAMS_PER_MEMBER} live signal views at once.")
 
     def read(after_id: int) -> list[dict[str, Any]]:
         with factory() as s:
@@ -506,6 +507,8 @@ class SettingsIn(StrictInput):
 
 @router.put("/tradingbot/admin/settings")
 def admin_settings(payload: SettingsIn, request: Request, db: DbSession) -> dict[str, Any]:
+    if bad := destinations.first_problem(payload.model_dump(exclude_none=True), ("telegram_group_id",)):
+        raise HTTPException(400, bad)
     try:
         s = service.update_settings(db, _actor(db, request), payload.model_dump(exclude_none=True))
     except service.AccessError as e:

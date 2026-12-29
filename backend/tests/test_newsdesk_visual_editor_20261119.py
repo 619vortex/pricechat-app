@@ -247,7 +247,7 @@ async def test_post_195_without_prices_goes_as_text_never_the_treehouse(monkeypa
     assert data == b"" and meta["kind"] == "text"
 
 
-async def test_a_live_outage_gets_the_outage_card_with_the_service_named(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_live_outage_without_a_photo_is_text_only(monkeypatch: pytest.MonkeyPatch) -> None:
     async def nothing(*a: Any, **k: Any) -> list[Any]:
         return []
 
@@ -256,9 +256,7 @@ async def test_a_live_outage_gets_the_outage_card_with_the_service_named(monkeyp
     e = ev("Microsoft Outlook and Teams down for thousands of users in a global outage")
     assert editor.brief(e).cls == "outage"
     data, meta = await visual.for_event(e, style="clean", now=AT)
-    assert meta["template"] == "outage" and meta["status"] == "OUTAGE" and meta["template_args"]["services"] == ["Outlook", "Teams"]
-    assert meta["stock"] is None  # no prices read: no stock chip
-    assert templates.readable(meta) is None
+    assert data == b"" and meta["kind"] == "text" and not meta.get("template")  # owner, 2026-12-01: no drawn poster stands in
 
 
 # ------------------------------------------------------------------------------------------------ market moves and price stories

@@ -172,13 +172,13 @@ def produce(job: dict[str, Any], ff: str, workdir: Path, approve: Callable[[dict
         step("script", "done", "kept the approved script")
     else:
         if cr.get("writer") == "new":  # the Kiwi hook layer: writer -> validators (hard gate) -> critic, then the script opens with it
-            step("script", "running", "Kiwi: five hooks")
+            step("script", "running", "Writer: five hooks")
             p = kiwi.plan(job, list(job.get("history") or []), step)
             if p.get("hold"):
-                step("script", "running", f"Kiwi held the hook ({p['reason']}): using the standard writer")
+                step("script", "running", f"Writer held the hook ({p['reason']}): using the standard writer")
             else:
                 job = {**job, "plan": p}
-                step("script", "running", f"Kiwi: {p['shape'].lower()} · {p['visual_format']}")
+                step("script", "running", f"Writer: {p['shape'].lower()} · {p['visual_format']}")
         step("script", "running", f"writing for {len(shot_list)} shots")
         script = write_script(job, shot_list, st, approve, step)
     segments = [dict(s) for s in script["segments"]]

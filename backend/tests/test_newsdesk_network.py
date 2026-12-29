@@ -6,9 +6,8 @@ from types import SimpleNamespace as NS
 from typing import Any
 
 import pytest
-from PIL import Image, ImageDraw
 
-from app.newsdesk import chaos, checks, design, events, network, render_queue
+from app.newsdesk import chaos, checks, events, network, render_queue
 
 NYT = "https://www.nytimes.com/2026/11/10/business/nvidia-wachtell-lipton-jensen-huang.html"
 BBC = "https://www.bbc.co.uk/news/articles/ck1wvwwl3x0go"
@@ -78,24 +77,13 @@ def test_the_checks_allow_only_the_storys_own_links_and_never_an_exclusive() -> 
     assert not scoop.ok and "exclusive" in scoop.reason
 
 
-def test_x_captions_fit_280_counting_links_as_23_and_drop_the_least_needed_first() -> None:
-    c = network.Copy(headline="Nvidia hires Wachtell Lipton to investigate its CEO's affair", short="Nvidia hires Wachtell to investigate its CEO",
-                     context="The chip giant has hired the law firm Wachtell, Lipton, Rosen & Katz to look into the relationship. Nvidia's board said it had full confidence in the review.",
-                     question="Does this change your view of the company?")
-    links = network.links_for(event(), ROWS)
-    text = network.x_caption(c, links)
-    assert network.x_length(text) <= 280 and NYT in text and text.startswith(c.headline)
-    assert "Source: Bloomberg" not in text
-    plain = network.x_caption(c, links, with_links=False)
-    assert "http" not in plain and "Via New York Times" in plain
-
-
 async def test_the_package_is_checked_and_both_platforms_say_the_same_story() -> None:
     pkg = await network.package(event(), rows=ROWS)
     assert pkg.ok, [c for c in pkg.checks if not c["passed"]]
     assert pkg.copy.writer == "desk" and "Wachtell" in pkg.copy.headline  # the outlet's capitals, not lower-cased names
-    assert NYT in pkg.x_text and f'<a href="{NYT}">New York Times</a>' in pkg.telegram_html and f'<a href="{BBC}">BBC</a>' in pkg.telegram_html
-    assert "Price Chat News · Verified across 3 outlets" in pkg.telegram_html
+    # the clean style (owner, 2026-12-04): one headline, the source linked on Telegram and named on X, @thepricechat
+    assert pkg.x_text == f"{pkg.copy.headline}\n\nSource: New York Times" and f'<a href="{NYT}">New York Times</a>' in pkg.telegram_html
+    assert "@thepricechat" in pkg.telegram_html and pkg.telegram_html.startswith(pkg.copy.headline)
     assert len(pkg.telegram_html) <= network.TG_CAPTION_LIMIT
 
 
@@ -141,44 +129,6 @@ def test_the_render_job_asks_the_pc_for_a_caption_and_keeps_only_a_fact_checked_
     render_queue.keep_copy(db, job, {"copy": {"draft": {"headline": "Nvidia brings in Wachtell", "short": "Wachtell"}, "ok": True, "model": "gpt-oss:20b"}}, now)
     assert db.get(NdEvent, ev.id).facts["local_copy"]["headline"] == "Nvidia brings in Wachtell"
     del w
-
-
-def _photo() -> Image.Image:
-    img = Image.new("RGB", (1800, 1200), (60, 90, 130))
-    ImageDraw.Draw(img).rectangle((1100, 300, 1600, 1100), fill=(220, 190, 80))
-    return img
-
-
-@pytest.mark.parametrize("layout", ["band", "side", "overlay"])
-def test_every_layout_is_16_by_9_and_keeps_the_type_off_the_subject(layout: str) -> None:
-    box = (1100 / 1800, 300 / 1200, 1600 / 1800, 1100 / 1200)
-    data, meta = design.render(_photo(), subject=box, headline="Nvidia hires Wachtell Lipton to investigate its CEO", kicker="Business", section="business",
-                               credit="Photo: Coolcaesar / Wikimedia Commons (CC BY-SA 4.0)", when=datetime(2026, 11, 10, 20, 1, tzinfo=timezone.utc),
-                               line="Verified across 3 outlets", layout=layout)
-    import io
-
-    assert Image.open(io.BytesIO(data)).size == (1600, 900)
-    assert meta["covered"] <= design.MAX_COVER
-    if layout == "side":
-        assert meta["layout"] == "side-left"  # the subject sits right: the panel goes left
-    if meta["subject"] is not None:
-        assert 0 <= meta["subject"][0] < meta["subject"][2] <= 1
-
-
-def test_an_overlay_that_would_cover_the_subject_becomes_a_band() -> None:
-    data, meta = design.render(_photo(), subject=(0.05, 0.05, 0.95, 0.95), headline="A headline", kicker="News", section="news", credit="c", when=None, layout="overlay")
-    assert meta["format"] == "band"
-
-
-def test_an_ai_background_is_labelled_on_the_picture_and_in_the_credit() -> None:
-    data, meta = design.render(_photo(), subject=None, headline="Oil tanker traffic halts in the strait", kicker="Geopolitics", section="geopolitics", credit="",
-                               when=None, illustration="Qwen-Image", layout="band")
-    assert meta["format"] == "band"
-    # the label is drawn: the top-right corner holds the white AI ILLUSTRATION tag
-    import io
-
-    img = Image.open(io.BytesIO(data)).convert("L")
-    assert max(img.crop((1400, 60, 1530, 90)).getdata()) > 230
 
 
 def test_discovery_points_reward_wider_confirmation_not_the_two_outlet_floor() -> None:

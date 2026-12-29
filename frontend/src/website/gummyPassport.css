@@ -1,0 +1,127 @@
+/* GUMMY on the Kiwi Passport: his official character page (/u/GUMMY) and a member's GUMMY section. His "gummy glass" frame is a
+   cosmetic only he has (data-frame="gummy"): a candy gradient border with a soft jelly glow. Works in the site's dark theme. */
+
+.gp {
+  --gp-pink: #ff5fa8; --gp-orange: #ffb547; --gp-green: var(--site-green, #00e58f);
+  --gp-text: var(--site-text, #f4f5f3); --gp-soft: var(--site-soft, #c3c9c5); --gp-muted: var(--site-muted, #858d88);
+  --gp-raise: var(--site-raise, #0b0f0d); --gp-line: rgba(255, 255, 255, 0.09);
+  color: var(--gp-text);
+}
+
+.gp-card {
+  position: relative; display: flex; gap: clamp(16px, 3vw, 32px); align-items: center; flex-wrap: wrap;
+  padding: clamp(18px, 3vw, 30px); border-radius: 22px; background: var(--gp-raise);
+}
+.gp[data-frame="gummy"] .gp-card {
+  border: 3px solid transparent;
+  background: linear-gradient(var(--gp-raise), var(--gp-raise)) padding-box,
+    linear-gradient(135deg, var(--gp-pink), var(--gp-orange) 45%, var(--gp-green) 100%) border-box;
+  box-shadow: 0 0 0 1px rgba(255, 95, 168, 0.15), 0 18px 60px -20px rgba(255, 95, 168, 0.45);
+}
+.gp-art { position: relative; flex: none; width: 180px; height: 180px; display: grid; place-items: center;
+  border-radius: 24px; background: radial-gradient(circle at 50% 40%, rgba(255, 181, 71, 0.18), transparent 70%); }
+.gp-gummy { width: 160px; height: 160px; image-rendering: pixelated; }
+.gp-companion { position: absolute; right: -14px; bottom: -14px; padding: 4px; border-radius: 50%; background: var(--gp-raise);
+  box-shadow: 0 0 0 2px var(--gp-pink); }
+.gp-body { flex: 1 1 300px; min-width: 0; }
+
+.gp-official {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0 0 10px; padding: 4px 12px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--gp-pink), var(--gp-orange)); color: #1b0710; font-weight: 800; font-size: 13px; letter-spacing: 0.02em;
+}
+.gp-name { margin: 0 0 8px; font-family: var(--site-display, inherit); font-size: clamp(34px, 6vw, 54px); line-height: 1; font-weight: 900; }
+.gp-name small { margin-left: 10px; font-size: 15px; font-weight: 600; color: var(--gp-muted); vertical-align: middle; }
+.gp-tagline { margin: 0 0 8px; font-weight: 800; color: var(--gp-orange); }
+.gp-job { margin: 0 0 14px; color: var(--gp-soft); }
+.gp-textlink { color: var(--gp-pink); font-weight: 700; }
+.gp-community { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; color: var(--gp-soft); }
+.gp-community b { color: var(--gp-text); }
+.gp-friends { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.gp-friends li { display: inline-flex; gap: 8px; align-items: baseline; padding: 6px 12px; border-radius: 999px; background: rgba(255, 95, 168, 0.1); }
+.gp-friends a { color: var(--gp-text); font-weight: 700; }
+.gp-friends small { color: var(--gp-muted); }
+.gp-about { margin: 0 0 14px; color: var(--gp-soft); line-height: 1.5; max-width: 62ch; }
+
+.gp-facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0 0 14px; }
+.gp-facts div { min-width: 0; }
+.gp-facts dt { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gp-muted); font-weight: 700; }
+.gp-facts dd { margin: 2px 0 0; font-size: 18px; font-weight: 800; }
+.gp-facts dd.is-neg { color: #ff6b6b; }
+.gp-facts dd.is-pos { color: var(--gp-green); }
+
+.gp-bar { display: block; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.gp-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--gp-pink), var(--gp-orange)); }
+.gp-evo { display: grid; gap: 6px; max-width: 420px; margin: 0 0 16px; }
+.gp-evo small { color: var(--gp-muted); }
+
+.gp-actions, .gp-mine-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.gp-btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px;
+  background: linear-gradient(90deg, var(--gp-pink), var(--gp-orange)); color: #1b0710; font: inherit; font-weight: 800; text-decoration: none; cursor: pointer;
+}
+.gp-btn:hover { filter: brightness(1.06); }
+.gp-btn:focus-visible { outline: 2px solid var(--gp-text); outline-offset: 2px; }
+.gp-btn-quiet { background: transparent; color: var(--gp-pink); border: 1px solid rgba(255, 95, 168, 0.55); }
+.gp-excluded { margin: 14px 0 0; font-size: 13px; color: var(--gp-muted); }
+
+.gp-welcome {
+  display: flex; align-items: center; gap: 12px; margin: 18px 0 0; padding: 12px 16px; border-radius: 14px;
+  border: 1px solid rgba(0, 229, 143, 0.4); background: rgba(0, 229, 143, 0.08); color: var(--gp-text); text-decoration: none;
+}
+.gp-welcome > span:nth-child(2) { flex: 1; min-width: 0; }
+
+.gp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.gp-panel { min-width: 0; padding: 18px 20px; border: 1px solid var(--gp-line); border-radius: 18px; background: var(--gp-raise); }
+.gp-wide { grid-column: 1 / -1; }
+.gp-panel h2 { margin: 0 0 12px; font-size: 16px; font-weight: 800; }
+.gp-panel h2 small { margin-left: 8px; color: var(--gp-muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
+.gp-panel p { margin: 0 0 10px; line-height: 1.5; }
+.gp-muted { color: var(--gp-muted); font-size: 14px; }
+.gp-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--gp-text); }
+.gp-dead { color: #ff8a8a; font-weight: 700; }
+
+.gp-stats { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.gp-stats li { display: grid; grid-template-columns: 64px 1fr 40px; align-items: center; gap: 10px; font-size: 14px; color: var(--gp-soft); }
+.gp-stats b { text-align: right; color: var(--gp-text); }
+.gp-feed { margin: 0; padding-left: 18px; color: var(--gp-soft); font-size: 14px; line-height: 1.5; }
+
+.gp-ach, .gp-badges { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.gp-ach li, .gp-badges li { padding: 6px 12px; border-radius: 999px; border: 1px dashed var(--gp-line); color: var(--gp-muted); font-size: 14px; }
+.gp-ach li.is-done, .gp-badges li.is-done { border: 1px solid rgba(255, 95, 168, 0.5); background: rgba(255, 95, 168, 0.1); color: var(--gp-text); }
+
+.gp-today { color: var(--gp-soft); }
+.gp-diary { margin: 0 0 10px; padding-left: 20px; display: grid; gap: 6px; line-height: 1.5; }
+.gp-diary li::marker { color: var(--gp-pink); }
+.gp-quote { font-style: italic; color: var(--gp-soft); }
+
+.gp-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.gp-history li { display: grid; grid-template-columns: 70px 1fr auto; gap: 12px; align-items: baseline; font-size: 14px; }
+.gp-day { color: var(--gp-muted); font-weight: 700; }
+
+.gp-paper { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.gp-spark { width: min(320px, 100%); height: 60px; }
+.gp-spark polyline { fill: none; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.gp-spark-value { stroke: var(--gp-pink); }
+.gp-spark-hodl { stroke: var(--gp-muted); stroke-dasharray: 3 3; }
+
+.gp-top { margin: 0 0 10px; padding-left: 22px; display: grid; gap: 6px; }
+.gp-top li { display: flex; gap: 10px; align-items: baseline; }
+.gp-top a { color: var(--gp-text); font-weight: 700; }
+.gp-top small { color: var(--gp-muted); }
+.gp-top b { margin-left: auto; }
+
+/* the member's own section on their Passport */
+.gp-mine { border-color: rgba(255, 95, 168, 0.3); }
+.gp-mine { --gp-pink: #ff5fa8; --gp-orange: #ffb547; --gp-text: var(--site-text, #f4f5f3); --gp-muted: var(--site-muted, #858d88);
+  --gp-line: rgba(255, 255, 255, 0.09); }
+.gp-mine-row { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.gp-mine-rec { margin: 0 0 6px; }
+.gp-mine .gp-badges { margin: 0 0 8px; }
+
+@media (max-width: 640px) {
+  .gp-grid { grid-template-columns: minmax(0, 1fr); }
+  .gp-art { width: 140px; height: 140px; }
+  .gp-gummy { width: 124px; height: 124px; }
+  .gp-history li { grid-template-columns: 56px 1fr; }
+  .gp-history li > :last-child { grid-column: 2; }
+}

@@ -21,6 +21,8 @@ from app.services.safety import get_or_create_policy
 from app.social.guard import ActionRequest, SocialActionGuard
 from tests.fakes import OUR_ID, X_BEARER, X_USER_KEYS, FakeTelegram, FakeX
 
+pytestmark = pytest.mark.usefixtures("all_consented")  # community AI features: consent + COMMUNITY_AI_REUSE assumed (tests/conftest.py)
+
 APP = XCredentials(X_BEARER, None, None, None, None)
 FULL = XCredentials(X_BEARER, X_USER_KEYS["api_key"], X_USER_KEYS["api_secret"], X_USER_KEYS["access_token"], X_USER_KEYS["access_token_secret"])
 

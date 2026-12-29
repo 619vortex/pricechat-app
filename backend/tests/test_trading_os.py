@@ -197,7 +197,7 @@ def test_commands_public_and_private(db: Session, md: FakeMD) -> None:
     asyncio.run(bot.handle_command(db, tg, 1, 555, "/chart BTC 5m"))
     assert tg.sent[-1][0] == "photo"
     asyncio.run(bot.handle_command(db, tg, 1, 555, "/risk"))
-    assert "Link your Kiwi Passport" in tg.sent[-1][2]  # the private service needs a linked Passport
+    assert "Link your Price Chat Passport" in tg.sent[-1][2]  # the private service needs a linked Passport
     kiwi(db, 1, "556")
     asyncio.run(bot.handle_command(db, tg, 2, 556, "/risk"))
     assert "Mode: PAPER" in tg.sent[-1][2]  # open to every member: Rank 1 can use it
@@ -273,17 +273,18 @@ def test_a_new_member_of_the_signal_group_gets_one_welcome_with_a_start_button()
 def test_private_start_explains_how_it_works_and_shows_this_members_own_setup(db: Session, md: FakeMD) -> None:
     tg = FakeTG()
     asyncio.run(bot.handle_command(db, tg, 991, 991, "/start welcome"))
-    assert "How it works" in tg.sent[-1][2] and "link this Telegram" in tg.sent[-1][2]  # not linked yet
+    # owner, 2026-12-08: /start no longer pitches trading ("How it works: tap ENTER on a signal" is gone)
+    assert "How it works" not in tg.sent[-1][2] and "link this Telegram" in tg.sent[-1][2]  # not linked yet
     m = kiwi(db, 4, "992")
     asyncio.run(bot.handle_command(db, tg, 992, 992, "/start"))
     out = tg.sent[-1][2]
-    assert "Mode: <b>PAPER</b>" in out and "API wallet: not yet" in out and "AUTO: off" in out and "tap ENTER" in out
+    assert "tap ENTER" not in out and "API wallet" not in out and "Your trades" not in out  # never traded: nothing about trading
     assert "private key" in out  # the safety line, every time
     from app.tradingos import accounts
 
-    accounts.update(db, m, {"auto_enabled": True, "auto_hours": 4})
+    accounts.update(db, m, {"auto_enabled": True, "auto_hours": 4})  # an existing trader keeps their controls in reach
     asyncio.run(bot.handle_command(db, tg, 992, 992, "/start"))
-    assert "AUTO trades new signals" in tg.sent[-1][2] and "AUTO: ON" in tg.sent[-1][2]
+    assert "<b>Your trades</b>  AUTO on" in tg.sent[-1][2] and "/pause" in tg.sent[-1][2]
 
 
 

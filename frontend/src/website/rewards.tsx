@@ -32,7 +32,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "n
 const CLAIM_LABEL: Record<Claim["status"], string> = {
   PENDING: "Requested · waiting for review", APPROVED: "Approved", FULFILLED: "Completed ✓", REJECTED: "Not approved", REVOKED: "Access removed",
 };
-const ACCENT_LABEL: Record<string, string> = { green: "Kiwi green", gold: "Gold", ice: "Ice", ember: "Ember", violet: "Violet" };
+const ACCENT_LABEL: Record<string, string> = { green: "Price Chat green", gold: "Gold", ice: "Ice", ember: "Ember", violet: "Violet" };
 
 export function useRewards() {
   const [data, setData] = useState<Rewards | null>(null);
@@ -124,7 +124,7 @@ export function RankRewards({ data, reload, onProfileSaved }: { data: Rewards; r
   const selState = sel ? states[cards.indexOf(sel)] : null;
   return (
     <div className="rw" ref={root}>
-      <ol className="rw-timeline" aria-label="Kiwi ranks: tap one to see its reward" ref={line}>
+      <ol className="rw-timeline" aria-label="Price Chat ranks: tap one to see its reward" ref={line}>
         {cards.map((c, i) => (
           <li key={c.rank.key} id={`reward-${c.rank.key}`} className={`${c.current ? "is-current" : c.reached ? "is-done" : "is-locked"}${open === c.rank.key ? " is-open" : ""}`}>
             <button type="button" aria-current={c.current ? "step" : undefined} aria-expanded={open === c.rank.key} aria-controls="rw-pop"
@@ -235,7 +235,7 @@ function RewardAction({ c, knight, profile, open, toggle, reload, onProfileSaved
     case "earn":
       return <a className="site-button rw-btn" href="/earn">Open Earn →</a>;
     case "arena":
-      return <a className="site-button rw-btn" href="/passport#realm">⚔️ Play Vortex Realm →</a>;
+      return <a className="site-button rw-btn" href="/passport#realm">⚔️ Play Price Chat Realm →</a>;
     case "trading_credit":
       if (c.claim) return <p className="rw-status">{CLAIM_LABEL[c.claim.status]} · claimed {day(c.claim.created_at)}</p>;
       if (!knight.active) return <p className="rw-status">Pending activation</p>;
@@ -332,11 +332,11 @@ export function LearnPage() {
     <SitePage {...pageHead("learn")}>
       <section className="rw-learn">
         <h1>🐣 Beginner content</h1>
-        <p className="site-muted">Your Kiwi Chick reward: lessons from Price Chat for getting started.</p>
+        <p className="site-muted">Your Newcomer reward: lessons from Price Chat for getting started.</p>
         {!state ? <p className="site-empty">Loading…</p>
           : "error" in state ? (
             <div className="rw-gate">
-              <p>{state.status === 401 ? "Sign in to your Kiwi Passport to see your rewards." : state.error}</p>
+              <p>{state.status === 401 ? "Sign in to your Price Chat Passport to see your rewards." : state.error}</p>
               <a className="site-button" href={state.status === 401 ? "/join" : "/passport#reward-chick"}>{state.status === 401 ? "Sign in" : "See your progress"}</a>
             </div>
           ) : state.coming_soon ? (

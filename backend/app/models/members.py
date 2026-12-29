@@ -13,6 +13,7 @@ from sqlalchemy import JSON, BigInteger, Boolean, Float, ForeignKey, Index, Inte
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
+from app.telegram import destinations
 
 
 class Member(IdMixin, TimestampMixin, Base):
@@ -38,6 +39,10 @@ class Member(IdMixin, TimestampMixin, Base):
     rank_score: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)  # what the rank ladder uses
     last_active_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
     public_profile: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)  # /u/<username>
+    # Affiliate partners (0161): the member's own choice to be thanked BY NAME in the group when their partner sign-up is confirmed
+    # (default off: anonymous). partner_token: an opaque random id put in their own partner links only while they opted in.
+    partner_thanks: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    partner_token: Mapped[str | None] = mapped_column(String(24), unique=True, index=True)
     # Pack Giveaway pulls shown in the Pokémon Portfolio (opt-in): a separate virtual section, never real holdings
     giveaway_in_portfolio: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     # Play Market: extra copies pulled from a pack are sold instantly for Play USDT (opt-in)
@@ -506,7 +511,7 @@ class ProgramSettings(IdMixin, TimestampMixin, Base):
     __tablename__ = "member_program_settings"
 
     # Invite your crew (Telegram): the community a friend must join, how long they must stay, the bonus threshold
-    crew_chat: Mapped[str] = mapped_column(String(64), default="@thepricechat", server_default="@thepricechat", nullable=False)
+    crew_chat: Mapped[str] = mapped_column(String(64), default=destinations.COMMUNITY, server_default=destinations.COMMUNITY, nullable=False)
     crew_hold_hours: Mapped[int] = mapped_column(Integer, default=24, server_default="24", nullable=False)
     crew_bonus_at: Mapped[int] = mapped_column(Integer, default=5, server_default="5", nullable=False)
 

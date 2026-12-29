@@ -3,6 +3,7 @@ import { SitePage } from "./community";
 import { openLogin } from "./emailLogin";
 import { MemberApiError, memberApi } from "./members";
 import "./vpn.css";
+import { BRAND } from "../brand";
 
 /**
  * Signing in to the Kiwi VPN desktop app. The app opens this page with its challenge, a loopback port and a state. The person presses Allow, and a one-time
@@ -97,22 +98,22 @@ export function VpnDesktopPage({ search = location.search, go = (url: string) =>
   const platform = request?.client === "android" ? "Android" : request?.client === "ios" ? "iPhone" : "Windows";
   const device = request?.client === "android" ? "phone" : request?.client === "ios" ? "iPhone" : "PC";
   return (
-    <SitePage title={`Sign in to Kiwi VPN for ${platform}`} description="Connect the Kiwi VPN app to your Price Chat account." path="/vpn/desktop" noindex>
+    <SitePage title={`Sign in to ${BRAND.vpn} for ${platform}`} description="Connect the Vortex VPN app to your Price Chat account." path="/vpn/desktop" noindex>
       <section className="vpn">
         <section className="vpn-card vpn-start" aria-labelledby="vpn-desktop">
-          <h2 id="vpn-desktop">Kiwi VPN for {platform}</h2>
-          {!request ? <p className="site-error" role="alert">This link isn't valid. Open Kiwi VPN on your device and press Sign in.</p>
-            : done ? <p className="site-muted" role="status">You're signed in. You can close this tab and go back to Kiwi VPN.</p>
+          <h2 id="vpn-desktop">Vortex VPN for {platform}</h2>
+          {!request ? <p className="site-error" role="alert">This link isn't valid. Open Vortex VPN on your device and press Sign in.</p>
+            : done ? <p className="site-muted" role="status">You're signed in. You can close this tab and go back to Vortex VPN.</p>
             : who === "loading" ? <p className="site-muted" role="status">Checking your account…</p>
             : who === null ? (
               <>
-                <p className="site-muted">Sign in with your Price Chat account to use Kiwi VPN on this {device}.</p>
+                <p className="site-muted">Sign in with your Price Chat account to use Vortex VPN on this {device}.</p>
                 <button className="site-button" onClick={openLogin}>Sign in</button>
                 {request.client && <p className="site-muted vpn-review-link">App Store or Google Play reviewer? <a className="vpn-privacy" href="/vpn/reviewer">Use the review account</a>.</p>}
               </>
             ) : (
               <>
-                <p className="site-muted">Allow the Kiwi VPN app on <b>this {device}</b> to use {name ? <b>{name}</b> : "your account"}? Only continue if you just pressed Sign in in the app.</p>
+                <p className="site-muted">Allow the Vortex VPN app on <b>this {device}</b> to use {name ? <b>{name}</b> : "your account"}? Only continue if you just pressed Sign in in the app.</p>
                 <button className="site-button" disabled={busy} onClick={() => void allow()}>{busy ? "Signing in…" : "Allow"}</button>
               </>
             )}

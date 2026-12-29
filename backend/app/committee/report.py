@@ -152,7 +152,7 @@ def render(run: dict[str, Any], outcome_rows: dict[str, Any] | None = None, crea
 
     # ---- header
     add(f"""<header class="top">
-<p class="kicker">Kiwi AI Investment Committee · Research report</p>
+<p class="kicker">Vortex AI Investment Committee · Research report</p>
 <h1>{e(sym)} <span class="sub">{e(asset.get('label') or asset.get('venue'))} · {e(tf)}</span></h1>
 <div class="hero">
   <div class="verdict v-{ACTION_CLASS.get(action, 'wait')}"><span class="lbl">Verdict</span><b>{e(action)}</b><span>Rating {e(verdict.get('rating'))}</span></div>
@@ -231,7 +231,7 @@ def render(run: dict[str, Any], outcome_rows: dict[str, Any] | None = None, crea
                    f"<td>{e(c.get('value'))}</td><td>{e(c.get('limit'))}</td></tr>" for c in checks)
     table = (f"<div class='scroll'><table><thead><tr><th>Check</th><th>Result</th><th>Value</th><th>Limit</th></tr></thead><tbody>{rows}</tbody></table></div>"
              if checks else '<p class="muted">No checks ran (the risk engine only evaluates Hyperliquid perpetuals).</p>')
-    add(f"""<section><h2>Kiwi risk engine</h2>
+    add(f"""<section><h2>Risk engine</h2>
 <p>Status: <b>{e(execution.get('status'))}</b> · engine {e(execution.get('engine'))}. The AI cannot override the risk engine; it is evaluated on a hypothetical reference account.</p>
 <h4>Reasons</h4>{_list(_why(run), 'None.')}{table}</section>""")
 
@@ -292,9 +292,9 @@ def render(run: dict[str, Any], outcome_rows: dict[str, Any] | None = None, crea
     add("""<footer><p><b>Disclaimer.</b> This report is automated research produced by a committee of AI and rule-based agents from public market
 data. It is not financial advice, not a recommendation to buy or sell, and not a record of any trade: nothing was traded. Crypto is volatile;
 levels and scenarios can fail. Past outcomes do not predict future ones. Do your own research.</p>
-<p class="muted">Price Chat · Kiwi AI Investment Committee</p></footer>""")
+<p class="muted">Price Chat · Vortex AI Investment Committee</p></footer>""")
 
-    title = f"Kiwi Committee · {sym} {tf} · {action}"
+    title = f"Vortex AI Committee · {sym} {tf} · {action}"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">

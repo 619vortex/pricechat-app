@@ -3,10 +3,10 @@ import type { UpdateInfo } from "./vpn";
 
 /** What installing does to the connection, said before it happens (docs/AUTO-UPDATE.md, "Tunnel during an update"). */
 export function updateWarning(killSwitch: boolean, strict: boolean): string {
-  const base = "You'll be disconnected for about 30 seconds while Kiwi VPN updates.";
-  if (strict) return `${base} The strict kill switch keeps blocking meanwhile, so you'll be offline until Kiwi VPN reconnects.`;
-  if (killSwitch) return `${base} The kill switch is off during the update too, so apps may use your normal connection meanwhile. Kiwi VPN reconnects afterwards.`;
-  return `${base} Apps may use your normal connection meanwhile. Kiwi VPN reconnects afterwards.`;
+  const base = "You'll be disconnected for about 30 seconds while Vortex VPN updates.";
+  if (strict) return `${base} The strict kill switch keeps blocking meanwhile, so you'll be offline until Vortex VPN reconnects.`;
+  if (killSwitch) return `${base} The kill switch is off during the update too, so apps may use your normal connection meanwhile. Vortex VPN reconnects afterwards.`;
+  return `${base} Apps may use your normal connection meanwhile. Vortex VPN reconnects afterwards.`;
 }
 
 /**
@@ -17,9 +17,9 @@ export function updateWarning(killSwitch: boolean, strict: boolean): string {
 export function UpdateBanner({ info, connected, killSwitch, strict, install }: { info: UpdateInfo | null; connected: boolean; killSwitch: boolean; strict: boolean; install: () => void }) {
   const [asking, setAsking] = useState(false);
   if (!info) return null;
-  const version = info.version ? `Kiwi VPN ${info.version}` : "A new version";
+  const version = info.version ? `Vortex VPN ${info.version}` : "A new version";
   if (info.state === "downloading") return <div className="update" role="status"><b>Downloading {version}…</b></div>;
-  if (info.state === "installing") return <div className="update" role="status"><b>Installing {version}.</b> <span>Kiwi VPN restarts in a moment.</span></div>;
+  if (info.state === "installing") return <div className="update" role="status"><b>Installing {version}.</b> <span>Vortex VPN restarts in a moment.</span></div>;
   if (info.state === "failed") return info.error ? <div className="update is-failed" role="alert"><span>{info.error}</span></div> : null;
   if (info.state !== "available" && info.state !== "required") return null;
   const required = info.state === "required";

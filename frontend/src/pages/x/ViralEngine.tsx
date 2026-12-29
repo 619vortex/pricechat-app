@@ -2,6 +2,7 @@ import { useState } from "react";
 import { request } from "../../api/client";
 import { useApi } from "../../api/useApi";
 import { ApiErrorBanner, Badge, Card, Empty, Tabs } from "../../components/ui";
+import { shows, type SettingsPart } from "../terminal/parts";
 
 /** Admin › X › News Desk: Viral Engine 2.0 (owner, 2026-11-11). For each recent story, the five hooks the desk pitched it with, which
  * won and why the others lost; what our audience engaged with by hook, format, question and links (X metrics); the hook experiments;
@@ -116,7 +117,8 @@ function DataPosts({ data }: { data: Viral }) {
   );
 }
 
-export function ViralEngine() {
+/** `part` (Terminal › Settings): "general" only the two switches, "diagnostics" only the hooks, results and data posts. Without it, all. */
+export function ViralEngine({ part }: { part?: SettingsPart } = {}) {
   const [view, setView] = useState<View>("hooks");
   const viral = useApi(() => request<Viral>("/x/newsdesk/viral"), 60000);
   const sw = useApi(() => request<Switches>("/x/newsdesk/network"), 60000);
@@ -133,7 +135,7 @@ export function ViralEngine() {
     <Card title="Viral Engine">
       {error ? <ApiErrorBanner error={error} /> : null}
       <p className="muted">Every story is pitched five ways (shocking fact, market consequence, controversy, winners vs losers, contradiction). Only hooks the reporting or our prices support are built, each is fact-checked, and the strongest goes out.</p>
-      {s ? (
+      {s && shows(part, "general") ? (
         <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
           <span>Data posts and MARKETS GONE MAD: <strong>{s.data_posts ? "on" : "off"}</strong></span>
           <button className="btn btn-sm" disabled={busy} onClick={() => void put({ data_posts: !s.data_posts })}>{s.data_posts ? "Turn data posts off" : "Turn data posts on"}</button>
@@ -141,9 +143,11 @@ export function ViralEngine() {
           <button className="btn btn-sm" disabled={busy} onClick={() => void put({ experiments: !s.experiments })}>{s.experiments ? "Turn experiments off" : "Turn experiments on"}</button>
         </div>
       ) : null}
+      {shows(part, "diagnostics") && <>
       <Tabs tabs={[{ key: "hooks", label: "Hooks" }, { key: "learning", label: "What works" }, { key: "data", label: "Data posts" }]} value={view} onChange={setView} />
       {viral.failure ? <ApiErrorBanner error={viral.failure} /> : !v ? <p className="muted">Loading…</p>
         : view === "hooks" ? <Hooks data={v} /> : view === "learning" ? <Learning data={v} /> : <DataPosts data={v} />}
+      </>}
     </Card>
   );
 }

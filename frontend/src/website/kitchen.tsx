@@ -34,7 +34,7 @@ export interface KSnapshot { strategy: string; label: string; timeframe: string;
   paused: boolean; markets: KMarket[]; events: KEvent[]; last_id: number; ml?: KMl | null }
 
 const ORDER: Record<KState, number> = { READY: 0, COOKING: 1, BURNT: 2, SEARCHING: 3 };
-const TITLE: Record<KState, string> = { SEARCHING: "Searching", COOKING: "Cooking", READY: "Order ready", BURNT: "Burnt" };
+const TITLE: Record<KState, string> = { SEARCHING: "Searching", COOKING: "Confirming", READY: "Setup ready", BURNT: "Dropped" };
 const px = (n: number | null | undefined) => n == null ? "—" : n.toLocaleString("en-US", { maximumSignificantDigits: 6 });
 
 /** The kitchen's live state: one snapshot, then Server-Sent Events (the browser reconnects by itself and resends the last id).
@@ -152,8 +152,8 @@ const r = (x: number | null | undefined) => x == null ? "—" : `${x > 0 ? "+" :
 export function MlPanel({ ml, p }: { ml: KMl; p: number | null | undefined }) {
   const role = ml.mode === "off" ? "switched off" : ml.filtering ? "filtering: setups under the bar are skipped" : "advisory: shown, blocks nothing";
   return (
-    <section aria-label="Kiwi ML" className="kk-ml">
-      <h4>🧠 Kiwi ML · {role}</h4>
+    <section aria-label="Setup Score" className="kk-ml">
+      <h4>🧠 Setup Score · {role}</h4>
       {p != null && <p className="kk-ml-p"><b>{Math.round(p * 100)}%</b> estimated chance this setup ends in profit after costs
         {" "}<span className="kk-fine">(bar {Math.round(ml.threshold * 100)}%)</span></p>}
       <p className="kk-fine">Gradient-boosted trees trained on {ml.samples.toLocaleString()} past setups ({ml.source}, {ml.period[0]} to {ml.period[1]}).
@@ -222,16 +222,16 @@ function Analysis({ m, events, markets, onPick, shadow, paper, onClose, ml }: {
         ) : null}
         {m.setup && m.total > 0 && (
           <div className="kk-progress" role="progressbar" aria-valuemin={0} aria-valuemax={m.total} aria-valuenow={m.passed}
-               aria-label={`Ingredients: ${m.passed} of ${m.total} checks passed`}>
-            <span>Ingredients: {m.passed}/{m.total} checks passed</span>
+               aria-label={`Checks: ${m.passed} of ${m.total} checks passed`}>
+            <span>Checks: {m.passed}/{m.total} checks passed</span>
             <i style={{ ["--p" as string]: m.passed / m.total }} />
           </div>
         )}
-        <p className="kk-why"><b>{m.state === "SEARCHING" ? "Why Kiwi is waiting" : m.state === "BURNT" ? "Why it burnt" : "Now"}:</b> {m.state === "SEARCHING" && !m.setup ? "Kiwi is looking for ingredients." : m.reason}</p>
+        <p className="kk-why"><b>{m.state === "SEARCHING" ? "Why the bot is waiting" : m.state === "BURNT" ? "Why it was dropped" : "Now"}:</b> {m.state === "SEARCHING" && !m.setup ? "Looking for a setup." : m.reason}</p>
         {(m.shadow || shadow) && <p className="kk-note">Shadow mode: the strategy is evaluated live but isn't switched on, so nothing is proposed or traded.</p>}
         {m.checks.length > 0 && (
           <section aria-label="Checks">
-            <h4>Ingredients · {m.passed}/{m.total} checks passed</h4>
+            <h4>Checks · {m.passed}/{m.total} checks passed</h4>
             <ul className="kk-checks">
               {m.checks.map((c) => (
                 <li key={c.id} className={`is-${c.status}`}>
@@ -281,12 +281,12 @@ function Analysis({ m, events, markets, onPick, shadow, paper, onClose, ml }: {
           </section>
         )}
         {mine.length > 0 && (
-          <section aria-label="Recent kitchen events">
+          <section aria-label="Recent 15-minute events">
             <h4>Recent</h4>
             <ul className="kk-events">{mine.map((e) => <li key={e.id}><time>{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time> {e.title}</li>)}</ul>
           </section>
         )}
-        <a className="kk-brain" href={BRAIN_PATH}>Open the full Kiwi Brain →</a>
+        <a className="kk-brain" href={BRAIN_PATH}>Open the full Trading Lab →</a>
       </div>
     </div>
   );
@@ -303,8 +303,8 @@ export function KiwiKitchen() {
   if (!snap || !markets.length) return <div className="kk kk-skel" aria-busy="true" />;
   const m = markets.find((x) => x.symbol === pick) ?? markets[0];
   return (
-    <section className={`kk is-${m.state.toLowerCase()}`} aria-label="Kiwi Kitchen">
-      <button className="kk-chef" onClick={() => setOpen(true)} aria-label={`Kiwi chef: ${m.symbol} ${TITLE[m.state]}. Open the trade analysis`}>
+    <section className={`kk is-${m.state.toLowerCase()}`} aria-label="15-minute Signals">
+      <button className="kk-chef" onClick={() => setOpen(true)} aria-label={`15-minute signal: ${m.symbol} ${TITLE[m.state]}. Open the trade analysis`}>
         <KiwiChef state={m.state} />
       </button>
       {open && <Analysis m={m} events={snap.events} markets={markets} onPick={setPick} shadow={snap.shadow} paper={!snap.live}

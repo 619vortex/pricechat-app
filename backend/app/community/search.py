@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.community import ai_consent
 from app.ai.routing import ModelRouter
 from app.ai.structured import complete_structured
 from app.community.vectors import from_blob, normalise
@@ -68,6 +69,7 @@ class MessageHit:
     message: TelegramMessage
     score: float
     reason: str
+    ai_ok: bool = False  # may a model read it (its author consented in that chat, app/community/ai_consent.py)
 
 
 @dataclass(slots=True)
@@ -101,6 +103,9 @@ class CommunitySearch:
 
         results.messages = self._messages(query, qvec, window, limit, source_id)
         results.memories = await self._memories(query, limit=6)
+        ok = {m.id for m in ai_consent.allowed(self.db, [h.message for h in results.messages])}
+        for h in results.messages:
+            h.ai_ok = h.message.id in ok
         results.summaries = self._summaries(window, source_id, query)
         results.topics = self._topics(query, qvec, window)
         return results
@@ -216,12 +221,16 @@ def evidence_text(results: SearchResults) -> tuple[str, set[str]]:
         ids.add(f"t{t.id}")
         lines.append(f"[t{t.id}] Topic '{t.name}': {t.description} ({t.message_count} messages, trend {t.trend.value})")
     for s in results.summaries:
+        if not ai_consent.gated_summary(s):  # written before the consent gate: listed for the owner, never shown to a model
+            continue
         ids.add(f"s{s.id}")
         lines.append(f"[s{s.id}] Summary {s.period_start:%Y-%m-%d %H:%M}–{s.period_end:%H:%M}: {s.headline}. {s.data.get('overview', '')}")
-    for r, _ in results.memories:
+    for r, _ in results.memories if ai_consent.reuse_on() else []:  # extracted memories are chat-derived reuse (COMMUNITY_AI_REUSE)
         ids.add(f"k{r.id}")
         lines.append(f"[k{r.id}] Community memory ({r.review_status.value}): {r.title or ''} {r.content}")
     for h in results.messages:
+        if not h.ai_ok:  # Telegram's terms: no consent, no model
+            continue
         ids.add(f"m{h.message.id}")
         lines.append(f"[m{h.message.id}] {h.message.sent_at:%Y-%m-%d %H:%M} member: {' '.join(h.message.text.split())[:300]}")
     return "\n".join(lines), ids

@@ -8,6 +8,7 @@ import numpy as np
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
+from app.community import ai_consent
 from app.agents.prompting.context import (
     CommunityContext,
     CommunityMessageItem,
@@ -101,7 +102,8 @@ class CommunityContextProvider:
         return [CommunityQuestionItem(q.text, q.ask_count, q.asker_count, q.last_asked_at) for q in picked[:4]]
 
     def _summary(self) -> CommunitySummaryItem | None:
-        s = self.db.scalar(select(CommunitySummary).where(CommunitySummary.topic_id.is_(None)).order_by(CommunitySummary.period_end.desc()).limit(1))
+        recent = self.db.scalars(select(CommunitySummary).where(CommunitySummary.topic_id.is_(None)).order_by(CommunitySummary.period_end.desc()).limit(20))
+        s = next((x for x in recent if ai_consent.gated_summary(x)), None)  # only summaries written through the consent gate
         if s is None:
             return None
         return CommunitySummaryItem(s.headline, str(s.data.get("overview", ""))[:700], s.period_start, s.period_end, s.model)
@@ -117,6 +119,7 @@ class CommunityContextProvider:
                 TelegramMessage.sent_at >= since,
                 TelegramMessageVector.model == self.embedder.model,
                 TelegramMessage.category != MessageCategory.NOISE,
+                ai_consent.clause(),  # Telegram's terms: only consented members' messages (app/community/ai_consent.py)
             )
         ).all()
         scored = sorted(

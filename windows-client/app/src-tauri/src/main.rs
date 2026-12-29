@@ -152,7 +152,7 @@ fn notify(app: AppHandle, kind: String, place: Option<String>) {
         "lost" => "The connection dropped.".to_string(),
         _ => return,
     };
-    let _ = app.notification().builder().title("Kiwi VPN").body(body).show();
+    let _ = app.notification().builder().title("Vortex VPN").body(body).show();
 }
 
 #[tauri::command(async)]
@@ -458,10 +458,10 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![vpn_status, vpn_disconnect, vpn_connect, update_check, update_install, has_test_config, account_state, sign_in, cancel_sign_in, sign_out, start_trial, my_ip, open_site, get_settings, set_settings, should_auto_connect, diagnostics, notify, probe_servers, probe_tunnel, speed_test, leak_check, send_support]);
     builder
         .setup(|app| {
-            let open = MenuItem::with_id(app, "open", "Open Kiwi VPN", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open Vortex VPN", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
-            let mut tray = TrayIconBuilder::new().tooltip("Kiwi VPN").menu(&menu).show_menu_on_left_click(false);
+            let mut tray = TrayIconBuilder::new().tooltip("Vortex VPN").menu(&menu).show_menu_on_left_click(false);
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
@@ -492,5 +492,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("Kiwi VPN couldn't start");
+        .expect("Vortex VPN couldn't start");
 }

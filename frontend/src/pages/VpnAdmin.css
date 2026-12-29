@@ -39,3 +39,11 @@
 .vpna-support-done { margin-left: auto; }
 .vpna-support-msg { margin: 8px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .vpna-support-diag { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+
+/* Telegram launch: the 14-day bars */
+.vpna-days { display: flex; align-items: flex-end; gap: 6px; height: 120px; padding-top: 6px; }
+.vpna-day { flex: 1; display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 100%; position: relative; padding-bottom: 16px; }
+.vpna-bar { width: 40%; min-height: 1px; border-radius: 3px 3px 0 0; }
+.vpna-bar-reg { background: #16a34a; }
+.vpna-bar-act { background: #a3e635; }
+.vpna-day-label { position: absolute; bottom: 0; font-size: 11px; color: var(--muted, #84918a); }

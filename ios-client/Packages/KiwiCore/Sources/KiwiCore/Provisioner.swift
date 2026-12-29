@@ -61,7 +61,7 @@ public enum ProfileError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .signedOut: return "Please sign in again."
-        case .notEntitled(let reason): return reason ?? "Your account doesn't include Kiwi VPN right now."
+        case .notEntitled(let reason): return reason ?? "Your account doesn't include Vortex VPN right now."
         case .deviceLimit(let tooMany): return tooMany ? "Too many new devices. Please wait a few minutes and try again." : "You've used all your devices. Remove one under Account, or at pricechat.live/vpn, then try again."
         case .other(let message): return message
         case .badAnswer: return "The server sent connection details the app can't trust, so it didn't connect. Please try again later."

@@ -71,6 +71,9 @@ def _f(v: Any) -> float:
         return 0.0
 
 
+CANDLES_MIN = 260  # the longest the /chart and /signal paths ask for (201 + a margin): one request serves them all
+
+
 class MarketData:
     def __init__(self, url: str = API, transport: httpx.BaseTransport | None = None, timeout: float = 15.0) -> None:
         self.url = url
@@ -107,26 +110,38 @@ class MarketData:
     def markets(self) -> tuple[float, dict[str, Market]]:
         """(fetched_at, coin -> Market) for every listed (not delisted) perpetual."""
         def fetch() -> dict[str, Market]:
-            out = self._post({"type": "metaAndAssetCtxs"})
-            if not (isinstance(out, list) and len(out) == 2):
-                raise MarketError("Unexpected markets answer from Hyperliquid.")
-            meta, ctxs = out
-            res = {}
-            for u, c in zip(meta.get("universe", []), ctxs):
-                if u.get("isDelisted"):
-                    continue
-                imp = c.get("impactPxs") or [None, None]
-                res[u["name"].upper()] = Market(
-                    coin=u["name"], mark=_f(c.get("markPx")), mid=_f(c.get("midPx")) or None, oracle=_f(c.get("oraclePx")),
-                    prev_day=_f(c.get("prevDayPx")), funding=_f(c.get("funding")), open_interest=_f(c.get("openInterest")),
-                    day_volume=_f(c.get("dayNtlVlm")), max_leverage=int(u.get("maxLeverage") or 1),
-                    impact_bid=_f(imp[0]) or None, impact_ask=_f(imp[1]) or None, sz_decimals=int(u.get("szDecimals") or 0))
-            if not res:
-                raise MarketError("Hyperliquid returned no markets.")
-            return res
+            return self._parse_markets(self._post({"type": "metaAndAssetCtxs"}))
         return self._cached("markets", TTL["markets"], fetch)
 
+    def xyz_markets(self) -> tuple[float, dict[str, Market]]:
+        """trade.xyz's perpetuals on Hyperliquid (stocks, indices, metals, energy, FX), keyed "XYZ:TSLA". Separate from markets()
+        so scanners and signals over crypto perpetuals never pick them up; /chart and /fc reach them through venues.hl_listing."""
+        return self._cached("xyz_markets", TTL["markets"] * 4, lambda: self._parse_markets(self._post({"type": "metaAndAssetCtxs", "dex": "xyz"})))
+
+    def _parse_markets(self, out: Any) -> dict[str, Market]:
+        if not (isinstance(out, list) and len(out) == 2):
+            raise MarketError("Unexpected markets answer from Hyperliquid.")
+        meta, ctxs = out
+        res = {}
+        for u, c in zip(meta.get("universe", []), ctxs):
+            if u.get("isDelisted"):
+                continue
+            imp = c.get("impactPxs") or [None, None]
+            res[u["name"].upper()] = Market(
+                coin=u["name"], mark=_f(c.get("markPx")), mid=_f(c.get("midPx")) or None, oracle=_f(c.get("oraclePx")),
+                prev_day=_f(c.get("prevDayPx")), funding=_f(c.get("funding")), open_interest=_f(c.get("openInterest")),
+                day_volume=_f(c.get("dayNtlVlm")), max_leverage=int(u.get("maxLeverage") or 1),
+                impact_bid=_f(imp[0]) or None, impact_ask=_f(imp[1]) or None, sz_decimals=int(u.get("szDecimals") or 0))
+        if not res:
+            raise MarketError("Hyperliquid returned no markets.")
+        return res
+
     def market(self, coin: str) -> Market:
+        if coin.upper().startswith("XYZ:"):
+            m = self.xyz_markets()[1].get(coin.upper())
+            if m is None:
+                raise MarketError(f"{coin} isn't a trade.xyz perpetual.")
+            return m
         _, ms = self.markets()
         m = ms.get(coin.upper().lstrip("$"))
         if m is None:
@@ -143,14 +158,24 @@ class MarketData:
             raise MarketError(f"Interval must be one of {', '.join(INTERVALS)}.")
         coin = self.market(coin).coin  # validates and normalises the name
 
-        def fetch() -> list[Candle]:
+        # owner, 2026-12-05 (/chart speed): one request per coin and interval, at least CANDLES_MIN long, serves every smaller count from the
+        # same cache (the chart's 140 and the signal rules' 201 were two identical requests before)
+        want = max(count, CANDLES_MIN)
+        key = f"candles:{coin}:{interval}"
+        with self._lock:
+            hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < TTL["candles"] and hit[1][0] >= count:
+            out = hit[1][1][-count:]
+        else:
             end = int(time.time() * 1000)
-            start = end - INTERVALS[interval] * 1000 * (count + 2)
+            start = end - INTERVALS[interval] * 1000 * (want + 2)
             rows = self._post({"type": "candleSnapshot", "req": {"coin": coin, "interval": interval, "startTime": start, "endTime": end}})
             if not isinstance(rows, list):
                 raise MarketError("Unexpected candles answer from Hyperliquid.")
-            return [Candle(int(r["t"]), _f(r["o"]), _f(r["h"]), _f(r["l"]), _f(r["c"]), _f(r["v"])) for r in rows][-count:]
-        _, out = self._cached(f"candles:{coin}:{interval}:{count}", TTL["candles"], fetch)
+            got = [Candle(int(r["t"]), _f(r["o"]), _f(r["h"]), _f(r["l"]), _f(r["c"]), _f(r["v"])) for r in rows][-want:]
+            with self._lock:
+                self._cache[key] = (time.time(), (want, got))
+            out = got[-count:]
         if not out:
             raise MarketError(f"No {interval} candles for {coin}.")
         return out

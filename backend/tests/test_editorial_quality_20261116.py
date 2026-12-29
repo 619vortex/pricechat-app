@@ -168,13 +168,16 @@ def test_trend_posts_90_and_167_rewritten() -> None:
 
 # --- 4. pictures: real or none ---------------------------------------------------------------------------------------------------------
 
-def test_the_three_styles_stay_distinct_and_admin_shows_what_publishes(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_styles_stay_distinct_and_admin_shows_what_publishes(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     # owner, 2026-11-16 (second message): "don't silently turn Clean into Wire"
     monkeypatch.setattr(network, "DEFAULT_STYLE", "clean")
-    for style in ("clean", "wire", "classic"):
+    for style in ("clean", "wire"):
         assert network.post_style({"post_style": style}) == style
         assert network.configure(db, post_style=style)["post_style"] == style == network.state(db)["post_style"]
     assert network.post_style({}) == "clean"
+    # the retired classic layout (2026-12-08): a stored or requested "classic" publishes and shows as clean
+    assert network.post_style({"post_style": "classic"}) == "clean"
+    assert network.configure(db, post_style="classic")["post_style"] == "clean" == network.state(db)["post_style"]
 
 
 def test_the_clean_style_skips_city_and_country_stand_in_photos() -> None:
@@ -196,7 +199,7 @@ def test_every_style_says_the_story_in_one_headline_and_at_most_one_sentence() -
                         context="Bybaz said 12,000 accounts were affected. Withdrawals stay closed until Friday. The exchange hired auditors.",
                         stakes="Traders pulled $90 million from rival venues.", question="Will Bybaz reopen?")
     links = [network.Link("CoinDesk", "https://coindesk.test/a", "article")]
-    for text in (clean.x_caption(copy, links), network.x_caption(copy, links)):
+    for text in (clean.x_caption(copy, links),):
         story = text.split("\n\n")
         assert "Withdrawals" not in text and "Traders pulled" not in text and "?" not in text, text
         assert story[0].startswith("Bybaz exchange hacked") and len(story) <= 3, text
@@ -218,18 +221,6 @@ def test_a_title_case_headline_is_set_in_sentence_case_without_losing_names() ->
 
 
 # --- 5. slots are never filled with evergreen comparisons ----------------------------------------------------------------------------
-
-def test_a_year_long_asset_battle_never_fills_a_slot(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    battle = datapost.DataPost(kind="battle", subject="battle:BTC-USD:^IXIC:365", headline="Bitcoin vs the Nasdaq over the past year: −31.1% against +9.9%",
-                               lines=[], interest=95, symbols=["BTC-USD", "^IXIC"])
-    week = datapost.DataPost(kind="ranking", subject="ranking:week", headline="The week's best and worst: Tesla +8.9%, Solana −17.4%", lines=[],
-                             interest=datapost.DATA_BAR + 5, symbols=["TSLA", "SOL-USD"])
-    monkeypatch.setattr(datapost, "candidates", lambda data, now: [battle, week])
-    made = datapost.offer(db, NOW.replace(hour=10), {"BTC-USD": [(NOW, 1.0)]}, [], 56)
-    assert [e.facts["data"]["kind"] for e in made] == ["ranking"]
-    monkeypatch.setattr(datapost, "candidates", lambda data, now: [battle])
-    assert datapost.offer(db, NOW.replace(hour=10), {"BTC-USD": [(NOW, 1.0)]}, [], 56) == []  # nothing worth it: no post
-
 
 def test_story_rows_are_loaded_for_the_identity_check(db: Session) -> None:
     lead = "Iran launches drone attacks against US military base in Bahrain"
@@ -319,7 +310,7 @@ def test_title_case_headlines_in_sentence_case_without_losing_names(head: str, w
     from app.newsdesk import wire
 
     assert wire.headline_case(head, "") == want
-    assert network.sentence_case(head, "") == want  # the clean and classic styles case headlines the same way
+    assert network.sentence_case(head, "") == want  # every style cases headlines the same way
 
 
 def test_a_word_the_feeds_mostly_capitalise_stays_a_name() -> None:

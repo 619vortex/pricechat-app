@@ -1,4 +1,4 @@
-"""Viral Engine 2.0 graphics: the data cards (line battles, then-vs-now, anomaly charts, ranking bars), the story timeline and the
+"""Viral Engine 2.0 graphics: the data cards (line battles, then-vs-now, anomaly charts, ranking bars) and the
 PRICE CHAT BREAKING card. Same system as app/newsdesk/design (Source Serif headlines, Inter labels, the kiwi tag, paper or ink).
 
 Every mark is drawn to scale from the data it shows: a line is the series itself, a bar's length is its percent on one shared axis, the
@@ -145,25 +145,4 @@ def data_card(post: dict[str, Any], *, when: datetime | None, mad: bool = False,
     return el._jpeg(img), {"kind": "data", "format": f"data-{shape}", "layout": f"data-{kind}", "design": "data", "theme": theme, "mad": mad}
 
 
-def timeline_card(*, headline: str, entries: list[tuple[datetime, str]], when: datetime | None, theme: str = "ink") -> tuple[bytes, dict[str, Any]]:
-    """A story's evolution: each post we made about it, oldest first, the newest highlighted."""
-    img, d, top, colours = _frame(theme, "DEVELOPING STORY", design.ACCENT["developing"], headline, when)
-    _, fg, mu = colours
-    rows = entries[-5:]
-    x = M + 30
-    step = min(110, (H - M - 80 - top) // max(1, len(rows)))
-    d.line((x, top + 20, x, top + 20 + step * (len(rows) - 1)), fill=mu, width=3)
-    f, ft = el.sans(20, "SemiBold"), el.serif(30)
-    for i, (t, text) in enumerate(rows):
-        y = top + 20 + i * step
-        last = i == len(rows) - 1
-        col = design.ACCENT["developing"] if last else mu
-        d.ellipse((x - 11, y - 11, x + 11, y + 11), fill=col)
-        d.text((x + 34, y - 30), f"{t.day} {t:%b} · {t:%H:%M} UTC" + ("  ·  NEW" if last else ""), font=f, fill=col)
-        lines = el.wrap(text, ft, W - x - M - 40)[:1]
-        d.text((x + 34, y - 4), lines[0] if lines else "", font=ft, fill=fg if last else mu)
-    _footer(d, colours, "Each step was a post on this channel, from the outlets' reporting")
-    return el._jpeg(img), {"kind": "timeline", "format": "timeline", "layout": "timeline", "design": "timeline", "theme": theme}
-
-
-__all__ = ["data_card", "timeline_card"]
+__all__ = ["data_card"]

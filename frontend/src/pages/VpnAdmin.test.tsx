@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import { AlertsGoNowhere, VpnAdminPage, type VpnOverview } from "./VpnAdmin";
+import { AlertsGoNowhere, TelegramLaunch, VpnAdminPage, type VpnOverview, type VpnTelegramReport } from "./VpnAdmin";
 
 /** TEST FIXTURES only: a fake Kiwi VPN admin API. No real agents, tokens or certificates. */
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -49,8 +49,25 @@ describe("VPN admin: access, payments, customers and blocking", () => {
     expect(container.textContent).toMatch(/Payments.*Off · free/);
     fireEvent.click(screen.getByLabelText("VPN open"));
     await flush();
-    expect(seen[0]).toMatch(/Open Kiwi VPN\? Anyone with a Passport can use it for free/);
+    expect(seen[0]).toMatch(/Open Vortex VPN\? Anyone with a Passport can use it for free/);
     expect(calls.some((c) => c.startsWith("PUT"))).toBe(false);  // declined: nothing sent
+  });
+
+  it("says free means community members when the server limits it to them", async () => {
+    const seen: string[] = [];
+    vi.stubGlobal("confirm", (m: string) => { seen.push(m); return false; });
+    const free = { payments_enabled: false, trial_enabled: false, max_devices: 3, monthly_cap_gb: 50, free_scope: "community" as const };
+    serve(() => [200, overview({ billing: CAN_PAY, settings: { enabled: true, ...free } })]);
+    const view = render(<VpnAdminPage />);
+    await flush();
+    expect(view.container.textContent).toMatch(/Community members can sign in at \/vpn and connect\./);
+    view.unmount();
+    serve(() => [200, overview({ billing: CAN_PAY, settings: { enabled: false, ...free } })]);
+    render(<VpnAdminPage />);
+    await flush();
+    fireEvent.click(screen.getByLabelText("VPN open"));
+    await flush();
+    expect(seen[0]).toMatch(/Open Vortex VPN\? Price Chat community members \(a Passport linked to a Telegram account in the group\) can use it for free/);
   });
 
   it("turns payments on after warning who loses access, and it applies at once", async () => {
@@ -428,5 +445,73 @@ describe("VPN admin: owner alerts that go nowhere", () => {
     await flush();
     expect(calls.some((c) => c.startsWith("POST /api/system/alerts/test"))).toBe(true);
     expect(container.textContent).toMatch(/Test alert sent/);
+  });
+});
+
+describe("VPN admin: Telegram launch", () => {
+  const days = Array.from({ length: 14 }, (_, i) => ({ day: `2026-12-${String(4 + i).padStart(2, "0")}`, registrations: i === 13 ? 2 : 0, via_bot: i === 13 ? 2 : 0, active: i === 13 ? 1 : 0 }));
+  const report = (over: Partial<VpnTelegramReport> = {}): VpnTelegramReport => ({
+    mode: "preview", open: true, community_free: true, cap: { monthly_cap_gb: 50, cap_set: true, warning: null },
+    registered: { total: 2, eligible: 2, via_bot: 2, per_day: days },
+    active: { dau: 1, wau: 1, mau: 1, connected_now: 1 },
+    bandwidth: { month: "2026-12", total_bytes: 4e9, servers: [{ id: 1, name: "Nuremberg", country_code: "DE", public: true, online: true, status: "healthy", devices: 1, capacity: 250, live: 1, traffic_month_bytes: 4e9, traffic_included_gb: 20000, traffic_share: 0.0002 }] },
+    fleet: { advice: ["only 1 healthy public server(s): one more failure leaves members without a fallback"] },
+    promo: { posts: 3, last_day: "2026-12-17" }, clicks: { total: 3, by_src: { promo: 1, group: 1, command: 1 } },
+    funnel: { clicked: 2, registered: 2, first_setup: 1, first_connect: 1, click_to_registered: 1, registered_to_connected: 0.5 },
+    internal: { accounts: 2, owner_telegram_known: true, active_today: 1 },
+    conversion: { stages: [
+      { stage: "opened", label: "Opened /vpn", people: 4, from_previous: null }, { stage: "registered", label: "Registered", people: 2, from_previous: 0.5 },
+      { stage: "link", label: "Asked for a setup link", people: 2, from_previous: 1 }, { stage: "page", label: "Opened the setup page", people: 2, from_previous: 1 },
+      { stage: "configured", label: "Got a config (device made)", people: 1, from_previous: 0.5 }, { stage: "connected", label: "Connected (first real handshake)", people: 1, from_previous: 1 }],
+      per_day: [] },
+    retention: { d1: { cohort: 2, returned: 1, rate: 0.5 }, d7: { cohort: 0, returned: 0, rate: null }, d30: { cohort: 0, returned: 0, rate: null },
+      cohorts: [{ day: "2026-12-17", registered: 2, connected: 1, d1: 1, d7: null, d30: null }] },
+    server_metrics: [{ id: 1, name: "Nuremberg", country_code: "DE", public: true, online: true, active_today: 1, connected_now: 1, live_tunnels: 2, devices: 3,
+      capacity: 250, safe_devices: 150, devices_left: 147, safe_concurrent: 60, concurrent_left: 58, bytes_today: 2e9, bytes_month: 4e9, allowance_gb: 20000,
+      allowance_assumed: true, allowance_share: 0.0002 }],
+    readiness: { ready: false, checks: [{ key: "cap", label: "Monthly data cap", status: "fail", detail: "Not set (0 = unlimited)" },
+      { key: "owner_test", label: "Your real-phone test", status: "warn", detail: "No handshake yet" }] }, ...over,
+  });
+
+  it("shows real usage, the 14 days, the funnel and the servers", async () => {
+    serve(() => [200, report()]);
+    const { container } = render(<TelegramLaunch />);
+    await flush();
+    expect(calls).toEqual(["GET /api/vpn/admin/telegram"]);
+    const t = container.textContent ?? "";
+    expect(t).toMatch(/Preview · you and testers only/);
+    expect(t).toMatch(/Registered2/); expect(t).toMatch(/Used it today1/); expect(t).toMatch(/Connected now1/);
+    expect(t).toMatch(/promo 1 · group 1 · command 1/); expect(t).toMatch(/promo posts 3/);
+    expect(t).toMatch(/Opened \/vpn4/); expect(t).toMatch(/Connected \(first real handshake\)1/); expect(t).toMatch(/50% of the step before/);
+    expect(t).toMatch(/Back on day 150%1 of 2 registered/); expect(t).toMatch(/too early to measure/);
+    expect(t).toMatch(/147 of 150/); expect(t).toMatch(/20,000 GB \(assumed\)/); expect(t).toMatch(/Not ready/); expect(t).toMatch(/Monthly data cap/);
+    expect(t).toMatch(/Not counted: 2 internal accounts/);
+    expect(t).toMatch(/Nuremberg/); expect(t).toMatch(/4\.0 GB of 20,000 GB/); expect(t).toMatch(/one more failure/);
+    expect(container.querySelectorAll(".vpna-day")).toHaveLength(14);
+  });
+
+  it("shows honest empty states before anyone has used it", async () => {
+    serve(() => [200, report({ conversion: { stages: [{ stage: "opened", label: "Opened /vpn", people: 0, from_previous: null }], per_day: [] },
+      retention: { d1: { cohort: 0, returned: 0, rate: null }, d7: { cohort: 0, returned: 0, rate: null }, d30: { cohort: 0, returned: 0, rate: null }, cohorts: [] } })]);
+    const { container } = render(<TelegramLaunch />);
+    await flush();
+    const t = container.textContent ?? "";
+    expect(t).toMatch(/Nobody has opened \/vpn yet/); expect(t).toMatch(/No registrations to measure yet/);
+  });
+
+  it("warns when the monthly cap isn't set", async () => {
+    serve(() => [200, report({ mode: "live", cap: { monthly_cap_gb: 0, cap_set: false, warning: "Monthly data cap not set (Admin › Vortex VPN): members have no limit. The bot shows 50 GB." } })]);
+    render(<TelegramLaunch />);
+    await flush();
+    expect(screen.getByRole("alert").textContent).toMatch(/cap not set/);
+    expect(screen.getByText("Live · everyone")).toBeTruthy();
+  });
+
+  it("is a tab on the Vortex VPN page", async () => {
+    serve((key) => (key.endsWith("/telegram") ? [200, report()] : [200, overview()]));
+    render(<MemoryRouter><VpnAdminPage /></MemoryRouter>);
+    await flush();
+    await open(/Telegram/);
+    expect(calls.some((c) => c === "GET /api/vpn/admin/telegram")).toBe(true);
   });
 });

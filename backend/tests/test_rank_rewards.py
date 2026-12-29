@@ -54,8 +54,8 @@ def test_rank_order_and_thresholds_are_preserved(db: Session) -> None:
     assert [r.key for r in rs] == RANKS
     assert [r.min_xp for r in rs] == [0, 50, 150, 400, 900, 1800, 3500, 6000, 10000, 16000]
     rows = rewards.reward_rows(db)
-    assert rows["scout"].title == "UNLOCK EARN — Your Kiwi Trading Bot"
-    assert rows["egg"].description == "Hatch your Kiwi to unlock your first exclusive content."
+    assert rows["scout"].title == "UNLOCK EARN — Your Price Chat Trading Bot"
+    assert rows["egg"].description == "Reach Newcomer to unlock your first exclusive content."
     for k in ("golden", "legend", "mythic"):
         assert rows[k].kind == "tba" and rows[k].title == "Exclusive reward — To Be Announced"
 
@@ -340,7 +340,7 @@ def test_realm_is_warrior_and_up(db: Session, client: TestClient, game) -> None:
     assert client.get("/api/members/realm/play/index.pck").status_code == 403
     c = signed_in(client, db, member_at(db, min_xp(db, "warrior") - 1, "almost"))
     s = c.get("/api/members/realm").json()
-    assert s["unlocked"] is False and s["needs"] == {"name": "Warrior Kiwi", "min_xp": 900} and s["available"] is True
+    assert s["unlocked"] is False and s["needs"] == {"name": "Warrior", "min_xp": 900} and s["available"] is True
     assert c.get("/api/members/realm/play/index.pck").status_code == 403  # the files are gated too, not just the page
     c = signed_in(client, db, member_at(db, min_xp(db, "warrior"), "warrior"))
     assert c.get("/api/members/realm").json()["unlocked"] is True

@@ -119,7 +119,7 @@ def test_burnt_says_which_check_failed_and_searching_says_why(setups: dict[str, 
     assert ev.state == "BURNT" and ev.reason.startswith("Signal quality")
     setups["fn"] = lambda *a, **k: ([], ["A: no pullback-and-resume", "D: no clean momentum breakout"])
     ev = kitchen.evaluate("BTC", *series(md), md.market("BTC"), md.now_ms, cfg)
-    assert ev.state == "SEARCHING" and ev.reason.startswith("Kiwi is looking for ingredients") and "no pullback-and-resume" in ev.reason
+    assert ev.state == "SEARCHING" and ev.reason.startswith("Looking for a setup") and "no pullback-and-resume" in ev.reason
     assert ev.passed == 0 and ev.checks[0]["status"] == "fail" and all(c["status"] == "skip" for c in ev.checks[1:])
 
 
@@ -298,14 +298,14 @@ def test_order_up_and_finished_cooking_are_sent_once_with_real_numbers(db: Sessi
     due = bot.due_position_announcements(db)
     assert [k for _, k, _ in due] == ["open"]
     text = due[0][2]
-    assert text.startswith("🥝 ORDER UP! $BTC SHORT is served!") and "PAPER · simulated" in text and "Stop 103" in text
+    assert text.startswith("🔴 TRADE OPENED: $BTC SHORT") and "PAPER · simulated" in text and "Stop 103" in text
     assert "Momentum continuation" in text and "/earn" in text
     assert bot.due_position_announcements(db) == []  # never twice
     pos.status, pos.closed_at, pos.exit_px, pos.realized_pnl, pos.fees, pos.close_reason = "CLOSED", utcnow(), 97.0, 2.95, 0.05, "tp1"
     db.commit()
     due = bot.due_position_announcements(db)
     assert [k for _, k, _ in due] == ["close"]
-    assert due[0][2].startswith("🍽️ KIWI FINISHED COOKING!") and "Realized P&L after fees (simulated): $+2.95" in due[0][2]
+    assert due[0][2].startswith("🏁 TRADE CLOSED:") and "Realized P&L after fees (simulated): $+2.95" in due[0][2]
     assert bot.due_position_announcements(db) == []
 
 
@@ -322,10 +322,10 @@ def test_kitchen_group_announcements() -> None:
     sig = TsSignal(number=12, coin="BTC", side="SHORT", timeframe="15m", strategy=kitchen.STRATEGY, entry_lo=99, entry_hi=101, stop=103,
                    target=96, lev_lo=1, lev_hi=3, rr=1, status="ACTIVE", expires_at=utcnow(), analysis={"model": "B_retest"}, last_price=100.2)
     text = bot.announcement(sig, "WAITING")
-    assert text and text.startswith("🥝 ORDER UP! $BTC SHORT is served!") and "#012" in text and "Stop 103" in text and "Breakout retest" in text
+    assert text and text.startswith("🔴 TRADE OPENED: $BTC SHORT") and "#012" in text and "Stop 103" in text and "Breakout retest" in text
     signals.settle(sig, "STOP_HIT", 103)
     text = bot.announcement(sig, "ACTIVE")
-    assert text and text.startswith("🍽️ KIWI FINISHED COOKING! #012 $BTC SHORT · STOP HIT") and "Signal result: -3.09%" in text
+    assert text and text.startswith("🏁 TRADE CLOSED: #012 $BTC SHORT · STOP HIT") and "Signal result: -3.09%" in text
 
 
 # ---------------------------------------------------------------- Normal (standard) is the default, Degen one switch

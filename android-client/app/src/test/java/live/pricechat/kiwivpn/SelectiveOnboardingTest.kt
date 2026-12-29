@@ -125,16 +125,16 @@ class SelectiveOnboardingTest {
         assertEquals(setOf("com.whatsapp"), all.selected)
         assertEquals(setOf("com.bank"), all.excluded)
         assertNull(RoutingPolicy.saveProblem(all))
-        assertEquals("Use Kiwi VPN for all apps", RoutingOnboarding.saveLabel(all))
+        assertEquals("Use Vortex VPN for all apps", RoutingOnboarding.saveLabel(all))
     }
 
     @Test fun save_is_refused_with_nothing_chosen_and_the_label_counts_the_apps() {
         val none = RoutingOnboarding.choose(RoutingPrefs(), onlyChosen = true)
         assertNotNull(RoutingPolicy.saveProblem(none))
         assertThrows(RoutingError::class.java) { RoutingPolicy.plan(none, own) { true } }
-        assertEquals("Use Kiwi VPN for 0 apps", RoutingOnboarding.saveLabel(none))
-        assertEquals("Use Kiwi VPN for 1 app", RoutingOnboarding.saveLabel(none.copy(selected = setOf("com.whatsapp"))))
-        assertEquals("Use Kiwi VPN for 2 apps", RoutingOnboarding.saveLabel(none.copy(selected = setOf("com.whatsapp", "org.telegram.messenger"))))
+        assertEquals("Use Vortex VPN for 0 apps", RoutingOnboarding.saveLabel(none))
+        assertEquals("Use Vortex VPN for 1 app", RoutingOnboarding.saveLabel(none.copy(selected = setOf("com.whatsapp"))))
+        assertEquals("Use Vortex VPN for 2 apps", RoutingOnboarding.saveLabel(none.copy(selected = setOf("com.whatsapp", "org.telegram.messenger"))))
     }
 
     // --- persistence: the onboarding and Settings share one stored setting ---

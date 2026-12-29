@@ -11,11 +11,7 @@ from app.db.base import utcnow
 from app.members.catalog import ensure_catalog
 from app.members import service as members
 from app.models.members import Member
-from app.models.pokemon import PokemonCard, PokemonPriceSnapshot
-from app.models.portfolio import PokemonHolding, PokemonPortfolio
 from app.models.tradingos import TsSignal, TsSignalAction
-from app.pokemon import catalog, history
-from app.pokemon import service as pokemon
 
 
 @contextmanager
@@ -41,26 +37,6 @@ def _member(db: Session, name: str) -> Member:
     return m
 
 
-def test_explore_reads_ranks_once_for_the_whole_list(db: Session) -> None:
-    from app.portfolio import service as portfolios
-
-    catalog.ensure_catalog(db)
-    card = db.scalars(select(PokemonCard)).first()
-    assert card is not None
-    for i in range(4):
-        m = _member(db, f"collector{i}")
-        p = PokemonPortfolio(member_id=m.id, visibility="public", last_activity_at=utcnow() - timedelta(minutes=i))
-        db.add(p)
-        db.flush()
-        db.add(PokemonHolding(portfolio_id=p.id, card_id=card.id, kind="raw", quantity=i + 1))
-    db.commit()
-    with statements(db) as sql:
-        out = portfolios.explore(db, "cards")
-    assert [r["username"] for r in out["rows"]] == ["collector3", "collector2", "collector1", "collector0"]
-    assert all(r["rank"]["key"] for r in out["rows"])
-    assert sum("FROM ranks" in q for q in sql) == 1
-
-
 def test_signal_out_reads_participation_once(db: Session) -> None:
     from app.api.routes.tradingos import sig_out
 
@@ -74,29 +50,6 @@ def test_signal_out_reads_participation_once(db: Session) -> None:
         out = sig_out(db, s)
     assert out["participation"] == {"enter": 1, "live": 0, "practice": 0}
     assert sum("FROM ts_signal_actions" in q for q in sql) == 1
-
-
-def test_ensure_built_checks_for_any_row_without_counting(db: Session) -> None:
-    with statements(db) as sql:
-        history.ensure_built(db)
-    assert sql and not any("count(" in q.lower() for q in sql)
-
-
-def test_price_snapshot_only_groups_recent_snapshots(db: Session) -> None:
-    """An old snapshot never blocks a new one, a recent one does; the newest-per-card read is bounded to the gap window."""
-    catalog.ensure_catalog(db)
-    c = db.scalar(select(PokemonCard).where(PokemonCard.name == "Venusaur", PokemonCard.set_name == "Base Set",
-                                            PokemonCard.edition == "1st Edition"))
-    assert c is not None
-    pokemon.import_sales(db, [{"card_id": c.id, "grading_company": "PSA", "grade": "10", "price": 100, "source": "ebay",
-                               "sale_date": (utcnow() - timedelta(days=2)).isoformat(), "source_listing_id": "a"}], verified=True)
-    assert pokemon.snapshot(db, utcnow() - timedelta(days=1)) == 1
-    with statements(db) as sql:
-        assert pokemon.snapshot(db) == 1  # yesterday's doesn't block today's
-    grouped = [q for q in sql if "FROM pokemon_price_snapshots" in q and "GROUP BY" in q]
-    assert len(grouped) == 1 and "taken_at >" in grouped[0]
-    assert pokemon.snapshot(db, utcnow() + timedelta(minutes=10)) == 0  # 10 minutes later: blocked
-    assert db.query(PokemonPriceSnapshot).count() == 2
 
 
 def test_engine_pool_fits_the_request_threads_and_jobs(tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -191,44 +144,6 @@ def test_file_sqlite_runs_in_wal_with_normal_sync(tmp_path) -> None:  # type: ig
         assert c.execute(text("PRAGMA synchronous")).scalar() == 1  # NORMAL
         assert c.execute(text("PRAGMA busy_timeout")).scalar() == 15000
     e.dispose()
-
-
-def test_market_lists_value_every_listing_with_one_pricer(db: Session) -> None:
-    """/members/market/home and the listing pages value all their listings with one Pricer (prices read once per grade),
-    not one Pricer (~3 queries) per listing; each estimate is exactly the single-item one."""
-    from app.market import service as market
-    from app.models.market import MarketItem, MarketListing
-
-    catalog.ensure_catalog(db)
-    cards = db.scalars(select(PokemonCard).order_by(PokemonCard.id).limit(6)).all()
-    seller = _member(db, "marketseller")
-    pokemon.import_sales(db, [{"card_id": c.id, "grading_company": "PSA", "grade": "10", "price": 100 + 10 * n, "source": "ebay",
-                               "sale_date": (utcnow() - timedelta(days=3)).isoformat(), "source_listing_id": f"s{n}"}
-                              for n, c in enumerate(cards[:3])], verified=True)
-    n = 0
-    for c in cards:
-        for comp, grade in (("PSA", "10"), ("PSA", "9"), ("BGS", "9.5"), ("RAW", "NM")):
-            n += 1
-            item = MarketItem(card_id=c.id, grading_company=comp, grade=grade, cert_number=f"{n:08d}", cert_key=f"{comp}:{n}",
-                              owner_member_id=seller.id, condition_low=7.0 if comp == "RAW" else None,
-                              condition_high=8.5 if comp == "RAW" else None)
-            db.add(item)
-            db.flush()
-            db.add(MarketListing(item_id=item.id, seller_id=seller.id, status="active", price_cents=10_000 + n, listed_at=utcnow()))
-    db.commit()
-    rows = market._rows(db, market._base().where(MarketListing.status == "active"))
-    assert len(rows) == 24
-    with statements(db) as sql:
-        out = market._out_many(db, rows, None)
-    assert [x["estimate"]["value"] for x in out] == [market.item_estimate(db, i)["value"] for _, i, _ in rows]
-    assert [x["estimate"] for x in out] == [{**{k: market.item_estimate(db, i).get(k) for k in ("value", "low", "high", "source", "confidence",
-                                                                                                    "note", "as_of")}, "currency": "USD"}
-                                            for _, i, _ in rows]
-    assert any(x["estimate"]["source"] == "sales" for x in out)
-    assert len(sql) <= 6, len(sql)  # photos + provider prices + one sales read per graded grade (was ~3 per listing)
-    with statements(db) as sql:
-        market.home(db, None, __import__("app.config.settings", fromlist=["get_settings"]).get_settings())
-    assert len(sql) < 40, len(sql)
 
 
 def test_member_missions_read_progress_and_rules_once(db: Session) -> None:

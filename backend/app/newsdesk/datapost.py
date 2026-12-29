@@ -15,6 +15,10 @@ copy published rankings as if we measured them.
 
 MARKETS GONE MAD: once a day, after the US close, the single most remarkable of these, only when it clears MGM_BAR. Most days nothing
 clears it and nothing is posted: "only when genuinely compelling".
+
+Since 2026-12-08 the desk no longer offers these as posts (they were held by the licence pause on Yahoo data,
+TERMINAL_UNCLEARED_MARKET_DATA): market posts are the market lane's (app/newsdesk/marketlane). The daily closes stay: price checks,
+urgency and livedata read them, and the Viral report (app/newsdesk/viral) still measures what would have qualified.
 """
 
 from __future__ import annotations
@@ -254,6 +258,29 @@ def _fresh(series: list[tuple[datetime, float]], now: datetime, days: int = 4) -
 # --- the generators ---------------------------------------------------------------------------------------------------------------
 
 
+def reference_problem(symbol: str, series: list[tuple[datetime, float]], last: Last | None) -> str | None:
+    """Strict stale-data rule (owner, 2026-11-24): a day's change is published only when the daily bars are the price's own session and the
+    session immediately before it. Production printed three day figures against the wrong reference:
+      - silver 880 (11-20 01:40 UTC, "-6.7% so far today"): Yahoo still dated the bar 11-19 (New York's calendar) while CME was trading the
+        11-20 session, so the live price had replaced 11-19's close and the "previous close" was 11-18's ($45.00, not $44.32);
+      - bitcoin 1046 (11-21 04:03 UTC, "-9.1% since the 00:00 open"): the newest daily bar was still 11-20's, so the "open" was a day old;
+      - (X 145, Nvidia, a 20:47 price posted at 00:11, is the age rule in livedata.problem.)
+    None when the bars line up; otherwise why not, and nothing is posted (the next read tries again)."""
+    if last is None or len(series) < 2:
+        return "no daily bars to measure the day from"
+    group = markethours.group_of(symbol)
+    want = markethours.trading_day(last.at, group, symbol)
+    have = markethours.bar_day(series[-1][0], group, symbol)
+    if have != want:
+        return (f"stale daily bars: the newest {symbol} bar is for {have:%d %b} but the price ({last.at:%d %b %H:%M} UTC) belongs to the "
+                f"{want:%d %b} session, so the previous close would be a day old")
+    prev_day = markethours.bar_day(series[-2][0], group, symbol)
+    expected = markethours.previous_trading_day(want, group, symbol)
+    if prev_day != expected:
+        return (f"stale daily bars: the {symbol} reference bar is for {prev_day:%d %b}, not the previous session ({expected:%d %b})")
+    return None
+
+
 def anomaly(symbol: str, series: list[tuple[datetime, float]], now: datetime, last: Last | None = None) -> DataPost | None:
     """Today's move against the asset's own last 90 daily moves, and the last time it moved this much the same way. `last` says what the
     final value is (fetch_daily reads it from Yahoo); without it nothing is posted, because the words would have to guess."""
@@ -263,6 +290,10 @@ def anomaly(symbol: str, series: list[tuple[datetime, float]], now: datetime, la
     if abs(quote.price - series[-1][1]) > 1e-9 or abs(quote.prev - series[-2][1]) > 1e-9:
         return None  # the description is of another fetch
     if quote.kind in ("intraday", "utc_day") and now - quote.at > LIVE_MAX_AGE:
+        return None
+    if why := reference_problem(symbol, series, quote):
+        # a provider a session behind is a delay, not a wrong figure: logged, never counted toward the safety stop (app/newsdesk/safety)
+        logger.info("newsdesk datapost: %s not measured: %s", symbol, why)
         return None
     rets = [(series[i][0], (series[i][1] / series[i - 1][1] - 1) * 100) for i in range(1, len(series))]
     day, r = rets[-1]
@@ -408,13 +439,8 @@ def markets_gone_mad(posts: list[DataPost]) -> DataPost | None:
     return best if best is not None and best.interest >= MGM_BAR else None
 
 
-# --- offering them to the desk ---------------------------------------------------------------------------------------------
+# --- the event a data post was (its rendering; the desk stopped offering data posts on 2026-12-08: market posts are the market lane's) --
 
-MGM_KICKER = "MARKETS GONE MAD"
-# Bitcoin vs gold over the past year (post 115), Bitcoin vs the Nasdaq over the past year (post 124): evergreen comparisons that said nothing
-# new that day. A data post is only something measured today or this week: a one-day anomaly, the week's ranking or sector rotation.
-EVERGREEN = ("battle", "then_now")
-DATA_DAYS = 7  # the same subject (Bitcoin vs gold, the weekly ranking) at most once a week
 LINK = "https://finance.yahoo.com/quote/{symbol}"
 
 
@@ -430,53 +456,4 @@ def _event(post: DataPost, key: str, now: datetime, score: float, expires: datet
                    facts=facts, virality=float(score), parts={"interest": float(post.interest), **post.why}, first_seen=now, expires_at=expires, status="candidate")
 
 
-def offer(db: Any, now: datetime, data: dict[str, list[tuple[datetime, float]]], recent: list[Any], bar: int) -> list[Any]:
-    """At most one data post a day, when one is interesting enough (it ranks just above the slot bar, so verified news that clears the
-    bar with room to spare still comes first), and the day's MARKETS GONE MAD after the US close when something truly qualifies."""
-    if not data:
-        return []
-    posts = candidates(data, now)
-    keys = {e.key for e in recent}
-    made = []
-    day_ago, week_ago = now - timedelta(hours=24), now - timedelta(days=DATA_DAYS)
-
-    def when(e: Any) -> datetime:
-        t = e.released_at or e.created_at or now
-        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
-
-    data_events = [e for e in recent if e.kind == "data"]
-    shown = {((e.facts or {}).get("data") or {}).get("subject") for e in data_events if e.status == "released" and when(e) >= week_ago}
-    # owner, 2026-11-20 (no duplicate crash stories): a one-day anomaly of an asset whose live move the desk already has (waiting or out in
-    # the last 24 h) is the same story told twice. Production: silver went out as #870 "falls 6.4% in 24 hours" and #880 "biggest one-day drop"
-    from app.newsdesk import editorial
-
-    moving = {editorial.canon(a) for e in recent if e.kind in ("market", "update") and e.status in ("candidate", "released") and when(e) >= day_ago
-              for a in ((e.facts or {}).get("assets") or [])}
-    posts = [p for p in posts if not (p.kind == "anomaly" and {editorial.canon(s) for s in p.symbols} & moving)]
-    today = now.date().isoformat()
-    mgm = markets_gone_mad(posts)
-    us_day = (now - timedelta(hours=4)).date().isoformat()  # the US session's date: 21:00-03:59 UTC belongs to the day that just closed
-    mad_now = mgm is not None and (now.hour >= 21 or now.hour < 4) and f"mgm:{us_day}" not in keys and mgm.subject not in shown
-    if not any(e.status in ("released", "candidate") and not (e.facts or {}).get("kicker") and when(e) >= day_ago for e in data_events):
-        for p in posts:
-            if p.interest < DATA_BAR:
-                break
-            if p.kind in EVERGREEN:
-                continue  # a year-long comparison is true any day: it never fills a slot (owner, 2026-11-16)
-            if p.subject in shown or f"data:{today}:{p.subject}" in keys or (mad_now and p.subject == mgm.subject):
-                continue  # the MARKETS GONE MAD subject is posted once, as that
-            ev = _event(p, f"data:{today}:{p.subject}", now, bar + 1 + (p.interest - DATA_BAR) / 5, now + timedelta(hours=8))
-            db.add(ev)
-            made.append(ev)
-            break
-    if mad_now and mgm is not None:
-        end = (now + timedelta(days=1 if now.hour >= 21 else 0)).replace(hour=4, minute=30, second=0, microsecond=0)
-        ev = _event(mgm, f"mgm:{us_day}", now, bar + 14, end, MGM_KICKER)
-        db.add(ev)
-        made.append(ev)
-    if made:
-        db.flush()
-    return made
-
-
-__all__ = ["DataPost", "candidates", "fetch_all", "markets_gone_mad", "offer"]
+__all__ = ["DataPost", "candidates", "fetch_all", "markets_gone_mad"]

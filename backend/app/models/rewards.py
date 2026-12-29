@@ -9,7 +9,7 @@ unique (member, reward) pair: a reward can't be claimed twice. Nothing here move
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, true
+from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, text, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, IdMixin, TimestampMixin, UTCDateTime
@@ -72,14 +72,17 @@ class RewardClaim(IdMixin, TimestampMixin, Base):
 
     __tablename__ = "reward_claims"
     __table_args__ = (UniqueConstraint("member_id", "reward_key", name="ux_reward_claims_member_reward"),
-                      Index("ix_reward_claims_status", "reward_key", "status"))
+                      Index("ix_reward_claims_status", "reward_key", "status"),
+                      # one GUMMY welcome claim per wallet (0139): a second Passport can't claim to the same wallet
+                      Index("ux_reward_claims_gw_wallet", "wallet", unique=True, postgresql_where=text("reward_key = 'gummy_welcome'"),
+                            sqlite_where=text("reward_key = 'gummy_welcome'")))
 
     public_id: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
-    reward_key: Mapped[str] = mapped_column(String(32), nullable=False)  # knight | royal
+    reward_key: Mapped[str] = mapped_column(String(32), nullable=False)  # knight | royal | gummy_welcome
     status: Mapped[str] = mapped_column(String(12), default="PENDING", nullable=False)
     rank_level: Mapped[int] = mapped_column(Integer, nullable=False)  # at the time of the claim
-    wallet: Mapped[str | None] = mapped_column(String(42))  # verified Hyperliquid wallet at the time of the claim (knight)
+    wallet: Mapped[str | None] = mapped_column(String(64))  # verified wallet at the claim: Hyperliquid (knight), Solana (gummy_welcome)
     member_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
     admin_note: Mapped[str] = mapped_column(Text, default="", nullable=False)  # internal
     fulfillment_ref: Mapped[str | None] = mapped_column(String(200))  # e.g. the transfer reference an admin made by hand

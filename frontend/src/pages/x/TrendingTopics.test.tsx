@@ -28,7 +28,7 @@ const state = (over: Partial<Trending["settings"]> = {}, top: Partial<Trending> 
     reddit: { name: "Reddit", status: "unavailable", problem: "needs setup: add REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET", items: 0 },
     x_trends: { name: "X trends", status: "unavailable", plan: true, problem: "not available on your X plan (X answered 403)", items: 0 } },
   usage: { requests: { google: 2 }, cost_usd: {} }, topics: [TOPIC], queue: [POST], held: [HELD], published: [DONE],
-  coordination: { posts_24h: { newsdesk: 5, trending: 1, total: 6 }, shared_cap: 20, next_newsdesk_slot: "2026-11-14T12:00:00Z", desk_blocked: null, spacing: null, cap: null, newsdesk_x_mode: "dry_run", x_live: false },
+  coordination: { posts_24h: { newsdesk: 5, trending: 1, total: 6 }, shared_cap: 20, desk_blocked: null, spacing: null, cap: null, newsdesk_x_mode: "dry_run", x_live: false },
   learning: { measured_posts: 1, learning: false, needs: 5, weights: {}, totals: { impression_count: 1200, like_count: 40, retweet_count: 6, reply_count: 3 }, bounds: [0.8, 1.2],
     per_category: { crypto: { posts: 1, impressions: 1200, likes: 40, reposts: 6, replies: 3, rate: 0.0508 } } },
   writer: "rules", x: { configured: true, can_write: true, status: "connected", last_ok: null, last_error: null }, cost: { per_post_usd: 0.015, x_trends_per_request_usd: 0.01, x_post_read_usd: 0.005 }, ...top,
@@ -115,6 +115,19 @@ describe("Trending Topics", () => {
     expect(calls.some((c) => c.startsWith("POST /api/x/trending/posts/7/approve"))).toBe(true);
   });
 
+  it("offers only 'try the picture again' on a tweet held for having no picture (no words-alone override)", async () => {
+    // owner, 2026-12-04 (mandatory): no image, no publication; the 2026-11-23 "Post without picture" override is gone
+    const NOPIC: TrendPost = { ...POST, id: 11, status: "held", hold_reason: "No picture and no link: no licensed picture passed the Visual Editor", no_picture: true, text_ok: false };
+    serve(state({}, { held: [NOPIC, HELD] }));
+    render(<TrendingTopics />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Post without picture" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Try the picture again" })).toHaveLength(1);  // not on the tweet held for another reason
+    fireEvent.click(screen.getByRole("button", { name: "Try the picture again" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("POST /api/x/trending/posts/11/release") && c.includes('"action":"retry"'))).toBe(true);
+  });
+
   it("says when a stop is on", async () => {
     serve(state({ kill_switch: true }, { coordination: { ...state().coordination, desk_blocked: "Trending Topics' stop is on" } }));
     render(<TrendingTopics />);
@@ -157,5 +170,58 @@ describe("LedgerCard", () => {
     expect(screen.getByText("+13 min")).toBeTruthy();
     expect(screen.getByText("+24 min")).toBeTruthy();
     expect(screen.getByText("trend post 9 (published)")).toBeTruthy();
+  });
+  // Terminal › Settings (2026-12-08: five tabs)
+  it("in Settings › General: modes and scanning, no stop of its own unless one is already on", async () => {
+    serve(state());
+    const { unmount } = render(<TrendingTopics part="general" />);
+    await settle();
+    expect(screen.getByRole("button", { name: "Back to approval mode" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop trend posts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Scan now" })).toBeNull();
+    expect(screen.queryByText(/Trending now/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop scanning" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("PUT /api/x/trending/settings") && c.includes('"enabled":false'))).toBe(true);
+    unmount();
+    serve(state({ kill_switch: true }));
+    render(<TrendingTopics part="general" />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Release stop" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("PUT /api/x/trending/settings") && c.includes('"kill_switch":false'))).toBe(true);
+  });
+
+  it("in Settings › Limits and Sources: the numbers, then the sources with Scan now", async () => {
+    serve(state());
+    const { unmount } = render(<TrendingTopics part="limits" />);
+    await settle();
+    const cap = screen.getByLabelText(/Shared X cap a day/);
+    fireEvent.change(cap, { target: { value: "15" } });
+    fireEvent.blur(cap);
+    await settle();
+    expect(calls.some((c) => c.includes('"shared_daily_cap":15'))).toBe(true);
+    expect(screen.queryByLabelText("Reddit")).toBeNull();
+    unmount();
+    render(<TrendingTopics part="sources" />);
+    await settle();
+    expect(screen.queryByLabelText(/Shared X cap a day/)).toBeNull();
+    expect(screen.getByText("Trending sources")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Reddit"));
+    await settle();
+    expect(calls.some((c) => c.includes('"reddit":{"on":false}'))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Scan now" }));
+    await settle();
+    expect(calls.some((c) => c.startsWith("POST /api/x/trending/scan"))).toBe(true);
+  });
+
+  it("in Settings › Diagnostics: topics and suggestions with approve", async () => {
+    serve(state());
+    render(<TrendingTopics part="diagnostics" />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Back to approval mode" })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Approve and post" })[0]);
+    await settle();
+    expect(calls.some((c) => c.startsWith("POST /api/x/trending/posts/7/approve"))).toBe(true);
   });
 });

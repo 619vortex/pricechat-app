@@ -125,7 +125,7 @@ async def command(db: Session, client: Any, chat_id: int, user_id: int, cmd: str
 
     wait = LIMITS["committee"].hit(f"tg:{user_id}")
     if wait is not None:
-        return f"🥝 Easy: one committee at a time. Try again in {wait} s."
+        return f"🌀 Easy: one committee at a time. Try again in {wait} s."
     try:
         listing = await resolve(words)
     except venues.Ambiguous as e:
@@ -199,7 +199,7 @@ async def recover(db: Session, client: Any = None, now: Any = None) -> int:
             try:
                 own = own or client or _client()
                 await _raw(own).edit_message_text(row.chat_id, row.message_id,
-                                                  f"⚠️ The Kiwi Committee on <b>{tv.esc(row.symbol)} {tv.esc(row.timeframe)}</b> was interrupted "
+                                                  f"⚠️ The Vortex AI Committee on <b>{tv.esc(row.symbol)} {tv.esc(row.timeframe)}</b> was interrupted "
                                                   "(the bot restarted). Send the command again: this run wasn't counted.", html=True, buttons=[])
             except Exception as e:  # noqa: BLE001 - deleted, too old, Telegram down: the row is fixed either way
                 logger.info("committee recovery: placeholder of %s not edited (%s)", row.public_id, str(e)[:120])
@@ -214,10 +214,10 @@ def limit_text(db: Session, who: dict[str, Any], message: str) -> str:
     from app.tradingos.bot import SITE
 
     limit, boosted = orchestrator.daily_limit(db, who)
-    msg = f"🥝 {tv.esc(message)} It resets at 00:00 UTC; a market someone ran in the last 15 min is free."
+    msg = f"🌀 {tv.esc(message)} It resets at 00:00 UTC; a market someone ran in the last 15 min is free."
     ranked = orchestrator.llm.settings().committee_daily_limit_ranked
     if not boosted and ranked > limit:
-        msg += f" Kiwi Passport members at the boost rank get {ranked} a day: {SITE}/passport"
+        msg += f" Price Chat Passport members at the boost rank get {ranked} a day: {SITE}/passport"
     return msg
 
 

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.agents.prompting import PromptContext, SystemPromptBuilder
 from app.ai.routing import ModelRouter
 from app.ai.structured import complete_structured, unit_score
+from app.community import ai_consent
 from app.community import provenance
 from app.community.formatting import format_messages, strip_citations, valid_ids
 from app.community.questions import recurring_questions
@@ -115,6 +116,8 @@ async def detect_opportunities(
 ) -> OpportunityReport:
     now = now or utcnow()
     report = OpportunityReport()
+    if not ai_consent.reuse_on():  # chat-derived content ideas for other platforms: off unless COMMUNITY_AI_REUSE=on
+        return report
     signals: list[tuple[str, CommunityTopic | CommunityQuestion, float]] = []
     from app.models.social_intel import CrossSignal
 
@@ -153,8 +156,8 @@ async def detect_opportunities(
 def _signal_messages(db: Session, kind: str, item: CommunityTopic | CommunityQuestion) -> list[TelegramMessage]:
     column = TelegramMessage.topic_id if kind == "topic" else TelegramMessage.question_id
     ids = item.representative_message_ids if isinstance(item, CommunityTopic) else []
-    recent = list(db.scalars(select(TelegramMessage).where(column == item.id).order_by(TelegramMessage.sent_at.desc()).limit(15)))
-    reps = list(db.scalars(select(TelegramMessage).where(TelegramMessage.id.in_(ids)))) if ids else []
+    recent = list(db.scalars(select(TelegramMessage).where(column == item.id, ai_consent.clause()).order_by(TelegramMessage.sent_at.desc()).limit(15)))
+    reps = list(db.scalars(select(TelegramMessage).where(TelegramMessage.id.in_(ids), ai_consent.clause()))) if ids else []
     return sorted({m.id: m for m in [*reps, *recent]}.values(), key=lambda m: m.sent_at)
 
 
@@ -238,6 +241,8 @@ async def draft_opportunity(
         )
     )
     messages = provenance.messages_for(db, DerivedKind.OPPORTUNITY, opp.id, limit=10)
+    # Telegram's terms: members' words leave their chat only with COMMUNITY_AI_REUSE=on, and only consented ones (ai_consent)
+    messages = ai_consent.allowed(db, messages) if ai_consent.reuse_on() else []
     evidence_text, _ = format_messages(messages, char_budget=3000, max_chars_each=250)
     user = (
         f"Create content for this opportunity.\nTopic: {opp.title}\nWhy it matters: {opp.why}\nAngle: {opp.angle}\n\n"

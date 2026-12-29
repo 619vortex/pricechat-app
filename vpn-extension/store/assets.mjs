@@ -20,12 +20,12 @@ const shot = (title, text, file) => ({ width: 1280, height: 800, html: `<style>$
 
 const ASSETS = {
   "logo-300x300.png": { width: 300, height: 300, html: `<style>${BASE}body{background:#070b09;justify-content:center}</style>${MARK(200)}` },
-  "promo-small-440x280.png": { width: 440, height: 280, html: `<style>${BASE}body{padding:0 34px;gap:24px}h1{font-size:46px}p{font-size:19px;margin-top:8px}</style>${MARK(90)}<div><h1>Kiwi VPN</h1><p>One switch for private browsing.</p></div>` },
-  "promo-marquee-1400x560.png": { width: 1400, height: 560, html: `<style>${BASE}body{padding:0 130px;gap:80px}h1{font-size:110px}p{font-size:36px;margin-top:18px}</style>${MARK(240)}<div><h1>Kiwi VPN</h1><p>One switch sends your browser's traffic through an encrypted connection.</p></div>` },
+  "promo-small-440x280.png": { width: 440, height: 280, html: `<style>${BASE}body{padding:0 34px;gap:24px}h1{font-size:46px}p{font-size:19px;margin-top:8px}</style>${MARK(90)}<div><h1>Vortex VPN</h1><p>One switch for private browsing.</p></div>` },
+  "promo-marquee-1400x560.png": { width: 1400, height: 560, html: `<style>${BASE}body{padding:0 130px;gap:80px}h1{font-size:110px}p{font-size:36px;margin-top:18px}</style>${MARK(240)}<div><h1>Vortex VPN</h1><p>One switch sends your browser's traffic through an encrypted connection.</p></div>` },
   "screenshot-1-connected-1280x800.png": shot("One switch", "Press it and your browser's traffic goes through an encrypted connection.", "3-on.png"),
   "screenshot-2-choose-1280x800.png": shot("Clear status", "You can always see whether you're connected, and which server you're using.", "2-off.png"),
   "screenshot-3-problem-1280x800.png": shot("Stops if it drops", "If the connection is lost, traffic stops instead of quietly going around the VPN, until it's back or you switch off.", "4-problem.png"),
-  "screenshot-4-sign-in-1280x800.png": shot("Your Kiwi Passport", "Sign in on pricechat.live. The extension covers this browser only; the Kiwi VPN apps cover your whole device.", "1-signed-out.png"),
+  "screenshot-4-sign-in-1280x800.png": shot("Your Price Chat Passport", "Sign in on pricechat.live. The extension covers this browser only; the Vortex VPN apps cover your whole device.", "1-signed-out.png"),
 };
 
 const port = 9500 + Math.floor(Math.random() * 90);

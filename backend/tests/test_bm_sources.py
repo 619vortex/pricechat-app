@@ -60,5 +60,9 @@ def test_coingecko_trending() -> None:
 def test_a_brand_that_chose_every_category_gets_the_new_one_but_a_narrow_choice_is_kept() -> None:
     old_all = ["crypto_news", "crypto_market", "pokemon_market", "pokemon_rare", "facts", "pricechat_highlights"]
     assert "crypto_derivatives" in defaults.merged({"categories": old_all})["categories"]
-    assert defaults.merged({"categories": ["pokemon_rare"]})["categories"] == ["pokemon_rare"]
+    assert defaults.merged({"categories": ["facts"]})["categories"] == ["facts"]
+    # the retired Pokémon categories are dropped; a brand that chose only those gets every current category
+    assert defaults.merged({"categories": ["pokemon_rare", "facts"]})["categories"] == ["facts"]
+    assert defaults.merged({"categories": ["pokemon_rare"]})["categories"] == list(defaults.CATEGORIES)
+    assert defaults.merged({"creative": {"style": "pokemon"}})["creative"]["style"] == "auto"
     assert "crypto_derivatives" in defaults.merged({})["categories"]

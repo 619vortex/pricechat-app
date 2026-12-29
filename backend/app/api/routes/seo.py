@@ -6,8 +6,7 @@
 - /api/website/seo/og/<website path>: a small HTML page with that page's own title, description, picture and JSON-LD,
   served only to link-preview bots (Telegram, X, WhatsApp, Discord...: the website's vercel.json picks them by user agent).
   The strings are the ones the page itself sets in the browser (app.seo.heads mirrors frontend/src/website/seo.ts), from
-  what the page shows a visitor: the market's public (cleaned) numbers, a profile or portfolio only when its member made
-  it public. Private, owner-only and unknown addresses get the site's general preview with noindex (meta + X-Robots-Tag).
+  what the page shows a visitor: a profile only when its member made it public. Private, owner-only and unknown addresses get the site's general preview with noindex (meta + X-Robots-Tag).
 Public (admin_auth.PUBLIC_PREFIXES) and cached at the edge for an hour (edge_cache.SEO_PREFIX)."""
 
 from html import escape
@@ -58,60 +57,7 @@ def sitemap_part(name: str, request: Request, db: DbSession, runtime: Runtime) -
     return _xml(f"<urlset {NS}>{rows}</urlset>")
 
 
-def _num(s: str) -> bool:
-    """A plain id: ASCII digits only ("²".isdigit() is True and int() of it fails), small enough for the database."""
-    return s.isascii() and s.isdigit() and len(s) <= 12
-
-
 Found = dict[str, Any]  # title, description, image?, json_ld?, path? (the canonical address when it isn't the one asked for)
-
-
-def _card(db: Any, card_id: int, grade: str | None) -> Found | None:
-    """The card page's head, from the same cleaned data the public card page shows."""
-    from app.models.pokemon import PokemonCard
-    from app.pokemon import public as market_public
-    from app.pokemon import service
-
-    c = db.get(PokemonCard, card_id)
-    if c is None:
-        return None
-    d = market_public.sanitize(service.card_detail(db, c), f"/api/pokemon/cards/{card_id}")
-    g = heads.card_grade(d, grade)
-    return {**heads.card_head(d, g), "json_ld": heads.card_json_ld(d, g), "path": f"/pokemon/cards/{card_id}"}
-
-
-def _landing(db: Any, params: list[tuple[str, str]]) -> Found | None:
-    from app.pokemon import service
-
-    if not params:
-        return None
-    opts = service.filter_options(db)
-    return heads.landing_head(params, set(opts["sets"]), set(opts["years"]))
-
-
-def _vault(db: Any, settings: Any, listing_id: int) -> Found | None:
-    from app.members.service import MemberError
-    from app.vault import service
-
-    try:
-        c = service.detail(db, settings, listing_id, None)  # approved, eligible, from an enabled source; else MemberError
-    except MemberError:
-        return None
-    return {**heads.vault_head(c), "json_ld": heads.vault_json_ld(c), "path": f"/pokemon/vault/{listing_id}"}
-
-
-def _portfolio(db: Any, username: str) -> Found | None:
-    from app.members.service import MemberError
-    from app.portfolio import service
-
-    try:
-        p = service.public_portfolio(db, username, None, limit=1)  # MemberError unless public (no viewer: never the owner's view)
-    except MemberError:
-        return None
-    if p["visibility"] != "public":
-        return None
-    return {**heads.portfolio_head(p), "json_ld": heads.portfolio_json_ld(p["username"]),
-            "path": f"/pokemon/portfolio/u/{heads.encode_component(p['username'])}"}
 
 
 def _profile(db: Any, username: str) -> Found | None:
@@ -129,29 +75,21 @@ def link_preview(path: str, request: Request, db: DbSession, runtime: Runtime) -
     path = path.strip("/")
     parts = path.split("/")
     found: Found | None = None
-    if len(parts) == 3 and parts[:2] == ["pokemon", "cards"] and _num(parts[2]):
-        found = _card(db, int(parts[2]), request.query_params.get("grade"))
-    elif len(parts) == 3 and parts[:2] == ["pokemon", "vault"] and _num(parts[2]):
-        found = _vault(db, runtime.settings, int(parts[2]))
-    elif len(parts) == 4 and parts[:3] == ["pokemon", "portfolio", "u"]:
-        found = _portfolio(db, parts[3][:32])
-    elif len(parts) == 2 and parts[0] == "u" or len(parts) == 3 and parts[:2] == ["website", "u"]:
+    if len(parts) == 2 and parts[0] == "u" or len(parts) == 3 and parts[:2] == ["website", "u"]:
         found = _profile(db, parts[-1][:32])
-    elif path == "pokemon":
-        found = _landing(db, list(request.query_params.multi_items()))
     if found is None and path in heads.PAGES:
         title, desc = heads.PAGES[path]
         found = {"title": title, "description": desc}
-    # a private portfolio / profile, an owner-only page or an unknown address: the site's general card, never indexed
+    # a private profile, an owner-only page or an unknown address: the site's general card, never indexed
     noindex = found is None or heads.is_noindex(path)
     if found is None:  # the general card points at the home page: a private name isn't repeated back
         title, desc = heads.PAGES[""]
         found = {"title": title, "description": desc, "path": "/"}
     image = found.get("image") or f"{base}/og.jpg"
-    if image.startswith("/") and not image.startswith("//"):  # a card scan is a site path ("/cards/u/…"): previews need an absolute address
+    if image.startswith("/") and not image.startswith("//"):  # a site path: previews need an absolute address
         image = base + image
     url = base + (found.get("path") or (f"/{path}" if path else "/"))
-    big = image.endswith("/og.jpg")  # the wide site picture; a card scan is portrait, so a small preview shows all of it
+    big = image.endswith("/og.jpg")  # the wide site picture; any other picture gets the small preview
     t, d, u, i = escape(found["title"]), escape(found["description"]), escape(url), escape(image)
     robots = '<meta name="robots" content="noindex">' if noindex else ""
     ld = "" if noindex else heads.json_ld_script(found.get("json_ld") or [], base)

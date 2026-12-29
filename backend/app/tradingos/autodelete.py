@@ -8,6 +8,9 @@ restart doesn't leave them behind. Telegram lets a bot delete its own group mess
 Settings: TsSettings.strategies["autodelete"] = {"minutes": int} (0 = off)."""
 
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -26,9 +29,23 @@ PER_RUN = 100  # deletions per run (Telegram allows far more; keeps one run shor
 _sent: deque[tuple[int, str, int, datetime]] = deque(maxlen=5000)  # (chat id, chat @username, message id, sent at)
 
 
+_keep: ContextVar[bool] = ContextVar("autodelete_keep", default=False)
+
+
+@contextmanager
+def keep() -> Iterator[None]:
+    """Messages sent inside this block are never tidied up: posts meant to stay in the main chat, such as the Predictions call
+    and its launch announcement. 2026-11-28: without it the first live call was deleted 5 minutes after it was posted."""
+    token = _keep.set(True)
+    try:
+        yield
+    finally:
+        _keep.reset(token)
+
+
 def note(result: Any) -> None:
     """client.SENT_HOOKS: remember a group message the bot just sent (sync, never raises)."""
-    if not isinstance(result, dict) or not result.get("message_id"):
+    if _keep.get() or not isinstance(result, dict) or not result.get("message_id"):
         return
     chat = result.get("chat") or {}
     if chat.get("type") in ("group", "supergroup") and chat.get("id") is not None:

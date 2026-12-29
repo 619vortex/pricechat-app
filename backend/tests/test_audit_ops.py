@@ -80,7 +80,7 @@ def test_story_monitor_is_off_where_the_job_does_not_run() -> None:
     assert _monitor(s, "newsdesk_stories")["status"] == "off"
 
 
-def test_telegram_lane_quiet_12h_alerts_by_day_and_holds_at_night() -> None:
+def test_telegram_lane_quiet_by_day_alerts_and_holds_at_night() -> None:  # 5 h of daytime since 2026-12-04 (test_ops_recovery_20261204)
     s = _sched("newsdesk.telegram")
     base = utcnow().replace(hour=12, minute=0, second=0, microsecond=0)
     with SessionLocal() as db:
@@ -89,7 +89,7 @@ def test_telegram_lane_quiet_12h_alerts_by_day_and_holds_at_night() -> None:
         db.commit()
     assert _monitor(s, "newsdesk_telegram", base)["status"] == "alert"  # @Pricechatupdates is the default channel
     assert _monitor(s, "newsdesk_telegram", base.replace(hour=3))["status"] == "hold"
-    assert _monitor(s, "newsdesk_telegram", base - timedelta(hours=2))["status"] == "ok"  # 11 h
+    assert _monitor(s, "newsdesk_telegram", base - timedelta(hours=2))["status"] == "ok"  # 4 h of daytime (since 06:00)
 
 
 def test_backup_older_than_26h_alerts() -> None:

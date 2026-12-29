@@ -21,6 +21,7 @@ from typing import Any
 
 import httpx
 
+from app import brand
 from app.telegram.errors import (
     TelegramAuthError,
     TelegramConflictError,
@@ -34,7 +35,22 @@ logger = logging.getLogger(__name__)
 # Update types we ask Telegram for. Everything else is never delivered to us.
 # chat_join_request / chat_member: only acted on for the VIP Trading Bot private group (app/tradingbot/service.on_update).
 ALLOWED_UPDATES = ["message", "edited_message", "channel_post", "edited_channel_post", "my_chat_member", "chat_join_request", "chat_member",
-                   "callback_query"]  # callback_query: the ENTER / REJECT / AUTO buttons on Trading OS signal cards
+                   "callback_query",  # callback_query: the ENTER / REJECT / AUTO buttons on Trading OS signal cards
+                   "poll_answer",  # Predictions' native polls (non-anonymous): each vote, change and retraction
+                   "message_reaction"]  # GUMMY Life: an emoji reaction on the game message is a tap (the bot is an admin there)
+PULSE_UPDATES = ["message_reaction_count"]  # Telegram Pulse: anonymous reaction totals on our channel's posts (app/pulse/metrics)
+
+
+def allowed_updates() -> list[str]:
+    """ALLOWED_UPDATES, plus message_reaction_count only while PULSE_OWN_METRICS is on (owner, 2026-12-03: off until the Telegram terms
+    question is clarified, so Telegram isn't even asked for them)."""
+    from app.config.settings import get_settings
+
+    try:
+        on = str(getattr(get_settings(), "pulse_own_metrics", "off") or "off").lower() == "on"
+    except Exception:  # noqa: BLE001
+        on = False
+    return ALLOWED_UPDATES + PULSE_UPDATES if on else list(ALLOWED_UPDATES)
 
 
 TEXT_LIMIT, CAPTION_LIMIT = 4096, 1024  # Telegram's limits, in UTF-16 units of the text it shows (after the HTML is parsed)
@@ -126,11 +142,15 @@ class TelegramBotClient:
         return await self._call("getMe")
 
     async def get_updates(self, offset: int | None, timeout: int = 0, limit: int = 100) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {"timeout": timeout, "limit": limit, "allowed_updates": ALLOWED_UPDATES}
+        params: dict[str, Any] = {"timeout": timeout, "limit": limit, "allowed_updates": allowed_updates()}
         if offset is not None:
             params["offset"] = offset
         # Long polling: allow the HTTP request to outlive Telegram's own wait.
         return await self._call("getUpdates", params, read_timeout=timeout + 15)
+
+    async def get_short_description(self) -> str:
+        """The About text on the bot's page."""
+        return str((await self._call("getMyShortDescription") or {}).get("short_description") or "")
 
     async def get_chat(self, chat_id: int | str) -> dict[str, Any]:
         return await self._call("getChat", {"chat_id": chat_id})
@@ -161,8 +181,13 @@ class TelegramBotClient:
     # posts / updates signal cards in the one signal group set in Admin → Trading OS. Nothing else is ever sent.
     # The News Desk's Telegram lane (app/newsdesk/telegram) also posts here, to the one announcement channel, after checking the bot's rights.
     async def send_message(self, chat_id: int | str, text: str, buttons: list[list[dict[str, str]]] | None = None, html: bool = False,
-                           reply_to: int | None = None, silent: bool = False) -> dict[str, Any]:
+                           reply_to: int | None = None, silent: bool = False, preview_url: str | None = None) -> dict[str, Any]:
         params: dict[str, Any] = {"chat_id": chat_id, "text": fit_text(text, TEXT_LIMIT, html), "disable_web_page_preview": True}
+        if preview_url:
+            # the News Desk's article preview (owner, 2026-11-23): Telegram itself fetches the source article's own preview picture
+            # and shows it large above the words. Nothing is downloaded or re-uploaded here: the publisher's page decides what shows.
+            params.pop("disable_web_page_preview")
+            params["link_preview_options"] = {"url": preview_url, "prefer_large_media": True, "show_above_text": True}
         if buttons:
             params["reply_markup"] = {"inline_keyboard": buttons}
         if html:
@@ -190,9 +215,51 @@ class TelegramBotClient:
         kind = ("photo.jpg", "image/jpeg") if png[:3] == b"\xff\xd8\xff" else ("chart.png", "image/png")
         return _sent(await self._call("sendPhoto", data, files={"photo": (kind[0], png, kind[1])}))
 
+    async def send_chat_action(self, chat_id: int | str, action: str = "typing") -> None:
+        """"typing", "upload_photo", "record_voice"...: shown for about 5 seconds (Kiwi Services, while the Spark works)."""
+        await self._call("sendChatAction", {"chat_id": chat_id, "action": action})
+
+    async def send_voice(self, chat_id: int | str, ogg: bytes, caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
+                         html: bool = False) -> dict[str, Any]:
+        """A voice message (OGG/Opus), e.g. Kiwi Audio's clip (multipart upload, made on the Spark, never fetched from a URL)."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html)}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        return _sent(await self._call("sendVoice", data, files={"voice": ("kiwi.ogg", ogg, "audio/ogg")}))
+
+    async def send_audio(self, chat_id: int | str, audio: bytes, mime: str, caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
+                         html: bool = False) -> dict[str, Any]:
+        """An audio file (when the clip isn't OGG/Opus, so it can't be a voice message)."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html), "title": brand.AI + " Audio"}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        ext = {"audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/ogg": "ogg"}.get(mime, "bin")
+        return _sent(await self._call("sendAudio", data, files={"audio": (f"kiwi.{ext}", audio, mime)}))
+
+    async def send_video(self, chat_id: int | str, mp4: bytes, caption: str = "", buttons: list[list[dict[str, str]]] | None = None,
+                         html: bool = False) -> dict[str, Any]:
+        """A short MP4 clip that plays in the chat (Kiwi Video)."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html), "supports_streaming": "true"}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        return _sent(await self._call("sendVideo", data, files={"video": ("kiwi.mp4", mp4, "video/mp4")}))
+
     async def send_document(self, chat_id: int | str, content: bytes, filename: str, caption: str = "", html: bool = False,
                             mime: str = "text/plain") -> dict[str, Any]:
-        """A small generated file (Kiwi VPN: a member's WireGuard .conf, only ever in their private chat with the bot)."""
+        """A small generated file. Never a Kiwi VPN config: those hold a private key and go only through the one-time setup page
+        (app/vpn/setup.py, owner 2026-12-17)."""
         data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html)}
         if html:
             data["parse_mode"] = "HTML"
@@ -208,6 +275,45 @@ class TelegramBotClient:
         if not body.get("ok"):
             raise TelegramRequestError(str(body.get("description") or "sendDocument failed"))
         return _sent(body["result"])
+
+    async def send_poll(self, chat_id: int | str, question: str, options: list[str], *, description: str = "", media_png: bytes | None = None,
+                        close_date: int | None = None, buttons: list[list[dict[str, str]]] | None = None, silent: bool = True) -> dict[str, Any]:
+        """A non-anonymous regular poll whose results stay hidden until it closes (Predictions; Bot API 10.5: is_anonymous,
+        hide_results_until_closes, allows_revoting, close_date, description, media). With media_png the card is uploaded with it."""
+        import json as _json
+
+        data: dict[str, Any] = {"chat_id": str(chat_id), "question": question[:300],
+                                "options": _json.dumps([{"text": o[:100]} for o in options]),
+                                "is_anonymous": "false", "type": "regular", "allows_multiple_answers": "false", "allows_revoting": "true",
+                                "hide_results_until_closes": "true"}
+        if description:
+            data["description"] = description[:1024]
+        if close_date:
+            data["close_date"] = str(int(close_date))
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        if silent:
+            data["disable_notification"] = "true"
+        files = None
+        if media_png:
+            data["media"] = _json.dumps({"type": "photo", "media": "attach://card"})
+            files = {"card": ("card.png", media_png, "image/png")}
+        if files:
+            return _sent(await self._call("sendPoll", data, files=files))
+        return _sent(await self._call("sendPoll", data))
+
+    async def stop_poll(self, chat_id: int | str, message_id: int) -> dict[str, Any]:
+        """Close one of the bot's polls now; Telegram returns the closed poll."""
+        return await self._call("stopPoll", {"chat_id": chat_id, "message_id": message_id}) or {}
+
+    async def pin_message(self, chat_id: int | str, message_id: int, silent: bool = True) -> None:
+        """Pin one of the bot's messages (Predictions: the open daily call). silent: no notification to members. Other pinned
+        messages stay pinned (Telegram keeps a list of pins; this adds one)."""
+        await self._call("pinChatMessage", {"chat_id": chat_id, "message_id": message_id, "disable_notification": bool(silent)})
+
+    async def unpin_message(self, chat_id: int | str, message_id: int) -> None:
+        """Unpin exactly this message; every other pinned message stays."""
+        await self._call("unpinChatMessage", {"chat_id": chat_id, "message_id": message_id})
 
     async def delete_message(self, chat_id: int | str, message_id: int) -> None:
         """Only the bot's own messages (tradingos.autodelete: the main chat's, after a few minutes)."""
@@ -246,12 +352,41 @@ class TelegramBotClient:
                                 "reply_markup": _json.dumps({"inline_keyboard": buttons or []})}
         await self._call("editMessageMedia", data, files={"chart": ("chart.png", png, "image/png")})
 
-    async def set_commands(self, commands: list[tuple[str, str]], scope: str = "default") -> None:
-        """The "/" menu Telegram shows (scope: default = private chats, all_group_chats = groups)."""
-        await self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands], "scope": {"type": scope}})
+    async def send_animation(self, chat_id: int | str, gif: bytes, caption: str, buttons: list[list[dict[str, str]]] | None = None,
+                             html: bool = False, silent: bool = False) -> dict[str, Any]:
+        """An animated GIF with a caption (GUMMY Life Support's game message). Multipart: the GIF is generated here."""
+        import json as _json
 
-    async def answer_callback(self, callback_id: str, text: str, alert: bool = False) -> None:
-        await self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:200], "show_alert": alert})
+        data: dict[str, Any] = {"chat_id": str(chat_id), "caption": fit_text(caption, CAPTION_LIMIT, html)}
+        if html:
+            data["parse_mode"] = "HTML"
+        if buttons:
+            data["reply_markup"] = _json.dumps({"inline_keyboard": buttons})
+        if silent:
+            data["disable_notification"] = "true"
+        return _sent(await self._call("sendAnimation", data, files={"animation": ("gummy.gif", gif, "image/gif")}))
+
+    async def edit_animation(self, chat_id: int | str, message_id: int, gif: bytes, caption: str,
+                             buttons: list[list[dict[str, str]]] | None = None, html: bool = False) -> None:
+        """Replace the GIF of one of the bot's own animation messages, with its caption and buttons."""
+        import json as _json
+
+        media: dict[str, Any] = {"type": "animation", "media": "attach://anim", "caption": fit_text(caption, CAPTION_LIMIT, html)}
+        if html:
+            media["parse_mode"] = "HTML"
+        data: dict[str, Any] = {"chat_id": str(chat_id), "message_id": str(message_id), "media": _json.dumps(media),
+                                "reply_markup": _json.dumps({"inline_keyboard": buttons or []})}
+        await self._call("editMessageMedia", data, files={"anim": ("gummy.gif", gif, "image/gif")})
+
+    async def set_commands(self, commands: list[tuple[str, str]], scope: str | dict[str, Any] = "default") -> None:
+        """The "/" menu Telegram shows. scope: a BotCommandScope type ("default", "all_private_chats", "all_group_chats") or the
+        whole scope object, e.g. {"type": "chat", "chat_id": -100123} for one group's own menu."""
+        await self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in commands],
+                                           "scope": {"type": scope} if isinstance(scope, str) else scope})
+
+    async def answer_callback(self, callback_id: str, text: str, alert: bool = False, url: str | None = None) -> None:
+        """`url`: our own t.me/<bot>?start=... link, which Telegram opens for the person who tapped."""
+        await self._call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text[:200], "show_alert": alert, **({"url": url} if url else {})})
 
     # --- VIP Trading Bot private group (app/tradingbot). Only ever called for the one group set in Admin → Trading Bot
     # Access, where the bot is an administrator with "Invite users" (and "Ban users" for revocation). They manage who
@@ -280,6 +415,27 @@ class TelegramBotClient:
         """Take a revoked member out of the group (ban, then unban: a removal, not a permanent ban)."""
         await self._call("banChatMember", {"chat_id": chat_id, "user_id": user_id})
         await self._call("unbanChatMember", {"chat_id": chat_id, "user_id": user_id, "only_if_banned": True})
+
+    async def download_file(self, file_id: str, max_bytes: int) -> bytes:
+        """A file a person sent the bot (Kiwi Documents), at most max_bytes (Bot API downloads stop at 20 MB anyway). getFile, then
+        the file itself, streamed and cut off past the limit. Errors never carry the URL (it holds the token)."""
+        got = await self._call("getFile", {"file_id": str(file_id)})
+        path = str((got or {}).get("file_path") or "")
+        if not path or int((got or {}).get("file_size") or 0) > max_bytes:
+            raise TelegramRequestError("File too big or not available.")
+        url = f"{self.api_base}/file/bot{self._token}/{path}"
+        out = bytearray()
+        try:
+            async with self._client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    raise TelegramRequestError(f"File download refused (HTTP {response.status_code}).")
+                async for part in response.aiter_bytes():
+                    out += part
+                    if len(out) > max_bytes:
+                        raise TelegramRequestError("File too big.")
+        except httpx.TransportError as exc:
+            raise TelegramUnavailableError(f"Cannot reach Telegram ({type(exc).__name__})") from None
+        return bytes(out)
 
     async def aclose(self) -> None:
         await self._client.aclose()

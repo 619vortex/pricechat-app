@@ -10,6 +10,7 @@ from app.api.deps import DbSession, Runtime
 from app.api.schemas import StrictInput
 from app.invites import service as svc
 from app.models.invites import InviteGroup
+from app.telegram import destinations
 
 router = APIRouter(prefix="/invites", tags=["invites"])
 
@@ -44,6 +45,8 @@ class SettingsIn(StrictInput):
 
 @router.put("/settings")
 def save_settings(payload: SettingsIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    if bad := destinations.first_problem(payload.model_dump(exclude_unset=True), ("invite_link",)):
+        raise HTTPException(400, bad)
     try:
         svc.update_settings(db, runtime.settings, **payload.model_dump(exclude_unset=True))
     except svc.InviteError as exc:

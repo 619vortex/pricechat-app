@@ -79,7 +79,7 @@ export function WorkersAdminPage() {
   const s = set ?? d?.settings ?? null;
   return (
     <div className="stack">
-      <PageHeader title="Workers" subtitle="Kiwi Passport Worker System · Phase 1: Telegram invite workers. Roles, jobs, targets, reports and the approval history."
+      <PageHeader title="Workers" subtitle="Price Chat Passport Worker System · Phase 1: Telegram invite workers. Roles, jobs, targets, reports and the approval history."
         actions={<button className="btn" onClick={() => void act(() => request("/workers/admin/verify", { method: "POST" }), "Verification ran.")}>Run verification now</button>} />
       {ov.failure ? <ApiErrorBanner error={ov.failure} /> : null}
       {msg && <p className="banner">{msg}</p>}
@@ -102,7 +102,7 @@ export function WorkersAdminPage() {
               <td>{(["WORKER", "MANAGER"] as const).map((r) => m.roles.includes(r)
                 ? <button key={r} className="btn btn-ghost" onClick={() => void role(m.id, r, false)}>Revoke {r.toLowerCase()}</button>
                 : <button key={r} className="btn" onClick={() => void role(m.id, r, true)}>Make {r.toLowerCase()}</button>)}</td></tr>)}</tbody></table></div>}
-            <p className="small muted">Roles sit next to the Kiwi rank: XP, levels and rewards never change. Revoking keeps all history.</p>
+            <p className="small muted">Roles sit next to the Price Chat rank: XP, levels and rewards never change. Revoking keeps all history.</p>
           </Card>
           <Card title="Settings">
             {s && <div className="stack">

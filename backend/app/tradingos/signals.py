@@ -608,7 +608,7 @@ def crowd_line(counts: dict[str, int]) -> str | None:
     parts = []
     if live:
         usd = f" (≈${counts['live_open_usd']:,} open)" if counts.get("live_open_usd") else ""
-        parts.append(f"{live} Kiwi{'s' if live != 1 else ''} with real money{usd}")
+        parts.append(f"{live} member{'s' if live != 1 else ''} with real money{usd}")
     if practice:
         parts.append(f"{practice} practising")
     return "👥 " + " · ".join(parts) if parts else None

@@ -20,10 +20,10 @@ class AccountDeletion(private val api: KiwiApi, private val vault: Vault, privat
     /** What's deleted, as the screen lists it: read from backend/app/members/service.py delete_member and the database's cascades. */
     companion object {
         val WHAT_IS_DELETED = listOf(
-            "Your Price Chat account (Kiwi Passport): username, display name, profile and sign-in methods (email, Google, X, Telegram)",
+            "Your Price Chat account (your Passport): username, display name, profile and sign-in methods (email, Google, X, Telegram)",
             "Your XP, rank history, badges, missions and referral code",
-            "Your Kiwi VPN account: plan, free trial and any time left on it, which ends straight away",
-            "Every Kiwi VPN device on this account, on every phone and PC. They stop working; servers drop them at their next check",
+            "Your Vortex VPN account: plan, free trial and any time left on it, which ends straight away",
+            "Every Vortex VPN device on this account, on every phone and PC. They stop working; servers drop them at their next check",
             "Browser extension logins and support reports you sent",
             "Every signed-in session, including this app",
         )
@@ -32,7 +32,7 @@ class AccountDeletion(private val api: KiwiApi, private val vault: Vault, privat
             "Records of any payments, with the link to your account removed",
             "A log line that an account was deleted, with no name",
         )
-        const val ON_THIS_PHONE = "On this phone, Kiwi VPN disconnects and erases its saved session, VPN keys and settings."
+        const val ON_THIS_PHONE = "On this phone, Vortex VPN disconnects and erases its saved session, VPN keys and settings."
     }
 
     /** Exactly what the server checks: the username, typed as it is. Spaces at either end are ignored. */

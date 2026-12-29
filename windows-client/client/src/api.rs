@@ -142,7 +142,7 @@ impl Http {
 }
 
 /// Windows' resolver first. If it can't answer, which is what happens while the kill switch blocks DNS outside the VPN and the app needs a
-/// new server's settings, Price Chat's own names are looked up over HTTPS from Cloudflare by address. The kill switch lets Kiwi VPN's
+/// new server's settings, Price Chat's own names are looked up over HTTPS from Cloudflare by address. The kill switch lets Vortex VPN's
 /// own programs through, so this still works then; nothing else on the PC can use it.
 struct Fallback {
     tls: Arc<native_tls::TlsConnector>,
@@ -318,13 +318,13 @@ mod tests {
     #[test]
     fn a_support_report_is_posted_with_the_session_cookie_and_the_expected_body() {
         let (head, body) = one_request("201 Created", r#"{"ok":true,"id":7}"#, |http| {
-            http.support("kd.session", "bug", "  Failover didn't move me from 10.0.0.2  ", "2.1.0", Some("Kiwi VPN for Windows 2.1.0")).unwrap();
+            http.support("kd.session", "bug", "  Failover didn't move me from 10.0.0.2  ", "2.1.0", Some("Vortex VPN for Windows 2.1.0")).unwrap();
         });
         assert!(head.starts_with("POST /api/members/vpn/support HTTP/1.1\r\n"), "{head}");
         assert!(head.lines().any(|l| l == "Cookie: pc_session=kd.session"), "{head}");
         assert!(head.to_ascii_lowercase().contains("content-type: application/json"), "{head}");
         let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(sent, serde_json::json!({ "kind": "bug", "message": "Failover didn't move me from [address]", "app_version": "2.1.0", "diagnostics": "Kiwi VPN for Windows 2.1.0" }));
+        assert_eq!(sent, serde_json::json!({ "kind": "bug", "message": "Failover didn't move me from [address]", "app_version": "2.1.0", "diagnostics": "Vortex VPN for Windows 2.1.0" }));
     }
 
     #[test]

@@ -1,25 +1,12 @@
-"""The News Desk's post image: one 16:9 picture, a small "PRICE CHAT NEWS" mark, ONE bold headline, a small credit. The post text beneath
-it is the same headline in bold and the source in small italics; nothing else (owner, 2026-11-09, 2026-11-10).
+"""The News Desk's pictures. The picture itself comes from the post style (app/newsdesk/network.post_style): clean (app/newsdesk/clean,
+the default: a licensed photograph of the actual subject, or a chart for a measured move) or wire (app/newsdesk/wire). `for_event` is
+the one entry point for every lane (Telegram, X, the Admin preview), after the owner's Regenerate choice and the Visual Editor's final
+look (app/newsdesk/editor.review). The older classic pictures (drawn artwork, a typographic headline card, a poster around a photo)
+are gone (2026-12-08); the Visual Editor refused them since 2026-11-19 anyway.
 
-Four kinds of picture, chosen per story (`plan`), all honest:
-- chart: an exceptional market move, drawn from our own price data (Hyperliquid candles or Yahoo bars). The big figure is the measured move;
-  the headline stays in the caption, so the chart is never crowded.
-- artwork: a major breaking story (a hack, an exchange failure, a scam, a flush; or a story the desk labelled BREAKING). Editorial artwork
-  composed here from light, texture and abstract motifs (fracture lines, pulses, ridgelines, light beams) with Pillow. No people, no logos,
-  no invented scenes, and credited "Illustration: Price Chat" so nobody mistakes it for a photograph.
-- photo: a company, a government, a country, a world event. A real photograph from Wikimedia Commons, only under a licence that allows
-  reuse (public domain, CC0, CC BY, CC BY-SA), only one whose title names the subject (a company's headquarters, a parliament, a city), in
-  colour and recent, credited on the image, not reused within USED_DAYS. Never a generic stand-in: the server room of some other
-  institution is not a picture of a hacked exchange (the 2026-11-09 Mercado Bitcoin post carried CERN's data centre).
-- graphic: everything else. A premium branded typographic picture: the headline large on a rich field, with the story's own figure.
-
-Variety (`plan`): the last few pictures are remembered (Telegram's settings state, "recent_visuals"); a palette, motif or layout used in the
-last ones is avoided, and when the last two posts were the same kind and the story allows another, the other is used. A chart is never
-swapped for variety: accuracy first.
-
-Mobile: a phone shows the picture about 390 px wide, a quarter of its 1600. The headline is set no smaller than MIN_TYPE px (about 17 px on
-the phone), at most four lines, inside 96 px safe margins, white on a darkened field (contrast checked by `contrast`). An optional AI artwork
-provider can be plugged in (`ArtworkProvider`), off by default: no key exists, and nothing here needs one.
+What stays here is shared by the styles: the chart drawing and its numbers check (`_chart_for`, `verify_series`, `NumbersRefused`), the
+story's picture plan (`plan`), the post's headline and source credit (`post_headline`, `source_name`, `caption_html`, `x_text`), the
+subject searches (`subject_queries`) and the typographic picture the Admin preview shows for a post that won't go out (`graphic`).
 """
 
 from __future__ import annotations
@@ -33,10 +20,9 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
-import httpx
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from app import price_axis
 from app.newsdesk import markethours
@@ -49,11 +35,6 @@ MIN_TYPE = 72  # headline px at 1600 wide: ~17.5 px on a 390 px phone
 ASSETS = Path(__file__).with_name("assets")
 TEXT, MUTED = (246, 247, 246), (170, 178, 174)
 DOWN, UP = (236, 52, 44), (120, 214, 40)
-COMMONS = "https://commons.wikimedia.org/w/api.php"
-UA = {"User-Agent": "PriceChatNewsDesk/1.0 (https://pricechat.live)"}
-OLD = re.compile(r"construction|drawing|engraving|\bmap\b|\bplan\b|diagram|logo|sketch|lithograph|LCCN|postcard|stereograph|interior|lobby|cafeteria|toilet|parking", re.I)
-FREE = re.compile(r"^(cc0|public domain|pd|cc[- ]by(-sa)?( \d(\.\d)?)?)", re.I)
-
 PALETTES: dict[str, dict[str, tuple[int, int, int]]] = {
     "ember": {"bg": (12, 6, 5), "a": (255, 86, 40), "b": (255, 196, 110)},
     "crimson": {"bg": (12, 4, 9), "a": (230, 38, 72), "b": (255, 150, 140)},
@@ -309,49 +290,6 @@ def chart(points: list[tuple[int, float]], *, name: str, ticker: str, pct: float
 # --- artwork: composed here, credited as an illustration ---------------------------------------------------------------
 
 
-class ArtworkProvider(Protocol):
-    """Hook for generated artwork (off: ARTWORK_PROVIDER is None). A provider returns a 1600x900 image for a prompt describing the story's
-    subject in abstract terms (never a real person's likeness). Wiring one in would need its API key in the encrypted secrets store, e.g. an
-    image model's key; none exists, and the local artwork below needs none."""
-
-    async def render(self, prompt: str, *, width: int, height: int) -> Image.Image: ...
-
-
-ARTWORK_PROVIDER: ArtworkProvider | None = None
-
-
-def _base(pal: dict[str, tuple[int, int, int]], rnd: random.Random, focus: tuple[float, float]) -> Image.Image:
-    bg = pal["bg"]
-    img = Image.new("RGB", (W, H), bg)
-    grad = Image.linear_gradient("L").resize((W, H)).point(lambda v: int(v * 0.55))
-    img = Image.composite(Image.new("RGB", (W, H), tuple(max(0, c - 8) for c in bg)), img, grad)
-    glow = Image.new("L", (W, H), 0)
-    gd = ImageDraw.Draw(glow)
-    fx, fy = focus
-    for r in range(1000, 0, -12):
-        gd.ellipse([fx - r * 1.5, fy - r, fx + r * 1.5, fy + r], fill=int(120 * (1 - r / 1000) ** 2.2))
-    img.paste(Image.new("RGB", (W, H), pal["a"]), (0, 0), glow.filter(ImageFilter.GaussianBlur(40)))
-    return img
-
-
-def _dust(img: Image.Image, pal: dict[str, tuple[int, int, int]], rnd: random.Random, n: int = 260, focus: tuple[float, float] | None = None) -> Image.Image:
-    """Floating motes and a few large out-of-focus discs: depth."""
-    near = Image.new("L", (W, H), 0)
-    far = Image.new("L", (W, H), 0)
-    dn, df = ImageDraw.Draw(near), ImageDraw.Draw(far)
-    fx, fy = focus or (W * 0.7, H * 0.4)
-    for _ in range(n):
-        x = rnd.gauss(fx, W * 0.28)
-        y = rnd.gauss(fy, H * 0.3)
-        r = rnd.choice((1, 1, 2, 2, 3))
-        dn.ellipse([x - r, y - r, x + r, y + r], fill=rnd.randrange(90, 255))
-    for _ in range(14):
-        x, y, r = rnd.uniform(0, W), rnd.uniform(0, H * 0.8), rnd.uniform(18, 70)
-        df.ellipse([x - r, y - r, x + r, y + r], fill=rnd.randrange(16, 46))
-    img = _glow(img, near, pal["b"], radii=(4,), strength=0.9)
-    return _glow(img, far.filter(ImageFilter.GaussianBlur(10)), pal["a"], radii=(), strength=1.0)
-
-
 def _fracture(img: Image.Image, pal: dict[str, tuple[int, int, int]], rnd: random.Random, focus: tuple[float, float]) -> Image.Image:
     """Cracks running out of a white-hot point, like a breached pane: a hack, a failure."""
     lay = Image.new("L", (W, H), 0)
@@ -473,24 +411,6 @@ def _beams(img: Image.Image, pal: dict[str, tuple[int, int, int]], rnd: random.R
     return _glow(img, edge, pal["b"], radii=(20, 6), strength=1.0)
 
 
-def artwork(headline: str, *, motif: str, palette: str, layout: str, seed: int, series: list[float] | None = None) -> tuple[bytes, dict[str, Any]]:
-    """An editorial illustration with the headline set on it. Deterministic for (motif, palette, layout, seed): X re-renders Telegram's."""
-    pal = PALETTES.get(palette, PALETTES["ember"])
-    rnd = random.Random(seed)
-    focus = {"left": (W * 0.74, H * 0.42), "lower": (W * rnd.uniform(0.55, 0.75), H * 0.36), "center": (W * 0.5, H * 0.34)}.get(layout, (W * 0.7, H * 0.4))
-    img = _base(pal, rnd, focus)
-    draw = {"fracture": _fracture, "pulse": _pulse, "beams": _beams}.get(motif)
-    img = _ridges(img, pal, rnd, focus, series) if motif == "ridges" else draw(img, pal, rnd, focus) if draw else img
-    img = _dust(img, pal, rnd, focus=focus)
-    img = _vignette(img, 0.6)
-    img = _grain(img, 9, seed)
-    img = _scrim(img, layout)
-    meta = _headline(img, headline, layout, pal["a"])
-    _brand(img)
-    _credit(img, "Illustration: Price Chat")
-    return _png(img), meta
-
-
 # --- graphic: premium branded typographic picture ----------------------------------------------------------------------
 
 
@@ -539,85 +459,6 @@ def graphic(headline: str, *, palette: str, layout: str, seed: int, stat: str = 
 
 
 # --- news: a real photograph ----------------------------------------------------------------------------------------
-
-
-@dataclass
-class Photo:
-    title: str
-    url: str
-    author: str
-    licence: str
-    page: str
-
-    @property
-    def credit(self) -> str:
-        who = re.sub(r"<[^>]+>", "", self.author or "").strip()[:40]
-        lic = self.licence.replace("Public domain", "public domain")
-        return f"Photo: {who + ', ' if who and 'public domain' not in lic.lower() else ''}Wikimedia Commons ({lic})"
-
-
-async def find_photos(client: httpx.AsyncClient, query: str, limit: int = 12) -> list[Photo]:
-    """Landscape photographs on Wikimedia Commons for a query, only under licences that allow reuse with credit."""
-    params = {"action": "query", "format": "json", "generator": "search", "gsrnamespace": "6", "gsrsearch": f"{query} filetype:bitmap", "gsrlimit": str(limit * 2),
-              "prop": "imageinfo", "iiprop": "url|size|extmetadata|mime", "iiurlwidth": "1920"}
-    r = await client.get(COMMONS, params=params, headers=UA, timeout=20)
-    r.raise_for_status()
-    out = []
-    for page in (r.json().get("query") or {}).get("pages", {}).values():
-        info = (page.get("imageinfo") or [{}])[0]
-        meta = info.get("extmetadata") or {}
-        lic = (meta.get("LicenseShortName") or {}).get("value", "")
-        if not FREE.match(lic) or info.get("mime") not in ("image/jpeg", "image/png", "image/webp"):
-            continue
-        if info.get("width", 0) < 1400 or info.get("width", 0) < info.get("height", 1) * 1.2:  # big and landscape
-            continue
-        year = re.search(r"(1[89]\d\d|20\d\d)", re.sub(r"<[^>]+>", "", (meta.get("DateTimeOriginal") or {}).get("value", "")))
-        if (year and int(year.group(1)) < 1995) or OLD.search(page.get("title", "")):
-            continue  # today's news wants a photograph of today, not an engraving or a building site from 1857
-        out.append(Photo(page.get("title", ""), info.get("thumburl") or info.get("url"), (meta.get("Artist") or {}).get("value", ""), lic,
-                         info.get("descriptionurl", "")))
-    return out[:limit]
-
-
-async def fetch_image(client: httpx.AsyncClient, url: str) -> Image.Image:
-    r = await client.get(url, headers=UA, timeout=30, follow_redirects=True)
-    r.raise_for_status()
-    return Image.open(io.BytesIO(r.content)).convert("RGB")
-
-
-def is_colour(img: Image.Image) -> bool:
-    """Black-and-white archive pictures read as history, not news."""
-    small = img.resize((64, 36)).convert("HSV")
-    return sum(small.getchannel("S").getdata()) / (64 * 36) > 28
-
-
-def photo(img: Image.Image, credit: str, *, tone: str = "neutral", headline: str = "", layout: str = "lower") -> tuple[bytes, dict[str, Any]] | bytes:
-    """A real photograph, cropped to 16:9 and graded like a front page: deep shadows, cooler mids, a vignette. tone "risk" adds a red cast.
-    With a headline, it is set over a soft dark gradient and (bytes, what was set) is returned."""
-    img = ImageOps.fit(img, (W, H), method=Image.LANCZOS, centering=(0.5, 0.42))
-    img = ImageEnhance.Color(img).enhance(0.72)
-    img = ImageEnhance.Contrast(img).enhance(1.28)
-    img = ImageEnhance.Brightness(img).enhance(0.74)
-    lum = img.convert("L").point(lambda v: 255 if v > 110 else 0).filter(ImageFilter.GaussianBlur(30))
-    hi = Image.blend(img, Image.new("RGB", (W, H), (190, 40, 30) if tone == "risk" else (210, 150, 90)), 0.14)
-    lo = Image.blend(img, Image.new("RGB", (W, H), (10, 30, 48)), 0.24)
-    img = Image.composite(hi, lo, lum)
-    shade = Image.new("L", (W, H), 0)
-    sd = ImageDraw.Draw(shade)
-    for y in range(220):
-        sd.line([(0, y), (W, y)], fill=int(150 * (1 - y / 220)))
-    img = Image.composite(Image.new("RGB", (W, H), (0, 0, 0)), img, shade)
-    img = _vignette(img, 0.5)
-    img = _grain(img, 6)
-    meta: dict[str, Any] = {}
-    if headline:
-        img = _scrim(img, layout, strength=225)
-        meta = _headline(img, headline, layout, (236, 52, 44) if tone == "risk" else (246, 200, 80))
-    _brand(img)
-    _credit(img, credit)
-    if headline:
-        return _png(img), meta
-    return _png(img)
 
 
 # --- the words ----------------------------------------------------------------------------------------------------------
@@ -887,7 +728,6 @@ class NumbersRefused(ValueError):
 
 # --- choosing the picture for an event --------------------------------------------------------------------------------
 
-USED_DAYS = 14
 # subject words -> a photograph of the actual subject (searched in order; a photo counts only if its title names it). No generic stand-ins.
 SUBJECTS: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(r"\b(fed|federal reserve|powell|fomc|rate (?:cut|hike)s?)\b", re.I), "Marriner S. Eccles Federal Reserve Board Building", "eccles|federal reserve"),
@@ -937,7 +777,7 @@ def story_type(ev: Any) -> str:
     f = ev.facts or {}
     if (f.get("importance") or {}).get("kind"):
         return str(f["importance"]["kind"])
-    if ev.kind in ("recap", "market"):
+    if ev.kind == "market":
         return "market"
     return editorial.FAMILY.get(ev.topic or "", "news")
 
@@ -946,9 +786,9 @@ def kinds_for(ev: Any) -> list[str]:
     """The kinds of picture this story may carry, most fitting first."""
     f = ev.facts or {}
     typ = story_type(ev)
-    chartable = len(f.get("points") or []) >= 10 or ev.kind in ("recap", "market")
-    if chartable and ev.kind in ("recap", "market"):
+    if ev.kind == "market":
         return ["chart"]
+    chartable = len(f.get("points") or []) >= 10
     from app.newsdesk import brief
 
     major = typ == "incident" or ev.topic == "liquidations" or ev.label == brief.BREAKING
@@ -1023,34 +863,16 @@ async def candles_for(coin: str, market: Any = None, window: str = "24H") -> lis
     return out + [(int(c.t) // 1000 + step, float(c.c)) for c in rows]
 
 
-def _mark(ev: Any) -> str:
-    """The name a story leads with (NYSE, Coinbase), for the graphic's watermark: the first specific name in the headline, if short."""
-    from app.newsdesk import editorial
-
-    words = re.findall(r"[A-Za-z][A-Za-z0-9&]{2,}", ev.title or ev.headline or "")
-    names = editorial.names_in(ev.title or "")
-    for w in words:
-        if w.lower() in names and len(w) <= 10:
-            return w
-    return ""
-
-
-def _stat(ev: Any) -> str:
-    f = ev.facts or {}
-    s = str(f.get("stat") or "")
-    return s if re.match(r"^[$+-]?\d", s) and len(s) <= 7 else ""
-
-
 async def _chart_for(ev: Any, chosen: dict[str, Any], market: Any, now: Any = None) -> tuple[bytes, dict[str, Any]] | None:
     f = ev.facts or {}
     points = [tuple(p) for p in f.get("points") or []]
     coin = str(f.get("coin") or (f.get("tickers") or [""])[0] or "").lstrip("$").upper()
     window = str(f.get("window") or "24h").upper()
     other_source = False  # the series is Hyperliquid's while the headline was measured on Yahoo: two feeds, two clocks
-    if len(points) < 10 and coin and ev.kind in ("recap", "market"):
+    if len(points) < 10 and coin and ev.kind == "market":
         try:
-            points = await candles_for(coin, market, window if ev.kind == "market" else "24H")
-            other_source = ev.kind == "market"
+            points = await candles_for(coin, market, window)
+            other_source = True
         except Exception as e:  # noqa: BLE001
             logger.info("newsdesk visual: no candles for %s (%s)", coin, type(e).__name__)
     if len(points) < 10:
@@ -1061,14 +883,14 @@ async def _chart_for(ev: Any, chosen: dict[str, Any], market: Any, now: Any = No
     as_of = datetime.fromisoformat(stamp) if stamp else (now or datetime.now(timezone.utc))
     as_of = as_of if as_of.tzinfo else as_of.replace(tzinfo=timezone.utc)  # now None (X re-rendering what Telegram checked): no age limit
     check = verify_series(points, window=window, headline=post_headline(ev), as_of=as_of, now=now,
-                          max_age_minutes=markethours.FRESH.total_seconds() / 60 if ev.kind in ("recap", "market") else 360,
+                          max_age_minutes=markethours.FRESH.total_seconds() / 60 if ev.kind == "market" else 360,
                           second_pct=f.get("second_pct"), second_name=str(f.get("second_source") or ""),
                           headline_pp=CROSS_SOURCE_PP if other_source else SAME_SERIES_PP,
                           synthetic=bool(f.get("synthetic")))
     ev.facts = {**f, "number_check": check.out()}
     if not check.ok:
         logger.warning("newsdesk visual: no chart for event %s: %s", getattr(ev, "id", None), "; ".join(check.reasons))
-        if ev.kind in ("recap", "market"):
+        if ev.kind == "market":
             raise NumbersRefused("; ".join(check.reasons))  # a market post IS its numbers: unverified, it doesn't go
         return None
     name = DISPLAY.get(str(f.get("name") or coin), str(f.get("name") or coin))
@@ -1084,10 +906,6 @@ async def _chart_for(ev: Any, chosen: dict[str, Any], market: Any, now: Any = No
     data = chart(points, name=name, ticker=coin or name[:4], pct=float(check.series_pct or 0), window=window, source=str(f.get("data_source") or "Hyperliquid"),
                  tone=chosen.get("tone", "ink"))
     return data, {**chosen, "kind": "chart", "coin": coin, "number_check": check.out()}
-
-
-SECTION_FOR_TYPE = {"incident": "breaking", "market": "markets", "flows": "markets", "geopolitics": "geopolitics", "regulation": "policy",
-                    "corporate": "business", "controversy": "developing", "macro": "macro", "news": "news"}
 
 
 def display_headline(ev: Any) -> str:
@@ -1128,38 +946,6 @@ COMMON = {"a", "an", "the", "of", "to", "in", "on", "at", "for", "as", "by", "an
           "can", "not", "no", "hires", "fed", "law", "bank", "day", "key", "end", "two", "six", "ten", "one", "nor", "yet", "own", "than", "more", "less", "why", "how", "what", "who", "his", "her", "he", "she", "they", "we", "you"}
 
 
-def kicker_for(ev: Any, section: str) -> str:
-    from app.newsdesk import brief
-
-    label = getattr(ev, "label", "") or ""
-    if label == brief.BREAKING:
-        return "BREAKING"
-    if label == brief.ALERT:
-        return "ALERT"
-    if label == brief.UPDATE:
-        return "UPDATE"
-    if label == brief.JUST_IN:
-        return "JUST IN"
-    return section.upper()
-
-
-def cinematic_for(ev: Any, background: Any, bg_meta: dict[str, Any], chosen: dict[str, Any], now: Any = None) -> tuple[bytes, dict[str, Any]]:
-    from datetime import datetime, timezone
-
-    from app.newsdesk import editorial_layouts as el
-
-    typ = chosen.get("type") or story_type(ev)
-    section = SECTION_FOR_TYPE.get(typ, "news")
-    when = getattr(ev, "released_at", None) or now or datetime.now(timezone.utc)
-    when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
-    layout = "left" if (chosen.get("seed", 0) >> 7) % 2 else "lower"
-    model = str(bg_meta.get("model") or "")
-    short = "Qwen-Image" if "qwen" in model.lower() else "FLUX.2 klein" if "klein" in model.lower() else "Z-Image" if "z-image" in model.lower() else "AI model"
-    data, typeset = el.cinematic(background, headline=display_headline(ev), kicker=kicker_for(ev, section), section=section, sources=[source_name(ev)],
-                                 when=when, layout=layout, illustration=short)
-    return data, {**chosen, "kind": "cinematic", "render_job": bg_meta.get("job"), "scene": bg_meta.get("scene"), "model": model, **typeset}
-
-
 # --- Price Chat News layouts (app/newsdesk/design): real photos first, then the GPU's illustration, then the desk's own --------------
 
 SENSITIVE_TOPICS = ("hack", "scam", "failure", "controversy", "lawsuit", "crime")
@@ -1172,83 +958,18 @@ def picture_headline(ev: Any) -> str:
     return short or display_headline(ev)
 
 
-def _when(ev: Any, now: Any) -> Any:
-    from datetime import datetime, timezone
-
-    when = getattr(ev, "released_at", None) or now or datetime.now(timezone.utc)
-    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
-
-
-def _design_args(ev: Any, chosen: dict[str, Any], now: Any) -> dict[str, Any]:
-    typ = chosen.get("type") or story_type(ev)
-    section = SECTION_FOR_TYPE.get(typ, "news")
-    pkg = (ev.facts or {}).get("package") or {}
-    kicker = kicker_for(ev, section)
-    if kicker == "BREAKING" and section == "breaking":  # an incident's section name isn't a label: only a story the desk labelled BREAKING says so
-        kicker = "SECURITY" if (getattr(ev, "topic", "") or "") in ("hack", "scam", "exploit") else "MARKETS"
-    if (getattr(ev, "label", "") or "") in ("BREAKING", "🚨 BREAKING") or kicker == "BREAKING":
-        kicker = "PRICE CHAT BREAKING"  # Viral Engine 2.0: the breaking card says whose it is
-    return {"headline": picture_headline(ev), "kicker": kicker, "section": section, "when": _when(ev, now), "line": str(pkg.get("line") or "")}
-
-
-def timeline_of(ev: Any, db: Any) -> list[tuple[Any, str]]:
-    """The posts this channel made about the story an update belongs to, oldest first, then the update itself."""
-    from datetime import timezone as _tz
-
-    from app.models.newsdesk import NdEvent
-
-    if db is None or not getattr(ev, "parent_id", None):
-        return []
-    parent = db.get(NdEvent, ev.parent_id)
-    if parent is None or parent.released_at is None:
-        return []
-    kids = [k for k in db.query(NdEvent).filter(NdEvent.parent_id == parent.id, NdEvent.status == "released", NdEvent.id != ev.id) if k.released_at]
-
-    def utc(t: Any) -> Any:
-        return t if t.tzinfo else t.replace(tzinfo=_tz.utc)
-
-    told = [(utc(parent.released_at), picture_headline(parent))] + sorted(((utc(k.released_at), picture_headline(k)) for k in kids), key=lambda x: x[0])
-    return [*told, (utc(getattr(ev, "released_at", None) or told[-1][0]), picture_headline(ev))]
-
-
-def viral_visual(ev: Any, recent: list[dict[str, Any]] | None, now: Any, db: Any) -> tuple[bytes, dict[str, Any]] | None:
-    """Formats beyond the photo and the illustration (owner: "rotate photos, cinematic illustrations, charts, comparison cards, timelines,
-    stat graphics"): a data post is always its data card; a story's third telling or later is a timeline of what we posted, unless the
-    last two pictures were already timelines. Drawn from the data each shows, nothing illustrative."""
-    from app.newsdesk import datacards
-
-    f = ev.facts or {}
-    when = getattr(ev, "released_at", None) or now  # the post's own time: X redraws exactly what Telegram showed
-    if getattr(ev, "kind", "") == "data" and f.get("data"):
-        return datacards.data_card(f["data"], when=when, mad=bool(f.get("kicker")))
-    if getattr(ev, "kind", "") == "update":
-        steps = timeline_of(ev, db)
-        lately = [str(r.get("design") or r.get("kind") or "") for r in (recent or [])][-2:]
-        if len(steps) >= 3 and lately.count("timeline") < 2:
-            img, meta = datacards.timeline_card(headline=picture_headline(ev), entries=steps, when=when)
-            return img, {**meta, "steps": len(steps)}
-    return None
-
-
 def _style_of(stored: dict[str, Any], db: Any) -> str:
-    """The picture's style: what it was first drawn in (X redraws Telegram's), else the desk's setting (network.post_style). Without a
-    database (older callers, tests) the classic layout."""
-    if stored.get("style"):
-        return stored["style"] if stored["style"] in ("clean", "wire") else "classic"
-    if stored.get("design") or stored.get("kind"):
-        return "classic"
-    if db is None:
-        return "classic"
+    """The picture's style: what it was first drawn in (X redraws Telegram's), else the desk's setting (network.post_style), else clean."""
     from app.newsdesk import engine, network
 
+    if stored.get("style") in network.STYLES:
+        return str(stored["style"])
+    if db is None:
+        return network.DEFAULT_STYLE
     try:
         return network.post_style(engine.settings_row(db).state)
     except Exception:  # noqa: BLE001
-        return "classic"
-
-
-def recent_layouts(recent: list[dict[str, Any]] | None) -> list[str]:
-    return [str(r.get("design") or "") for r in (recent or []) if r.get("design")]
+        return network.DEFAULT_STYLE
 
 
 def is_sensitive(ev: Any) -> bool:
@@ -1264,108 +985,84 @@ def is_sensitive(ev: Any) -> bool:
     return (getattr(ev, "topic", "") or "") in SENSITIVE_TOPICS or bool(f.get("risk") or f.get("alleged"))
 
 
-async def photo_for(ev: Any, chosen: dict[str, Any], *, used: set[str], transport: Any, recent: list[dict[str, Any]] | None,
-                    now: Any) -> tuple[bytes, dict[str, Any]] | None:
-    """A verified, licensed photograph of the story's actual subject in a Price Chat News layout, or None. Licence, relevance and (for a
-    sensitive story) the no-people rule are app/newsdesk/photos'; the crop keeps the subject whole and the type never covers it."""
-    from app.newsdesk import design
-
-    queries = subject_queries(f"{ev.headline} {ev.title}")
-    if not queries:
-        return None
-    terms = list(dict.fromkeys(must for _, must in queries))
-    sensitive = is_sensitive(ev)
-    seed = int(chosen.get("seed") or 0)
-    try:
-        from app.newsdesk import photos
-    except ImportError:  # the older Commons-only search
-        photos = None  # type: ignore[assignment]
-    async with httpx.AsyncClient(transport=transport) as client:
-        found: list[Any] = []
-        try:
-            if photos is not None:
-                # the main subject first (a company's own headquarters before the city in the story): a later subject only when the
-                # first has no licensed photo (2026-11-11: a Beijing skyline won over Nvidia's headquarters for an Nvidia story)
-                for term in terms:
-                    found = await photos.discover(client, [q for q, must in queries if must == term], [term], used=used, sensitive=sensitive)
-                    if found:
-                        break
-            elif not sensitive:
-                for query, must in queries:
-                    found += [p for p in await find_photos(client, query) if re.search(must, p.title, re.I) and p.url not in used]
-        except Exception as e:  # noqa: BLE001 - no photo: the illustration or the desk's own picture
-            logger.info("newsdesk visual: photo discovery failed (%s)", type(e).__name__)
-            return None
-        for p in found[:4]:
-            try:
-                img = await fetch_image(client, p.url)
-            except Exception:  # noqa: BLE001
-                continue
-            if not (photos.is_colour(img) and not photos.looks_like_graphic(img) if photos is not None else is_colour(img)):
-                continue
-            box = tuple(photos.subject_box(img)) if photos is not None else None
-            data, meta = design.render(img, subject=box, credit=p.credit, recent=recent_layouts(recent), seed=seed, **_design_args(ev, chosen, now))
-            info = p.to_meta() if hasattr(p, "to_meta") else {"url": p.url, "page": getattr(p, "page", ""), "title": p.title, "licence": getattr(p, "licence", "")}
-            return data, {**chosen, "kind": "photo", "url": p.url, "credit": p.credit, "page": info.get("page", ""), "title": info.get("title", ""), "photo": info,
-                          "source_subject": list(box) if box else None, "design": meta["format"], "design_seed": seed, **meta}
-    return None
-
-
-def illustration_for(ev: Any, background: Any, bg_meta: dict[str, Any], chosen: dict[str, Any], now: Any, recent: list[dict[str, Any]] | None = None,
-                     layout: str | None = None) -> tuple[bytes, dict[str, Any]]:
-    """A GPU background as a clearly labelled AI illustration in a Price Chat News layout."""
-    from app.newsdesk import design
-
-    model = str(bg_meta.get("model") or "")
-    short = "Qwen-Image" if "qwen" in model.lower() else "FLUX.2 klein" if "klein" in model.lower() else "Z-Image" if "z-image" in model.lower() else "AI model"
-    seed = int(chosen.get("seed") or 0)
-    if layout is None:
-        last = recent_layouts(recent)[-1:]
-        layout = "band" if last == ["overlay"] else "overlay" if last == ["band"] else ("band" if seed % 2 else "overlay")
-    data, meta = design.render(background, subject=None, credit="", illustration=short, layout=layout, seed=seed, **_design_args(ev, chosen, now))
-    return data, {**chosen, "kind": "cinematic", "render_job": bg_meta.get("job"), "scene": bg_meta.get("scene"), "model": model, "ai_illustration": True,
-                  "design": meta["format"], "design_seed": seed, **meta}
-
-
-async def _again(ev: Any, chosen: dict[str, Any], *, transport: Any, now: Any, db: Any) -> tuple[bytes, dict[str, Any]] | None:
-    """The same Price Chat News picture again (X re-renders what Telegram showed): same photo or background, same layout and seed."""
-    from app.newsdesk import design
-
-    if chosen.get("kind") == "photo" and chosen.get("url"):
-        async with httpx.AsyncClient(transport=transport) as client:
-            img = await fetch_image(client, chosen["url"])
-        box = tuple(chosen["source_subject"]) if chosen.get("source_subject") else None
-        data, _ = design.render(img, subject=box, credit=str(chosen.get("credit") or ""), layout=str(chosen.get("design")), seed=int(chosen.get("design_seed") or 0),
-                                **_design_args(ev, chosen, now))
-        return data, chosen
-    if chosen.get("kind") == "cinematic" and db is not None and getattr(ev, "id", None):
-        from app.newsdesk import render_queue
-
-        bg = render_queue.background_for(db, ev.id)
-        if bg is not None:
-            return illustration_for(ev, bg[0], bg[1], chosen, now, layout=str(chosen.get("design")))
-    return None
-
-
 async def for_event(ev: Any, *, used: set[str] | None = None, transport: Any = None, market: Any = None, recent: list[dict[str, Any]] | None = None,
                     now: Any = None, db: Any = None, style: str | None = None, platform: str = "telegram",
                     records: list[Any] | None = None) -> tuple[bytes, dict[str, Any]]:
     """The picture for an event after the Visual Editor's final look (app/newsdesk/editor.review, owner 2026-11-19): every style and every
     lane (Telegram, X, the Admin preview) goes through it, and a refused picture makes the post text only. `platform` "x" draws Price
-    Chat's templates in 16:9, Telegram gets the square format; `records` are the photos already used ([url, at, title, key])."""
+    Chat's templates in 16:9, Telegram gets the square format; `records` are the photos already used ([url, at, title, key]).
+
+    The owner's Terminal choice (Regenerate, 2026-12-01; app/terminal/pictures.regenerate) is honoured here, so every lane publishes it:
+    a post not yet sent carries the pinned picture (re-checked: a library photo must still be in the library with a live licence), or goes
+    text only when the owner was told no other picture passed; the pictures the owner turned down are never chosen again for the story."""
     from app.newsdesk import editor
 
-    image, meta = await _for_event(ev, used=used, transport=transport, market=market, recent=recent, now=now, db=db, style=style,
-                                   platform=platform, records=records)
+    choice = choice_of(ev)
+    rejected = set(choice.get("rejected") or [])
+    if choice.get("pinned") and not (ev.facts or {}).get("visual"):
+        got = await _pinned(ev, dict(choice["pinned"]), rejected, transport=transport, db=db, now=now, platform=platform)
+        if got is not None:
+            return editor.review(ev, *got)
+    image, meta = await _for_event(ev, used=(used or set()) | rejected, transport=transport, market=market, recent=recent, now=now, db=db,
+                                   style=style, platform=platform, records=records, exclude=rejected)
+    if image and rejected and (picture_keys(meta) & rejected):  # a path that drew a turned-down picture anyway: text only, never it
+        return b"", {"style": meta.get("style", ""), "kind": "text", "layout": "text", "why": "the owner turned this picture down in the Terminal"}
     return editor.review(ev, image, meta)
+
+
+PIN_KEY = "picture_choice"  # ev.facts[PIN_KEY] = {"pinned": meta | None, "rejected": [key, ...], "at": iso}: the owner's Regenerate
+
+
+def choice_of(ev: Any) -> dict[str, Any]:
+    c = (getattr(ev, "facts", None) or {}).get(PIN_KEY)
+    return dict(c) if isinstance(c, dict) else {}
+
+
+def picture_keys(meta: dict[str, Any]) -> set[str]:
+    """What identifies a picture for Regenerate: a photograph by its URL and file page (and a side-by-side's second photo), any other
+    picture (a chart, a data template) by its kind and layout."""
+    keys: set[str] = set()
+    if meta.get("url"):
+        keys |= {str(meta["url"]), *([str(meta["page"])] if meta.get("page") else [])}
+        ctx = meta.get("context_photo") or {}
+        keys |= {str(ctx[k]) for k in ("url", "page") if ctx.get(k)}
+    elif meta.get("kind") not in (None, "", "text", "held", "link_preview"):
+        keys.add(f"{meta.get('kind')}:{meta.get('layout') or ''}")
+    return keys
+
+
+async def _pinned(ev: Any, pin: dict[str, Any], rejected: set[str], *, transport: Any, db: Any, now: Any,
+                  platform: str) -> tuple[bytes, dict[str, Any]] | None:
+    """The pinned picture again, or None (then the normal choice, without the turned-down pictures)."""
+    if pin.get("kind") == "text":
+        return b"", {**pin, "kind": "text", "layout": "text", "pinned": True}
+    if picture_keys(pin) & rejected or pin.get("style") != "clean":
+        return None
+    if pin.get("library"):
+        from app.newsdesk import photography
+
+        if not await photography.still_licensed(str(pin["library"]), str(pin.get("url") or ""), transport=transport):
+            logger.info("newsdesk visual: pinned photo for %s no longer passes the library check", getattr(ev, "id", None))
+            return None
+    elif pin.get("url") and not (pin.get("editor") or {}).get("vision"):
+        return None  # a searched photo is published only on a vision check (owner, 2026-11-19): never on a pin alone
+    from app.newsdesk import clean
+
+    try:
+        got = await clean.redraw(ev, pin, transport=transport, db=db, now=now, platform=platform)
+    except Exception as e:  # noqa: BLE001 - the normal choice instead
+        logger.info("newsdesk visual: couldn't draw the pinned picture for %s (%s)", getattr(ev, "id", None), type(e).__name__)
+        return None
+    if got is None or not got[0]:
+        return None
+    return got[0], {**got[1], "pinned": True}
 
 
 async def _for_event(ev: Any, *, used: set[str] | None = None, transport: Any = None, market: Any = None, recent: list[dict[str, Any]] | None = None,
                      now: Any = None, db: Any = None, style: str | None = None, platform: str = "telegram",
-                     records: list[Any] | None = None) -> tuple[bytes, dict[str, Any]]:
-    """The picture for an event, and what it was (stored on the event, so X re-renders exactly what Telegram showed). Owner, 2026-11-11:
-    real photos first (licensed, of the actual subject), then the GPU's illustration (labelled), then the desk's own drawn visuals; a
-    chart for a measured move stays a chart (accuracy first)."""
+                     records: list[Any] | None = None, exclude: set[str] | None = None) -> tuple[bytes, dict[str, Any]]:
+    """The picture for an event, and what it was (stored on the event, so X re-renders exactly what Telegram showed): the wire style's
+    (app/newsdesk/wire) or the clean style's (app/newsdesk/clean: licensed photos of the actual subject, charts for measured moves)."""
     f = ev.facts or {}
     used = used or set()
     stored_visual = dict(f.get("visual") or {})
@@ -1374,93 +1071,15 @@ async def _for_event(ev: Any, *, used: set[str] | None = None, transport: Any = 
         from app.newsdesk import wire
 
         return await wire.for_event(ev, stored_visual, used=used, transport=transport, market=market, now=now, db=db)
-    if chosen_style == "clean":  # app/newsdesk/clean: the picture without a poster around it
-        from app.newsdesk import clean
+    from app.newsdesk import clean  # the clean style: the picture without a poster around it
 
-        if stored_visual.get("style") == "clean":
-            try:
-                again = await clean.redraw(ev, stored_visual, transport=transport, db=db, now=now, platform=platform)
-            except Exception as e:  # noqa: BLE001 - drawn afresh below
-                logger.info("newsdesk visual: couldn't redraw clean picture for %s (%s)", getattr(ev, "id", None), type(e).__name__)
-                again = None
-            if again is not None:
-                return again
-        return await clean.picture(ev, used=used, transport=transport, market=market, now=now, db=db, platform=platform, records=records)
-    special = viral_visual(ev, recent, now, db)  # Viral Engine 2.0: a data post's card, a developing story's timeline
-    if special is not None:
-        return special
-    if stored_visual.get("design"):
+    if stored_visual.get("style") == "clean":
         try:
-            got = await _again(ev, stored_visual, transport=transport, now=now, db=db)
-        except Exception as e:  # noqa: BLE001 - fall through to the desk's own picture
-            logger.info("newsdesk visual: couldn't redraw event %s (%s)", getattr(ev, "id", None), type(e).__name__)
-            got = None
-        if got is not None:
-            return got
-        stored_visual = {}
-    elif not stored_visual:
-        first = plan(ev, recent)
-        if first["kind"] != "chart" and "photo" in first.get("options", []):
-            got = await photo_for(ev, first, used=used, transport=transport, recent=recent, now=now)
-            if got is not None:
-                return got
-        if first["kind"] != "chart" and db is not None and getattr(ev, "id", None):
-            from app.newsdesk import render_queue
-
-            try:
-                bg = render_queue.background_for(db, ev.id)
-            except Exception as e:  # noqa: BLE001 - the desk's own visuals instead
-                logger.info("newsdesk visual: no GPU background for %s (%s)", getattr(ev, "id", None), type(e).__name__)
-                bg = None
-            if bg is not None:
-                return illustration_for(ev, bg[0], bg[1], first, now, recent)
-    chosen = stored_visual or plan(ev, recent)
-    head = post_headline(ev)
-    order = [chosen["kind"], *[k for k in chosen.get("options", kinds_for(ev)) if k != chosen["kind"]]]
-    if stored_visual and chosen.get("kind") != "photo":
-        order = [chosen["kind"]]  # already shown on Telegram: the same picture
-    if db is not None and getattr(ev, "id", None) and chosen.get("kind") == "cinematic":  # an older event's cinematic picture, redrawn as it was
-        from app.newsdesk import render_queue
-
-        try:
-            bg = render_queue.background_for(db, ev.id)
-        except Exception as e:  # noqa: BLE001 - the desk's own visuals instead
-            logger.info("newsdesk visual: no GPU background for %s (%s)", getattr(ev, "id", None), type(e).__name__)
-            bg = None
-        if bg is not None:
-            return cinematic_for(ev, bg[0], bg[1], chosen, now)
-    if chosen.get("kind") == "cinematic":  # its background was dropped (kept 7 days): the story's own plan instead
-        chosen = plan(ev, recent)
-        order = [chosen["kind"], *[k for k in chosen.get("options", kinds_for(ev)) if k != chosen["kind"]]]
-    for kind in order:
-        if kind == "chart":
-            got = await _chart_for(ev, chosen, market, now)
-            if got:
-                return got
-            continue
-        if kind == "photo":  # a fresh photo is found only by photo_for (licence, relevance, no people on sensitive stories)
-            if chosen.get("kind") == "photo" and chosen.get("url"):  # an older event's photo picture, redrawn as it was
-                tone = "risk" if ev.topic in ("hack", "scam", "failure", "controversy") or f.get("risk") else "neutral"
-                async with httpx.AsyncClient(transport=transport) as client:
-                    img = await fetch_image(client, chosen["url"])
-                data, _ = photo(img, chosen["credit"], tone=chosen.get("tone", tone), headline=head, layout=chosen.get("layout", "lower"))
-                return data, chosen
-            continue
-        if kind in ("artwork", "graphic") and f.get("package") and not stored_visual:
-            # Price Chat News: no licensed photo of the subject and no GPU picture (the PC offline): a clean typographic front page
-            from app.newsdesk import design
-
-            seed = int(chosen.get("seed") or 0)
-            theme = "paper" if (seed >> 9) % 3 == 0 else "ink"
-            data, meta = design.card(source=source_name(ev), theme=theme, **_design_args(ev, chosen, now))
-            return data, {**chosen, "kind": "card", "design": "card", "design_seed": seed, **meta}
-        if kind == "artwork":
-            series = [p[1] for p in f.get("points") or []] or None
-            data, typeset = artwork(head, motif=chosen["motif"], palette=chosen["palette"], layout=chosen["layout"], seed=chosen["seed"], series=series)
-            return data, {**chosen, "kind": "artwork", **typeset}
-        if kind == "graphic":
-            data, typeset = graphic(head, palette=chosen["palette"], layout=chosen["layout"], seed=chosen["seed"], stat=_stat(ev), source=source_name(ev),
-                                    motif=chosen.get("motif", "ridges"), mark=_mark(ev))
-            return data, {**chosen, "kind": "graphic", **typeset}
-    data, typeset = graphic(head, palette=chosen.get("palette", "cobalt"), layout=chosen.get("layout", "lower"), seed=chosen.get("seed", 1), source=source_name(ev))
-    return data, {**chosen, "kind": "graphic", **typeset}
+            again = await clean.redraw(ev, stored_visual, transport=transport, db=db, now=now, platform=platform)
+        except Exception as e:  # noqa: BLE001 - drawn afresh below
+            logger.info("newsdesk visual: couldn't redraw clean picture for %s (%s)", getattr(ev, "id", None), type(e).__name__)
+            again = None
+        if again is not None:
+            return again
+    return await clean.picture(ev, used=used, transport=transport, market=market, now=now, db=db, platform=platform, records=records,
+                               exclude=exclude)

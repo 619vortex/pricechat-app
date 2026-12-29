@@ -60,6 +60,7 @@ def make_x_client(db: Session, settings: Settings, runtime: XRuntime) -> XClient
     return XClient(
         credentials.x_credentials(settings), settings.x_api_base, transport=runtime.transport,  # type: ignore[arg-type]
         on_usage=budget.record, budget_check=budget.check, write_cost_estimate=settings.x_write_cost_estimate_usd,
+        write_url_cost=settings.x_write_url_cost_usd,
     )
 
 

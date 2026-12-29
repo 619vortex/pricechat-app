@@ -13,6 +13,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+from app import brand
+
 COMPACT_MAX = 1300
 TG_MAX = 4096
 PART_MAX = 3900  # room for the footer the bot adds when it fits
@@ -79,10 +81,10 @@ def informational(run: dict[str, Any]) -> bool:
     return not (a.get("venue") == "hyperliquid" and a.get("market_type") == "perp" and a.get("hl_tradable", True))
 
 
-def _title(run: dict[str, Any], what: str = "KIWI AI INVESTMENT COMMITTEE") -> str:
+def _title(run: dict[str, Any], what: str = brand.COMMITTEE.upper()) -> str:
     a = run.get("asset") or {}
     tf = str(run.get("timeframe") or "").upper()
-    return f"🥝 <b>{esc(what)}</b> · <b>{esc(a.get('symbol') or '?')} {esc(tf)}</b> · {esc(market_label(a))}"
+    return f"{brand.AI_MARK} <b>{esc(what)}</b> · <b>{esc(a.get('symbol') or '?')} {esc(tf)}</b> · {esc(market_label(a))}"
 
 
 def _price_line(run: dict[str, Any]) -> str:
@@ -266,7 +268,7 @@ def why_line(run: dict[str, Any], limit: int = WHY_MAX, width: int = 110) -> str
     ex = run.get("execution") or {}
     st = ex.get("status")
     if st == "APPROVED":
-        return "✅ Kiwi risk engine: APPROVED on the reference paper account"
+        return "✅ Risk engine: APPROVED on the reference paper account"
     head = "⛔ No trade approved because: " if st == "REJECTED" else "No trade approved because: "
     if st != "REJECTED" and informational(run):
         return None
@@ -379,7 +381,7 @@ def risk_view(run: dict[str, Any]) -> str:
     if rk.get("summary"):
         lines.append(esc(clip(rk["summary"], 300)))
     st = ex.get("status") or "NOT_APPLICABLE"
-    lines += ["", f"<b>Kiwi risk engine: {esc(st.replace('_', ' '))}</b>"]
+    lines += ["", f"<b>Risk engine: {esc(st.replace('_', ' '))}</b>"]
     if informational(run):
         lines.append(f"{esc(market_label(run.get('asset') or {}))}: informational only, execution only on Hyperliquid perpetuals")
     lines += why_lines(run, 5, 200)
@@ -434,7 +436,7 @@ def merged_checks(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _author(x: dict[str, Any]) -> str:
     a = str(x.get("author") or "rules")
-    return "Kiwi rules engine" if a == "rules" else f"AI: {esc(a.removeprefix('llm:'))}"
+    return "Rules engine" if a == "rules" else f"AI: {esc(a.removeprefix('llm:'))}"
 
 
 def _fit(text: str, limit: int = PART_MAX) -> str:
@@ -455,7 +457,7 @@ def full_report(run: dict[str, Any]) -> list[str]:
     two messages of ≤ PART_MAX characters each (whole lines; the second is cut with a note if it still overflows)."""
     a, v = run.get("asset") or {}, run.get("verdict") or {}
     deb, tr, rk, ex, meta = (run.get(k) or {} for k in ("debate", "trader", "risk_committee", "execution", "meta"))
-    L = [_title(run, "KIWI AI COMMITTEE · FULL REPORT"), _price_line(run) + f" · {esc(a.get('label') or '')}"]
+    L = [_title(run, "VORTEX AI COMMITTEE · FULL REPORT"), _price_line(run) + f" · {esc(a.get('label') or '')}"]
     if informational(run):
         L.append("Informational only: execution only on Hyperliquid perpetuals.")
     L += ["", f"<b>Verdict: {esc(v.get('action') or 'WAIT')}</b> ({esc(v.get('rating') or 'Hold')}) · {esc(clip(v.get('summary'), 400))}"]
@@ -496,7 +498,7 @@ def full_report(run: dict[str, Any]) -> list[str]:
     for voice in ("aggressive", "neutral", "conservative"):
         x = rk.get(voice) or {}
         L.append(f"· {voice.capitalize()} ({esc(x.get('stance') or '?')}): {esc(clip('; '.join(x.get('concerns') or []) or 'no concern', 300))}")
-    L += ["", f"<b>Kiwi risk engine: {esc(str(ex.get('status') or '?').replace('_', ' '))}</b>"]
+    L += ["", f"<b>Risk engine: {esc(str(ex.get('status') or '?').replace('_', ' '))}</b>"]
     L += why_lines(run, 5, 220)
     bad = [c for c in merged_checks(ex.get("checks") or []) if not c.get("ok")]
     L += [f"❌ {esc(clip(c.get('name'), 80))}: {esc(clip(c.get('value'), 160))}" for c in bad[:6]]
@@ -553,19 +555,19 @@ def buttons(run_id: str, name: str = "sum", web: str | None = None) -> list[list
 
 
 def placeholder(symbol: str, tf: str) -> str:
-    return (f"🥝 Kiwi Committee is meeting on <b>{esc(symbol)} {esc(tf)}</b>…\n"
-            "Four analysts, a bull/bear debate, the risk panel, then the Kiwi risk engine. Usually seconds, up to ~3 min.")
+    return (f"🌀 Vortex AI Committee is meeting on <b>{esc(symbol)} {esc(tf)}</b>…\n"
+            "Four analysts, a bull/bear debate, the risk panel, then the Risk engine. Usually seconds, up to ~3 min.")
 
 
 def failed_text(symbol: str, tf: str, error: str | None, usage: str) -> str:
     err = clip(error or "the run failed", 300)
     hint = f"\n{usage}" if re.search(r"isn't a market|unknown|not found|no market", err, re.I) else ""
-    return f"⚠️ Kiwi Committee couldn't finish <b>{esc(symbol)} {esc(tf)}</b>: {esc(err)}{hint}"
+    return f"⚠️ Vortex AI Committee couldn't finish <b>{esc(symbol)} {esc(tf)}</b>: {esc(err)}{hint}"
 
 
 def status_text(st: dict[str, Any], mine: tuple[int, int] | None = None) -> str:
     """/committee status from the /api/committee/status payload (the same function, not HTTP)."""
-    lines = ["🥝 <b>Kiwi Committee status</b>",
+    lines = ["🌀 <b>Vortex AI Committee status</b>",
              f"{'On' if st.get('enabled') else 'Off'} · backend now: <b>{esc(st.get('backend') or 'rules')}</b>"
              + (f" ({esc(clip(st['backend_note'], 120))})" if st.get("backend_note") else "")]
     bk = st.get("backends") or {}

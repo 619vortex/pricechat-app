@@ -95,7 +95,7 @@ async def api(r, w):
             out = http("200 OK", ACCOUNT)
         elif path == "/api/members/vpn/browser" and method == "POST":
             if STATE["refuse_new"]:
-                out = http("403 Forbidden", {"detail": "Your account can't use Kiwi VPN."})
+                out = http("403 Forbidden", {"detail": "Your account can't use Vortex VPN."})
             else:
                 STATE["issued"] += 1
                 name, password = f"e2euser{STATE['issued']:012d}", f"e2e-secret-{STATE['issued']}"

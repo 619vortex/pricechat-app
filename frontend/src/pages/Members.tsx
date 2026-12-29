@@ -20,7 +20,7 @@ export function MembersPage() {
   const fold = asked && folded.includes(asked) ? asked : undefined;
   return (
     <>
-      <PageHeader title="Members" subtitle="Price Chat community accounts, Kiwi ranks and verified XP. Every change made here is recorded in the audit log." />
+      <PageHeader title="Members" subtitle="Price Chat community accounts, Price Chat ranks and verified XP. Every change made here is recorded in the audit log." />
       <Tabs
         tabs={[
           { key: "overview", label: "Overview" },
@@ -67,7 +67,7 @@ function Overview() {
           <DailyColumns title="Members who earned XP" unit="members" points={data.active_per_day} />
         </Card>
         <Card title="Rank distribution">
-          <LabelledBars title="Members per Kiwi rank" unit="members" rows={data.rank_distribution.map((r) => ({ label: `${r.level}. ${r.name}`, value: r.members }))} />
+          <LabelledBars title="Members per Price Chat rank" unit="members" rows={data.rank_distribution.map((r) => ({ label: `${r.level}. ${r.name}`, value: r.members }))} />
         </Card>
         <Card title="XP earned by source (30 days)">
           <LabelledBars title="Reputation XP" unit="XP" rows={data.xp_by_source.map((r) => ({ label: SOURCE[r.source] ?? r.source, value: r.xp }))} />
@@ -644,7 +644,7 @@ function RanksAndUnlocks() {
   if (!data) return failure ? <ApiErrorBanner error={failure} /> : <Loading />;
   return (
     <div className="grid-2">
-      <Card title="Kiwi ranks">
+      <Card title="Price Chat ranks">
         <ApiErrorBanner error={error} />
         <p className="muted small">Rank comes from reputation XP only. Thresholds must increase; changing one updates every member's rank.</p>
         <table className="table">
@@ -836,7 +836,7 @@ function ReputationSourcesTab() {
         </Card>
       </div>
       <div className="grid-2">
-        <Card title="Kiwi Rank Score">
+        <Card title="Price Chat Rank Score">
           <p className="muted small">{data.formula}. Changing a value recalculates every member.</p>
           <RepSettingsForm s={s} busy={busy} onSave={(body) => void run(() => api.updateReputation(body))} />
         </Card>
@@ -904,7 +904,7 @@ function RepSettingsForm({ s, busy, onSave }: { s: import("./members/types").Rep
         <label className="small">Combot XP weight <input className="input input-num" value={w} onChange={(e) => setW(e.target.value)} /></label>
         <label className="small">Legacy cap (points, 0 = none) <input className="input input-num" value={cap} onChange={(e) => setCap(e.target.value)} style={{ width: 90 }} /></label>
         <label className="small">Telegram XP per day (all rules) <input className="input input-num" value={tgCap} onChange={(e) => setTgCap(e.target.value)} /></label>
-        <label className="small" title="Watch & Earn: seconds a video must play inside the Kiwi Passport before it earns XP (5-600). Shorter videos need only their own length.">
+        <label className="small" title="Watch & Earn: seconds a video must play inside the Price Chat Passport before it earns XP (5-600). Shorter videos need only their own length.">
           Watch &amp; Earn seconds <input className="input input-num" value={watchSecs} onChange={(e) => setWatchSecs(e.target.value)} />
         </label>
         <button className="btn btn-sm btn-primary" type="submit" disabled={busy}>Save & recalculate</button>

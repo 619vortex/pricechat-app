@@ -138,6 +138,7 @@
 .vpn-usage { display: grid; gap: 6px; font-size: 12.500px; color: var(--vpn-muted); }
 .vpn-usage b { color: var(--vpn-soft); }
 .vpn-keybar { font-size: 13px; color: var(--vpn-soft); }
+.vpn-checking { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--vpn-soft); }
 .vpn-paused { padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(255, 159, 90, .4); background: rgba(255, 159, 90, .08); color: var(--vpn-soft); }
 .vpn-paused b { color: var(--vpn-warn); display: block; margin-bottom: 2px; }
 

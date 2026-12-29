@@ -1,4 +1,4 @@
-# Kiwi VPN for iPhone
+# Vortex VPN for iPhone
 
 Native Swift and SwiftUI, with a Packet Tunnel Provider extension using the official WireGuardKit, and the same Price Chat backend as Windows and Android. Version `0.2.0` (build 2), iOS 17 or later. **It compiles, unsigned, in Codemagic's cloud, and its logic tests pass there. No signed IPA exists, and nothing has run on an iPhone.** Windows can't compile Swift for iOS.
 

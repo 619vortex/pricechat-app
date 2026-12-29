@@ -44,9 +44,9 @@ import live.pricechat.kiwivpn.vpn.ConnectionState
 private data class ModeChoice(val mode: RoutingMode, val detail: String)
 
 private val MODES = listOf(
-    ModeChoice(RoutingMode.ALL_APPS, "Every app uses Kiwi VPN. Nothing to choose."),
-    ModeChoice(RoutingMode.ONLY_SELECTED, "Only the apps you switch on use Kiwi VPN. All others use your normal connection."),
-    ModeChoice(RoutingMode.ALL_EXCEPT, "Every app uses Kiwi VPN, except the ones you switch off."),
+    ModeChoice(RoutingMode.ALL_APPS, "Every app uses Vortex VPN. Nothing to choose."),
+    ModeChoice(RoutingMode.ONLY_SELECTED, "Only the apps you switch on use Vortex VPN. All others use your normal connection."),
+    ModeChoice(RoutingMode.ALL_EXCEPT, "Every app uses Vortex VPN, except the ones you switch off."),
 )
 
 /** What's really on the interface now, read from the connection, never from what was last pressed. */
@@ -113,7 +113,7 @@ fun AppRoutingScreen(model: AppViewModel, ui: UiState, state: ConnectionState, o
                         color = Kiwi.Muted,
                         modifier = Modifier.padding(vertical = 6.dp),
                     )
-                    Text("Kiwi VPN itself always stays on the VPN, so it can check your connection.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Muted)
+                    Text("Vortex VPN itself always stays on the VPN, so it can check your connection.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Muted)
                     Spacer(Modifier.height(8.dp))
                     if (draft.mode == RoutingMode.ONLY_SELECTED && picks.isNotEmpty()) {
                         Text("Messaging apps on this phone", style = MaterialTheme.typography.titleSmall, color = Kiwi.LimeBright)
@@ -128,7 +128,7 @@ fun AppRoutingScreen(model: AppViewModel, ui: UiState, state: ConnectionState, o
                             TextButton(onClick = { draft = draft.withListCleared() }) { Text("Clear selection") }
                         }
                     }
-                    Text("Each switch means Use VPN: on uses Kiwi VPN, off uses your normal connection.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Soft)
+                    Text("Each switch means Use VPN: on uses Vortex VPN, off uses your normal connection.", style = MaterialTheme.typography.bodySmall, color = Kiwi.Soft)
                     Spacer(Modifier.height(6.dp))
                     if (apps == null) Text("Loading your apps", color = Kiwi.Soft)
                     if (apps?.isEmpty() == true) Text("No apps were found.", color = Kiwi.Warn)

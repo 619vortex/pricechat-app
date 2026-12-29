@@ -82,7 +82,7 @@ DEGEN: dict[str, Any] = {"coins": ["BTC", "ETH", "SOL", "HYPE", "XRP", "DOGE", "
                          "min_net_r": 0.6, "min_stop_pct": 0.005, "cooldown_min": 15, "confirm_30m": False, "max_open": 2,
                          "market_entry": True, "auto_publish": True}
 CHECKS = (("setup", "15m entry model"), ("confirm_30m", "30m confirmation"), ("liquidity", "Liquidity"),
-          ("crowding", "Funding & open interest"), ("costs", "Costs vs risk"), ("quality", "Signal quality"), ("ml", "Kiwi ML"), ("risk_team", "AI Risk Team"),
+          ("crowding", "Funding & open interest"), ("costs", "Costs vs risk"), ("quality", "Signal quality"), ("ml", "Setup Score"), ("risk_team", "AI Risk Team"),
           ("capacity", "Risk capacity"))
 RISK_CHECKS = ("crowding", "costs", "risk_team", "capacity")
 
@@ -220,7 +220,7 @@ def evaluate(coin: str, f15: ix.Series, f30: ix.Series, h1: ix.Series, h4: ix.Se
     found, why = ix.setups(f15, i, reg, h1_dir, cfg["models"], float(cfg["min_stop_pct"]))
     if not found:
         reasons = list(dict.fromkeys(why))
-        return Evaluation(coin, "SEARCHING", t, "Kiwi is looking for ingredients: " + "; ".join(reasons[:3]),
+        return Evaluation(coin, "SEARCHING", t, "Looking for a setup: " + "; ".join(reasons[:3]),
                           _checks(setup=("fail", "; ".join(reasons))), reg, market, ind)
     sp = spread if spread is not None else slip(coin) * 2e4
     fund = mkt.funding if mkt else 0.0
@@ -418,7 +418,7 @@ def tick_coin(db: Session, md: MarketData, coin: str, s: Any, cfg: dict[str, Any
             if prop.get("status") != sig.status:
                 _set(row, "READY", None, f"Signal #{sig.number:03d} {sig.coin} {sig.side} is {signals.STATUS_LABEL.get(sig.status, sig.status)}",
                      False, _proposal(sig), keep)
-                _emit(db, row, f"🥝 {coin} kitchen: #{sig.number:03d} {sig.side} {signals.STATUS_LABEL.get(sig.status, sig.status)}")
+                _emit(db, row, f"📡 {coin} 15m: #{sig.number:03d} {sig.side} {signals.STATUS_LABEL.get(sig.status, sig.status)}")
                 return "READY"
             return None
         label = signals.STATUS_LABEL.get(sig.status, sig.status) if sig else "gone"
@@ -427,12 +427,12 @@ def tick_coin(db: Session, md: MarketData, coin: str, s: Any, cfg: dict[str, Any
                    "expired before approval" if sig and not sig.published_at else "the entry zone was never reached" if sig else "the signal is gone")
             _set(row, "BURNT", None, f"#{sig.number:03d}: {why}" if sig else why, False, _proposal(sig), keep)
             row.signal_id = sig.id if sig else None
-            _emit(db, row, f"🔥 {coin} kitchen: burnt · {why}")
+            _emit(db, row, f"⌛ {coin} 15m: dropped · {why}")
             return "BURNT"
         res = f" ({sig.model_pnl_pct:+.2f}% signal result after fees)" if sig.model_pnl_pct is not None else ""
-        _set(row, "SEARCHING", None, f"#{sig.number:03d} finished: {label}{res}. Kiwi is looking for ingredients.", not publish, _proposal(sig), keep)
+        _set(row, "SEARCHING", None, f"#{sig.number:03d} finished: {label}{res}. Looking for the next setup.", not publish, _proposal(sig), keep)
         row.signal_id = None
-        _emit(db, row, f"🍽️ {coin} kitchen: #{sig.number:03d} {label}{res}")
+        _emit(db, row, f"🏁 {coin} 15m: #{sig.number:03d} {label}{res}")
         return "SEARCHING"
     # nothing new to judge: the same closed candle was already decided (only a pending COOKING is re-checked)
     if row.state != "COOKING" and row.candle_t == _last_closed_open(now_ms) and not row.data.get("error"):
@@ -446,8 +446,8 @@ def tick_coin(db: Session, md: MarketData, coin: str, s: Any, cfg: dict[str, Any
     except MarketError as e:
         msg = f"market data unavailable: {e}"[:200]
         if row.data.get("error") != msg:
-            _set(row, "SEARCHING", None, f"Kiwi can't see the market right now ({msg}).", not publish, None, {**keep, "error": msg})
-            _emit(db, row, f"{coin} kitchen: {msg}")
+            _set(row, "SEARCHING", None, f"The bot can't see the market right now ({msg}).", not publish, None, {**keep, "error": msg})
+            _emit(db, row, f"{coin} 15m: {msg}")
             return "SEARCHING"
         return None
     at = row.candle_t if row.state == "COOKING" else None  # a pending candidate is finished on its own candle first
@@ -466,13 +466,14 @@ def tick_coin(db: Session, md: MarketData, coin: str, s: Any, cfg: dict[str, Any
         _decide(db, ev, cfg, sig.id if sig else None, not publish)
         st = ev.setup or {}
         tag = f"#{sig.number:03d} " if sig else ""
-        _emit(db, row, f"🔔 {coin} kitchen: READY {tag}{st.get('side')} ({st.get('label')}, {ev.passed}/{len(ev.checks)} checks)"
+        _emit(db, row, f"🔔 {coin} 15m: READY {tag}{st.get('side')} ({st.get('label')}, {ev.passed}/{len(ev.checks)} checks)"
                        + ("" if publish else " · shadow"))  # a shadow dish isn't followed: the next candle is judged afresh
         return "READY"
     _set(row, ev.state, ev, ev.reason, not publish, None, keep)
     _decide(db, ev, cfg, None, not publish)
-    icon = {"SEARCHING": "🔎", "COOKING": "🍳", "BURNT": "🔥"}[ev.state]
-    _emit(db, row, f"{icon} {coin} kitchen: {ev.state} · {ev.reason}"[:240])
+    icon = {"SEARCHING": "🔎", "COOKING": "⏳", "BURNT": "⌛"}[ev.state]
+    word = {"SEARCHING": "SEARCHING", "COOKING": "CONFIRMING", "BURNT": "DROPPED"}[ev.state]
+    _emit(db, row, f"{icon} {coin} 15m: {word} · {ev.reason}"[:240])
     return ev.state
 
 
@@ -517,7 +518,7 @@ def snapshot(db: Session) -> dict[str, Any]:
     for coin in cfg["coins"]:
         r = rows.get(coin)
         markets.append(payload(r) | {"event_id": r.event_id, "updated_at": signals._aware(r.updated_at).isoformat() if r.updated_at else None}  # type: ignore[union-attr]
-                       if r else {"symbol": coin, "timeframe": TF, "confirm_timeframe": CONFIRM_TF, "state": "SEARCHING", "reason": "Kiwi is looking for ingredients.",
+                       if r else {"symbol": coin, "timeframe": TF, "confirm_timeframe": CONFIRM_TF, "state": "SEARCHING", "reason": "Looking for a setup.",
                                   "checks": [], "passed": 0, "total": len(CHECKS), "shadow": not publishing(s)})
     if not cfg["confirm_30m"]:
         markets = [m | {"confirm_timeframe": ""} for m in markets]

@@ -57,14 +57,14 @@ export function ControlRoom({ o, open, onClose, onChanged }: { o: Overview; open
         {err && <p className="kb-warn" role="alert">{err}</p>}
         <div className="kbcr-cols">
           <section>
-            <h4>Teach your Kiwi <small>v{st.data?.version ?? 0}{st.data?.at ? ` · ${fmt.ago(st.data.at)}` : ""}</small></h4>
+            <h4>Teach your bot <small>v{st.data?.version ?? 0}{st.data?.at ? ` · ${fmt.ago(st.data.at)}` : ""}</small></h4>
             <p className="kb-src">Filters on the bot's published signals for your AUTO entries. They can only skip trades: the risk engine still checks everything.</p>
             <div className="kbcr-nl">
               <textarea value={nl} onChange={(e) => setNl(e.target.value)} maxLength={600} rows={2} placeholder='e.g. "Only take BTC breakouts when funding is negative"' aria-label="Describe a rule" />
               <button className="kb-btn" disabled={busy || nl.trim().length < 3} onClick={() => void interpret()}>Interpret</button>
             </div>
             {interp && <div className="kbcr-interp">
-              <p><b>Kiwi understood:</b> {interp.explanation || "—"}</p>
+              <p><b>The bot understood:</b> {interp.explanation || "—"}</p>
               {interp.changes && Object.keys(interp.changes).length > 0 && cur && interp.config && <Diff a={cur} b={interp.config} />}
               {interp.unsupported.length > 0 && <p className="kb-warn">Not supported (ignored): {interp.unsupported.join(" · ")}</p>}
               {interp.error && <p className="kb-warn">{interp.error}</p>}

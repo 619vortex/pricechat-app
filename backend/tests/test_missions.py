@@ -18,6 +18,7 @@ from app.models.members import Member, MemberMission, MemberNotification, Missio
 from app.models.social import SocialPost
 from app.models.social_intel import SocialProfile
 from app.models.telegram import TelegramMessage, TelegramSource
+from tests.clock import at_clock
 from tests.test_members import app_and_client, fake_tg, google_sign_in, mc, me, providers, x_sign_in  # noqa: F401  (fixtures)
 
 SELF_X = "9000"
@@ -237,7 +238,8 @@ def test_daily_mission_cap(db: Session) -> None:
     assert total == 30  # mission.complete daily cap
 
 
-def test_telegram_and_weekly_missions_follow_verified_activity(db: Session) -> None:
+def test_telegram_and_weekly_missions_follow_verified_activity(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    at_clock(monkeypatch)  # time-independent (failed just before midnight UTC: its messages crossed into the next day)
     mem = member(db)
     missions.generate(db, "https://t.me/thepricechat")
     assert view(db, mem)["telegram_participation"]["status"] == "unavailable"
@@ -300,7 +302,7 @@ def test_rank_up_badge_and_disconnect_notifications(db: Session) -> None:
     kinds = [n.kind for n in db.scalars(select(MemberNotification).where(MemberNotification.member_id == mem.id))]
     assert "rank_up" in kinds and "badge" in kinds and "xp" in kinds
     up = db.scalar(select(MemberNotification).where(MemberNotification.kind == "rank_up"))
-    assert up.title == "Kiwi Chick unlocked"
+    assert up.title == "Newcomer unlocked"
     service.disconnect(db, mem, "x")
     assert db.scalar(select(MemberNotification.kind).where(MemberNotification.kind == "disconnected")) == "disconnected"
     ledger.award(db, mem, "website.login", "day:x")  # a daily visit is not worth a notification
@@ -333,12 +335,13 @@ def test_profile_payload_has_missions_activity_breakdown_and_rank_up(mc: TestCli
     pid = p["member"]["id"]
     mc.post(f"/api/members-admin/members/{pid}/xp", json={"amount": 20, "reason": "Rank-up for the test"})
     p = me(mc)
-    assert p["rank_up"] is not None and p["rank_up"]["title"] == "Kiwi Chick unlocked"
+    assert p["rank_up"] is not None and p["rank_up"]["title"] == "Newcomer unlocked"
     mc.post("/api/members/me/notifications/read", json={"ids": [p["rank_up"]["id"]]})
     assert me(mc)["rank_up"] is None
 
 
-def test_telegram_activity_view_counts_messages_honestly(db: Session) -> None:
+def test_telegram_activity_view_counts_messages_honestly(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    at_clock(monkeypatch)  # time-independent (failed just after midnight UTC and before it: "today" depends on the clock)
     mem = member(db)
     link(db, mem, "telegram", "555")
     src = TelegramSource(chat_id=-100111, display_name="Price Chat", enabled=True)

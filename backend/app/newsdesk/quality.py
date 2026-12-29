@@ -52,7 +52,13 @@ EVENT_SAID = re.compile(r"\b(attacks?|attacked|arson|sabotage|strikes?|struck|ha
                         r"shot down|downed|invad\w+|behind)\b", re.I)
 
 
-CONTINUATION = re.compile(r"^(?:[\"'‘“]?\w+ing\b|as\b|after\b|while\b|amid\b|says?\b|said\b|according\b)", re.I)
+# production 2026-11-22: "Two injured, one critically, in Iranian attack on industrial plant in Bahrain" was refused as a round-up: a clause
+# that opens with a preposition, or a two-word aside ("one critically"), belongs to the same sentence
+CONTINUATION = re.compile(r"^(?:[\"'‘“]?\w+ing\b|as\b|after\b|while\b|amid\b|says?\b|said\b|according\b|in\b|on\b|at\b|near\b|from\b|with\b|"
+                          r"during\b|into\b|off\b|over\b|one\b|both\b|all\b|including\b)", re.I)
+
+
+APPOSITIVE = re.compile(r"^(?:the|a|an|its|his|her|their|who|which|whose|former|longtime|legendary|billionaire)\b", re.I)
 
 
 def is_roundup(title: str) -> bool:
@@ -62,10 +68,22 @@ def is_roundup(title: str) -> bool:
     if network.is_roundup(t) or LIVE_PAGE.match(t):
         return True
     parts = [p.strip() for p in re.split(r"[,;]", t) if p.strip()]
+    # replay 2026-12-04: "Warren Buffett, the billionaire sage of investing, dies at 96": an aside after a name is one sentence, not a list
+    if any(APPOSITIVE.match(p) for p in parts[1:-1]):
+        return False
     # a continuation clause ("..., Saying 'It's Life'", "..., as shares fall") makes it one sentence, not a list (production 2026-11-17:
     # "Trump Downplays Microsoft, JPMorgan Outages, Saying 'It's Life'" was refused as a round-up)
     if any(CONTINUATION.match(p) for p in parts[1:]):
         return False
+    # a sentence-case headline whose last part joins two clauses that each have their own capitalised subject is a list too (audit
+    # 2026-12-01, a podcast episode title: "Iranian drone attack hits Kuwait, Hatta opens hydroelectric plant and Abu Dhabi menus to add
+    # calorie counts"). Title Case headlines are left alone: every word is capitalised there, so a subject can't be told from a verb
+    words = [w for w in re.findall(r"[A-Za-z][\w'’-]*", t)]
+    sentence_case = len(words) >= 8 and sum(w[0].isupper() for w in words[1:]) <= 0.4 * (len(words) - 1)
+    if sentence_case and len(parts) >= 2:
+        halves = re.split(r"\s+and\s+(?=[A-Z])", parts[-1], maxsplit=1)
+        if len(halves) == 2 and all(len(h.split()) >= 3 for h in halves) and halves[0][:1].isupper():
+            parts = parts[:-1] + halves
     return len(parts) >= 3 and all(len(p.split()) >= _SEGMENT_WORDS for p in parts)
 
 
@@ -134,9 +152,13 @@ def event_problems(ev: Any, rows: list[Any] | None = None) -> list[str]:
         return []
     title = getattr(ev, "title", "") or ""
     problems = []
-    why = weak_story(title, getattr(ev, "summary", "") or "")
-    if why:
-        problems.append(f"not worth a post: {why}")
+    from app.newsdesk import importance
+
+    # owner, 2026-11-23: the same test as at release (importance.judge on the story's content, without the time fade), never a second,
+    # different one: what the editor calls noise is stopped here too (a headline rewritten, or released before a rule changed)
+    d = importance.judge_event(ev, age_min=None) if hasattr(ev, "evidence") else importance.judge(title, getattr(ev, "summary", "") or "")
+    if d.tier == importance.NOISE:
+        problems.append(f"not worth a post: {d.reason}")
     lead = title
     for r in rows or []:
         other = str(getattr(r, "title", "") or "")
@@ -190,9 +212,45 @@ def already_posted(db: Any, ev: Any, now: Any) -> str | None:
     told += [(str((p.facts or {}).get("title") or ""), p.created_at) for p in db.scalars(select(NdPost).where(
         NdPost.status.in_(("published", "uncertain")), NdPost.created_at >= since, NdPost.key != own))]
     for other, at in told:
-        if other and (other.strip().lower() == title.lower() or same_story(title, other)):
+        if other and (other.strip().lower() == title.lower() or same_story(title, other)
+                      or (at is not None and abs((now - at).total_seconds()) <= 48 * 3600 and same_toll(title, other))):
             return f"already posted on {at:%d %b %H:%M}: {other[:90]!r}"
     return None
+
+
+_NUMBER_WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+                                                    "sixteen seventeen eighteen nineteen twenty".split())}
+_SPELLING = {"centre": "center", "centres": "centers", "defence": "defense", "programme": "program", "metre": "meter", "theatre": "theater",
+             "organisation": "organization", "harbour": "harbor", "offence": "offense"}
+
+
+def _plain_words(text: str) -> str:
+    return re.sub(r"[A-Za-z]+", lambda m: _NUMBER_WORDS.get(m.group(0).lower()) or _SPELLING.get(m.group(0).lower()) or m.group(0), text or "")
+
+
+def same_toll(a: str, b: str) -> bool:
+    """One deadly incident told twice in other words (Telegram 280 and 281, 2026-12-04: "Five reported dead in serious incident at Russian
+    nuclear centre" / "Emergency at Russian nuclear research center kills 5"): the same death toll, the same country, and at least two other
+    key words in common once spellings ("centre"/"center") and number words ("five"/"5") are made the same."""
+    from app.newsdesk import newsworthy as nw
+
+    pa, pb = _plain_words(a), _plain_words(b)
+    ea, eb = nw.event_of(pa), nw.event_of(pb)
+    ta, tb = ea.deaths or _toll(pa), eb.deaths or _toll(pb)
+    if not ta or ta != tb or not ((ea.states | ea.places) & (eb.states | eb.places)):
+        return False
+    place = {w[:5].lower() for w in " ".join(sorted(ea.states | ea.places | eb.states | eb.places)).split()}
+    shared = {w for w in ea.title_stems & eb.title_stems if w not in place and w not in _DEATH_STEMS and not w.isdigit()}
+    return len(shared) >= 1
+
+
+_DEATH_STEMS = {"kills", "kille", "dead", "death", "dies", "died"}
+_TOLL = re.compile(r"\b(\d+)\s+(?:[a-z]+\s+){0,2}(?:dead|killed|died)\b", re.I)
+
+
+def _toll(text: str) -> int:
+    m = _TOLL.search(text)
+    return int(m.group(1)) if m else 0
 
 
 def checks_same(a: str, b: str) -> bool:
@@ -201,4 +259,102 @@ def checks_same(a: str, b: str) -> bool:
     return network.related(a, b)
 
 
-__all__ = ["event_problems", "feature", "is_roundup", "same_story", "talk_only", "weak_story"]
+# --- one incident, told in other words (owner, 2026-11-23: "eliminate the duplicate pairs without suppressing genuinely new developments") ----
+# The 7-day backtest of the new pipeline published the FBI crime-database breach four times ("FBI crime database hacked: CNN", "USDA, FBI
+# breached by hackers ...", "FBI national crime database suffers suspected breach", "FBI investigates apparent hack of critical crime
+# database"), the SEC's $37M crypto-fraud case twice, the Anthropic IPO six times and the Bahrain plant attack twice: same_story (wording) and
+# the event-family rule (newsworthy.repeat_of) both missed them. Two headlines are one incident when they name the same specific actor or
+# thing (never a country, a capital or a leader) AND the same kind of thing happening to it, or state the same sum, or, in a conflict, the
+# same sides and the same struck object within a day.
+INCIDENT_KIND = {  # word -> the kind of incident it names
+    **{w: "listing" for w in ("ipo", "ipos", "listing", "debut", "debuts", "trading debut", "public trading", "priced", "prices shares", "valuing")},
+    **{w: "breach" for w in ("hack", "hacked", "hacks", "hackers", "breach", "breached", "exploit", "exploited", "heist", "theft", "stolen", "drained",
+                              "compromise", "compromised", "attack on its systems")},
+    **{w: "fraud" for w in ("fraud", "scam", "fake", "charges", "charged", "sues", "sued", "settlement")},
+    **{w: "outage" for w in ("outage", "outages", "ground stop", "went down", "goes down")},
+    **{w: "bridge" for w in ("bridge",)}, **{w: "refinery" for w in ("refinery", "refineries")},
+    **{w: "plant" for w in ("plant", "facility", "factory")}, **{w: "port" for w in ("port", "naval base", "harbour", "harbor")},
+    **{w: "ship" for w in ("ship", "ships", "tanker", "tankers", "warship", "warships", "vessel", "vessels")},
+    **{w: "database" for w in ("database",)}, **{w: "pipeline" for w in ("pipeline", "pipelines")},
+    **{w: "airport" for w in ("airport", "airbase", "air base")}, **{w: "base" for w in ("base", "military site", "missile site", "launch site")},
+}
+_KIND_RX = re.compile(r"\b(" + "|".join(sorted((re.escape(w) for w in INCIDENT_KIND), key=len, reverse=True)) + r")\b", re.I)
+INSTITUTION = re.compile(r"\b(FBI|SEC|DOJ|CFTC|FTC|IRS|NSA|CIA|USDA|FAA|IMF|ECB|OPEC|NATO|IAEA|UN)\b")
+ALIAS = {"KERCH": "CRIMEA", "CRIMEAN": "CRIMEA"}  # one bridge, two names
+SOURCES = {"CNN", "BBC", "REUTERS", "AP", "AFP", "BLOOMBERG", "CNBC", "WSJ", "FT"}  # "...: CNN" names who reported it, not who it is about
+CONFLICT_OBJECTS = {"bridge", "refinery", "plant", "port", "ship", "pipeline", "airport", "base"}
+INCIDENT_WINDOW_H = 72.0  # a hack, a fraud case, a listing, an outage: one story for three days
+CONFLICT_WINDOW_H = 24.0  # a strike on the same bridge two days later is a new strike
+
+
+def incident_kinds(title: str) -> set[str]:
+    return {INCIDENT_KIND[m.group(1).lower()] for m in _KIND_RX.finditer(title or "") if m.group(1).lower() in INCIDENT_KIND}
+
+
+def same_incident(a: str, b: str, hours_apart: float) -> bool:
+    """Whether two headlines report one incident (see the rules above)."""
+    if hours_apart <= 48 and same_toll(a, b):  # the same death toll at the same place (Telegram 280/281, 2026-12-04)
+        return True
+    from app.newsdesk import newsworthy
+
+    ea, eb = newsworthy.event_of(a or ""), newsworthy.event_of(b or "")
+
+    def own(e: Any, title: str) -> set[str]:
+        names = {ALIAS.get(x, x) for x in e.anchors if not x.startswith(("$", "~")) and not newsworthy.NATIONAL.match(x) and x not in SOURCES}
+        return names | {m.group(1).upper() for m in INSTITUTION.finditer(title or "")}  # the FBI, the SEC: actors here, even if not "anchors"
+
+    shared = own(ea, a) & own(eb, b)
+    ka, kb = incident_kinds(a), incident_kinds(b)
+    conflict = ea.kin() == "conflict" or eb.kin() == "conflict"
+    window = CONFLICT_WINDOW_H if conflict else INCIDENT_WINDOW_H
+    if hours_apart > window:
+        return False
+    institutional = bool(shared) and all(INSTITUTION.fullmatch(x) for x in shared)
+    if shared and (ka & kb) and not (institutional and not (ka & kb) - {"fraud"}):
+        return True  # an agency bringing two different cases is not one incident: it needs the same sum (below) or the same object
+    if shared and conflict and ea.kin() == eb.kin() == "conflict":
+        return True  # the same named place or unit attacked ("Qeshm") within a day
+    if ea.money and eb.money and abs(ea.money - eb.money) / max(ea.money, eb.money) <= 0.05 and (shared or ka & kb):
+        return True  # the same sum: "$37M fraud" and "More Than $37 Million"
+    if not (conflict and ea.states & eb.states and (ka & kb & CONFLICT_OBJECTS)):
+        return False
+    pa, pb = _places(ea), _places(eb)
+    return not (pa and pb and not (pa & pb))  # "Kyiv bridge" and "Crimean bridge" are two bridges
+
+
+COUNTRY_WORD = re.compile(r"^(?:RUSSIA\w*|UKRAIN\w*|IRAN\w*|ISRAEL\w*|US|USA|AMERICA\w*|CHINA|CHINESE|SAUDI\w*|BAHRAIN\w*|KUWAIT\w*|QATAR\w*|"
+                          r"YEMEN\w*|HOUTHIS?|LEBAN\w*|SYRIA\w*|IRAQ\w*|EU|EUROPE\w*|NATO|ZELENSK\w*|PUTIN|TRUMP|NETANYAHU|XI|KHAMENEI|KREMLIN)$")
+
+
+def _places(e: Any) -> set[str]:
+    """The specific places and things a conflict headline names: cities (Kyiv), regions (Crimea), units; never a country or its leader."""
+    return {ALIAS.get(x, x) for x in e.anchors if not x.startswith(("$", "~")) and not COUNTRY_WORD.match(x)}
+
+
+def _named_as_party(title: str, rx: "re.Pattern[str]") -> bool:
+    """Whether a country appears as an actor or a target, not only as an owner ("Russia's bridge")."""
+    return any(not re.match(r"\s*['’]s\b", title[m.end():]) for m in rx.finditer(title))
+
+
+def incident_development(new_title: str, new_summary: str, before: list[str]) -> str:
+    """What is materially new against the earlier headlines of one incident ("" = nothing): newsworthy.development's rules (more deaths, a
+    new country drawn in, a move or sum at least 1.5 to 2 times the size, a hard outcome), plus the first market move of a listing or a
+    company (a debut that jumps 35% after a headline about the pricing)."""
+    from app.newsdesk import newsworthy
+
+    new = newsworthy.event_of(new_title or "", new_summary or "")
+    old = [newsworthy.event_of(t) for t in before]
+    dev = newsworthy.development(new, old, f"{new_title} {new_summary or ''}")
+    if dev.endswith("drawn into the conflict"):
+        # a country named only as an owner ("Russia's Prized Kerch Bridge Struck") is not a new party to the conflict
+        fresh = [x.strip() for x in dev[: -len(" drawn into the conflict")].split(",")]
+        party = [st for st in fresh if st in newsworthy.STATES and _named_as_party(new_title or "", newsworthy.STATES[st])]
+        dev = f"{', '.join(party)} drawn into the conflict" if party else ""
+    if dev:
+        return dev
+    if new.pct >= 10 and all(not o.pct for o in old):
+        return f"the first market move: {new.pct:g}%"
+    return ""
+
+
+__all__ = ["event_problems", "feature", "incident_development", "incident_kinds", "is_roundup", "same_incident", "same_story", "talk_only", "weak_story"]

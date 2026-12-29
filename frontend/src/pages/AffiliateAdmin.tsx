@@ -87,7 +87,7 @@ export function AffiliateAdminPage() {
   }
   return (
     <div className="stack">
-      <PageHeader title="Hyperliquid Affiliate" subtitle="Our referral wallet on Hyperliquid, every referred account, and which Kiwi Passport member it is. Owner only."
+      <PageHeader title="Hyperliquid Affiliate" subtitle="Our referral wallet on Hyperliquid, every referred account, and which Price Chat Passport member it is. Owner only."
         actions={<><button className="btn" onClick={refreshNow} disabled={r.loading}>Refresh from Hyperliquid</button>
           <button className="btn" onClick={() => void snap()} disabled={busy}>{busy ? "Saving…" : "Save snapshot now"}</button></>} />
       {r.failure ? <ApiErrorBanner error={r.failure} /> : null}

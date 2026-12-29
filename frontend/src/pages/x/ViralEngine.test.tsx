@@ -62,4 +62,16 @@ describe("Viral Engine", () => {
     await waitFor(() => expect(screen.getByText("Turn data posts on")).toBeTruthy());
     expect(calls).toContain("PUT /api/x/newsdesk/network");
   });
+  it("in Terminal › Settings: the switches under General, the hooks and results under Diagnostics", async () => {
+    serve();
+    const general = render(<ViralEngine part="general" />);
+    fireEvent.click(await screen.findByText("Turn experiments off"));
+    await waitFor(() => expect(screen.getByText("Turn experiments on")).toBeTruthy());
+    expect(calls).toContain("PUT /api/x/newsdesk/network");
+    expect(screen.queryByText("What works")).toBeNull();
+    general.unmount();
+    render(<ViralEngine part="diagnostics" />);
+    expect(await screen.findByText("What works")).toBeTruthy();
+    expect(screen.queryByText(/Turn experiments/)).toBeNull();
+  });
 });

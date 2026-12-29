@@ -89,6 +89,13 @@ class MediaStore:
             return
         (self.local / key).unlink(missing_ok=True)
 
+    def delete_unprefixed(self, key: str) -> None:
+        """Delete an object stored outside the brand-manager/ prefix in the same bucket (the QA member's old photos)."""
+        if self.bucket:
+            self._s3().delete_object(Bucket=self.bucket, Key=key)
+            return
+        (Path(self.settings.portfolio_upload_dir) / key).unlink(missing_ok=True)
+
 
 # --- signed media URLs (TikTok's PULL_FROM_URL fetches the video from our verified domain) ---------------------------
 

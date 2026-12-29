@@ -24,6 +24,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import time
 import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,6 +37,11 @@ KEEP = 14
 STALE_AFTER = timedelta(hours=26)  # a daily job plus its retry window: older than this, a night was missed
 KEY_TABLES = ("members", "vpn_servers", "vpn_accounts", "vpn_devices", "vpn_payments")  # counted by the restore test
 _STAMP = re.compile(r"price_chat-(\d{8}-\d{6})\.db\.gz$")
+UPLOAD_TRIES = 3  # a dropped connection / bucket 5xx mid-upload is retried in the same run (the copy is already made)
+UPLOAD_PAUSE_S = 20.0
+# bucket answers worth another try; anything else (a wrong secret: SignatureDoesNotMatch, AccessDenied, NoSuchBucket) fails at once
+_TRANSIENT_CODES = {"RequestTimeout", "RequestTimeTooSkewed", "SlowDown", "ServiceUnavailable", "InternalError", "Throttling",
+                    "ThrottlingException", "RequestLimitExceeded", "500", "502", "503", "504"}
 
 
 class _Gzip(io.RawIOBase):
@@ -66,6 +72,34 @@ def _client(settings: Settings) -> Any:
     return MediaStore(settings)._s3()  # the same private bucket and credentials
 
 
+def transient(exc: BaseException) -> bool:
+    """A network drop or a bucket-side hiccup (worth retrying), not a configuration error."""
+    try:
+        from botocore.exceptions import ClientError, ConnectionError as BotoConnectionError, HTTPClientError
+    except ImportError:  # pragma: no cover - boto3 is a dependency
+        return isinstance(exc, (OSError, TimeoutError))
+    if isinstance(exc, ClientError):
+        resp = exc.response if isinstance(exc.response, dict) else {}
+        status = str((resp.get("ResponseMetadata") or {}).get("HTTPStatusCode", ""))
+        return str((resp.get("Error") or {}).get("Code", "")) in _TRANSIENT_CODES or status.startswith("5")
+    return isinstance(exc, (BotoConnectionError, HTTPClientError, OSError, TimeoutError))
+
+
+def _upload(s3: Any, bucket: str, key: str, path: str, tries: int = UPLOAD_TRIES, pause: float = UPLOAD_PAUSE_S) -> int:
+    """Streams `path` gzip-compressed to bucket/key, retrying transient failures; returns the raw bytes read."""
+    for attempt in range(1, tries + 1):
+        with open(path, "rb") as f:
+            body = _Gzip(f)
+            try:
+                s3.upload_fileobj(body, bucket, key, ExtraArgs={"ContentType": "application/gzip"})
+                return body.raw
+            except Exception as exc:  # noqa: BLE001 - re-raised unless it is worth another try
+                if attempt >= tries or not transient(exc):
+                    raise
+        time.sleep(pause * attempt)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def run(settings: Settings, db_path: str, now: datetime | None = None) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     fd, tmp = tempfile.mkstemp(prefix="price_chat-nightly-", suffix=".db")
@@ -83,9 +117,7 @@ def run(settings: Settings, db_path: str, now: datetime | None = None) -> dict[s
             raise RuntimeError(f"The backup copy failed SQLite's integrity check: {ok}")
         key = f"{PREFIX}price_chat-{now.strftime('%Y%m%d-%H%M%S')}.db.gz"
         s3 = _client(settings)
-        with open(tmp, "rb") as f:
-            body = _Gzip(f)
-            s3.upload_fileobj(body, settings.portfolio_bucket, key, ExtraArgs={"ContentType": "application/gzip"})
+        raw = _upload(s3, settings.portfolio_bucket, key, tmp)
         size = s3.head_object(Bucket=settings.portfolio_bucket, Key=key)["ContentLength"]
         # keep the newest KEEP (names sort by time)
         listed = s3.list_objects_v2(Bucket=settings.portfolio_bucket, Prefix=PREFIX).get("Contents") or []
@@ -93,9 +125,9 @@ def run(settings: Settings, db_path: str, now: datetime | None = None) -> dict[s
         for k in copies[KEEP:]:
             s3.delete_object(Bucket=settings.portfolio_bucket, Key=k)
         kept = len(copies[:KEEP])
-        return {"key": key, "database_mb": round(body.raw / 1e6, 1), "compressed_mb": round(size / 1e6, 1),
+        return {"key": key, "database_mb": round(raw / 1e6, 1), "compressed_mb": round(size / 1e6, 1),
                 "kept": kept, "removed": len(copies[KEEP:]),
-                "summary": f"Database backed up: {body.raw / 1e6:,.0f} MB → {size / 1e6:,.0f} MB in the bucket ({kept} kept)"}
+                "summary": f"Database backed up: {raw / 1e6:,.0f} MB → {size / 1e6:,.0f} MB in the bucket ({kept} kept)"}
     finally:
         try:
             os.remove(tmp)

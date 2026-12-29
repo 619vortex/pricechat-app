@@ -97,7 +97,7 @@ def review(ctx: Context, cfg: dict[str, Any], coin: str, side: str, candle_range
         vote("exposure", "veto", f"#{n:03d} {c} {side} is already open: crypto moves together, a second {side} doubles the same bet")
     else:
         sides = sorted({o[2] for o in ctx.open})
-        vote("exposure", "approve", f"{len(ctx.open)} kitchen signal{'s' if len(ctx.open) != 1 else ''} open" + (f" ({', '.join(sides)})" if sides else ""))
+        vote("exposure", "approve", f"{len(ctx.open)} 15-minute signal{'s' if len(ctx.open) != 1 else ''} open" + (f" ({', '.join(sides)})" if sides else ""))
     k, pause = int(cfg["streak"]), timedelta(hours=float(cfg["pause_h"]))
     last = ctx.closed[-k:] if k else []
     if k and len(last) == k and all(r <= 0 for _, r in last) and ctx.now < last[-1][0] + pause:
@@ -114,7 +114,7 @@ def review(ctx: Context, cfg: dict[str, Any], coin: str, side: str, candle_range
     today = [r for t, r in ctx.closed if t.astimezone(timezone.utc).date() == day]
     total = round(sum(today), 2)
     if today and total <= float(cfg["day_stop_r"]):
-        vote("daily", "veto", f"today's kitchen signals {total:+.2f}R ({len(today)} closed), at or below the {cfg['day_stop_r']:g}R day stop")
+        vote("daily", "veto", f"today's 15-minute signals {total:+.2f}R ({len(today)} closed), at or below the {cfg['day_stop_r']:g}R day stop")
     else:
         vote("daily", "approve", f"today {total:+.2f}R from {len(today)} closed (day stop {cfg['day_stop_r']:g}R)")
     if atr and atr > 0 and candle_range > float(cfg["shock_atr"]) * atr:
@@ -140,7 +140,7 @@ def check(cfg: dict[str, Any], rv: dict[str, Any] | None) -> tuple[str, str]:
 
 
 # ---------------------------------------------------------------- the AI Chief Risk Officer (memo only)
-MEMO_SYSTEM = """You are the Chief Risk Officer of the Kiwi trading desk. The risk desks have already decided; you explain their
+MEMO_SYSTEM = """You are the Chief Risk Officer of the Price Chat trading desk. The risk desks have already decided; you explain their
 decision to the members in 2 or 3 short sentences of plain English.
 Rules: use ONLY the numbers in the evidence, copied exactly. Never predict price, never promise profit, never give advice to buy or sell.
 If the edge desk says there is no proven edge, say so plainly. If a desk vetoed, lead with why. Reply as JSON: {"memo": "..."}"""

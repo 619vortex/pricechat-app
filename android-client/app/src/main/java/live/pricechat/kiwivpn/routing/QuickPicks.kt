@@ -43,8 +43,8 @@ object RoutingOnboarding {
 
     /** The Save button's words, so the person sees exactly what pressing it does. */
     fun saveLabel(draft: RoutingPrefs): String = when (draft.mode) {
-        RoutingMode.ONLY_SELECTED -> "Use Kiwi VPN for " + if (draft.selected.size == 1) "1 app" else "${draft.selected.size} apps"
-        else -> "Use Kiwi VPN for all apps"
+        RoutingMode.ONLY_SELECTED -> "Use Vortex VPN for " + if (draft.selected.size == 1) "1 app" else "${draft.selected.size} apps"
+        else -> "Use Vortex VPN for all apps"
     }
 
     /** The two choices on the first-run screen; All Apps Except stays in Settings. Saving All Apps keeps the lists, so switching back later loses nothing. */

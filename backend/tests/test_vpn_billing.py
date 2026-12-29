@@ -91,7 +91,7 @@ def test_anonymous_key_buys_time_with_no_identity_anywhere(client: TestClient, d
     pay = client.post("/api/members/vpn/anon/usdt", json={"amount_usd": 5, "network": "solana", "start_now": True}, headers=head)
     assert pay.status_code == 200 and pay.json()["address"] == "TAddr" and pay.json()["days"] == pytest.approx(15, abs=0.1)
     sent = json.loads(SENT[-1].content)
-    assert sent["pay_currency"] == "usdtsol" and sent["order_description"] == "Kiwi VPN time" and len(sent["order_id"]) >= 20  # a random reference, not the account
+    assert sent["pay_currency"] == "usdtsol" and sent["order_description"] == "Vortex VPN time" and len(sent["order_id"]) >= 20  # a random reference, not the account
     assert not {"email", "customer", "name"} & set(sent)
     order = db.scalars(select(VpnPayment)).one().order_ref
     assert client.get("/api/members/vpn/anon", headers=head).json()["eligible"] is False  # nothing until the money arrives

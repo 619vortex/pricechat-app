@@ -1,4 +1,4 @@
-# Kiwi VPN for Android
+# Vortex VPN for Android
 
 Native Kotlin and Compose, using the official WireGuard library and the existing Price Chat backend. Version `0.2.0` (versionCode 4). Two flavors of one app, same package and key: `direct` (the website APK, with Auto-Call VPN) and `play` (Google Play, without it).
 

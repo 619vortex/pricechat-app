@@ -13,7 +13,7 @@ class Profile(val config: String, val endpoint: String, val dns: List<String>, v
 
 sealed class ProfileError(message: String) : Exception(message) {
     class SignedOut : ProfileError("Please sign in again.")
-    class NotEntitled(reason: String?) : ProfileError(reason ?: "Your account doesn't include Kiwi VPN right now.")
+    class NotEntitled(reason: String?) : ProfileError(reason ?: "Your account doesn't include Vortex VPN right now.")
     class DeviceLimit(val tooMany: Boolean) : ProfileError(if (tooMany) "Too many new devices. Please wait a few minutes and try again." else "You've used all your devices. Remove one under Account, or at pricechat.live/vpn, then try again.")
     class Other(message: String) : ProfileError(message)
     class BadAnswer : ProfileError("The server sent connection details the app can't trust, so it didn't connect. Please try again later.")

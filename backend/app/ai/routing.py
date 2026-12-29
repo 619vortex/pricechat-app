@@ -60,14 +60,14 @@ TASKS: dict[str, TaskSpec] = {
         TaskSpec("x.opportunity", "X opportunity reasoning", "Explain how Price Chat could usefully contribute to an X post", ModelTier.STRONG, 0.3, 900),
         TaskSpec("cross.synthesis", "Cross-platform synthesis", "Summarise a topic active on both Telegram and X", ModelTier.STRONG, 0.3, 500),
         TaskSpec("community.search_answer", "Search answers", "Answer a question using only retrieved community evidence", ModelTier.FAST, 0.2, 700),
-        TaskSpec("kiwi.ask", "Ask Kiwi", "Answer a member's question about their trading bot from logged evidence only", ModelTier.STRONG, 0.2, 1200),
-        TaskSpec("kiwi.risk_memo", "Risk team memo", "Explain the risk desks' decision on a kitchen setup from their numbers only", ModelTier.FAST, 0.2, 300),
-        TaskSpec("kiwi.teach", "Teach Your Kiwi", "Turn a member's plain-language trading rule into the supported config fields", ModelTier.FAST, 0.0, 700),
-        TaskSpec("committee.analyst", "Committee analysts", "Kiwi AI Investment Committee: technical / fundamental / news / sentiment reads of one evidence pack", ModelTier.FAST, 0.2, 900),
-        TaskSpec("committee.debate", "Committee bull / bear debate", "Kiwi AI Investment Committee: the bull and bear cases (one round, one rebuttal) from the evidence only", ModelTier.STRONG, 0.4, 900),
-        TaskSpec("committee.trader", "Committee trader", "Kiwi AI Investment Committee: LONG / SHORT / WAIT, choosing among the evidence's own scenarios", ModelTier.FAST, 0.1, 600),
-        TaskSpec("committee.risk", "Committee risk panel", "Kiwi AI Investment Committee: aggressive / neutral / conservative views of the trader's proposal", ModelTier.FAST, 0.2, 900),
-        TaskSpec("committee.synthesis", "Committee managers", "Kiwi AI Investment Committee: research manager rating and portfolio manager verdict", ModelTier.STRONG, 0.2, 900),
+        TaskSpec("kiwi.ask", "Ask Vortex AI", "Answer a member's question about their trading bot from logged evidence only", ModelTier.STRONG, 0.2, 1200),
+        TaskSpec("kiwi.risk_memo", "Risk team memo", "Explain the risk desks' decision on a 15-minute setup from their numbers only", ModelTier.FAST, 0.2, 300),
+        TaskSpec("kiwi.teach", "Teach your bot", "Turn a member's plain-language trading rule into the supported config fields", ModelTier.FAST, 0.0, 700),
+        TaskSpec("committee.analyst", "Committee analysts", "Vortex AI Investment Committee: technical / fundamental / news / sentiment reads of one evidence pack", ModelTier.FAST, 0.2, 900),
+        TaskSpec("committee.debate", "Committee bull / bear debate", "Vortex AI Investment Committee: the bull and bear cases (one round, one rebuttal) from the evidence only", ModelTier.STRONG, 0.4, 900),
+        TaskSpec("committee.trader", "Committee trader", "Vortex AI Investment Committee: LONG / SHORT / WAIT, choosing among the evidence's own scenarios", ModelTier.FAST, 0.1, 600),
+        TaskSpec("committee.risk", "Committee risk panel", "Vortex AI Investment Committee: aggressive / neutral / conservative views of the trader's proposal", ModelTier.FAST, 0.2, 900),
+        TaskSpec("committee.synthesis", "Committee managers", "Vortex AI Investment Committee: research manager rating and portfolio manager verdict", ModelTier.STRONG, 0.2, 900),
     )
 }
 

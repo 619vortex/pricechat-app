@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MemberApiError, memberApi, type Rank } from "./members";
 import { RankKiwi } from "./RankKiwi";
 import "./realm.css";
+import { BRAND } from "../brand";
 
 /**
  * Vortex Realm, the Warrior Kiwi reward: a 3D fantasy RPG (Godot 4, exported for the web) played right here, in the Passport's
@@ -25,11 +26,11 @@ export function RealmTab() {
       .then((r) => { setS(r); setState("ok"); })
       .catch((e) => setState(e instanceof MemberApiError && e.status === 401 ? "signin" : "error"));
   }, []);
-  if (state === "loading") return <p className="site-empty">Loading Vortex Realm…</p>;
-  if (state === "signin") return <p className="site-empty">Sign in to your Kiwi Passport to play.</p>;
+  if (state === "loading") return <p className="site-empty">Loading {BRAND.realm}…</p>;
+  if (state === "signin") return <p className="site-empty">Sign in to your Price Chat Passport to play.</p>;
   if (state === "error" || !s) return <p className="site-error">Couldn't reach Price Chat.</p>;
   if (!s.unlocked) return <RealmLocked s={s} />;
-  if (!s.available) return <p className="site-empty">Vortex Realm is being updated: try again in a few minutes.</p>;
+  if (!s.available) return <p className="site-empty">{BRAND.realm} is being updated: try again in a few minutes.</p>;
   return <RealmPlayer online={s.online} />;
 }
 
@@ -38,7 +39,7 @@ function RealmLocked({ s }: { s: Status }) {
   const pct = r ? Math.round(Math.min(1, r.score / Math.max(1, s.needs.min_xp)) * 100) : 0;
   return (
     <section className="vr-gate">
-      <h2>⚔️ Vortex Realm</h2>
+      <h2>⚔️ {BRAND.realm}</h2>
       <p>A 3D fantasy RPG you play right here: create a hero, fight monsters, take on quests and collect loot.
         It unlocks at <b>{s.needs.name}</b> ({s.needs.min_xp.toLocaleString("en-GB")} XP).</p>
       {r && (
@@ -77,12 +78,12 @@ export function RealmPlayer({ online }: { online?: number } = {}) {
   if (!on)
     return (
       <section className="vr-start">
-        <h2>⚔️ Vortex Realm</h2>
+        <h2>⚔️ {BRAND.realm}</h2>
         <p>Create a hero (Knight, Ranger or Sorceress), explore the world, fight monsters and the world boss, quest and loot.
           Your heroes are saved in this browser.</p>
-        <p>🌐 <b>Online:</b> other Kiwis play in the same world. Press <b>Enter</b> to chat (start with <b>/p</b> for party chat) and{" "}
-          <b>P</b> for the player list, where you can invite Kiwis to a party of up to 4. Party kills nearby share XP.
-          {typeof online === "number" && <> <b>{online} Kiwi{online === 1 ? "" : "s"}</b> in the Realm right now.</>}</p>
+        <p>🌐 <b>Online:</b> other members play in the same world. Press <b>Enter</b> to chat (start with <b>/p</b> for party chat) and{" "}
+          <b>P</b> for the player list, where you can invite members to a party of up to 4. Party kills nearby share XP.
+          {typeof online === "number" && <> <b>{online} member{online === 1 ? "" : "s"}</b> in the Realm right now.</>}</p>
         <button type="button" className="site-button vr-play" onClick={() => setOn(true)}>▶ Play</button>
         <small>The first start downloads about 42 MB. Best on a computer; on a phone, turn it sideways.</small>
         <small className="vr-keys">Keyboard: WASD move · mouse click attack · right-drag turn · Space jump · Q block · 1–4 skills · E use · I bag · M map · F1 all keys</small>
@@ -91,11 +92,11 @@ export function RealmPlayer({ online }: { online?: number } = {}) {
   return (
     <div className="vr-wrap">
       <div className="vr-bar">
-        <span>⚔️ Vortex Realm</span>
+        <span>⚔️ {BRAND.realm}</span>
         <button type="button" className="site-button" onClick={full}>⛶ Full screen</button>
       </div>
       <div className="vr-box" ref={box}>
-        <iframe ref={frame} title="Vortex Realm" src={REALM_SRC} allow="fullscreen; autoplay; gamepad" allowFullScreen />
+        <iframe ref={frame} title={BRAND.realm} src={REALM_SRC} allow="fullscreen; autoplay; gamepad" allowFullScreen />
       </div>
     </div>
   );

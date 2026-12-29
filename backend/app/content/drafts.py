@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.community import ai_consent
 from app.agents.prompting import PromptContext, SystemPromptBuilder
 from app.ai.routing import ModelRouter
 from app.ai.structured import complete_structured
@@ -123,7 +124,9 @@ async def generate_drafts(
     query = f"{opp.title}. {opp.angle}"
 
     retrieval = await retriever.retrieve(RetrievalQuery(query, limit=5))
-    community = await CommunityContextProvider(db, embedder, tuning).gather(query)
+    # Telegram community context and members' words in drafts for other platforms: only with COMMUNITY_AI_REUSE=on, consented only
+    reuse = ai_consent.reuse_on()
+    community = await CommunityContextProvider(db, embedder, tuning).gather(query) if reuse else None
     prompt = SystemPromptBuilder().build(
         PromptContext(
             identity=config.identity, brand=brand,
@@ -132,7 +135,7 @@ async def generate_drafts(
             memories=retrieval.memories, task=AgentTask.DRAFT_POST, platform=spec.platform, community=community,
         )
     )
-    evidence, _ = format_messages(provenance.messages_for(db, DerivedKind.OPPORTUNITY, opp.id, limit=10), 2500, 250)
+    evidence, _ = format_messages(ai_consent.allowed(db, provenance.messages_for(db, DerivedKind.OPPORTUNITY, opp.id, limit=10)) if reuse else [], 2500, 250)
     styles = spec.styles[:variants] if variants > 1 else ("best fit",)
     user = (
         f"Content opportunity: {opp.title}\nWhy it matters: {opp.why}\nSuggested angle: {opp.angle}\n"

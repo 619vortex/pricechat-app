@@ -8,13 +8,13 @@ export type Mood = { key: string; prop: string; line: string };
 export function moodOf(evs: Ev[]): Mood {
   const recent = evs.filter((e) => Date.now() - new Date(e.at).getTime() < 30 * 60_000 && e.kind !== "market");
   const e = recent[0];
-  if (!e) return { key: "idle", prop: "☕", line: "No signal. Kiwi drinks coffee and waits." };
+  if (!e) return { key: "idle", prop: "☕", line: "No signal. The bot is waiting." };
   const d = e.data as Record<string, unknown>;
   if (e.kind === "position" && /opened/.test(e.title)) return { key: "glasses", prop: "🕶️", line: "Position open. Glasses on." };
   if (e.kind === "position" && /closed/.test(e.title)) {
     const net = Number(d.net_pnl ?? 0);
-    return net > 0 ? { key: "party", prop: "🎉", line: "Closed in profit. KIWI EATS TONIGHT." }
-      : { key: "sad", prop: "💧", line: /stop/.test(String(d.reason ?? e.title)) ? "Stop-loss hit. Pain." : "Closed at a loss. The bird lives another day 💀" };
+    return net > 0 ? { key: "party", prop: "🎉", line: "Closed in profit." }
+      : { key: "sad", prop: "💧", line: /stop/.test(String(d.reason ?? e.title)) ? "Stop-loss hit. Pain." : "Closed at a loss." };
   }
   if (e.kind === "signal" && d.after === "TARGET_HIT") return { key: "party", prop: "🎉", line: "Signal target hit." };
   if (e.kind === "signal" && d.after === "STOP_HIT") return { key: "sad", prop: "💧", line: "Signal stopped out." };

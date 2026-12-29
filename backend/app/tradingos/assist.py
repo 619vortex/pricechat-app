@@ -32,6 +32,8 @@ from typing import Any
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app import brand
+from app.db.singleton import get_or_create
 from app.db.base import utcnow
 from app.models.tradingos import TsAssistConvo, TsAssistJob, TsAssistState
 from app.tradingos import indicators as ind
@@ -50,9 +52,9 @@ MAX_QUESTION = 500
 MAX_ANSWER = 1800
 DEFAULTS = {"daily_public": 3, "daily_ranked": 10, "min_rank": 2}
 OPEN = ("pending", "claimed")
-PLACEHOLDER = "🌀 Vortex is checking your trade…"
-THINKING = "🌀 Vortex is thinking…"
-FOOTER = "Not financial advice · Vortex 🌀"
+PLACEHOLDER = f"{brand.AI_MARK} {brand.AI} is checking your trade…"
+THINKING = f"{brand.AI_MARK} {brand.AI} is thinking…"
+FOOTER = f"Not financial advice · {brand.AI} {brand.AI_MARK}"
 USAGE = ("🌀 <b>Trade check</b>: tell me your trade and I'll size up the risk.\n"
          "/help long BTC at 81k 10x sl 78k tp 90k\n/help short ETH 3200 sl 3350\n/help im in SOL long from 140 with $500 5x\n"
          "(/help alone lists the commands)")
@@ -60,15 +62,33 @@ USAGE = ("🌀 <b>Trade check</b>: tell me your trade and I'll size up the risk.
 
 # ---------------------------------------------------------------- settings and Vortex's presence
 def token() -> str | None:
+    """The owner's own Vortex: its personal channel (the Admin ask), plus public jobs while VORTEX_PUBLIC_ON_OWNER_TOKEN is on."""
     from app.security.credentials import resolve
 
     return resolve("vortex_assist_token")
 
 
+def customer_token() -> str | None:
+    """The customer Vortex worker (Kiwi Services, 2026-12-17): public jobs only, never an owner job."""
+    from app.security.credentials import resolve
+
+    return resolve("vortex_customer_token")
+
+
+def public_on_owner() -> bool:
+    """Off (2026-12-20): the owner's token takes only the owner's own asks. On = the old transitional behaviour."""
+    from app.config.settings import get_settings
+
+    return bool(getattr(get_settings(), "vortex_public_on_owner_token", False))
+
+
+CUSTOMER_SEEN = "vortex_customer_seen"  # ex_settings: when the customer worker last long-polled
+
+
 def config(db: Session) -> dict[str, Any]:
     """The owner's settings. On by default only once a token is set (an explicit on/off wins)."""
     c = (signals.settings(db).strategies or {}).get("vortex_assist") or {}
-    has_token = bool(token())
+    has_token = bool(token() or customer_token())
     on = c.get("on")
     out = {k: int(c.get(k, v)) for k, v in DEFAULTS.items()}
     st = db.get(TsAssistState, 1)
@@ -77,17 +97,42 @@ def config(db: Session) -> dict[str, Any]:
             "last_seen": seen.isoformat() if seen else None}
 
 
-def mark_seen(db: Session, now: datetime | None = None) -> None:
+def mark_seen(db: Session, now: datetime | None = None, who: str = "owner") -> None:
+    now = now or utcnow()
+    if who == "customer":
+        from app.models.exchange import ExSetting
+
+        row = db.get(ExSetting, CUSTOMER_SEEN)
+        if row is None:
+            db.add(ExSetting(key=CUSTOMER_SEEN, value={"at": now.isoformat()}, updated_at=now))
+        else:
+            row.value, row.updated_at = {"at": now.isoformat()}, now
+        return
+    st = get_or_create(db, TsAssistState, lambda: TsAssistState(id=1))
+    st.last_seen_at = now
+
+
+def owner_online(db: Session, now: datetime | None = None) -> bool:
+    """The owner's own Vortex long-polled recently (the Admin ask waits only for it)."""
     st = db.get(TsAssistState, 1)
-    if st is None:
-        st = TsAssistState(id=1)
-        db.add(st)
-    st.last_seen_at = now or utcnow()
+    return bool(st and st.last_seen_at and (now or utcnow()) - _aware(st.last_seen_at) <= SEEN_WINDOW)
+
+
+def customer_online(db: Session, now: datetime | None = None) -> bool:
+    from app.models.exchange import ExSetting
+
+    row = db.get(ExSetting, CUSTOMER_SEEN)
+    at = (row.value or {}).get("at") if row is not None else None
+    try:
+        return bool(at) and (now or utcnow()) - _aware(datetime.fromisoformat(at)) <= SEEN_WINDOW
+    except ValueError:
+        return False
 
 
 def online(db: Session, now: datetime | None = None) -> bool:
-    st = db.get(TsAssistState, 1)
-    return bool(st and st.last_seen_at and (now or utcnow()) - _aware(st.last_seen_at) <= SEEN_WINDOW)
+    """Someone who may take PUBLIC jobs (trade checks, committee calls) is around: the customer worker, or the owner's Vortex
+    while VORTEX_PUBLIC_ON_OWNER_TOKEN is on."""
+    return customer_online(db, now) or (public_on_owner() and owner_online(db, now))
 
 
 def _aware(d: datetime) -> datetime:
@@ -471,7 +516,7 @@ def sanitize(text: str) -> str:
 
 
 def answer_html(text: str, f: dict[str, Any]) -> str:
-    return f"🌀 <b>Vortex · ${_esc(f['coin'])} {_esc(f['side'])}</b>\n\n{_esc(text)}\n\n<i>{FOOTER}</i>"
+    return f"{brand.AI_MARK} <b>{brand.AI} · ${_esc(f['coin'])} {_esc(f['side'])}</b>\n\n{_esc(text)}\n\n<i>{FOOTER}</i>"
 
 
 # ---------------------------------------------------------------- limits
@@ -536,7 +581,7 @@ async def start(db: Session, client: Any, chat_id: int, user_id: int, text: str,
         if not boosted and cfg["daily_ranked"] > limit:
             from app.tradingos.bot import SITE
 
-            msg += f" Kiwi Passport members at Rank {cfg['min_rank']}+ get {cfg['daily_ranked']} a day: {SITE}/passport"
+            msg += f" Price Chat Passport members at Rank {cfg['min_rank']}+ get {cfg['daily_ranked']} a day: {SITE}/passport"
         return msg
     facts = await asyncio.to_thread(build_facts, md, tr, _rules(db), now)
     fallback = render_fallback(facts)
@@ -578,7 +623,7 @@ async def followup(db: Session, client: Any, chat_id: int, user_id: int, text: s
                                   reply_to=msg_id)
         return "cap"
     if not online(db, now):
-        await client.send_message(chat_id, "🌀 Vortex is offline right now, so it can't take follow-ups. /help with your trade gives the "
+        await client.send_message(chat_id, "🌀 Vortex AI is offline right now, so it can't take follow-ups. /help with your trade gives the "
                                            "numbers again.", reply_to=msg_id)
         return "offline"
     try:
@@ -586,7 +631,7 @@ async def followup(db: Session, client: Any, chat_id: int, user_id: int, text: s
     except Exception:  # noqa: BLE001 - the market can't be read: the check's own numbers
         logger.info("assist: follow-up facts not refreshed", exc_info=True)
         facts = convo.facts
-    note = "Vortex didn't answer in time, so here are the numbers again."
+    note = "Vortex AI didn't answer in time, so here are the numbers again."
     sent = await client.send_message(chat_id, THINKING, html=True, reply_to=msg_id)
     db.add(_new_job(convo, "followup", text.strip(), facts, "pending", user_id, chat_id, _msg_id(sent), msg_id, render_fallback(facts, note), now))
     convo.followups += 1

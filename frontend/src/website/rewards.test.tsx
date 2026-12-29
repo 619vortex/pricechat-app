@@ -5,11 +5,11 @@ import { RealmTab } from "./realm";
 
 const art = (treatment: string) => ({ treatment, overlay: null, placeholder: null, slot: null }) as RewardCard["rank"]["art"];
 const RANKS: [string, string, number, RewardCard["reward"]["kind"], string][] = [
-  ["egg", "The Egg", 0, "none", "Your Kiwi journey starts here"], ["chick", "Kiwi Chick", 50, "content", "BEGINNER CONTENT"],
-  ["kiwi", "Kiwi", 150, "profile", "PROFILE CUSTOMIZATION"], ["scout", "Scout Kiwi", 400, "earn", "UNLOCK EARN — Your Kiwi Trading Bot"],
-  ["warrior", "Warrior Kiwi", 900, "arena", "VORTEX REALM"], ["knight", "Knight Kiwi", 1800, "trading_credit", "$10 HYPERLIQUID TRADING REWARD"],
-  ["royal", "Royal Kiwi", 3500, "vip", "WHATSAPP VIP COMMUNITY"], ["golden", "Golden Kiwi", 6000, "tba", "Exclusive reward — To Be Announced"],
-  ["legend", "Kiwi Legend", 10000, "tba", "Exclusive reward — To Be Announced"], ["mythic", "Mythic Kiwi", 16000, "tba", "Exclusive reward — To Be Announced"],
+  ["egg", "The Egg", 0, "none", "Your Price Chat journey starts here"], ["chick", "Newcomer", 50, "content", "BEGINNER CONTENT"],
+  ["kiwi", "Member", 150, "profile", "PROFILE CUSTOMIZATION"], ["scout", "Scout", 400, "earn", "UNLOCK EARN — Your Price Chat Trading Bot"],
+  ["warrior", "Warrior", 900, "arena", "PRICE CHAT REALM"], ["knight", "Knight", 1800, "trading_credit", "$10 HYPERLIQUID TRADING REWARD"],
+  ["royal", "Royal", 3500, "vip", "WHATSAPP VIP COMMUNITY"], ["golden", "Golden", 6000, "tba", "Exclusive reward — To Be Announced"],
+  ["legend", "Legend", 10000, "tba", "Exclusive reward — To Be Announced"], ["mythic", "Mythic", 16000, "tba", "Exclusive reward — To Be Announced"],
 ];
 
 function rewards(score: number, over: Partial<Rewards> = {}): Rewards {
@@ -54,23 +54,23 @@ describe("Rank rewards on the Passport", () => {
     expect(container.querySelectorAll(".rw-timeline .rk")).toHaveLength(10);  // the official Kiwi artwork, never emoji stand-ins
     expect(container.querySelector(".rw-card, .rw-cards")).toBeNull();
     expect(pop(container)).toBeNull();  // nothing open until a Kiwi is tapped
-    expect(container.querySelector(".rw-timeline li.is-current")!.textContent).toContain("Kiwi");
+    expect(container.querySelector(".rw-timeline li.is-current")!.textContent).toContain("Member");
     expect(container.querySelector("#reward-scout")!.className).toContain("is-locked");
     expect(container.querySelector("#reward-chick")!.className).toContain("is-done");
-    expect(container.querySelector(".rw-timeline + .rw-next")!.textContent).toBe("200 / 400 XP · 200 XP to Scout Kiwi");
+    expect(container.querySelector(".rw-timeline + .rw-next")!.textContent).toBe("200 / 400 XP · 200 XP to Scout");
   });
 
   it("never says a rank unlocks Earn while the server says Earn is open to every member (audit UX-8)", () => {
     const data = rewards(200);
     const scout = data.ranks.find((c) => c.rank.key === "scout")!;
     scout.unlocked = true;
-    scout.reward = { kind: "earn", title: "EARN — Open to every member", description: "The Kiwi trading bot is already free for every Kiwi Passport member, at any rank.", enabled: true, open_to_all: true };
+    scout.reward = { kind: "earn", title: "EARN — Open to every member", description: "The Price Chat trading bot is already free for every Price Chat Passport member, at any rank.", enabled: true, open_to_all: true };
     const { container } = render(<RankRewards data={data} reload={async () => {}} />);
     tap(container, "scout");
     const p = pop(container)!;
     expect(p.textContent).toContain("EARN — Open to every member");
     expect(p.textContent).not.toContain("UNLOCK EARN");
-    expect(p.textContent).not.toContain("Unlocks at Scout Kiwi");
+    expect(p.textContent).not.toContain("Unlocks at Scout");
     expect(p.querySelector(".rw-pill")!.textContent).toBe("✓ Unlocked");
     expect(p.querySelector<HTMLAnchorElement>("a.rw-btn")!.getAttribute("href")).toBe("/earn");
   });
@@ -79,16 +79,16 @@ describe("Rank rewards on the Passport", () => {
     const { container } = render(<RankRewards data={rewards(500)} reload={async () => {}} />);
     tap(container, "scout");
     const p = pop(container)!;
-    expect(screen.getByRole("dialog", { name: "Scout Kiwi reward" })).toBe(p);
-    expect(p.textContent).toContain("Scout Kiwi · 400 XP");
-    expect(p.textContent).toContain("UNLOCK EARN — Your Kiwi Trading Bot");
+    expect(screen.getByRole("dialog", { name: "Scout reward" })).toBe(p);
+    expect(p.textContent).toContain("Scout · 400 XP");
+    expect(p.textContent).toContain("UNLOCK EARN — Your Price Chat Trading Bot");
     expect(p.querySelector(".rw-pill")!.textContent).toBe("✓ Unlocked");
     expect(p.querySelector<HTMLAnchorElement>("a.rw-btn")!.getAttribute("href")).toBe("/earn");
     expect(p.querySelector(".rk")).toBeTruthy();
     tap(container, "warrior");  // another Kiwi switches the popover
-    expect(pop(container)!.textContent).toContain("VORTEX REALM");
+    expect(pop(container)!.textContent).toContain("PRICE CHAT REALM");
     expect(pop(container)!.querySelector(".rw-pill")!.textContent).toBe("🔒 Locked");
-    expect(pop(container)!.textContent).toContain("Unlocks at Warrior Kiwi: 400 XP to go");
+    expect(pop(container)!.textContent).toContain("Unlocks at Warrior: 400 XP to go");
     expect(pop(container)!.querySelector(".rw-btn")).toBeNull();  // no action for a locked reward
     tap(container, "warrior");  // the same Kiwi again closes it
     expect(pop(container)).toBeNull();
@@ -112,7 +112,7 @@ describe("Rank rewards on the Passport", () => {
   it("opens the reward a link points to (/passport#reward-warrior)", () => {
     history.replaceState(null, "", "#reward-warrior");
     const { container } = render(<RankRewards data={rewards(1000)} reload={async () => {}} />);
-    expect(pop(container)!.textContent).toContain("VORTEX REALM");
+    expect(pop(container)!.textContent).toContain("PRICE CHAT REALM");
     expect(pop(container)!.querySelector<HTMLAnchorElement>("a.rw-btn")!.getAttribute("href")).toBe("/passport#realm");
     history.replaceState(null, "", location.pathname);
   });
@@ -135,15 +135,15 @@ describe("Rank rewards on the Passport", () => {
   });
 
   it("shows a server refusal from a claim inside the popover", async () => {
-    serve({ "/api/members/rewards/royal/request": [403, { detail: "Reach Royal Kiwi (3,500 XP) to unlock this." }] });
+    serve({ "/api/members/rewards/royal/request": [403, { detail: "Reach Royal (3,500 XP) to unlock this." }] });
     const { container } = render(<RankRewards data={rewards(3600)} reload={async () => {}} />);
     tap(container, "royal");
     fireEvent.click(pop(container)!.querySelector("button.rw-btn")!);
     await settle();
-    expect(pop(container)!.querySelector("[role=alert]")!.textContent).toContain("Reach Royal Kiwi");
+    expect(pop(container)!.querySelector("[role=alert]")!.textContent).toContain("Reach Royal");
   });
 
-  it("customizes the Passport from the Kiwi rank's popover", async () => {
+  it("customizes the Passport from the Price Chat rank's popover", async () => {
     serve({ "/api/members/rewards/profile": [200, { display_name: "Kiwi Bob" }] });
     const { container } = render(<RankRewards data={rewards(200)} reload={async () => {}} />);
     tap(container, "kiwi");
@@ -174,11 +174,11 @@ describe("Beginner content", () => {
     expect(screen.getByText("Coming soon")).toBeTruthy();
   });
 
-  it("explains the lock below Kiwi Chick", async () => {
-    serve({ "/api/members/rewards/beginner": [403, { detail: "Reach Kiwi Chick (50 XP) to unlock this." }], "/api/website/home": [200, HOME] });
+  it("explains the lock below Newcomer", async () => {
+    serve({ "/api/members/rewards/beginner": [403, { detail: "Reach Newcomer (50 XP) to unlock this." }], "/api/website/home": [200, HOME] });
     render(<LearnPage />);
     await settle();
-    expect(screen.getByText("Reach Kiwi Chick (50 XP) to unlock this.")).toBeTruthy();
+    expect(screen.getByText("Reach Newcomer (50 XP) to unlock this.")).toBeTruthy();
   });
 
   it("embeds YouTube privately and leaves other links as links", () => {
@@ -188,17 +188,17 @@ describe("Beginner content", () => {
   });
 });
 
-describe("Vortex Realm tab", () => {
+describe("Price Chat Realm tab", () => {
   const status = (unlocked: boolean) => ({
-    unlocked, available: true, needs: { name: "Warrior Kiwi", min_xp: 900 },
-    rank: { current: { level: 4, key: "scout", name: "Scout Kiwi", min_xp: 400, description: "", art: art("none") }, next: null, score: 500, xp_to_next: 400, progress: 0.2 },
+    unlocked, available: true, needs: { name: "Warrior", min_xp: 900 },
+    rank: { current: { level: 4, key: "scout", name: "Scout", min_xp: 400, description: "", art: art("none") }, next: null, score: 500, xp_to_next: 400, progress: 0.2 },
   });
 
-  it("is locked below Warrior Kiwi, with the progress towards it", async () => {
+  it("is locked below Warrior, with the progress towards it", async () => {
     serve({ "/api/members/realm": [200, status(false)] });
     const { container } = render(<RealmTab />);
     await settle();
-    expect(container.textContent).toContain("It unlocks at Warrior Kiwi (900 XP)");
+    expect(container.textContent).toContain("It unlocks at Warrior (900 XP)");
     expect(container.textContent).toContain("500 / 900 XP");
     expect(container.textContent).toContain("400 XP to go");
     // back to the Passport tab on the same page (no reload) to earn XP
@@ -221,6 +221,6 @@ describe("Vortex Realm tab", () => {
     serve({ "/api/members/realm": [401, { detail: "Please sign in." }] });
     render(<RealmTab />);
     await settle();
-    expect(screen.getByText("Sign in to your Kiwi Passport to play.")).toBeTruthy();
+    expect(screen.getByText("Sign in to your Price Chat Passport to play.")).toBeTruthy();
   });
 });

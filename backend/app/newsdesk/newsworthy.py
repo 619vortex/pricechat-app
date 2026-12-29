@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from app.newsdesk import checks
+from app.newsdesk import checks, vehicles
 
 # --- the event: what happened, to whom, where ------------------------------------------------------------------------------------------
 
@@ -34,7 +34,12 @@ def _rx(p: str) -> re.Pattern[str]:
 
 # event families, most specific first: a headline belongs to the first that matches ("Duffy pitches $50B for FAA after ground stop" is the
 # ground stop's story, not a budget story)
+# a vehicle crash is an accident, never a market crash or a war (production audit 2026-12-01: "At least 30 killed as fuel tanker crash
+# ignites large fire on Cairo highway" went out as "a market shock (crash)"; "FAA probes Amazon delivery drone crash" as an FAA outage)
+ACCIDENT = re.compile(r"\b(?:(?:fuel|oil|gas|petrol)\s+)?(?:tanker|truck|lorry|bus|minibus|train|car|vehicle|motorbike|drone|helicopter|small plane|"
+                      r"boat|ferry)s?\s+(?:crash\w*|collision|collides?|overturn\w*|plunges?)\b|\b(?:road|highway|traffic|car|bus)\s+(?:accident|crash)\b", re.I)
 FAMILIES: list[tuple[str, re.Pattern[str]]] = [
+    ("accident", ACCIDENT),
     ("conflict", _rx(r"\b(air ?strikes?|strikes? (?:on|at|against)|struck|missiles?|drones?|bomb\w*|shell(?:ed|ing)|troops|invasion|invad\w*|"
                      r"ceasefire|truce|(?<!pre-)(?<!post-)\bwar\b|(?:ship|tanker|vessel|carrier|base|embassy)s? (?:\w+ )?(?:attack\w*|hit|seized|struck|targeted)|"
                      r"attack\w* (?:on|against) (?:a |an |the )?(?:\w+ )?(?:ship|tanker|vessel|base|embassy|city|port)|"
@@ -60,7 +65,7 @@ FAMILIES: list[tuple[str, re.Pattern[str]]] = [
                    r"breaks? (?:below|above)|liquidat\w*|holds? near|loses?|lost)\b")),
 ]
 # families that are one running story when they share actors and place: an attack on a tanker is part of the war that caused it
-KIN = {"conflict": "conflict", "aviation": "disruption", "outage": "disruption"}
+KIN = {"conflict": "conflict", "aviation": "disruption", "outage": "disruption", "accident": "disaster"}
 
 REGIONS: dict[str, re.Pattern[str]] = {
     "GULF": _rx(r"\b(iran\w*|tehran|irgc|bahrain\w*|kuwait\w*|qatar\w*|doha|uae|emirat\w*|abu dhabi|dubai|saudi\w*|riyadh|oman\w*|hormuz|"
@@ -106,11 +111,21 @@ class Event:
         return KIN.get(self.family, self.family)
 
 
+WAR_VIOLENCE = _rx(r"\b(kills?|killed|killing|attacks?|attacked|strikes?|shelling|bombard\w*|casualties)\b")
+
+
 def family_of(text: str) -> str:
     for name, rx in FAMILIES:
         if rx.search(text or ""):
             return name
     return "news"
+
+
+def _war(e: "Event") -> bool:
+    """For the repeat check only (never for whether a story is worth posting): a conflict story, or killing or attacks named in a war's
+    region however it is phrased. Owner, 2026-12-04 (one event, not one headline): "Russia kills Ukrainian civilians in shopping mall and
+    opera attacks" read as plain news and escaped the conflict repeat check (Telegram 277, four hours after 276)."""
+    return e.kin() == "conflict" or (e.family == "news" and bool(e.regions) and bool(WAR_VIOLENCE.search(e.title or "")))
 
 
 def _shouting(text: str) -> bool:
@@ -201,6 +216,8 @@ WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eigh
 
 def deaths_of(text: str) -> int:
     t = text or ""
+    # 2026-11-24: "Market rout kills 50 basis points December Fed rate hike bets" is not 50 deaths: a number followed by a unit is a quantity
+    t = re.sub(r"\b\d[\d,.]*\s*(?:basis points?|bps|bp|points?|percent|per cent|%|jobs|seats|votes|million|billion|bn|m)\b", " ", t, flags=re.I)
     for w, n in sorted(WORDS.items(), key=lambda x: -len(x[0])):
         t = re.sub(rf"\b{w}\b", str(n), t, flags=re.I)
     return max((int(g.replace(",", "")) for m in DEATHS.finditer(t) for g in m.groups() if g), default=0)
@@ -233,24 +250,96 @@ def places_of(head: str) -> set[str]:
     return out
 
 
-def same_event(a: Event, b: Event) -> bool:
+# a country, its people, its capital or its leader names a side of a war, not one event in it (production 2026-11-23: "RUSSIAN" made "11 killed
+# in Russian strike on Ukraine's Dymer" a repeat of "Ukraine behind attacks on Russian ships near Libya", and "France confirms its troops are in
+# Ukraine" a repeat of a Crimea Bridge strike)
+NATIONAL = re.compile(r"^(?:RUSSIA\w*|UKRAIN\w*|KYIV|KIEV|MOSCOW|KREMLIN|IRAN\w*|TEHRAN|ISRAEL\w*|GAZA|US|USA|AMERICA\w*|WASHINGTON|CHINA|CHINESE|"
+                      r"BEIJING|TAIWAN\w*|SAUDI\w*|RIYADH|BAHRAIN\w*|KUWAIT\w*|QATAR\w*|YEMEN\w*|HOUTHIS?|LEBAN\w*|HEZBOLLAH|SYRIA\w*|IRAQ\w*|"
+                      r"EU|EUROPE\w*|NATO|ZELENSK\w*|PUTIN|TRUMP|NETANYAHU|XI|KHAMENEI|~MIDDLE EAST)$")
+WAVE_HOURS = 12.0
+# the sides of each region's war: a state named in two stories that is NOT one of them was struck (or drawn in), which identifies the event
+BELLIGERENTS = {"UKRAINE_WAR": {"RUSSIA", "UKRAINE"}, "GULF": {"IRAN", "US", "ISRAEL"}, "LEVANT": {"ISRAEL", "LEBANON", "SYRIA"},
+                "RED_SEA": {"YEMEN", "SAUDI", "US"}, "TAIWAN_STRAIT": {"CHINA", "TAIWAN"}}
+
+
+def _plain(anchor: str) -> str:
+    """An anchor without its possessive ("UKRAINE'S" is Ukraine, a side of the war, not a place in it)."""
+    return re.sub(r"['’]S$", "", anchor)
+
+
+
+FIGURE_HOURS = 6.0  # owner, 2026-12-05 (editorial review): the same distinctive figure told twice within this is one event
+_NUMWORDS = {"two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11",
+             "twelve": "12", "dozen": "12", "twenty": "20", "hundred": "100"}
+
+
+def figures_of(head: str) -> set[str]:
+    """The distinctive numbers in a headline: 6,000 -> 6000, $1.2B -> 1.2, "five" -> 5. Years and 0/1 are not figures."""
+    out = set()
+    for m in re.finditer(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)", head or ""):
+        n = m.group(1).replace(",", "").rstrip(".")
+        if n in ("0", "1") or re.fullmatch(r"(19|20)\d\d", n):
+            continue
+        out.add(n)
+    out |= {v for k, v in _NUMWORDS.items() if re.search(rf"\b{k}\b", head or "", re.I)}
+    return out
+
+
+MONTHS = re.compile(r"^(?:JANUARY|FEBRUARY|MARCH|APRIL|MAY|JUNE|JULY|AUGUST|SEPTEMBER|OCTOBER|NOVEMBER|DECEMBER)$")
+
+
+def _named(e: Event) -> set[str]:
+    """The specific subjects a headline names: not an asset, a topic, a country or a month."""
+    return {x for x in e.anchors if not x.startswith(("$", "~")) and not NATIONAL.match(x) and not MONTHS.match(x)}
+
+
+def same_figure(a: Event, b: Event, hours_apart: float | None = None) -> bool:
+    """One event told twice with other words, recognised by the figure it carries (owner, 2026-12-05; Telegram 280/281 "Emergency at
+    Russian nuclear centre kills 5" / "Five reported dead at Russian nuclear centre", 25 minutes apart; 282/284 the US payrolls -6,000,
+    73 minutes apart): the same distinctive figure, within FIGURE_HOURS, and the same economic indicator or two more words in common."""
+    if hours_apart is not None and hours_apart > FIGURE_HOURS:
+        return False
+    figs = figures_of(a.title or "") & figures_of(b.title or "")
+    if not figs:
+        return False
+    named_a, named_b = _named(a), _named(b)
+    if named_a and named_b and not (named_a & named_b):  # two hacks of $300 million at two exchanges are two events
+        return False
+    words = {w for w in (a.title_stems & b.title_stems) if not any(c.isdigit() for c in w)}
+    ind = indicator_of(a.title or "")  # the whole headline: "Bitcoin rises after US payrolls fall" names the jobs data after its main clause
+    return bool((ind and ind == indicator_of(b.title or "")) or len(words) >= 2)
+
+
+def same_event(a: Event, b: Event, hours_apart: float | None = None) -> bool:
     """One real-world event, told twice: the same kind of event (a tanker attack and a missile strike are both the war) with the same
     specific actor or place, or the same conflict in the same region. Never just a shared keyword: two Nvidia stories (its CEO's scandal,
     its earnings) are two events; two FAA stories about one ground stop are one."""
-    if a.kin() == b.kin() == "conflict":
+    if _war(a) and _war(b):
         # one war is not one event: the same specific target/actor named, or the SAME belligerents exchanging fire within the window. Replay
         # 2026-11-15..18: "Ukraine, Russia race to build military satellite networks" must not block a drone strike on Russia's petrochemical
         # capital; "US strikes Iranian missile site" then "ADNOC ship attacked in Hormuz" (same Gulf exchange) stays one event
-        if {x for x in a.anchors & b.anchors if not x.startswith(("$", "~"))}:
+        if {x for x in a.anchors & b.anchors if not x.startswith(("$", "~")) and not NATIONAL.match(x)}:
             return True
         if not (a.regions & b.regions):
             return False
+        if hours_apart is not None and hours_apart > WAVE_HOURS:
+            return False  # the same war a day later is another event (more deaths, a new target), unless a specific place or thing is shared
+        # a wave is one side firing: "11 killed in Russian strike on Ukraine's Dymer" is not the wave of "Ukraine behind attacks on Russian ships";
+        # and two strikes on different named targets are two events
+        # 2026-11-24: a third state struck inside a war region ("Poland says two Russian missiles crashed on its soil", "Poland hit by at
+        # least one Russian missile", "Russian missile hits Poland ... says Tusk": one event told three times in the replay)
+        third = (a.states & b.states) - set().union(*(BELLIGERENTS.get(r, set()) for r in a.regions & b.regions)) - {"US"}
+        if third and HARD_CONFLICT.search(a.title or "") and HARD_CONFLICT.search(b.title or "") and (hours_apart is None or hours_apart <= WAVE_HOURS):
+            return True
         fire_a, fire_b = bool(HARD_CONFLICT.search(a.title or "")), bool(HARD_CONFLICT.search(b.title or ""))
-        if not (fire_a and fire_b):
-            return False
-        # one wave of strikes: a belligerent in common ("Iran targets US military site in Gulf", then "Iran targets Bahrain airbase as strikes
-        # resume"); only a substantial development (more deaths, a new country hit) makes a second post within the window
-        return not a.states or not b.states or bool(a.states & b.states)
+        # owner, 2026-12-04 ("deduplicate by actual event, not headline"; "repetitive Ukraine stories"): within the wave, the strikes of one
+        # war's region are ONE event for this channel, whichever target, city or side a headline names ("Russian drone attacks across Ukraine
+        # kill dozens" and "Russia kills Ukrainian civilians in shopping mall and opera attacks", Telegram 276 and 277, four hours apart).
+        # The headline-word exceptions (named targets, shared words; 2026-11-24) are gone; only a substantial development (newsworthy.
+        # development: deaths at least doubled, a new country struck, a hard outcome) makes a second post within the window
+        return fire_a and fire_b
+    if same_figure(a, b, hours_apart):
+        return True
     if a.kin() == b.kin() == "macro":
         return bool(a.places & b.places) and a.indicator == b.indicator  # one country's release of one indicator (UK jobs != UK inflation)
     shared = a.anchors & b.anchors
@@ -350,7 +439,8 @@ def _consequence(title: str, summary: str, ev: Event) -> tuple[str, str]:
         if strength == "major" or best[0] == "none":
             best = (strength, why) if best[0] != "major" else best
 
-    deaths = deaths_of(head)
+    # an accident's toll is a tragedy, not a market consequence for this channel's readers (audit 2026-12-01: the Cairo tanker crash)
+    deaths = 0 if ev.family == "accident" else deaths_of(head)
     # a single strike in a war already running kills people most days: it takes a toll that changes the story
     strong_at, major_at = (25, 75) if ev.kin() == "conflict" else (10, 50)
     if deaths >= major_at:
@@ -364,7 +454,7 @@ def _consequence(title: str, summary: str, ev: Event) -> tuple[str, str]:
     pct = ev.pct or (pct_of(lead) if move else 0.0)
     # the move must be the SUBJECT's: "AERO falls 27%, lagging Bitcoin" is a small token's move, "Harvard keeps its Bitcoin ETF stake as fund
     # gains 42%" is nobody's market move, "Asia is building 73% of new nuclear capacity" is no move at all (replay 2026-11-15..18)
-    subject = subject_of(head)
+    subject = subject_of(vehicles.mask(head))  # "Bitcoin fund loses 16.5%" is the fund's return, not bitcoin's price (2026-12-02)
     if pct and not FORECAST.search(head) and not EVERGREEN.search(head):
         if INDEX.search(subject):
             if pct >= 4:
@@ -629,19 +719,24 @@ def told(db: Any, now: datetime, hours: int = 168, *, skip_event: int | None = N
             continue
         t = p.title or p.headline or ""
         out.append(Told("telegram", f"telegram post {p.message_id or p.id}", t, _aware(p.delivered_at or p.created_at, now) or now, event_of(t, p.text or "")))
-    for p in db.scalars(select(NdPost).where(NdPost.created_at >= since, NdPost.status.in_(("published", "uncertain", "publishing", "dry_run")))):
+    from app.trending.coordinate import sent_like
+
+    done = sent_like(db)  # dry-run records count only while X is in dry run (owner, 12-05)
+    for p in db.scalars(select(NdPost).where(NdPost.created_at >= since, NdPost.status.in_(done))):
         if p.id == skip_x or (skip_event is not None and (p.facts or {}).get("event_id") == skip_event):
             continue
         f = p.facts or {}
         t = str(f.get("title") or f.get("headline") or (p.text or "").split("\n")[0])
         out.append(Told("x-newsdesk", f"X post {p.id}", t, _aware(p.published_at or p.created_at, now) or now, event_of(t, p.text or "")))
-    for p in db.scalars(select(TtPost).where(TtPost.created_at >= since, TtPost.status.in_(("published", "uncertain", "publishing", "dry_run")))):
+    for p in db.scalars(select(TtPost).where(TtPost.created_at >= since, TtPost.status.in_(done))):
         if p.topic_id is not None and p.topic_id == skip_topic:
             continue
         lead = str(((p.sources or [{}])[0] or {}).get("title") or (p.text or "").split("\n")[0])
         out.append(Told("x-trending", f"trend post {p.id}", lead, _aware(p.published_at or p.created_at, now) or now, event_of(lead, p.text or "")))
     for e in db.scalars(select(NdEvent).where(NdEvent.status == "released", NdEvent.released_at >= since)):
-        if e.id == skip_event or (e.tg_status in ("skipped", "missed", "failed") and e.x_status in ("skipped", "missed", "failed")):
+        from app.trending.coordinate import event_out
+
+        if e.id == skip_event or not event_out(e, now):  # 2026-11-24: released but never delivered (and not being sent now) told nobody
             continue
         out.append(Told("released", f"event {e.id}", e.title or e.headline, _aware(e.released_at, now) or now, event_of(e.title or e.headline, e.summary or "")))
     if platform in PLATFORM_LANES:  # a repeat is a second post about one event on the SAME platform; X and Telegram carrying it once each is one story
@@ -650,14 +745,39 @@ def told(db: Any, now: datetime, hours: int = 168, *, skip_event: int | None = N
     return out
 
 
+# owner QA 2026-12-04: "Distinguish a price movement from subsequent reporting explaining its cause." On 12-03 seven reports of why Bitcoin
+# fell ("Bitcoin plunges 10% as NSA, Big Tech urge quantum-proof encryption") were folded into post 265, a bare price alert.
+CAUSE = re.compile(r"[,]?[ ]+(?:as|after|amid|on|over|because of|due to|following|driven by|on fears|in wake of)[ ]+(?!\d)(?!(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|the day\b|the week\b)[A-Za-z$]", re.I)
+MOVE_WORD = re.compile(r"[0-9.]+ ?%|plung|crash|tumbl|sink|sank|slump|surg|soar|jump|rall|drop|fall|fell|slid|record (?:low|high)|lowest|highest", re.I)
+# the market lane's own context clause ("... as crypto sells off", "... as Solana plunges nearly 20%": app/newsdesk/headlines.group) is the
+# move told wider, not its cause (owner, 2026-12-08: the move and a genuinely new explanation of its cause can both be published)
+MARKET_CLAUSE = re.compile(r"(?:crypto|metals|energy markets|currencies|US stocks|[A-Z][\w.&-]*(?: [A-Z0-9][\w.&-]*)?(?: perpetuals?)?) "
+                           r"(?:surges?|plunges?|jumps?|drops?|rises?|falls?|rall(?:y|ies)|sells? off)(?: (?:nearly |more than |as much as )?[0-9.]+%)?[ .]*$")
+
+
+def gives_cause(title: str) -> bool:
+    """The headline says why: a CAUSE clause that isn't just another market moving."""
+    return any(not MARKET_CLAUSE.match(title[m.end() - 1:]) for m in CAUSE.finditer(title or ""))
+
+
+def explains_move(title: str, before: list[str]) -> bool:
+    """A headline giving the cause of a move when everything told about that event so far only stated the move."""
+    if not (MOVE_WORD.search(title or "") and gives_cause(title or "")):
+        return False
+    return bool(before) and not any(gives_cause(t or "") for t in before)
+
+
 def repeat_of(title: str, summary: str, history: list[Told], now: datetime) -> str:
     """"" when this is a new event or a substantial development of one already told; else why it is a repeat."""
     ev = event_of(title, summary)
-    same = [h for h in history if same_event(ev, h.event) and now - h.at <= REPEAT_WINDOW.get(ev.kin(), DEFAULT_WINDOW)]
+    same = [h for h in history if now - h.at <= REPEAT_WINDOW.get(ev.kin(), DEFAULT_WINDOW)
+            and same_event(ev, h.event, hours_apart=abs((now - h.at).total_seconds()) / 3600)]
     if not same:
         return ""
     if (dev := development(ev, [h.event for h in same], f"{title} {summary or ''}")):
         return ""
+    if explains_move(title, [h.title for h in same]):
+        return ""  # the first report of WHY a move we posted happened is a new development (QA 2026-12-04: the Bitcoin crash's cause)
     first = min(same, key=lambda h: h.at)
     hours = max(1, int((now - first.at).total_seconds() // 3600))
     return (f"same event as {first.ref} ({hours} h ago: \"{first.title[:70]}\") and {len(same)} post(s) since; no substantial new development "
@@ -666,7 +786,8 @@ def repeat_of(title: str, summary: str, history: list[Told], now: datetime) -> s
 
 def development_of(title: str, summary: str, history: list[Told], now: datetime) -> str:
     ev = event_of(title, summary)
-    same = [h for h in history if same_event(ev, h.event) and now - h.at <= REPEAT_WINDOW.get(ev.kin(), DEFAULT_WINDOW)]
+    same = [h for h in history if now - h.at <= REPEAT_WINDOW.get(ev.kin(), DEFAULT_WINDOW)
+            and same_event(ev, h.event, hours_apart=abs((now - h.at).total_seconds()) / 3600)]
     return development(ev, [h.event for h in same], f"{title} {summary or ''}") if same else ""
 
 
@@ -687,11 +808,22 @@ def judge(db: Any, title: str, summary: str = "", now: datetime | None = None, *
     return qualify(title, summary, outlets=outlets, base=a, repeat=rep)
 
 
+BROAD_CLASSES = {"the death of a major figure", "a bank failure", "a market threshold"}  # importance.HARD (recovery batch 3)
+
+
 def qualify(title: str, summary: str = "", *, outlets: int = 0, base: Assessment | None = None, repeat: str = "") -> Assessment:
     """The consequence path, then (only if that says no, and never for a repeat) the exceptional-story path."""
     a = base or assess(title, summary, repeat=repeat)
     if a.ok or repeat or a.strength != "none":
         return a
+    from app.newsdesk import importance
+
+    _, cls = importance._hard(title or "")
+    if cls in BROAD_CLASSES and not a.reason.startswith("why would our audience care"):
+        # owner QA 2026-12-04: Buffett's death, a bank failure, a depeg, the 10-year at 5% and the rial's record low were all refused here
+        # ("no concrete consequence"). The consequence is the event itself.
+        parts = {**a.parts, "consequence": 45}
+        return audience_gate(Assessment(True, "strong", cls, "", sum(parts.values()), parts, a.event), title, summary)
     e = exceptional(title, summary, outlets=outlets)
     if not e.ok:
         x = extraordinary(title, summary, outlets=outlets) if EXTRAORDINARY_LIVE else None
@@ -769,7 +901,10 @@ def exceptional(title: str, summary: str = "", *, outlets: int = 0, **_: Any) ->
     if (actor := AUTHORITY.search(lead)) and (act := DECISIVE.search(main[actor.end():])) and len(main[actor.end():actor.end() + act.start()].split()) <= 3 \
             and not ROUTINE.search(main[:act.start() + actor.end()]) and not MODAL.search(main[actor.end():actor.end() + act.start()]):
         return Exceptional(True, f"exceptional: {actor.group(0)} {act.group(0)} (a decisive act by an institution)", "")
-    if SYSTEMIC.search(main) and OUTAGE.search(main) and not OVER.search(head):
+    out = OUTAGE.search(main)
+    if out and out.group(0).lower().startswith("crash") and ACCIDENT.search(main):  # a drone or vehicle crash is not a service outage
+        out = None
+    if SYSTEMIC.search(main) and out and not OVER.search(head):
         return Exceptional(True, f"exceptional: {SYSTEMIC.search(main).group(0)} outage, happening now", "")  # type: ignore[union-attr]
     if CYBER.search(main) and CRITICAL.search(head) and not OVER.search(head):
         return Exceptional(True, f"exceptional: cyberattack on {CRITICAL.search(head).group(0)}, ongoing", "")  # type: ignore[union-attr]
@@ -891,6 +1026,10 @@ def audience(title: str, summary: str, a: Assessment) -> tuple[int, str, str]:
         return score - 30, "", f"a routine military update: {m.group(0)}, with nothing hit and no casualties stated"
     outcome = PEACE_DONE.search(head) or SANCTION_ACT.search(head) or RATE_ACT.search(head) or HARD_OUTCOME.search(head) or ev.deaths or ev.pct \
         or ev.money >= 1e9 or (ev.kin() == "conflict" and HARD_CONFLICT.search(main) and not INTERCEPTED.search(main)) or AGREED.search(head)
+    if not outcome and ev.kin() == "conflict" and LANDED.search(head) and not INTERCEPTED.search(head):  # owner QA 2026-12-04: "IRGC says three
+        from app.newsdesk import importance  # oil tankers hit naval mines" is a report of a hit, not diplomacy talk (#1850)
+
+        outcome = importance._hard(head)[1] == "an attack that hit"
     if (m := DIPLOMACY.search(head)) and not outcome and (ev.states or LEADERS.search(head) or ev.kin() == "conflict"):
         return score - 30, "", f"diplomacy talk ({m.group(0)}): remarks, meetings or offers, with no signed outcome or consequence"
     angles: list[tuple[int, str]] = []
@@ -942,6 +1081,8 @@ def audience(title: str, summary: str, a: Assessment) -> tuple[int, str, str]:
         angles.append((15, why.removeprefix("exceptional: ")))
     elif why.endswith("(a decisive act by an institution)") and (BEAT.search(head) or SCANDAL.search(head) or HOSTILE.search(head)):
         angles.append((10, f"a decisive act: {why.removeprefix('exceptional: ').removesuffix(' (a decisive act by an institution)')}"))
+    if why in BROAD_CLASSES:  # owner QA 2026-12-04: a major figure's death, a bank failure or depeg, a market threshold is the angle itself
+        angles.append((15, why))
     if not angles:  # being on the beat is not a reason on its own: a routine stablecoin partnership is still routine
         return score, "", (f"{a.why or 'on the beat'}, but routine: no crash or pump, no billions, no major attack, casualties, scandal, surprise "
                            f"or market-moving decision for a crypto, markets or world-news reader")

@@ -50,12 +50,12 @@ def test_chart_words_in_any_order() -> None:
     assert chartcmd.parse(["W", "1D"]).coin == "W"  # W is a coin, not a "wide" shortcut
 
 
-@pytest.mark.parametrize("words,needle", [([], "Usage"), (["BTC", "ETH"], "Two coins"), (["BTC", "1H", "4H"], "Two timeframes"),
+@pytest.mark.parametrize("words,needle", [([], "Try:"), (["BTC", "ETH"], "Two coins"), (["BTC", "1H", "4H"], "Two timeframes"),
                                           (["BTC", "1H", "ichimoku!"], "didn't understand: ichimoku!")])
 def test_chart_usage_errors_explain(words: list[str], needle: str) -> None:
     with pytest.raises(chartcmd.ChartUsageError) as e:
         chartcmd.parse([w.upper() if w.isalnum() else w for w in words])
-    assert needle.lower() in str(e.value).lower() and "Options:" in str(e.value)
+    assert needle.lower() in str(e.value).lower() and "Extras:" in str(e.value)  # every error shows the help
 
 
 def test_indicator_series_match_the_last_values() -> None:
@@ -114,7 +114,7 @@ def test_signal_is_answered_in_groups(db: Session, md: StudyMD) -> None:
     flat = tg.sent[-1]  # no setup passes the rules: WAIT with what each side needs, no made-up plan
     assert flat[0] == "msg" and "WAIT" in flat[2] and "Entry" not in flat[2] and "privately" not in flat[2]
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/signal SOL", group=True, reply_to=4))
-    assert tg.sent[-1][0] == "msg" and "LONG" in tg.sent[-1][2] and "Entry" in tg.sent[-1][2] and "TP2" in tg.sent[-1][2]
+    assert tg.sent[-1][0] == "msg" and "LONG" in tg.sent[-1][2] and "Entry" in tg.sent[-1][2] and "Target" in tg.sent[-1][2]
     assert db.scalar(select(TsSignal)) is None  # analysis only: nothing is published or traded
     asyncio.run(bot.handle_command(db, tg, -5, 9, "/positions", group=True, reply_to=5))
     assert "privately" not in tg.sent[-1][2]  # owner's decision (2026-11-10): trading commands answer in groups too
@@ -126,8 +126,11 @@ def test_help_is_organised_and_unknown_commands_are_handled(db: Session, md: Stu
     tg = FakeTG()
     asyncio.run(bot.handle_command(db, tg, 1, 9, "/help"))
     text = tg.sent[-1][2]
-    for head in ("Market data", "Charts", "Technical analysis", "Community ideas", "Trading bot"):
+    for head in ("Market data", "Charts", "Technical analysis", "Market Battles", "Alerts and ideas"):
         assert head in text
+    assert "Trading bot" not in text  # owner, 2026-12-08: trading isn't advertised in /help any more
+    asyncio.run(bot.handle_command(db, tg, 1, 9, "/help trading"))  # still answered when asked for (existing traders)
+    assert "/closeall" in tg.sent[-1][2] and "/positions" in tg.sent[-1][2] and "Confirm" in tg.sent[-1][2]
     asyncio.run(bot.handle_command(db, tg, 1, 9, "/moon"))
     assert "I don't know /moon" in tg.sent[-1][2] and "/help" in tg.sent[-1][2]
     n = len(tg.sent)

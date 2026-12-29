@@ -119,9 +119,9 @@ object RoutingPolicy {
 
     /** What the plan means, as the app says it. */
     fun describe(plan: RoutePlan): String = when (plan.mode) {
-        RoutingMode.ALL_APPS -> "All apps use Kiwi VPN"
-        RoutingMode.ONLY_SELECTED -> "Only ${apps(plan.chosenCount)} you selected use Kiwi VPN. Other apps use your normal connection."
-        RoutingMode.ALL_EXCEPT -> if (plan.chosenCount == 0) "All apps use Kiwi VPN" else "All apps use Kiwi VPN except ${apps(plan.chosenCount)} you chose, which use your normal connection."
+        RoutingMode.ALL_APPS -> "All apps use Vortex VPN"
+        RoutingMode.ONLY_SELECTED -> "Only ${apps(plan.chosenCount)} you selected use Vortex VPN. Other apps use your normal connection."
+        RoutingMode.ALL_EXCEPT -> if (plan.chosenCount == 0) "All apps use Vortex VPN" else "All apps use Vortex VPN except ${apps(plan.chosenCount)} you chose, which use your normal connection."
     }
 
     fun countText(prefs: RoutingPrefs): String = when (prefs.mode) {
