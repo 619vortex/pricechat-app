@@ -194,7 +194,7 @@ async def send_daily(db: Session, settings: Any, now: datetime | None = None) ->
     from app import alerts
 
     now = now or utcnow()
-    if now.hour < 7:
+    if now.hour < 7 or alerts.executive(settings):  # owner, 2026-12-27: growth is in the executive report; the detail in Admin › Terminal › Reports
         return False
     d = daily_summary(db, now)
     if str(getattr(settings, "x_engagement_read", "off")) == "on":

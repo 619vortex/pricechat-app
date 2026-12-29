@@ -192,6 +192,15 @@ def owner_alerts(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     return out
 
 
+@router.get("/system/alerts/feed")
+def owner_alerts_feed(db: DbSession) -> dict[str, Any]:
+    """The alerts no longer sent to Telegram (owner, 2026-12-27: only critical incidents are sent at once), grouped by area, with the open
+    critical problems and the owner's PC status. Read only."""
+    from app import alerts
+
+    return alerts.dashboard(db)
+
+
 @router.put("/system/alerts")
 def update_owner_alerts(payload: OwnerAlertsIn, db: DbSession, runtime: Runtime) -> dict[str, Any]:
     from app import alerts

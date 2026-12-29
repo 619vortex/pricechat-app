@@ -203,6 +203,9 @@ class Settings(BaseSettings):
     x_oauth2_revoke_url: str = "https://api.x.com/2/oauth2/revoke"
     # Combot (official API v5, group admin's API key) for legacy Telegram reputation
     combot_api_key: SecretStr | None = None
+    # Surfshark's affiliate platform (TUNE / HasOffers) Affiliate API: the network id and the affiliate API key (Admin › System › API keys)
+    surfshark_tune_network_id: SecretStr | None = None
+    surfshark_tune_api_key: SecretStr | None = None
     # --- Brand Manager (docs/BRAND_MANAGER.md): the AI social media manager, TikTok first ---
     # TikTok app (developers.tiktok.com): Client key + Client secret saved on Settings › API keys (or TIKTOK_CLIENT_KEY /
     # TIKTOK_CLIENT_SECRET). Redirect URI to register: {members_public_url}/api/brand-manager/tiktok/callback
@@ -398,6 +401,12 @@ class Settings(BaseSettings):
     # Passport shows it only to predictions_preview_members (the group keeps the old calls). live: the battle post goes where
     # Predictions posts, and the old higher / lower calls are no longer posted to Telegram (history and tables stay).
     predictions_battles: str = Field("off", pattern="^(off|preview|live)$")
+    # owner 2026-12-29: the GUMMY/BAKED games and Market Battles are removed (see _games_removed); their pages, jobs and menus with them
+    games_removed: bool = True
+    # Spam guard (app/telegram/spamguard.py, owner 2026-12-29): in these groups only, delete Chinese-language spam and scam ads from
+    # people who aren't admins or known members; nothing else is read or stored there. off | shadow (logged only) | live
+    spam_guard_mode: str = Field("live", pattern="^(off|shadow|live)$")
+    spam_guard_chats: str = "@thegummyonsolana,@bakedonsol"
     # Growth Center (app/growth_center), MEASUREMENT ONLY (owner, 2026-12-07): off: nothing is recorded and every route answers 404.
     # on: joins per named invite link, first-party website visits (no tracker, no cookie, no IP), the per-source funnel and lessons.
     # There is no setting that makes it post, reply, nudge, welcome or send a digest: this build has no send path at all.
@@ -406,6 +415,12 @@ class Settings(BaseSettings):
     # "I'm human"; no tap in time and they are removed (ban + unban at once, so they can join again). off: joins are left alone.
     community_captcha: str = Field("on", pattern="^(off|on)$")
     community_captcha_seconds: int = Field(180, ge=30, le=3600)
+    # Affiliate partners (owner, 2026-12-27; app/partners). PARTNERS_TELEGRAM_MODE: the promo every 12 hours (pinned silently) and the
+    # thank-you for a confirmed partner sign-up, both in the COMMUNITY GROUP only (never the news channel). off: nothing is sent; preview:
+    # the owner's private chat only; live: the group. PARTNERS_WELCOME_MODE: the welcome after a new member passes the captcha (same
+    # three modes). Jobs partners.sync / partners.promo also need adding to SCHEDULER_ONLY_JOBS in production.
+    partners_telegram_mode: str = Field("off", pattern="^(off|preview|live)$")
+    partners_welcome_mode: str = Field("off", pattern="^(off|preview|live)$")
     job_newsdesk_seconds: int = Field(300, ge=60)
     job_newsdesk_telegram_seconds: int = Field(180, ge=60)
     # The Terminal market-first switch (owner, 2026-11-29; app/newsdesk/marketlane + tgformat). Telegram only: X is never affected.
@@ -528,6 +543,10 @@ class Settings(BaseSettings):
     # 2026-11-29: repetitive owner alerts (slow jobs, feeds, slots, brand, VPN traffic) wait for one daily health digest;
     # critical ones stay immediate (app/alerts.is_digest). false = every alert immediate, as before
     owner_alert_digest: bool = True
+    # 2026-12-27 (owner: "one concise daily executive report at 10 AM Dubai"): executive = the only scheduled owner message is the 06:00 UTC
+    # executive report (app/terminal/dailyops); only the critical allow-list (app/alerts.CRITICAL_KEYS) is sent at once; everything else,
+    # the editor / findings / X growth reports and the health digest go to the Admin dashboard. legacy = every report and alert as before
+    owner_report: str = Field("executive", pattern="^(executive|legacy)$")
     # Trending Topics (app/trending): scan + publish tick, and Reddit's app-only OAuth (optional; without it Reddit is off unless the
     # owner opts in to the public JSON endpoints in Admin). The writer uses newsdesk_model.
     job_trending_seconds: int = Field(300, ge=120)
@@ -629,6 +648,16 @@ class Settings(BaseSettings):
     @property
     def admin_auth_required(self) -> bool:
         return self.is_production or bool(self.admin_password_hash and self.admin_password_hash.get_secret_value().strip())
+
+    @model_validator(mode="after")
+    def _games_removed(self) -> "Settings":
+        """Owner 2026-12-29: "remove the market battles ... remove gummy and baked game as well". While GAMES_REMOVED is on (the
+        default) every GUMMY/BAKED game switch and Market Battles read "off" whatever the environment says. Off again = back as configured."""
+        if self.games_removed:
+            for name in type(self).model_fields:
+                if (name.startswith(("gummy_", "baked_")) and name.endswith("_mode")) or name in ("league_mode", "predictions_battles"):
+                    object.__setattr__(self, name, "off")
+        return self
 
     @model_validator(mode="after")
     def _production_requirements(self) -> "Settings":

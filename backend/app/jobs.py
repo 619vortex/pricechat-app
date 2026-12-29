@@ -1004,7 +1004,7 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 s.job_pulse_seconds, pulse, initial_delay_seconds=260, timeout_seconds=180),
         JobSpec("newsdesk.pulse_metrics", "Telegram Pulse: own channel", "Our channel's subscriber count (hourly), reaction totals, views when PULSE_OWN_VIEWS, snapshots at 1/6/24/72 h (off until PULSE_OWN_METRICS)",
                 s.job_pulse_metrics_seconds, pulse_metrics, initial_delay_seconds=280, timeout_seconds=120),
-        JobSpec("newsdesk.daily_report", "Terminal: daily reports", "The owner's two daily Telegram reports at 08:00 UTC (operations and editorial), each once a day; never publishes",
+        JobSpec("newsdesk.daily_report", "Terminal: daily reports", "The owner's one daily executive report at 06:00 UTC (10:00 Dubai: growth, news, ads, community, approvals, critical problems, priorities); the detailed reports are on the dashboard (OWNER_REPORT=legacy: the two 08:00 UTC reports as before); never publishes",
                 600, daily_report, initial_delay_seconds=320, timeout_seconds=120),
         JobSpec("newsdesk.editor", "Terminal: AI editor (shadow)", "The model decides which stories are worth publishing; deterministic checks verify; records what it would publish and when (never posts; off until TERMINAL_EDITOR=shadow)",
                 s.job_editor_seconds, editor, initial_delay_seconds=200, timeout_seconds=50),
@@ -1203,7 +1203,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
         await alerts.discover_owner_chat(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)  # no chat set: find it (30 min)
         out = await alerts.check_brand_accounts(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
         out["invite_manager"] = await alerts.check_invite_manager(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
-        # the daily health digest (2026-11-29): the repetitive alerts of the last day in one message, from 05:00 UTC
+        # the daily health digest (2026-11-29): the repetitive alerts of the last day in one message, from 05:00 UTC; with OWNER_REPORT=executive
+        # (2026-12-27) nothing is sent: the items stay on the dashboard (GET /system/alerts/feed)
         out["digest"] = await alerts.send_digest(ctx.db, settings=s, transport=runtime.telegram.transport, now=ctx.now)
         return out
 
@@ -1257,6 +1258,33 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
 
         if promo.mode() == "off":
             raise JobSkipped("KIWI_SERVICES_MODE and VPN_TELEGRAM_MODE are off")
+        if not s.telegram_configured:
+            raise JobSkipped("Telegram is not configured")
+        client = make_client(s, runtime.telegram.transport)
+        try:
+            return {"promo": await promo.run(ctx.db, client, ctx.now)}
+        finally:
+            await client.aclose()
+
+    async def partners_sync(ctx: JobContext) -> dict[str, Any]:
+        """Affiliate partners (app/partners/sync.py): read conversions from each connected partner, then thank new ones."""
+        from app.partners import registry, sync
+
+        if not any(sync.connected(ctx.db, p) for p in registry.partners(ctx.db) if p.provider == "tune" and p.enabled):
+            raise JobSkipped("No partner API connected (Admin › System › API keys)")
+        client = make_client(s, runtime.telegram.transport) if s.telegram_configured and registry.telegram_mode() != "off" else None
+        try:
+            return await sync.run(ctx.db, client, ctx.now)
+        finally:
+            if client is not None:
+                await client.aclose()
+
+    async def partners_promo(ctx: JobContext) -> dict[str, Any]:
+        """Affiliate partners (app/partners/promo.py): the support message every 12 hours in the community group, pinned silently."""
+        from app.partners import promo, registry
+
+        if registry.telegram_mode() == "off":
+            raise JobSkipped("PARTNERS_TELEGRAM_MODE is off")
         if not s.telegram_configured:
             raise JobSkipped("Telegram is not configured")
         client = make_client(s, runtime.telegram.transport)
@@ -1349,6 +1377,10 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                 300, vpn_sync, initial_delay_seconds=100, timeout_seconds=240),
         JobSpec("vpn.promo", "Vortex VPN: daily promo", "Every 10 min, posts at most once per UTC day from VPN_PROMO_UTC_HOUR (default 14:00): one branded card with real numbers (registered members, members who used Vortex VPN today) and a Get VPN button. VPN_TELEGRAM_MODE live: the community group; preview: the owner's private chat; off: nothing",
                 600, vpn_promo, initial_delay_seconds=420, timeout_seconds=120),
+        JobSpec("partners.sync", "Partners: affiliate conversions", "Hourly: reads conversions, commissions and their status (pending, approved, rejected, reversed) from each connected partner API (Surfshark via TUNE), then thanks a confirmed sign-up in the community group (anonymous unless the member opted in; never twice). Skipped while no partner API key is saved",
+                3600, partners_sync, initial_delay_seconds=500, timeout_seconds=180),
+        JobSpec("partners.promo", "Partners: support message", "Every 10 min: posts a rotating message supporting Price Chat through Surfshark VPN, Anti-Scam and Hyperliquid in the community group every 12 hours (Admin › Partners), never near the 07:00 / 19:00 UTC news peaks, pinned silently in place of the previous promo pin. PARTNERS_TELEGRAM_MODE live: the group; preview: the owner's chat; off: nothing. Never the news channel",
+                600, partners_promo, initial_delay_seconds=520, timeout_seconds=120),
         JobSpec("kiwi.notify", "Vortex AI Services: Notify me", "Every 2 min: when a Vortex AI service opens, exactly one message to each member who tapped Notify me (25 a run). KIWI_SERVICES_MODE preview: the owner only; off: nothing",
                 120, kiwi_notify, initial_delay_seconds=450, timeout_seconds=90),
         JobSpec("kiwi.launch", "Vortex AI Services: open verified services", "Every minute: each AI service in KIWI_LAUNCH (approved by the owner) is tested with one real request to the owner's private chat, and opened to everyone when the answer arrives. Three failed tests and it stays Upcoming for someone to look at",
@@ -1574,6 +1606,8 @@ def build_jobs(runtime: AppRuntime) -> list[JobSpec]:
                              120, gummy_payouts, initial_delay_seconds=150, timeout_seconds=110))
     for spec in specs:
         spec.describe = JOB_SUMMARIES.get(spec.name)
+    if s.games_removed:  # owner 2026-12-29: the GUMMY/BAKED games are removed; their market samplers and trade posts with them
+        specs = [j for j in specs if not j.name.startswith(("earn.gummy", "earn.baked", "community.gummy"))]
     return specs
 
 

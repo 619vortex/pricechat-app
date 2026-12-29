@@ -10,6 +10,7 @@ import { HeroArt } from "./vpnArt";
 import { desktopSignInToResume } from "./vpnDesktop";
 import { Flag, NetworkMap, place, placeLine, type MapServer } from "./vpnMap";
 import { TelegramButton } from "./socialButtons";
+import { PartnerOffers } from "./partners";
 import "./vpn.css";
 
 /**
@@ -196,6 +197,7 @@ export function VpnPage() {
         )}
         <Network stats={stats} list={list} />
         {!free && <RoyalKiwi member={member} />}
+        <PartnerOffers placement="site_vpn" variant="vpn" />
         <Faq member={member} free={free} paid={paid} open={open} />
       </div>
     </SitePage>

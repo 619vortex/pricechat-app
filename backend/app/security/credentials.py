@@ -51,6 +51,9 @@ KNOWN_SECRETS: dict[str, str] = {
     "vortex_assist_token": "vortex_assist_token",
     # Customer Vortex jobs only (public trade checks, AI Committee): never the owner's ask (app/api/routes/vortex.py)
     "vortex_customer_token": "vortex_customer_token",
+    # Affiliate partners: Surfshark's TUNE (HasOffers) Affiliate API, read-only reports of our conversions (app/partners/providers/tune.py)
+    "surfshark_tune_network_id": "surfshark_tune_network_id",
+    "surfshark_tune_api_key": "surfshark_tune_api_key",
 }
 
 

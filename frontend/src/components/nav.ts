@@ -20,6 +20,7 @@ export const AREAS: NavArea[] = [
       { to: "/approvals", label: "Approvals", about: "Posts and replies the AI prepared. Nothing goes out until you approve it.", kind: "panel", panel: "approvals" },
       { to: "/analytics", label: "Analytics", about: "Visitors, sign-ups and growth.", kind: "panel", panel: "growth" },
       { to: "/affiliate", label: "Affiliate", about: "Your Hyperliquid referral link: sign-ups, volume and rewards.", kind: "panel", panel: "growth" },
+      { to: "/partners", label: "Partners", about: "Official partners (Surfshark, Hyperliquid): clicks, sign-ups, commissions, revenue, and the promotions and welcome in the community group.", kind: "tool", sidebar: true },
     ],
   },
   {

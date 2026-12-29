@@ -244,7 +244,8 @@ PUBLIC_PREFIXES = ("/api/members/",
                    "/api/invite-manager/pc/",  # the desktop Invite Manager's panel link: its own bearer token (app/invite_manager/relay)
                    "/api/newsdesk-worker/",  # the GPU PC's News Desk pictures: the AI worker's own bearer token (app/api/routes/newsdesk_worker)
                    "/api/kalshi/bot/",  # the Kalshi bot's read-only reports: its own bearer token (app.kalshi.service)  # TikTok etc.: each webhook verifies its sender's signature over the raw body
-                   "/api/r/")  # tracked referral links: count a click, 302 on (stores no IP / user agent / member)
+                   "/api/r/",  # tracked referral links: count a click, 302 on (stores no IP / user agent / member)
+                   "/api/go/")  # partner links (app/partners/clicks): count a click, 302 to an allow-listed partner host only
 PUBLIC_EXACT = {
     # the owner login itself (every other /api/admin/... route needs the login)
     ("GET", "/api/admin/session"),
@@ -254,6 +255,7 @@ PUBLIC_EXACT = {
     ("GET", "/api/health/public"),  # uptime monitors (HEAD too): ok/error words only, rate-limited
     ("GET", "/api/website/home"),
     ("GET", "/api/kiwi/services"),  # the Services page: names, limits, what is open (no member or worker data)
+    ("GET", "/api/partners/public"),  # the website's partner offers: names, one line each, tracked links (no numbers)
     ("GET", "/api/website/latest"),
     ("GET", "/api/website/content"),
     ("GET", "/api/website/chat"),  # read-only preview of the public Telegram group (chat bubble)

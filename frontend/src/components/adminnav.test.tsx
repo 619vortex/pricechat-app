@@ -48,7 +48,7 @@ function shell(path: string) {
 function expectedSection(path: string): string {
   const p = "/" + path.replace(/\/\*$/, "").replace(/^\//, "");
   const starts = (x: string) => p === x || p.startsWith(x + "/");
-  if (p === "/" || ["/approvals", "/analytics", "/affiliate"].some(starts)) return "overview";
+  if (p === "/" || ["/approvals", "/analytics", "/affiliate", "/partners"].some(starts)) return "overview";
   if (["/content", "/brand-manager", "/short-market", "/brain", "/knowledge"].some(starts)) return "content";
   if (["/publishing", "/x", "/youtube", "/website", "/trading-os", "/telegram-pulse"].some(starts)) return "publishing";
   if (["/terminal", "/world-monitor"].some(starts)) return "terminal";

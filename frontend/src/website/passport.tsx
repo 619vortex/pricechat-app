@@ -32,6 +32,7 @@ import { GummyWelcomeChip } from "./gummyWelcome";
 import { GummyPassportPanel, GummyProfile, type GummyCharacter, type GummyPublicProfile } from "./gummyPassport";
 import "./rewards.css";
 import { SIGNALS_URL } from "../telegram";
+import { PassportPartners } from "./partners";
 
 /**
  * Kiwi Passport. The top is a small game (play.tsx): your Kiwi and rank, the XP bar, ONE mission with one big button,
@@ -268,6 +269,9 @@ function Passport() {
 
         {/* 4b. Trade on Hyperliquid: sign up with our link, connect the API, link Telegram, then trade in the group */}
         <TradeSetup telegramLinked={!!p.telegram} />
+
+        {/* 4c. Official partners (Surfshark, Hyperliquid) and the choice to be thanked by name */}
+        <PassportPartners />
 
         {/* 5. Settings: connected accounts, privacy, XP history (opened when a connect just failed, so the error shows) */}
         <details className="site-details pp-settings-wrap" open={!member.username_chosen || !!linkError}>

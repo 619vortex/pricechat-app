@@ -39,6 +39,10 @@ class Member(IdMixin, TimestampMixin, Base):
     rank_score: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)  # what the rank ladder uses
     last_active_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
     public_profile: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)  # /u/<username>
+    # Affiliate partners (0161): the member's own choice to be thanked BY NAME in the group when their partner sign-up is confirmed
+    # (default off: anonymous). partner_token: an opaque random id put in their own partner links only while they opted in.
+    partner_thanks: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    partner_token: Mapped[str | None] = mapped_column(String(24), unique=True, index=True)
     # Pack Giveaway pulls shown in the Pokémon Portfolio (opt-in): a separate virtual section, never real holdings
     giveaway_in_portfolio: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     # Play Market: extra copies pulled from a pack are sold instantly for Play USDT (opt-in)

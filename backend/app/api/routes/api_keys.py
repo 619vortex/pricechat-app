@@ -32,6 +32,10 @@ API_KEYS: dict[str, tuple[str, str, str]] = {
     "tiktok_client_key": ("TikTok (Brand Manager)", "Client key", "developers.tiktok.com › your app › App details. Login Kit + Content Posting API. "
                           "Redirect URI: https://pricechat.live/api/brand-manager/tiktok/callback"),
     "tiktok_client_secret": ("TikTok (Brand Manager)", "Client secret", "Same TikTok app as the Client key. Server-side only: never sent to the browser."),
+    "surfshark_tune_network_id": ("Surfshark affiliate (TUNE)", "Network ID", "Surfshark's affiliate dashboard (TUNE / HasOffers) › Tools › API: "
+                                  "the Network ID. Admin › Partners reads conversions and commissions with it. Server-side only."),
+    "surfshark_tune_api_key": ("Surfshark affiliate (TUNE)", "Affiliate API key", "Same page as the Network ID: the affiliate API key "
+                               "(read-only reports). Server-side only: never sent to the browser."),
 }
 assert set(API_KEYS) <= set(KNOWN_SECRETS)
 

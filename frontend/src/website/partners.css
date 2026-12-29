@@ -1,0 +1,16 @@
+/* Official partners block (partners.tsx): plain, separate from Price Chat's own products. */
+.partner-block { max-width: 960px; margin: 48px auto; padding: 24px; border: 1px solid rgba(127, 127, 127, 0.28); border-radius: 14px; }
+.partner-block h2 { margin: 4px 0 8px; font-size: 1.4rem; }
+.partner-block-vpn { border-style: dashed; }
+.partner-kicker { margin: 0; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7; }
+.partner-lead { margin: 0 0 16px; opacity: 0.85; max-width: 68ch; }
+.partner-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.partner-card { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: start; padding: 14px; border-radius: 10px;
+  background: rgba(127, 127, 127, 0.08); }
+.partner-card p { margin: 4px 0 0; font-size: 0.9rem; opacity: 0.8; }
+.partner-icon { font-size: 1.4rem; line-height: 1; }
+.partner-go { grid-column: 1 / -1; justify-self: start; margin-top: 6px; padding: 7px 14px; border-radius: 999px; font-weight: 600;
+  text-decoration: none; border: 1px solid currentColor; color: inherit; }
+.partner-go:hover, .partner-go:focus-visible { background: rgba(127, 127, 127, 0.15); }
+.partner-disclosure { margin: 14px 0 0; font-size: 0.8rem; opacity: 0.7; }
+.partner-optin { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 0.9rem; }

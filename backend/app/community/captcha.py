@@ -144,6 +144,7 @@ async def on_joins(db: Session, client: Any, settings: Any, items: list[tuple[in
             await _delete(client, chat_id, join_msg)
             continue
         if paused(db, chat_id):
+            _welcome(db, chat_id, name)  # no captcha right now: welcomed on join
             continue
         row = db.scalar(select(GroupCaptcha).where(GroupCaptcha.chat_id == chat_id, GroupCaptcha.user_id == user_id))
         if row is not None:
@@ -182,15 +183,27 @@ async def _delete(client: Any, chat_id: int, message_id: int | None) -> None:
             pass
 
 
-async def _release(db: Session, client: Any, row: GroupCaptcha) -> None:
+def _welcome(db: Session, chat_id: int, name: str) -> None:
+    """The partners welcome (app/partners/welcome.py, PARTNERS_WELCOME_MODE): queued here, sent batched by the sync pass."""
+    try:
+        from app.partners import welcome
+
+        welcome.queue(db, chat_id, name)
+    except Exception as exc:  # noqa: BLE001 - a welcome never gets in the way of the captcha
+        db.rollback()
+        log.info("captcha: welcome not queued (%s)", type(exc).__name__)
+
+
+async def _release(db: Session, client: Any, row: GroupCaptcha) -> bool:
     try:
         await client.restrict_member(row.chat_id, row.user_id, 0, True)
     except Exception as exc:  # noqa: BLE001
         log.warning("captcha: mute not lifted (%s)", type(exc).__name__)
-        return
+        return False
     await _delete(client, row.chat_id, row.message_id)
     db.delete(row)
     db.commit()
+    return True
 
 
 async def handle_callback(db: Session, client: Any, cq: dict) -> None:
@@ -212,7 +225,9 @@ async def handle_callback(db: Session, client: Any, cq: dict) -> None:
             pass
         await client.answer_callback(cq["id"], "You're in. Welcome!")
         return
-    await _release(db, client, row)
+    chat, name = row.chat_id, row.name
+    if await _release(db, client, row):
+        _welcome(db, chat, name)  # passed the captcha: welcomed
     await client.answer_callback(cq["id"], "You're in. Welcome!")
 
 

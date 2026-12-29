@@ -65,6 +65,7 @@ class Bucket:
 LIMITS = {
     "health": Bucket(burst=10, every=6, shared_burst=200, shared_every=0.1),  # 10/min per client after a burst of 10
     "referral": Bucket(burst=10, every=6, shared_burst=300, shared_every=0.2),  # over it: still redirected, click not counted
+    "partner": Bucket(burst=10, every=6, shared_burst=300, shared_every=0.2),  # /api/go/: same rule as "referral"
     "earn": Bucket(burst=30, every=1, shared_burst=600, shared_every=0.02),
     # Kiwi VPN: one bucket per purpose, so the browser extension's logins and a trial start can't use up the Kiwi VPN app's
     # devices (they used to share one bucket of 5 and the Windows app's server failover got "Too many new devices").

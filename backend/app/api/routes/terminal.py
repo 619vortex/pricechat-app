@@ -283,6 +283,38 @@ def ops(db: DbSession, runtime: Runtime) -> dict[str, Any]:
     return _ops.view(db, utcnow(), runtime.settings)
 
 
+@router.get("/ops/detail")
+def ops_detail(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """The detailed intelligence and performance report (radar, research, viral, pictures, readers, reconnect, predictions, battles, pulse,
+    production jobs): the owner's daily Telegram message until 2026-12-27, now here (app/terminal/dailyops.detail). Read only."""
+    from app.terminal import dailyops
+
+    now = utcnow()
+    return {"at": now.isoformat(), "text": dailyops.detail(db, now, runtime.settings)}
+
+
+@router.get("/reports")
+def reports(db: DbSession, runtime: Runtime) -> dict[str, Any]:
+    """Everything the owner's daily Telegram messages used to carry (owner, 2026-12-27: "Move technical logs, detailed statistics, research
+    queues and diagnostic information into the existing dashboard"): today's executive report as sent, its numbers, the X growth detail and
+    the alerts kept for the dashboard. The AI editor's report is in /terminal/editor (reports), the findings queue in /terminal/findings,
+    the detailed ops report in /terminal/ops/detail. Read only."""
+    from app import alerts
+    from app.social import x_conversion
+    from app.terminal import dailyops
+
+    now, s = utcnow(), runtime.settings
+    numbers = _part(lambda: dailyops.collect(db, now, s))
+
+    def xg() -> dict[str, Any]:
+        d = x_conversion.daily_summary(db, now)
+        return {"summary": d, "text": x_conversion.daily_message(d)}
+
+    return {"at": now.isoformat(), "mode": "executive" if alerts.executive(s) else "legacy",
+            "executive": _part(lambda: dailyops.render(numbers, now)) if "error" not in numbers else numbers,
+            "numbers": numbers, "x_growth": _part(xg), "alerts": _part(lambda: alerts.dashboard(db, now))}
+
+
 @router.get("/radar")
 def radar_view(db: DbSession) -> dict[str, Any]:
     """The Intelligence Radar at the bottom of the Terminal (owner, 2026-12-01): the last week of stories, primary signals, findings and

@@ -279,6 +279,92 @@ def is_digest(key: str) -> bool:
     return base.startswith(DIGEST_KINDS)
 
 
+# --- the executive owner report (owner, 2026-12-27: "one concise daily executive report at 10 AM Dubai ... Send immediate alerts only for
+# genuinely critical incidents. Deduplicate recurring alerts and report recovery once. Suppress expected PC downtime notifications.")
+# OWNER_REPORT=executive (default): the only immediate messages are the daily report itself and the keys below; every other alert is kept for
+# the Admin dashboard (the same digest rows, never sent: Settings › Owner alerts › feed) and, while open and critical, for the report's
+# "Needs you". OWNER_REPORT=legacy: routing exactly as before (is_digest / owner_alert_digest, the daily health digest is sent).
+REPORT_KEYS = ("ops:report:",)  # the executive report: always delivered
+CRITICAL_KEYS = (
+    "trading:unprotected:",  # a LIVE trading position without a stop-loss
+    "backup:", "ops:silence:backup", "job:system.",  # backups missing / failing, the owner-alert and backup jobs themselves
+    "job:tradingos.", "job:tradingbot.", "job:vpn.", "job:predictions.",  # money and paying customers
+    "job:newsdesk.tick", "job:newsdesk.telegram", "newsdesk:publishing:", "newsdesk:market-lane:delivery",  # publishing stopped
+    "newsdesk:safety:stop", "newsdesk:safety:liq-stop",  # automatic publishing safety stops (need the owner to resume)
+    "ops:http_errors", "ops:stalled_jobs",  # the API failing / the scheduler stuck
+    "vpn:offline:", "vpn:fleet:redundancy",  # a customer VPN server down, no healthy fallback
+    "gummy_welcome.payouts", "gummy_tips",  # payouts and tips (payments)
+    "security:",
+)
+# The owner's PC is expected to be off regularly: its downtime never sends anything; it shows on the dashboard, and in the report's
+# "Needs you" only once it has lasted PC_DOWN_NEEDS_YOU.
+PC_DOWNTIME_KEYS = ("editor:no_model", "invite_manager:offline", "ops:silence:wm_", "ops:silence:gpu_worker")
+PC_DOWN_NEEDS_YOU = timedelta(hours=24)
+CRITICAL_REMIND = DAILY  # an open critical problem is told again at most once a day
+DASHBOARD_KEEP = timedelta(days=7)  # dashboard-only items closed after a week (nothing is sent)
+
+
+def _base(key: str) -> str:
+    return key[: -len(":recovered")] if key.endswith(":recovered") else key
+
+
+def executive(settings: Any = None) -> bool:
+    """True unless OWNER_REPORT=legacy."""
+    return str(getattr(settings or get_settings(), "owner_report", "executive") or "executive") != "legacy"
+
+
+def is_critical(key: str) -> bool:
+    """The critical allow-list (a ":recovered" message follows the problem it recovers from). PC downtime is never critical."""
+    base = _base(key)
+    return not base.startswith(PC_DOWNTIME_KEYS) and base.startswith(CRITICAL_KEYS)
+
+
+def route(key: str, settings: Any = None) -> str:
+    """Where an alert goes: "now" (the owner's Telegram at once), "digest" (legacy daily health digest) or "dashboard" (executive mode:
+    kept for the Admin dashboard and the daily report, never sent on its own)."""
+    if not executive(settings):
+        return "digest" if (settings or get_settings()).owner_alert_digest and is_digest(key) else "now"
+    if _base(key).startswith(REPORT_KEYS) or is_critical(key):
+        return "now"
+    return "dashboard"
+
+
+def open_problems(db: Session, now: datetime | None = None) -> dict[str, list[dict[str, Any]]]:
+    """For the executive report and the dashboard: open critical problems (told), and open PC-downtime items (dashboard status; in
+    "needs_you" only once older than PC_DOWN_NEEDS_YOU)."""
+    now = now or utcnow()
+    crit, pc, needs = [], [], []
+    for r in db.scalars(select(OwnerAlert).where(OwnerAlert.open.is_(True))):
+        k = r.key
+        if k.startswith((PENDING_PREFIX, DIGEST_PREFIX)) or k.endswith(":recovered") or k in (OWNER_LINK_KEY, DISCOVER_KEY, CONNECTED_KEY):
+            continue
+        since = _aware(r.last_sent_at) if r.last_sent_at else None
+        item = {"key": k, "since": since.isoformat() if since else None,
+                "text": ((r.last_text or "").strip().splitlines() or [""])[0][:200]}
+        if k.startswith(PC_DOWNTIME_KEYS):
+            pc.append(item)
+            if since is not None and now - since >= PC_DOWN_NEEDS_YOU:
+                needs.append({**item, "pc": True})
+        elif is_critical(k):
+            crit.append(item)
+            needs.append(item)
+    return {"critical": crit, "pc_down": pc, "needs_you": needs}
+
+
+def dashboard(db: Session, now: datetime | None = None, limit: int = 200) -> dict[str, Any]:
+    """Admin › Settings › Owner alerts › feed: what is no longer sent to Telegram (the alerts kept for the dashboard, the old daily health
+    digest), grouped by area, newest first, with the open problems. Read only."""
+    now = now or utcnow()
+    rows = sorted(db.scalars(select(OwnerAlert).where(OwnerAlert.key.like(DIGEST_PREFIX + "%"), OwnerAlert.key != DIGEST_LAST_KEY)),
+                  key=lambda r: _aware(r.last_sent_at) if r.last_sent_at else datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for r in rows[:limit]:
+        groups.setdefault(_area(r.key), []).append({"key": r.key[len(DIGEST_PREFIX):], "at": _aware(r.last_sent_at).isoformat() if r.last_sent_at else None,
+                                                     "times": r.sent_count, "open": r.open, "text": r.last_text})
+    return {"mode": "executive" if executive() else "legacy", "critical_keys": list(CRITICAL_KEYS), "pc_downtime_keys": list(PC_DOWNTIME_KEYS),
+            "open": open_problems(db, now), "items": groups, "total": len(rows)}
+
+
 def _queue_digest(db: Session, key: str, text: str, now: datetime) -> None:
     dkey = (DIGEST_PREFIX + key)[:128]
     row = db.get(OwnerAlert, dkey)
@@ -308,6 +394,16 @@ async def send_digest(db: Session, *, settings: Settings | None = None, transpor
     """Once a day (from DIGEST_HOUR_UTC): everything queued since the last digest, grouped by area, newest first, in one message.
     Returns how many items were sent. Never raises; nothing queued = nothing sent."""
     now = now or utcnow()
+    if executive(settings):  # the executive report replaced the digest: items stay on the dashboard for a week, nothing is sent
+        try:
+            for r in digest_items(db):
+                if r.last_sent_at is None or now - _aware(r.last_sent_at) > DASHBOARD_KEEP:
+                    r.open = False
+            db.commit()
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            logger.warning("Owner alerts: dashboard housekeeping failed (%s)", type(exc).__name__)
+        return 0
     try:
         last = db.get(OwnerAlert, DIGEST_LAST_KEY)
         last_at = _aware(last.last_sent_at) if last is not None and last.last_sent_at else None
@@ -378,18 +474,32 @@ async def notify_owner(db: Session, key: str, text: str, *, settings: Settings |
         row = db.get(OwnerAlert, key)
         if cooldown and row is not None and row.last_sent_at is not None and now - _aware(row.last_sent_at) < window:
             return False
-        if (settings or get_settings()).owner_alert_digest and is_digest(key):  # repetitive and not urgent: kept for the daily health digest (send_digest), the cooldown applies as if sent
+        where = route(key, settings)
+        if where != "now":  # legacy: repetitive and not urgent, kept for the daily health digest (send_digest), the cooldown applies as if
+            # sent. executive: not critical, kept for the dashboard and never sent on its own
             _queue_digest(db, key, text, now)
             row = db.get(OwnerAlert, key)
             if row is None:
                 row = OwnerAlert(key=key)
                 db.add(row)
-            row.last_sent_at, row.sent_count, row.last_text = now, (row.sent_count or 0) + 1, text[:2000]
+            repeat = where == "dashboard" and row.open and not key.endswith(":recovered") and open_ is not False
+            if not repeat:  # an open problem keeps the time it started (the report's "Needs you" ages PC downtime from it)
+                row.last_sent_at = now
+            row.sent_count, row.last_text = (row.sent_count or 0) + 1, text[:2000]
             if open_ is not None:
                 row.open = open_
             db.commit()
-            logger.info("Owner alert queued for the daily digest [%s]", key)
+            logger.info("Owner alert kept for the %s [%s]", "daily digest" if where == "digest" else "dashboard", key)
             return True
+        if executive(settings) and not _base(key).startswith(REPORT_KEYS):  # critical: one message per incident, one recovery
+            if key.endswith(":recovered"):
+                base_row = db.get(OwnerAlert, _base(key))
+                if base_row is None or not base_row.open:
+                    logger.info("Owner alert recovery not sent: nothing open for it [%s]", key)
+                    return False
+            elif row is not None and row.open and row.last_sent_at is not None and now - _aware(row.last_sent_at) < CRITICAL_REMIND:
+                logger.info("Owner alert still open, reminded at most once a day [%s]", key)
+                return False
         chat = owner_chat(db) or await discover_owner_chat(db, settings=settings, transport=transport, now=now)
         if chat is None:
             _queue_pending(db, key, text, now, "no owner Telegram chat set")
