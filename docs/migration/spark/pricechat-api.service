@@ -1,0 +1,72 @@
+# Price Chat API, PRODUCTION on the DGX Spark (2026-12-29, owner: "move it all"; docs/migration/SPARK_MIGRATION.md option T).
+# The live service: MUTED until the owner's go (production.muted.env: no credential, no scheduler), LIVE after it (production.live.env).
+# Internet allowed; the LAN, Tailscale, Docker and every other loopback service are shut (the uid firewall and IPAddressDeny below).
+# Binds 127.0.0.1 only: the public reaches it through the Cloudflare tunnel, never an open port.
+#
+# Installed by install_api_standby.sh --production, which replaces @PORT@ and @HIDE@. Do not edit the installed copy by hand.
+[Unit]
+Description=Price Chat API (production on the Spark; 127.0.0.1 only, public through the Cloudflare tunnel)
+Documentation=file:///opt/pricechat-api/current/docs/migration/SPARK_MIGRATION.md
+Requires=pricechat-api-firewall.service
+After=network.target pricechat-api-firewall.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Slice=pricechat.slice
+User=pricechat-api
+Group=pricechat-api
+WorkingDirectory=/opt/pricechat-api/current/backend
+EnvironmentFile=/etc/pricechat-api/production.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/var/lib/pricechat-api XDG_CACHE_HOME=/var/lib/pricechat-api/cache PCA_PROBES=/etc/pricechat-api/probes.json
+# fail closed at every start: a production environment (not a standby, the Spark's database; while muted: no credential, no scheduler)
+ExecStartPre=/opt/pricechat-api/venv/bin/python /opt/pricechat-api/standby_check.py --production --env --quiet
+ExecStart=/opt/pricechat-api/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port @PORT@ --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log
+Restart=always
+RestartSec=15
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# resources (Railway's api: 1.9 GB average with every job running)
+MemoryHigh=6G
+MemoryMax=8G
+MemorySwapMax=0
+CPUQuota=400%
+CPUWeight=40
+IOWeight=40
+Nice=5
+TasksMax=512
+OOMScoreAdjust=200
+
+# sandbox
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/pricechat-api
+InaccessiblePaths=-/root -/opt/kiwi-worker -/var/lib/kiwi-worker -/etc/kiwi-worker -/var/lib/pricechat-worker -/etc/pricechat-worker @HIDE@
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# the internet yes; private networks no, enforced by the kernel for this unit (the uid firewall also refuses loopback services)
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
