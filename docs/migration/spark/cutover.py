@@ -8,7 +8,7 @@ Run as the owner's login (the Railway CLI session, the Railway SSH key, the Clou
 
 go, in order (one Telegram poller at every moment: Railway is stopped before the Spark goes live):
   1. preflight: Cloudflare zone active; tunnel connected; the Spark (muted) healthy; Railway's latest deployment SUCCESS.
-  2. copy Railway's database with SQLite's online backup API inside the container, gzip it over SSH to the Spark (sha256 noted).
+  2. copy Railway's database: the app's own backup run in the container (online backup, integrity check) into the bucket, then downloaded.
   3. stop Railway's deployment (deploymentStop): from here the bot, jobs and API are off on Railway. Writes in the minutes between
      2 and 3 are not copied; Telegram updates are not lost (the copied offset makes the Spark fetch them again, Telegram keeps 24 h).
   4. install the Spark LIVE: that copy, Railway's environment, the secrets store (install_api_standby.sh --production --live).
@@ -41,6 +41,7 @@ RAILWAY_TARGET = "vu62fmzs.up.railway.app"
 SSH_CONF = CFG / "railway-ssh.conf"
 INSTALLER = HERE / "install_api_standby.sh"
 UA = "research-client/1.0"
+PY_BOTO = "/opt/pricechat-publisher/venv/bin/python"  # has boto3
 
 
 def say(msg: str) -> None:
@@ -128,17 +129,27 @@ def preflight(require_railway: bool = True) -> dict:
 
 # ---------------------------------------------------------------- steps
 def copy_database() -> tuple[Path, str]:
+    """The app's own backup (app.services.db_backup: SQLite online backup, integrity check, gzip, upload to the private bucket) run
+    inside the Railway container, then downloaded here. SSH alone moves ~0.35 MB/s (40 min); the bucket takes a minute or two."""
     out = CFG / time.strftime("railway-%Y%m%d-%H%M%S.db.gz")
-    remote = ("set -e; python3 -c \"import sqlite3; s=sqlite3.connect('/data/price_chat.db'); d=sqlite3.connect('/tmp/cutover.db'); "
-              "s.backup(d); d.execute('PRAGMA quick_check'); d.close(); s.close()\" && gzip -1 -c /tmp/cutover.db; rm -f /tmp/cutover.db")
-    say("copying Railway's database (online backup in the container, gzip over SSH)...")
+    remote = ("cd /app && python3 -c \"import json; from app.config.settings import get_settings; from app.services import db_backup; "
+              "print('KEY=' + db_backup.run(get_settings(), '/data/price_chat.db')['key'])\"")
+    say("backing up Railway's database into the private bucket (inside the container)...")
     t0 = time.time()
-    with open(out, "wb") as f:
-        os.chmod(out, 0o600)
-        r = subprocess.run(["ssh", "-F", str(SSH_CONF), "-o", "BatchMode=yes", "-o", f"UserKnownHostsFile={Path.home() / '.ssh/known_hosts_railway'}",
-                            "pc-api", remote], stdout=f, stderr=subprocess.PIPE, timeout=3600)
-    if r.returncode != 0 or out.stat().st_size < 100_000_000:
-        fail(f"the copy failed ({r.returncode}, {out.stat().st_size} bytes): {r.stderr.decode()[-300:]}")
+    r = subprocess.run(["ssh", "-F", str(SSH_CONF), "-o", "BatchMode=yes", "-o", f"UserKnownHostsFile={Path.home() / '.ssh/known_hosts_railway'}",
+                        "pc-api", remote], capture_output=True, text=True, timeout=1800)
+    key = next((l[4:].strip() for l in r.stdout.splitlines() if l.startswith("KEY=")), "")
+    if r.returncode != 0 or not key.startswith("backups/db/"):
+        fail(f"the backup in the container failed ({r.returncode}): {r.stderr[-300:]}")
+    say(f"backed up as {key} in {time.time() - t0:,.0f} s; downloading...")
+    dl = ("import sys, os; sys.path.insert(0, %r); import railway_api as R, boto3; v = R.variables(); "
+          "s3 = boto3.client('s3', endpoint_url=v.get('PORTFOLIO_S3_ENDPOINT') or None, region_name=v.get('PORTFOLIO_S3_REGION') or 'auto', "
+          "aws_access_key_id=v['PORTFOLIO_S3_KEY_ID'], aws_secret_access_key=v['PORTFOLIO_S3_SECRET']); "
+          "s3.download_file(v['PORTFOLIO_BUCKET'], %r, %r)") % (str(ROOT / "scripts"), key, str(out))
+    r = subprocess.run([PY_BOTO, "-c", dl], capture_output=True, text=True, timeout=1800)
+    if r.returncode != 0 or not out.exists() or out.stat().st_size < 100_000_000:
+        fail(f"the download failed ({r.returncode}): {r.stderr[-300:]}")
+    os.chmod(out, 0o600)
     h = hashlib.sha256(out.read_bytes()).hexdigest()
     say(f"copied {out.stat().st_size / 1e6:,.0f} MB in {time.time() - t0:,.0f} s, sha256 {h[:16]}...")
     return out, h
